@@ -1,6 +1,7 @@
 package tw.com.investlife.worker
 
 import android.content.Context
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -52,6 +53,7 @@ class WorkScheduler @Inject constructor(
         val request = PeriodicWorkRequestBuilder<DailyClosingSyncWorker>(24, TimeUnit.HOURS)
             .setInitialDelay(initialDelay.toMillis(), TimeUnit.MILLISECONDS)
             .setConstraints(constraints)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15L, TimeUnit.MINUTES)
             .build()
 
         workManager.enqueueUniquePeriodicWork(

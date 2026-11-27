@@ -34,6 +34,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -208,9 +210,10 @@ private fun RealizedStockGroupCard(
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                     color = colors.textSecondary,
                 )
-                FinancialText(
+                PrivacyMaskableText(
                     amount = group.totalMatchedShares,
                     style = InvestLifeTheme.financialTypography.listValue,
+                    isMasked = isPrivacyMode,
                     suffix = " 股",
                 )
             }
@@ -246,9 +249,10 @@ private fun RealizedStockGroupCard(
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
-                        FinancialText(
+                        PrivacyMaskableText(
                             amount = group.avgBuyCost,
                             style = InvestLifeTheme.financialTypography.listValue,
+                            isMasked = isPrivacyMode,
                             scale = 2,
                         )
                     }
@@ -258,9 +262,10 @@ private fun RealizedStockGroupCard(
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
-                        FinancialText(
+                        PrivacyMaskableText(
                             amount = group.avgSellPrice,
                             style = InvestLifeTheme.financialTypography.listValue,
+                            isMasked = isPrivacyMode,
                             scale = 2,
                         )
                     }
@@ -274,7 +279,11 @@ private fun RealizedStockGroupCard(
                             color = colors.textSecondary,
                         )
                         FinancialText(
-                            text = "${group.totalFee.toPlainString()} / ${group.totalTax.toPlainString()}",
+                            text = if (isPrivacyMode) {
+                                "•••• / ••••"
+                            } else {
+                                "${group.totalFee.toPlainString()} / ${group.totalTax.toPlainString()}"
+                            },
                             style = InvestLifeTheme.financialTypography.listValue,
                         )
                     }
@@ -300,7 +309,11 @@ private fun RealizedStockGroupCard(
                                 color = colors.textPrimary,
                             )
                             FinancialText(
-                                text = "${match.matchedShares.stripTrailingZeros().toPlainString()} 股 · 成本 ${match.openUnitCost.toPlainString()} → 賣 ${match.closePrice.toPlainString()}",
+                                text = if (isPrivacyMode) {
+                                    "•••• 股 · 成本 •••• → 賣 ••••"
+                                } else {
+                                    "${match.matchedShares.stripTrailingZeros().toPlainString()} 股 · 成本 ${match.openUnitCost.toPlainString()} → 賣 ${match.closePrice.toPlainString()}"
+                                },
                                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                                 color = colors.textSecondary,
                             )
@@ -371,14 +384,20 @@ fun AddSellTradeBottomSheet(
         }
     }
 
-    var selectedHolding by remember(typeFilteredHoldings) {
-        mutableStateOf(typeFilteredHoldings.firstOrNull())
+    var selectedSymbol by remember { mutableStateOf(typeFilteredHoldings.firstOrNull()?.stockSymbol) }
+    LaunchedEffect(typeFilteredHoldings) {
+        if (selectedSymbol == null || typeFilteredHoldings.none { it.stockSymbol == selectedSymbol }) {
+            selectedSymbol = typeFilteredHoldings.firstOrNull()?.stockSymbol
+        }
     }
     var date by remember { mutableStateOf(LocalDate.now()) }
     var showDatePicker by remember { mutableStateOf(false) }
 
     val splitAdjuster = remember { ApplyStockSplitUseCase() }
-    val holding = selectedHolding
+    val holding = remember(typeFilteredHoldings, selectedSymbol) {
+        typeFilteredHoldings.firstOrNull { it.stockSymbol == selectedSymbol }
+            ?: typeFilteredHoldings.firstOrNull()
+    }
     val effectiveLots = remember(holding, date, eligibleOriginTypes) {
         if (holding == null) {
             emptyList()
@@ -400,21 +419,25 @@ fun AddSellTradeBottomSheet(
         effectiveLots.fold(BigDecimal.ZERO) { acc, lot -> acc.add(lot.adjustedRemainingShares) }
     }
 
-    var sharesInput by remember(selectedHolding, effectiveAvailableShares) {
+    // M10：以股票代號（而非會隨報價異動的 holding 物件）作為 remember key，避免即時報價更新時清空使用者輸入
+    var sharesInput by remember(selectedSymbol, selectedType) {
         mutableStateOf(effectiveAvailableShares.stripTrailingZeros().toPlainString())
     }
-    var priceInput by remember(selectedHolding) {
-        mutableStateOf(selectedHolding?.latestPrice?.stripTrailingZeros()?.toPlainString().orEmpty())
+    var priceInput by remember(selectedSymbol, selectedType) {
+        mutableStateOf(holding?.latestPrice?.stripTrailingZeros()?.toPlainString().orEmpty())
     }
     var noteInput by remember { mutableStateOf("") }
 
-    val selectedLotMap = remember(selectedHolding, manualLotSelectionEnabled, selectedType) {
+    val selectedLotMap = remember(selectedSymbol, manualLotSelectionEnabled, selectedType) {
         mutableStateMapOf<Long, Boolean>()
+    }
+    val selectedLotIds by remember {
+        derivedStateOf { selectedLotMap.filterValues { it }.keys.toSet() }
     }
 
     val parsedShares = if (manualLotSelectionEnabled && holding != null) {
         effectiveLots
-            .filter { selectedLotMap[it.lot.id] == true }
+            .filter { it.lot.id in selectedLotIds }
             .fold(BigDecimal.ZERO) { acc, lot -> acc.add(lot.adjustedRemainingShares) }
     } else {
         sharesInput.trim().replace(",", "").let { runCatching { BigDecimal(it) }.getOrNull() }
@@ -427,8 +450,8 @@ fun AddSellTradeBottomSheet(
         selectedType,
         date,
         manualLotSelectionEnabled,
-        selectedLotMap.toMap(),
-        holding,
+        selectedLotIds,
+        selectedSymbol,
     ) {
         val currentHolding = holding ?: return@remember null
         val requestedShares = parsedShares ?: return@remember null
@@ -436,7 +459,7 @@ fun AddSellTradeBottomSheet(
             requestedShares <= BigDecimal.ZERO || selectedType != TradeType.SELL_CASH -> null
             manualLotSelectionEnabled -> effectiveLots
                 .filter { adj ->
-                    selectedLotMap[adj.lot.id] == true &&
+                    adj.lot.id in selectedLotIds &&
                         adj.lot.buyDate == date &&
                         currentHolding.lotOriginTypeById[adj.lot.id] in setOf(
                             TradeType.BUY_CASH,
@@ -472,12 +495,12 @@ fun AddSellTradeBottomSheet(
     }
 
     // 預估沖銷成本與預估實現損益
-    val estimatedCostBasis = remember(effectiveLots, parsedShares, manualLotSelectionEnabled, selectedLotMap.toMap()) {
+    val estimatedCostBasis = remember(effectiveLots, parsedShares, manualLotSelectionEnabled, selectedLotIds) {
         if (effectiveLots.isEmpty() || parsedShares == null || parsedShares <= BigDecimal.ZERO) {
             BigDecimal.ZERO
         } else if (manualLotSelectionEnabled) {
             effectiveLots
-                .filter { selectedLotMap[it.lot.id] == true }
+                .filter { it.lot.id in selectedLotIds }
                 .fold(BigDecimal.ZERO) { acc, lot -> acc.add(lot.costBasis) }
         } else {
             var remaining: BigDecimal = parsedShares
@@ -536,7 +559,7 @@ fun AddSellTradeBottomSheet(
                     FilterChip(
                         selected = holding?.stockSymbol == item.stockSymbol,
                         onClick = {
-                            selectedHolding = item
+                            selectedSymbol = item.stockSymbol
                             selectedLotMap.clear()
                         },
                         label = { Text("${item.stockSymbol} ${item.stockName}") },
@@ -574,13 +597,17 @@ fun AddSellTradeBottomSheet(
                                             color = colors.textPrimary,
                                         )
                                         FinancialText(
-                                            text = "${adjLot.adjustedRemainingShares.stripTrailingZeros().toPlainString()} 股 @ ${adjLot.adjustedUnitCost.setScale(2, RoundingMode.HALF_UP)}",
+                                            text = if (InvestLifeTheme.isPrivacyMode) {
+                                                "•••• 股 @ ••••"
+                                            } else {
+                                                "${adjLot.adjustedRemainingShares.stripTrailingZeros().toPlainString()} 股 @ ${adjLot.adjustedUnitCost.setScale(2, RoundingMode.HALF_UP)}"
+                                            },
                                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                                             color = colors.textSecondary,
                                         )
                                     }
                                 }
-                                FinancialText(
+                                PrivacyMaskableText(
                                     amount = adjLot.costBasis,
                                     style = InvestLifeTheme.financialTypography.listValue,
                                     prefix = "NT$ ",
@@ -652,14 +679,18 @@ fun AddSellTradeBottomSheet(
                                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                                 color = colors.textSecondary,
                             )
-                            FinancialText(
+                            PrivacyMaskableText(
                                 amount = previewCost.netAmount,
                                 style = InvestLifeTheme.financialTypography.cardMetric,
                                 color = colors.brandAccent,
                                 prefix = "NT$ ",
                             )
                             FinancialText(
-                                text = "手續費 ${previewCost.fee.toPlainString()} · 證交稅 ${previewCost.tax.toPlainString()}",
+                                text = if (InvestLifeTheme.isPrivacyMode) {
+                                    "手續費 •••• · 證交稅 ••••"
+                                } else {
+                                    "手續費 ${previewCost.fee.toPlainString()} · 證交稅 ${previewCost.tax.toPlainString()}"
+                                },
                                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                                 color = colors.textSecondary,
                             )
@@ -670,7 +701,7 @@ fun AddSellTradeBottomSheet(
                                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                                 color = colors.textSecondary,
                             )
-                            FinancialText(
+                            PrivacyMaskableText(
                                 amount = estimatedPnl,
                                 style = InvestLifeTheme.financialTypography.cardMetric,
                                 trendColoring = true,

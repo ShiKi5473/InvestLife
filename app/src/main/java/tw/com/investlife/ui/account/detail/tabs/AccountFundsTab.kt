@@ -382,7 +382,6 @@ fun AddCashFlowBottomSheet(
                     PrivacyMaskableText(
                         amount = preview.newInvestedCapital,
                         style = InvestLifeTheme.financialTypography.cardMetric,
-                        isMasked = false,
                         prefix = "NT$ ",
                     )
                 }
@@ -399,7 +398,6 @@ fun AddCashFlowBottomSheet(
                         amount = preview.newWithdrawableProfit,
                         style = InvestLifeTheme.financialTypography.cardMetric,
                         color = colors.brandAccent,
-                        isMasked = false,
                         prefix = "NT$ ",
                     )
                 }
@@ -407,8 +405,13 @@ fun AddCashFlowBottomSheet(
             if (selectedMode == CashFlowInputMode.WITHDRAW_PROFIT_FIRST &&
                 preview.capitalDeducted > BigDecimal.ZERO
             ) {
+                val deductedDisplay = if (InvestLifeTheme.isPrivacyMode) {
+                    "••••"
+                } else {
+                    "NT$ ${preview.capitalDeducted.toPlainString()}"
+                }
                 Text(
-                    text = "可提領盈餘不足部分將自動從本金扣除 NT$ ${preview.capitalDeducted.toPlainString()}",
+                    text = "可提領盈餘不足部分將自動從本金扣除 $deductedDisplay",
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                     color = colors.warning,
                 )

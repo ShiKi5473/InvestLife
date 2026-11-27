@@ -15,6 +15,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.math.BigDecimal
@@ -43,7 +45,7 @@ fun ProfitLossBadge(
     showArrow: Boolean = true,
     showPlusSign: Boolean = false,
     prefix: String = "",
-    isMasked: Boolean = false,
+    isMasked: Boolean = InvestLifeTheme.isPrivacyMode,
     tone: BadgeTone = BadgeTone.AUTO_TREND,
 ) {
     val resolvedTone = when (tone) {
@@ -90,7 +92,7 @@ fun ProfitLossBadge(
     text: String,
     tone: BadgeTone,
     modifier: Modifier = Modifier,
-    isMasked: Boolean = false,
+    isMasked: Boolean = InvestLifeTheme.isPrivacyMode,
 ) {
     val (foregroundColor, backgroundColor) = resolveBadgeColors(tone)
 
@@ -98,6 +100,9 @@ fun ProfitLossBadge(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
             .background(backgroundColor)
+            .clearAndSetSemantics {
+                contentDescription = if (isMasked) "已隱藏" else text
+            }
             .padding(horizontal = 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {

@@ -18,6 +18,7 @@ import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
+import tw.com.investlife.util.runSuspendCatching
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -30,6 +31,7 @@ data class TwseStockDayDto(
     @SerialName("Name") val name: String = "",
     @SerialName("ClosingPrice") val closingPrice: String = "",
     @SerialName("Change") val change: String = "",
+    @SerialName("Date") val date: String = "",
 )
 
 @Serializable
@@ -38,7 +40,20 @@ data class TpexStockDayDto(
     @SerialName("CompanyName") val name: String = "",
     @SerialName("Close") val close: String = "",
     @SerialName("Change") val change: String = "",
+    @SerialName("Date") val date: String = "",
 )
+
+data class QuoteSyncOutcome(
+    val twseOk: Boolean,
+    val tpexOk: Boolean,
+    val upsertedCount: Int,
+    val apiDataDate: LocalDate? = null,
+)
+
+class QuoteSyncFailedException(
+    message: String,
+    cause: Throwable? = null,
+) : Exception(message, cause)
 
 /**
  * 盤後收盤價同步與 DailySnapshot 產生服務（使用 Ktor Client 串接 TWSE & TPEx OpenAPI）。
@@ -62,7 +77,7 @@ class TwseClosingSyncService @Inject constructor(
     suspend fun ensureMarketDirectoryPopulated(minCount: Int = 200): Int = syncMutex.withLock {
         val cachedCount = stockQuoteRepository.observeAllQuotes().first().size
         if (cachedCount < minCount) {
-            syncMarketQuotesDirectoryInternal()
+            syncMarketQuotesDirectoryInternal().upsertedCount
         } else {
             0
         }
@@ -72,20 +87,26 @@ class TwseClosingSyncService @Inject constructor(
      * 抓取上市 (TWSE) 與上櫃 (TPEx) 全市場最新收盤報價寫入本地快取，保留既有手動設定之現金殖利率。
      */
     suspend fun syncMarketQuotesDirectory(): Int = syncMutex.withLock {
-        syncMarketQuotesDirectoryInternal()
+        syncMarketQuotesDirectoryInternal().upsertedCount
     }
 
     suspend fun syncClosingPricesAndWriteSnapshots(valuationDate: LocalDate = LocalDate.now()): Int {
-        val syncedQuotesCount = syncMarketQuotesDirectory()
+        val outcome = syncMutex.withLock {
+            syncMarketQuotesDirectoryInternal()
+        }
+        if (!outcome.twseOk || !outcome.tpexOk) {
+            throw QuoteSyncFailedException(
+                "收盤報價同步未完整成功 (TWSE=${outcome.twseOk}, TPEx=${outcome.tpexOk})，已略過快照寫入",
+            )
+        }
 
         val accounts = accountRepository.getAllAccounts()
-        if (accounts.isEmpty()) return syncedQuotesCount
+        if (accounts.isEmpty()) return outcome.upsertedCount
 
         // 彙整最新價格並為每個帳戶寫入當日 DailySnapshotEntity
         val latestPrices = stockQuoteRepository.observeAllQuotes()
             .first()
             .associate { it.symbol to it.lastPrice }
-        val allSplits = stockSplitRepository.getAllSplitsUpTo(valuationDate)
 
         for (account in accounts) {
             val metrics = calculateAccountMetricsUseCase(
@@ -105,44 +126,62 @@ class TwseClosingSyncService @Inject constructor(
             )
         }
 
-        return syncedQuotesCount
+        return outcome.upsertedCount
     }
 
-    private suspend fun syncMarketQuotesDirectoryInternal(): Int {
+    private suspend fun syncMarketQuotesDirectoryInternal(): QuoteSyncOutcome {
         val nowMillis = System.currentTimeMillis()
         val quotesToUpsert = mutableListOf<StockQuote>()
+        var twseOk = false
+        var tpexOk = false
+        var apiDataDate: LocalDate? = null
 
         // 1. 抓取上市 (TWSE) 收盤行情
-        runCatching {
+        runSuspendCatching {
             httpClient.get("https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL")
                 .body<List<TwseStockDayDto>>()
-        }.getOrNull()?.forEach { dto ->
-            parseQuote(
-                symbol = dto.code,
-                name = dto.name,
-                market = "TSE",
-                rawPrice = dto.closingPrice,
-                rawChange = dto.change,
-                updatedAt = nowMillis,
-            )?.let(quotesToUpsert::add)
+        }.onSuccess { list ->
+            twseOk = true
+            list.forEach { dto ->
+                if (apiDataDate == null) apiDataDate = parseApiDate(dto.date)
+                parseQuote(
+                    symbol = dto.code,
+                    name = dto.name,
+                    market = "TSE",
+                    rawPrice = dto.closingPrice,
+                    rawChange = dto.change,
+                    updatedAt = nowMillis,
+                )?.let(quotesToUpsert::add)
+            }
         }
 
         // 2. 抓取上櫃 (TPEx) 收盤行情
-        runCatching {
+        runSuspendCatching {
             httpClient.get("https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes")
                 .body<List<TpexStockDayDto>>()
-        }.getOrNull()?.forEach { dto ->
-            parseQuote(
-                symbol = dto.code,
-                name = dto.name,
-                market = "OTC",
-                rawPrice = dto.close,
-                rawChange = dto.change,
-                updatedAt = nowMillis,
-            )?.let(quotesToUpsert::add)
+        }.onSuccess { list ->
+            tpexOk = true
+            list.forEach { dto ->
+                if (apiDataDate == null) apiDataDate = parseApiDate(dto.date)
+                parseQuote(
+                    symbol = dto.code,
+                    name = dto.name,
+                    market = "OTC",
+                    rawPrice = dto.close,
+                    rawChange = dto.change,
+                    updatedAt = nowMillis,
+                )?.let(quotesToUpsert::add)
+            }
         }
 
-        if (quotesToUpsert.isEmpty()) return 0
+        if (quotesToUpsert.isEmpty()) {
+            return QuoteSyncOutcome(
+                twseOk = twseOk,
+                tpexOk = tpexOk,
+                upsertedCount = 0,
+                apiDataDate = apiDataDate,
+            )
+        }
 
         val existingBySymbol = stockQuoteRepository.observeAllQuotes()
             .first()
@@ -158,7 +197,34 @@ class TwseClosingSyncService @Inject constructor(
         }
 
         stockQuoteRepository.upsertQuotes(mergedQuotes)
-        return mergedQuotes.size
+        return QuoteSyncOutcome(
+            twseOk = twseOk,
+            tpexOk = tpexOk,
+            upsertedCount = mergedQuotes.size,
+            apiDataDate = apiDataDate,
+        )
+    }
+
+    internal fun parseApiDate(rawDate: String): LocalDate? {
+        val digits = rawDate.trim().filter { it.isDigit() }
+        return when (digits.length) {
+            8 -> runCatching {
+                LocalDate.of(
+                    digits.substring(0, 4).toInt(),
+                    digits.substring(4, 6).toInt(),
+                    digits.substring(6, 8).toInt(),
+                )
+            }.getOrNull()
+            7 -> runCatching {
+                val rocYear = digits.substring(0, 3).toInt()
+                LocalDate.of(
+                    rocYear + 1911,
+                    digits.substring(3, 5).toInt(),
+                    digits.substring(5, 7).toInt(),
+                )
+            }.getOrNull()
+            else -> null
+        }
     }
 
     private fun parseQuote(

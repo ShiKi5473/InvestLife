@@ -398,7 +398,11 @@ private fun FundsInsightCard(
                     color = colors.textSecondary,
                 )
                 FinancialText(
-                    text = "${report.totalDeposited.toPlainString()} / ${report.totalWithdrawn.toPlainString()}",
+                    text = if (isPrivacyMode) {
+                        "•••• / ••••"
+                    } else {
+                        "${report.totalDeposited.toPlainString()} / ${report.totalWithdrawn.toPlainString()}"
+                    },
                     style = InvestLifeTheme.financialTypography.listValue,
                 )
             }

@@ -4,6 +4,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -38,6 +39,8 @@ class UserPreferencesDataSource @Inject constructor(
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val BIOMETRIC_LOCK_ENABLED = booleanPreferencesKey("biometric_lock_enabled")
+        val LAST_AUTO_IMPORTED_MODIFIED_MILLIS =
+            longPreferencesKey("last_auto_imported_modified_millis")
     }
 
     val preferencesFlow: Flow<AppPreferences> = dataStore.data.map { prefs ->
@@ -135,5 +138,12 @@ class UserPreferencesDataSource @Inject constructor(
 
     suspend fun setBiometricLockEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.BIOMETRIC_LOCK_ENABLED] = enabled }
+    }
+
+    suspend fun getLastAutoImportedModifiedMillis(): Long =
+        dataStore.data.first()[Keys.LAST_AUTO_IMPORTED_MODIFIED_MILLIS] ?: 0L
+
+    suspend fun setLastAutoImportedModifiedMillis(millis: Long) {
+        dataStore.edit { it[Keys.LAST_AUTO_IMPORTED_MODIFIED_MILLIS] = millis }
     }
 }

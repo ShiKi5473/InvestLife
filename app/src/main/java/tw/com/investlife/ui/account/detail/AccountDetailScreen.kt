@@ -170,7 +170,7 @@ fun AccountDetailScreen(
                             } else {
                                 Icons.Rounded.Visibility
                             },
-                            contentDescription = "隱私遮罩",
+                            contentDescription = if (uiState.isPrivacyMode) "顯示金額" else "隱藏金額",
                             tint = colors.textSecondary,
                         )
                     }

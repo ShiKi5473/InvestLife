@@ -801,6 +801,7 @@ private fun RecentTransactionRowCard(
             ProfitLossBadge(
                 text = tx.tradeType.toDisplayLabel(),
                 tone = if (tx.tradeType.isBuySide) BadgeTone.PROFIT else BadgeTone.LOSS,
+                isMasked = false,
             )
         },
     ) {
@@ -818,7 +819,11 @@ private fun RecentTransactionRowCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 FinancialText(
-                    text = "${tx.shares.stripTrailingZeros().toPlainString()} 股 @ ${tx.price.toPlainString()}",
+                    text = if (InvestLifeTheme.isPrivacyMode) {
+                        "••••"
+                    } else {
+                        "${tx.shares.stripTrailingZeros().toPlainString()} 股 @ ${tx.price.toPlainString()}"
+                    },
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                     color = colors.textSecondary,
                 )

@@ -490,6 +490,7 @@ class FakeUserPreferencesRepository(
     initial: AppPreferences = AppPreferences(),
 ) : UserPreferencesRepository {
     private val state = MutableStateFlow(initial)
+    private var lastAutoImportedModifiedMillis: Long = 0L
     override val preferencesFlow: Flow<AppPreferences> = state
 
     override suspend fun getSnapshot(): AppPreferences = state.value
@@ -549,5 +550,11 @@ class FakeUserPreferencesRepository(
 
     override suspend fun setBiometricLockEnabled(enabled: Boolean) {
         state.value = state.value.copy(biometricLockEnabled = enabled)
+    }
+
+    override suspend fun getLastAutoImportedModifiedMillis(): Long = lastAutoImportedModifiedMillis
+
+    override suspend fun setLastAutoImportedModifiedMillis(millis: Long) {
+        lastAutoImportedModifiedMillis = millis
     }
 }

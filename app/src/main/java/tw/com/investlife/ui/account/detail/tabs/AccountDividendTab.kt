@@ -104,9 +104,10 @@ fun AccountDividendTab(
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
-                        FinancialText(
+                        PrivacyMaskableText(
                             amount = state.totalStockShares,
                             style = InvestLifeTheme.financialTypography.cardMetric,
+                            isMasked = isPrivacyMode,
                             scale = 2,
                             suffix = " 股",
                         )
@@ -140,6 +141,7 @@ fun AccountDividendTab(
                                 ProfitLossBadge(
                                     text = "健保 ${div.nhiFee.toPlainString()}",
                                     tone = BadgeTone.WARNING,
+                                    isMasked = isPrivacyMode,
                                 )
                             }
                             IconButton(onClick = { onEditDividend(div) }) {
@@ -186,13 +188,18 @@ fun AccountDividendTab(
                                 color = colors.textSecondary,
                             )
                             FinancialText(
-                                text = "${div.cashPerShare.toPlainString()} / ${div.stockPerShare.toPlainString()}",
+                                text = if (isPrivacyMode) {
+                                    "•••• / ••••"
+                                } else {
+                                    "${div.cashPerShare.toPlainString()} / ${div.stockPerShare.toPlainString()}"
+                                },
                                 style = InvestLifeTheme.financialTypography.listValue,
                             )
-                            FinancialText(
+                            PrivacyMaskableText(
                                 amount = div.heldShares,
                                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                                 color = colors.textSecondary,
+                                isMasked = isPrivacyMode,
                                 suffix = " 股基準",
                             )
                         }
@@ -203,14 +210,19 @@ fun AccountDividendTab(
                                 color = colors.textSecondary,
                             )
                             FinancialText(
-                                text = "${div.nhiFee.toPlainString()} / ${div.remittanceFee.toPlainString()}",
+                                text = if (isPrivacyMode) {
+                                    "•••• / ••••"
+                                } else {
+                                    "${div.nhiFee.toPlainString()} / ${div.remittanceFee.toPlainString()}"
+                                },
                                 style = InvestLifeTheme.financialTypography.listValue,
                             )
                             if (item.stockSharesReceived > BigDecimal.ZERO) {
-                                FinancialText(
+                                PrivacyMaskableText(
                                     amount = item.stockSharesReceived,
                                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                                     color = colors.brandAccent,
+                                    isMasked = isPrivacyMode,
                                     scale = 2,
                                     prefix = "配股 +",
                                     suffix = " 股",

@@ -386,11 +386,13 @@ private fun InventoryHoldingCard(
                                 ProfitLossBadge(
                                     text = "空單負債",
                                     tone = BadgeTone.LOSS,
+                                    isMasked = false,
                                 )
                             } else if (holding.dividendYieldPercent > BigDecimal.ZERO) {
                                 ProfitLossBadge(
                                     text = "殖利率 ${holding.dividendYieldPercent.toPlainString()}%",
                                     tone = BadgeTone.BRAND,
+                                    isMasked = isPrivacyMode,
                                 )
                             }
                         }
@@ -418,15 +420,17 @@ private fun InventoryHoldingCard(
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                         color = colors.textSecondary,
                     )
-                    FinancialText(
+                    PrivacyMaskableText(
                         amount = holding.shares,
                         style = InvestLifeTheme.financialTypography.listValue,
+                        isMasked = isPrivacyMode,
                         suffix = " 股",
                     )
-                    FinancialText(
+                    PrivacyMaskableText(
                         amount = holding.averageCost,
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                         color = colors.textSecondary,
+                        isMasked = isPrivacyMode,
                         scale = 2,
                         prefix = "均價 ",
                     )

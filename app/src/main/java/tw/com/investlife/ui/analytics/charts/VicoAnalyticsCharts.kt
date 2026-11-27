@@ -129,6 +129,11 @@ fun PeriodFundsColumnChart(
             )
         }
     }
+    val startAxisFormatter = remember(isPrivacyMode) {
+        CartesianValueFormatter { _, value, _ ->
+            if (isPrivacyMode) "••" else value.toLong().toString()
+        }
+    }
 
     val marker = rememberAnalyticsMarker(
         points = points,
@@ -178,6 +183,7 @@ fun PeriodFundsColumnChart(
                 ),
                 startAxis = VerticalAxis.rememberStart(
                     label = rememberTextComponent(color = colors.textSecondary),
+                    valueFormatter = startAxisFormatter,
                 ),
                 bottomAxis = HorizontalAxis.rememberBottom(
                     label = rememberTextComponent(color = colors.textSecondary),
@@ -244,6 +250,11 @@ fun AnalyticsAreaLineChart(
             )
         }
     }
+    val startAxisFormatter = remember(isPrivacyMode) {
+        CartesianValueFormatter { _, value, _ ->
+            if (isPrivacyMode) "••" else value.toLong().toString()
+        }
+    }
 
     val marker = rememberAnalyticsMarker(
         points = points,
@@ -301,6 +312,7 @@ fun AnalyticsAreaLineChart(
                 ),
                 startAxis = VerticalAxis.rememberStart(
                     label = rememberTextComponent(color = colors.textSecondary),
+                    valueFormatter = startAxisFormatter,
                 ),
                 bottomAxis = HorizontalAxis.rememberBottom(
                     label = rememberTextComponent(color = colors.textSecondary),
