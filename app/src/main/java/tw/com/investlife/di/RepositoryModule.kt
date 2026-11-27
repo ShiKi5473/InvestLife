@@ -10,6 +10,7 @@ import tw.com.investlife.data.repository.CashFlowRepositoryImpl
 import tw.com.investlife.data.repository.DailySnapshotRepositoryImpl
 import tw.com.investlife.data.repository.DividendRepositoryImpl
 import tw.com.investlife.data.repository.InventoryLotRepositoryImpl
+import tw.com.investlife.data.repository.PledgeRepositoryImpl
 import tw.com.investlife.data.repository.StockQuoteRepositoryImpl
 import tw.com.investlife.data.repository.StockSplitRepositoryImpl
 import tw.com.investlife.data.repository.TradeLotMatchRepositoryImpl
@@ -21,6 +22,7 @@ import tw.com.investlife.domain.repository.DailySnapshotRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.PledgeRepository
 import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TradeLotMatchRepository
@@ -91,6 +93,12 @@ abstract class RepositoryModule {
     abstract fun bindStockQuoteRepository(
         impl: StockQuoteRepositoryImpl,
     ): StockQuoteRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindPledgeRepository(
+        impl: PledgeRepositoryImpl,
+    ): PledgeRepository
 
     @Binds
     @Singleton

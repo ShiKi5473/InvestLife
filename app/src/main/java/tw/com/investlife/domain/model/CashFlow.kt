@@ -15,6 +15,7 @@ data class CashFlow(
     val amount: BigDecimal,
     val date: LocalDate,
     val note: String = "",
+    val groupId: Long? = null,
 ) {
     init {
         require(amount > BigDecimal.ZERO) { "資金異動金額必須大於 0" }

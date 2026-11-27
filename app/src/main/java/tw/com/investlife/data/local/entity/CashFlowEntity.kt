@@ -29,6 +29,7 @@ data class CashFlowEntity(
     val amount: BigDecimal,
     val date: LocalDate,
     val note: String = "",
+    val groupId: Long? = null,
 ) {
     init {
         require(note.codePointCount(0, note.length) <= CashFlow.MAX_NOTE_LENGTH) {

@@ -1,5 +1,6 @@
 package tw.com.investlife.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -39,4 +40,10 @@ data class TransactionEntity(
     val note: String = "",
     val realizedPnl: BigDecimal? = null,
     val matchedCostBasis: BigDecimal? = null,
+    @ColumnInfo(defaultValue = "0")
+    val borrowFee: BigDecimal = BigDecimal.ZERO,
+    @ColumnInfo(defaultValue = "0")
+    val interest: BigDecimal = BigDecimal.ZERO,
+    @ColumnInfo(defaultValue = "0")
+    val leverageAmount: BigDecimal = BigDecimal.ZERO,
 )

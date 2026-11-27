@@ -5,6 +5,9 @@ import tw.com.investlife.data.local.entity.CashFlowEntity
 import tw.com.investlife.data.local.entity.DailySnapshotEntity
 import tw.com.investlife.data.local.entity.DividendEntity
 import tw.com.investlife.data.local.entity.InventoryLotEntity
+import tw.com.investlife.data.local.entity.PledgeCollateralEntity
+import tw.com.investlife.data.local.entity.PledgeLoanEntity
+import tw.com.investlife.data.local.entity.PledgeLoanEventEntity
 import tw.com.investlife.data.local.entity.StockQuoteCacheEntity
 import tw.com.investlife.data.local.entity.StockSplitEntity
 import tw.com.investlife.data.local.entity.TradeLotMatchEntity
@@ -14,6 +17,9 @@ import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.DailySnapshot
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.InventoryLot
+import tw.com.investlife.domain.model.PledgeCollateral
+import tw.com.investlife.domain.model.PledgeLoan
+import tw.com.investlife.domain.model.PledgeLoanEvent
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeLotMatch
@@ -31,6 +37,8 @@ fun AccountEntity.toDomain(): Account = Account(
     marginRate = marginRate,
     shortRate = shortRate,
     shortFeeRate = shortFeeRate,
+    marginLoanRatio = marginLoanRatio,
+    shortDepositRatio = shortDepositRatio,
     includeInSummary = includeInSummary,
     sortOrder = sortOrder,
 )
@@ -47,6 +55,8 @@ fun Account.toEntity(): AccountEntity = AccountEntity(
     marginRate = marginRate,
     shortRate = shortRate,
     shortFeeRate = shortFeeRate,
+    marginLoanRatio = marginLoanRatio,
+    shortDepositRatio = shortDepositRatio,
     includeInSummary = includeInSummary,
     sortOrder = sortOrder,
 )
@@ -58,6 +68,7 @@ fun CashFlowEntity.toDomain(): CashFlow = CashFlow(
     amount = amount,
     date = date,
     note = note,
+    groupId = groupId,
 )
 
 fun CashFlow.toEntity(): CashFlowEntity = CashFlowEntity(
@@ -67,6 +78,7 @@ fun CashFlow.toEntity(): CashFlowEntity = CashFlowEntity(
     amount = amount,
     date = date,
     note = note,
+    groupId = groupId,
 )
 
 fun TransactionEntity.toDomain(): Transaction = Transaction(
@@ -84,6 +96,9 @@ fun TransactionEntity.toDomain(): Transaction = Transaction(
     note = note,
     realizedPnl = realizedPnl,
     matchedCostBasis = matchedCostBasis,
+    borrowFee = borrowFee,
+    interest = interest,
+    leverageAmount = leverageAmount,
 )
 
 fun Transaction.toEntity(): TransactionEntity = TransactionEntity(
@@ -101,6 +116,9 @@ fun Transaction.toEntity(): TransactionEntity = TransactionEntity(
     note = note,
     realizedPnl = realizedPnl,
     matchedCostBasis = matchedCostBasis,
+    borrowFee = borrowFee,
+    interest = interest,
+    leverageAmount = leverageAmount,
 )
 
 fun InventoryLotEntity.toDomain(): InventoryLot = InventoryLot(
@@ -180,6 +198,7 @@ fun DividendEntity.toDomain(): Dividend = Dividend(
     nhiFee = nhiFee,
     remittanceFee = remittanceFee,
     netCash = netCash,
+    stockDividendTxId = stockDividendTxId,
 )
 
 fun Dividend.toEntity(): DividendEntity = DividendEntity(
@@ -195,6 +214,7 @@ fun Dividend.toEntity(): DividendEntity = DividendEntity(
     nhiFee = nhiFee,
     remittanceFee = remittanceFee,
     netCash = netCash,
+    stockDividendTxId = stockDividendTxId,
 )
 
 fun StockSplitEntity.toDomain(): StockSplit = StockSplit(
@@ -251,4 +271,76 @@ fun StockQuote.toEntity(): StockQuoteCacheEntity = StockQuoteCacheEntity(
     changePercent = changePercent,
     dividendYieldPercent = dividendYieldPercent,
     updatedAtEpochMillis = updatedAtEpochMillis,
+)
+
+fun PledgeLoanEntity.toDomain(): PledgeLoan = PledgeLoan(
+    id = id,
+    accountId = accountId,
+    lender = lender,
+    loanType = loanType,
+    annualRate = annualRate,
+    warningRatio = warningRatio,
+    callRatio = callRatio,
+    startDate = startDate,
+    maturityDate = maturityDate,
+    status = status,
+    note = note,
+)
+
+fun PledgeLoan.toEntity(): PledgeLoanEntity = PledgeLoanEntity(
+    id = id,
+    accountId = accountId,
+    lender = lender,
+    loanType = loanType,
+    annualRate = annualRate,
+    warningRatio = warningRatio,
+    callRatio = callRatio,
+    startDate = startDate,
+    maturityDate = maturityDate,
+    status = status,
+    note = note,
+)
+
+fun PledgeCollateralEntity.toDomain(): PledgeCollateral = PledgeCollateral(
+    id = id,
+    loanId = loanId,
+    stockSymbol = stockSymbol,
+    stockName = stockName,
+    shares = shares,
+    source = source,
+    sourceAccountId = sourceAccountId,
+    pledgedDate = pledgedDate,
+    releasedDate = releasedDate,
+)
+
+fun PledgeCollateral.toEntity(): PledgeCollateralEntity = PledgeCollateralEntity(
+    id = id,
+    loanId = loanId,
+    stockSymbol = stockSymbol,
+    stockName = stockName,
+    shares = shares,
+    source = source,
+    sourceAccountId = sourceAccountId,
+    pledgedDate = pledgedDate,
+    releasedDate = releasedDate,
+)
+
+fun PledgeLoanEventEntity.toDomain(): PledgeLoanEvent = PledgeLoanEvent(
+    id = id,
+    loanId = loanId,
+    type = type,
+    amount = amount,
+    date = date,
+    note = note,
+    affectsAccountCash = affectsAccountCash,
+)
+
+fun PledgeLoanEvent.toEntity(): PledgeLoanEventEntity = PledgeLoanEventEntity(
+    id = id,
+    loanId = loanId,
+    type = type,
+    amount = amount,
+    date = date,
+    note = note,
+    affectsAccountCash = affectsAccountCash,
 )

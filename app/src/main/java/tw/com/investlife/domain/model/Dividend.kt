@@ -21,4 +21,5 @@ data class Dividend(
     val nhiFee: BigDecimal,
     val remittanceFee: BigDecimal,
     val netCash: BigDecimal,
+    val stockDividendTxId: Long? = null,
 )

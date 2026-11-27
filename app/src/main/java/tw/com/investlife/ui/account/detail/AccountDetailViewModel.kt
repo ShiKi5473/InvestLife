@@ -584,7 +584,7 @@ class AccountDetailViewModel @Inject constructor(
     }
 
     fun deleteCashFlow(id: Long) {
-        viewModelScope.launch { cashFlowRepository.deleteById(id) }
+        viewModelScope.launch { cashFlowRepository.deleteGroupOf(id) }
     }
 
     fun previewTradeCost(

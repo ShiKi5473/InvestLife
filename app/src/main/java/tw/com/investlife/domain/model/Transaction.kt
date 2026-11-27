@@ -25,6 +25,9 @@ data class Transaction(
     val note: String = "",
     val realizedPnl: BigDecimal? = null,
     val matchedCostBasis: BigDecimal? = null,
+    val borrowFee: BigDecimal = BigDecimal.ZERO,
+    val interest: BigDecimal = BigDecimal.ZERO,
+    val leverageAmount: BigDecimal = BigDecimal.ZERO,
 ) {
     val signedCashFlow: BigDecimal
         get() = if (tradeType.isBuySide) netAmount.negate() else netAmount

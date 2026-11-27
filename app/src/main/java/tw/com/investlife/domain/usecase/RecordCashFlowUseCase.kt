@@ -1,6 +1,7 @@
 package tw.com.investlife.domain.usecase
 
 import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.CancellationException
 import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.repository.CashFlowRepository
@@ -41,10 +42,43 @@ data class CashFlowPreview(
 /**
  * 記錄帳戶資金進出與即時試算預覽 UseCase
  */
-class RecordCashFlowUseCase @Inject constructor(
+class RecordCashFlowUseCase private constructor(
     private val transactionRunner: DatabaseTransactionRunner,
     private val cashFlowRepository: CashFlowRepository,
+    private val lookupWithdrawableProfit: (suspend (Long, LocalDate) -> BigDecimal?)?,
 ) {
+    @Inject
+    constructor(
+        transactionRunner: DatabaseTransactionRunner,
+        cashFlowRepository: CashFlowRepository,
+        calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
+    ) : this(
+        transactionRunner = transactionRunner,
+        cashFlowRepository = cashFlowRepository,
+        lookupWithdrawableProfit = { accountId, asOf ->
+            try {
+                calculateAccountMetricsUseCase(
+                    accountId = accountId,
+                    currentPrices = emptyMap(),
+                    valuationDate = asOf,
+                ).withdrawableProfit
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
+        },
+    )
+
+    constructor(
+        transactionRunner: DatabaseTransactionRunner,
+        cashFlowRepository: CashFlowRepository,
+    ) : this(
+        transactionRunner = transactionRunner,
+        cashFlowRepository = cashFlowRepository,
+        lookupWithdrawableProfit = null,
+    )
+
     fun previewImpact(
         mode: CashFlowInputMode,
         amount: BigDecimal,
@@ -138,7 +172,11 @@ class RecordCashFlowUseCase @Inject constructor(
                 )
 
                 CashFlowInputMode.WITHDRAW_PROFIT_FIRST -> {
-                    val availableProfit = currentWithdrawableProfit.max(BigDecimal.ZERO)
+                    val recomputedProfit = lookupWithdrawableProfit?.let { lookup ->
+                        val asOf = if (date.isAfter(LocalDate.now())) date else LocalDate.now()
+                        lookup(accountId, asOf)
+                    }
+                    val availableProfit = (recomputedProfit ?: currentWithdrawableProfit).max(BigDecimal.ZERO)
                     val profitPart = amount.min(availableProfit)
                     val capitalPart = amount.subtract(profitPart)
                     buildList {
@@ -168,9 +206,22 @@ class RecordCashFlowUseCase @Inject constructor(
                 }
             }
 
-            entriesToInsert.map { entry ->
-                val id = cashFlowRepository.insert(entry)
-                entry.copy(id = id)
+            if (entriesToInsert.size <= 1) {
+                entriesToInsert.map { entry ->
+                    val id = cashFlowRepository.insert(entry)
+                    entry.copy(id = id)
+                }
+            } else {
+                val first = entriesToInsert.first()
+                val groupId = cashFlowRepository.insert(first)
+                cashFlowRepository.updateGroupId(groupId, groupId)
+                val inserted = mutableListOf(first.copy(id = groupId, groupId = groupId))
+                for (entry in entriesToInsert.drop(1)) {
+                    val groupedEntry = entry.copy(groupId = groupId)
+                    val id = cashFlowRepository.insert(groupedEntry)
+                    inserted.add(groupedEntry.copy(id = id))
+                }
+                inserted
             }
         }
     }

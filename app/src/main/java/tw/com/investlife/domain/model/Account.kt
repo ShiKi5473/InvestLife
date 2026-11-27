@@ -20,6 +20,8 @@ data class Account(
     val marginRate: BigDecimal = BigDecimal("0.0625"),
     val shortRate: BigDecimal = BigDecimal("0.002"),
     val shortFeeRate: BigDecimal = BigDecimal("0.0008"),
+    val marginLoanRatio: BigDecimal = BigDecimal("0.6"),
+    val shortDepositRatio: BigDecimal = BigDecimal("0.9"),
     val includeInSummary: Boolean = true,
     val sortOrder: Int = 0,
 )

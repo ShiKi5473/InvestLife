@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -68,6 +69,7 @@ fun AccountFundsTab(
     val spacing = InvestLifeTheme.spacing
     val colors = InvestLifeTheme.colors
     val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
+    var cashFlowPendingDelete by remember { mutableStateOf<CashFlow?>(null) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -178,7 +180,7 @@ fun AccountFundsTab(
                                 text = cf.type.toDisplayLabel(),
                                 tone = if (isDeposit) BadgeTone.BRAND else BadgeTone.WARNING,
                             )
-                            IconButton(onClick = { onDeleteCashFlow(cf.id) }) {
+                            IconButton(onClick = { cashFlowPendingDelete = cf }) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,
                                     contentDescription = "刪除資金紀錄",
@@ -217,6 +219,38 @@ fun AccountFundsTab(
         item(key = "funds_bottom_spacer", contentType = "Spacer") {
             Spacer(modifier = Modifier.height(72.dp))
         }
+    }
+
+    cashFlowPendingDelete?.let { target ->
+        val groupCount = target.groupId?.let { gid ->
+            state.items.count { it.groupId == gid }
+        } ?: 1
+        AlertDialog(
+            onDismissRequest = { cashFlowPendingDelete = null },
+            title = { Text("確認刪除資金紀錄") },
+            text = {
+                val baseMsg = "確定刪除 ${target.date.format(dateFormatter)} 的${target.type.toDisplayLabel()}（NT$ ${target.amount.toPlainString()}）？"
+                val message = if (groupCount > 1) {
+                    "$baseMsg\n此筆屬於「盈餘優先提領」拆筆紀錄，將一併刪除 $groupCount 筆同組紀錄。"
+                } else {
+                    baseMsg
+                }
+                Text(message)
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteCashFlow(target.id)
+                        cashFlowPendingDelete = null
+                    },
+                ) {
+                    Text("確認刪除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { cashFlowPendingDelete = null }) { Text("取消") }
+            },
+        )
     }
 }
 

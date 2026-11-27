@@ -311,6 +311,12 @@ private class FakeCashFlowDao : CashFlowDao {
     override suspend fun getByAccountUpTo(accountId: Long, upToDate: LocalDate): List<CashFlowEntity> = emptyList()
     override suspend fun insert(cashFlow: CashFlowEntity): Long { items.add(cashFlow); return cashFlow.id }
     override suspend fun insertAll(cashFlows: List<CashFlowEntity>) { items.addAll(cashFlows) }
+    override suspend fun updateGroupId(id: Long, groupId: Long) {
+        val idx = items.indexOfFirst { it.id == id }
+        if (idx >= 0) items[idx] = items[idx].copy(groupId = groupId)
+    }
+    override suspend fun getGroupIdById(id: Long): Long? = items.firstOrNull { it.id == id }?.groupId
+    override suspend fun deleteByGroupId(groupId: Long) { items.removeAll { it.groupId == groupId } }
     override suspend fun deleteById(id: Long) { items.removeAll { it.id == id } }
     override suspend fun deleteAll() { items.clear() }
 }

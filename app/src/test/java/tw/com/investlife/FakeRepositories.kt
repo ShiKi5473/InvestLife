@@ -10,6 +10,10 @@ import tw.com.investlife.domain.model.DailySnapshot
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.domain.model.InventoryLot
+import tw.com.investlife.domain.model.PledgeCollateral
+import tw.com.investlife.domain.model.PledgeCollateralSource
+import tw.com.investlife.domain.model.PledgeLoan
+import tw.com.investlife.domain.model.PledgeLoanEvent
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.ThemeMode
 import tw.com.investlife.domain.model.TradeLotMatch
@@ -20,6 +24,7 @@ import tw.com.investlife.domain.repository.DailySnapshotRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.PledgeRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TradeLotMatchRepository
 import tw.com.investlife.domain.repository.TransactionRepository
@@ -36,6 +41,9 @@ class InMemoryLedgerStore {
     val dividends = linkedMapOf<Long, Dividend>()
     val splits = linkedMapOf<Long, StockSplit>()
     val snapshots = linkedMapOf<Pair<LocalDate, Long>, DailySnapshot>()
+    val pledgeLoans = linkedMapOf<Long, PledgeLoan>()
+    val pledgeCollaterals = linkedMapOf<Long, PledgeCollateral>()
+    val pledgeEvents = linkedMapOf<Long, PledgeLoanEvent>()
 
     var nextAccountId = 1L
     var nextCashFlowId = 1L
@@ -44,6 +52,9 @@ class InMemoryLedgerStore {
     var nextMatchId = 1L
     var nextDividendId = 1L
     var nextSplitId = 1L
+    var nextPledgeLoanId = 1L
+    var nextPledgeCollateralId = 1L
+    var nextPledgeEventId = 1L
 
     fun snapshot(): StoreSnapshot = StoreSnapshot(
         accounts = LinkedHashMap(accounts),
@@ -54,6 +65,9 @@ class InMemoryLedgerStore {
         dividends = LinkedHashMap(dividends),
         splits = LinkedHashMap(splits),
         snapshots = LinkedHashMap(snapshots),
+        pledgeLoans = LinkedHashMap(pledgeLoans),
+        pledgeCollaterals = LinkedHashMap(pledgeCollaterals),
+        pledgeEvents = LinkedHashMap(pledgeEvents),
         nextAccountId = nextAccountId,
         nextCashFlowId = nextCashFlowId,
         nextTxId = nextTxId,
@@ -61,6 +75,9 @@ class InMemoryLedgerStore {
         nextMatchId = nextMatchId,
         nextDividendId = nextDividendId,
         nextSplitId = nextSplitId,
+        nextPledgeLoanId = nextPledgeLoanId,
+        nextPledgeCollateralId = nextPledgeCollateralId,
+        nextPledgeEventId = nextPledgeEventId,
     )
 
     fun restore(snap: StoreSnapshot) {
@@ -72,6 +89,9 @@ class InMemoryLedgerStore {
         dividends.clear(); dividends.putAll(snap.dividends)
         splits.clear(); splits.putAll(snap.splits)
         snapshots.clear(); snapshots.putAll(snap.snapshots)
+        pledgeLoans.clear(); pledgeLoans.putAll(snap.pledgeLoans)
+        pledgeCollaterals.clear(); pledgeCollaterals.putAll(snap.pledgeCollaterals)
+        pledgeEvents.clear(); pledgeEvents.putAll(snap.pledgeEvents)
         nextAccountId = snap.nextAccountId
         nextCashFlowId = snap.nextCashFlowId
         nextTxId = snap.nextTxId
@@ -79,6 +99,9 @@ class InMemoryLedgerStore {
         nextMatchId = snap.nextMatchId
         nextDividendId = snap.nextDividendId
         nextSplitId = snap.nextSplitId
+        nextPledgeLoanId = snap.nextPledgeLoanId
+        nextPledgeCollateralId = snap.nextPledgeCollateralId
+        nextPledgeEventId = snap.nextPledgeEventId
     }
 
     data class StoreSnapshot(
@@ -90,6 +113,9 @@ class InMemoryLedgerStore {
         val dividends: LinkedHashMap<Long, Dividend>,
         val splits: LinkedHashMap<Long, StockSplit>,
         val snapshots: LinkedHashMap<Pair<LocalDate, Long>, DailySnapshot>,
+        val pledgeLoans: LinkedHashMap<Long, PledgeLoan>,
+        val pledgeCollaterals: LinkedHashMap<Long, PledgeCollateral>,
+        val pledgeEvents: LinkedHashMap<Long, PledgeLoanEvent>,
         val nextAccountId: Long,
         val nextCashFlowId: Long,
         val nextTxId: Long,
@@ -97,6 +123,9 @@ class InMemoryLedgerStore {
         val nextMatchId: Long,
         val nextDividendId: Long,
         val nextSplitId: Long,
+        val nextPledgeLoanId: Long,
+        val nextPledgeCollateralId: Long,
+        val nextPledgeEventId: Long,
     )
 }
 
@@ -156,8 +185,23 @@ class FakeCashFlowRepository(private val store: InMemoryLedgerStore) : CashFlowR
         return id
     }
 
+    override suspend fun updateGroupId(id: Long, groupId: Long) {
+        store.cashFlows[id]?.let { store.cashFlows[id] = it.copy(groupId = groupId) }
+        flow.value = store.cashFlows.values.toList()
+    }
+
     override suspend fun deleteById(id: Long) {
         store.cashFlows.remove(id)
+        flow.value = store.cashFlows.values.toList()
+    }
+
+    override suspend fun deleteGroupOf(id: Long) {
+        val gid = store.cashFlows[id]?.groupId
+        if (gid != null) {
+            store.cashFlows.entries.removeAll { it.value.groupId == gid }
+        } else {
+            store.cashFlows.remove(id)
+        }
         flow.value = store.cashFlows.values.toList()
     }
 }
@@ -344,6 +388,96 @@ class FakeDailySnapshotRepository(private val store: InMemoryLedgerStore) : Dail
     override suspend fun upsert(snapshot: DailySnapshot) {
         store.snapshots[snapshot.date to snapshot.accountId] = snapshot
         flow.value = store.snapshots.values.toList()
+    }
+}
+
+class FakePledgeRepository(private val store: InMemoryLedgerStore) : PledgeRepository {
+    private val loansFlow = MutableStateFlow<List<PledgeLoan>>(emptyList())
+    private val collateralsFlow = MutableStateFlow<List<PledgeCollateral>>(emptyList())
+    private val eventsFlow = MutableStateFlow<List<PledgeLoanEvent>>(emptyList())
+
+    override fun observeAllLoans(): Flow<List<PledgeLoan>> = loansFlow
+
+    override fun observeLoansByAccount(accountId: Long): Flow<List<PledgeLoan>> =
+        loansFlow.map { list -> list.filter { it.accountId == accountId } }
+
+    override suspend fun getAllLoans(): List<PledgeLoan> = store.pledgeLoans.values.toList()
+
+    override suspend fun getLoansByAccount(accountId: Long): List<PledgeLoan> =
+        store.pledgeLoans.values.filter { it.accountId == accountId }
+
+    override suspend fun getLoanById(id: Long): PledgeLoan? = store.pledgeLoans[id]
+
+    override suspend fun upsertLoan(loan: PledgeLoan): Long {
+        val id = if (loan.id == 0L) store.nextPledgeLoanId++ else loan.id
+        store.pledgeLoans[id] = loan.copy(id = id)
+        loansFlow.value = store.pledgeLoans.values.toList()
+        return id
+    }
+
+    override suspend fun deleteLoanById(id: Long) {
+        store.pledgeLoans.remove(id)
+        store.pledgeCollaterals.entries.removeAll { it.value.loanId == id }
+        store.pledgeEvents.entries.removeAll { it.value.loanId == id }
+        loansFlow.value = store.pledgeLoans.values.toList()
+        collateralsFlow.value = store.pledgeCollaterals.values.toList()
+        eventsFlow.value = store.pledgeEvents.values.toList()
+    }
+
+    override fun observeAllCollaterals(): Flow<List<PledgeCollateral>> = collateralsFlow
+
+    override fun observeCollateralsByLoan(loanId: Long): Flow<List<PledgeCollateral>> =
+        collateralsFlow.map { list -> list.filter { it.loanId == loanId } }
+
+    override suspend fun getAllCollaterals(): List<PledgeCollateral> = store.pledgeCollaterals.values.toList()
+
+    override suspend fun getActiveAccountCollateralsForSymbol(
+        accountId: Long,
+        stockSymbol: String,
+    ): List<PledgeCollateral> = store.pledgeCollaterals.values.filter {
+        it.source == PledgeCollateralSource.ACCOUNT_INVENTORY &&
+            it.sourceAccountId == accountId &&
+            it.stockSymbol == stockSymbol &&
+            it.releasedDate == null
+    }
+
+    override suspend fun upsertCollateral(collateral: PledgeCollateral): Long {
+        val id = if (collateral.id == 0L) store.nextPledgeCollateralId++ else collateral.id
+        store.pledgeCollaterals[id] = collateral.copy(id = id)
+        collateralsFlow.value = store.pledgeCollaterals.values.toList()
+        return id
+    }
+
+    override suspend fun deleteCollateralById(id: Long) {
+        store.pledgeCollaterals.remove(id)
+        collateralsFlow.value = store.pledgeCollaterals.values.toList()
+    }
+
+    override fun observeAllEvents(): Flow<List<PledgeLoanEvent>> = eventsFlow
+
+    override fun observeEventsByLoan(loanId: Long): Flow<List<PledgeLoanEvent>> =
+        eventsFlow.map { list -> list.filter { it.loanId == loanId } }
+
+    override suspend fun getEventsByAccountUpTo(
+        accountId: Long,
+        upToDate: LocalDate,
+    ): List<PledgeLoanEvent> {
+        val accountLoanIds = store.pledgeLoans.values.filter { it.accountId == accountId }.map { it.id }.toSet()
+        return store.pledgeEvents.values
+            .filter { it.loanId in accountLoanIds && !it.date.isAfter(upToDate) }
+            .sortedBy { it.date }
+    }
+
+    override suspend fun insertEvent(event: PledgeLoanEvent): Long {
+        val id = if (event.id == 0L) store.nextPledgeEventId++ else event.id
+        store.pledgeEvents[id] = event.copy(id = id)
+        eventsFlow.value = store.pledgeEvents.values.toList()
+        return id
+    }
+
+    override suspend fun deleteEventById(id: Long) {
+        store.pledgeEvents.remove(id)
+        eventsFlow.value = store.pledgeEvents.values.toList()
     }
 }
 

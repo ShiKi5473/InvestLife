@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 import tw.com.investlife.data.local.entity.CashFlowEntity
 import java.time.LocalDate
@@ -27,6 +28,25 @@ interface CashFlowDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(cashFlows: List<CashFlowEntity>)
+
+    @Query("UPDATE cash_flows SET groupId = :groupId WHERE id = :id")
+    suspend fun updateGroupId(id: Long, groupId: Long)
+
+    @Query("SELECT groupId FROM cash_flows WHERE id = :id LIMIT 1")
+    suspend fun getGroupIdById(id: Long): Long?
+
+    @Query("DELETE FROM cash_flows WHERE groupId = :groupId")
+    suspend fun deleteByGroupId(groupId: Long)
+
+    @Transaction
+    suspend fun deleteGroupOf(id: Long) {
+        val gid = getGroupIdById(id)
+        if (gid != null) {
+            deleteByGroupId(gid)
+        } else {
+            deleteById(id)
+        }
+    }
 
     @Query("DELETE FROM cash_flows WHERE id = :id")
     suspend fun deleteById(id: Long)

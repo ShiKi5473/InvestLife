@@ -13,10 +13,12 @@ import tw.com.investlife.data.local.dao.CashFlowDao
 import tw.com.investlife.data.local.dao.DailySnapshotDao
 import tw.com.investlife.data.local.dao.DividendDao
 import tw.com.investlife.data.local.dao.InventoryLotDao
+import tw.com.investlife.data.local.dao.PledgeDao
 import tw.com.investlife.data.local.dao.StockQuoteCacheDao
 import tw.com.investlife.data.local.dao.StockSplitDao
 import tw.com.investlife.data.local.dao.TradeLotMatchDao
 import tw.com.investlife.data.local.dao.TransactionDao
+import tw.com.investlife.data.local.migration.Migrations
 import javax.inject.Singleton
 
 @Module
@@ -32,7 +34,7 @@ object DatabaseModule {
         InvestLifeDatabase::class.java,
         "invest_life.db",
     )
-        .fallbackToDestructiveMigration(dropAllTables = true)
+        .addMigrations(Migrations.MIGRATION_2_3)
         .build()
 
     @Provides
@@ -65,4 +67,7 @@ object DatabaseModule {
     @Provides
     fun provideStockQuoteCacheDao(database: InvestLifeDatabase): StockQuoteCacheDao =
         database.stockQuoteCacheDao()
+
+    @Provides
+    fun providePledgeDao(database: InvestLifeDatabase): PledgeDao = database.pledgeDao()
 }

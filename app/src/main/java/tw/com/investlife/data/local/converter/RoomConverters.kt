@@ -2,6 +2,10 @@ package tw.com.investlife.data.local.converter
 
 import androidx.room.TypeConverter
 import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.PledgeCollateralSource
+import tw.com.investlife.domain.model.PledgeLoanEventType
+import tw.com.investlife.domain.model.PledgeLoanStatus
+import tw.com.investlife.domain.model.PledgeLoanType
 import tw.com.investlife.domain.model.TradeType
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -39,4 +43,32 @@ class RoomConverters {
     @TypeConverter
     fun toTradeType(raw: String?): TradeType? =
         raw?.let { name -> TradeType.entries.firstOrNull { it.name == name } }
+
+    @TypeConverter
+    fun fromPledgeLoanType(type: PledgeLoanType?): String? = type?.name
+
+    @TypeConverter
+    fun toPledgeLoanType(raw: String?): PledgeLoanType? =
+        raw?.let { name -> PledgeLoanType.entries.firstOrNull { it.name == name } }
+
+    @TypeConverter
+    fun fromPledgeLoanStatus(status: PledgeLoanStatus?): String? = status?.name
+
+    @TypeConverter
+    fun toPledgeLoanStatus(raw: String?): PledgeLoanStatus? =
+        raw?.let { name -> PledgeLoanStatus.entries.firstOrNull { it.name == name } }
+
+    @TypeConverter
+    fun fromPledgeCollateralSource(source: PledgeCollateralSource?): String? = source?.name
+
+    @TypeConverter
+    fun toPledgeCollateralSource(raw: String?): PledgeCollateralSource? =
+        raw?.let { name -> PledgeCollateralSource.entries.firstOrNull { it.name == name } }
+
+    @TypeConverter
+    fun fromPledgeLoanEventType(type: PledgeLoanEventType?): String? = type?.name
+
+    @TypeConverter
+    fun toPledgeLoanEventType(raw: String?): PledgeLoanEventType? =
+        raw?.let { name -> PledgeLoanEventType.entries.firstOrNull { it.name == name } }
 }

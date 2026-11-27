@@ -27,6 +27,12 @@ class CashFlowRepositoryImpl @Inject constructor(
     override suspend fun insert(cashFlow: CashFlow): Long =
         dao.insert(cashFlow.toEntity())
 
+    override suspend fun updateGroupId(id: Long, groupId: Long) =
+        dao.updateGroupId(id, groupId)
+
     override suspend fun deleteById(id: Long) =
         dao.deleteById(id)
+
+    override suspend fun deleteGroupOf(id: Long) =
+        dao.deleteGroupOf(id)
 }

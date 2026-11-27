@@ -62,6 +62,8 @@ data class AccountBackupDto(
     @Serializable(with = BigDecimalSerializer::class) val marginRate: BigDecimal,
     @Serializable(with = BigDecimalSerializer::class) val shortRate: BigDecimal,
     @Serializable(with = BigDecimalSerializer::class) val shortFeeRate: BigDecimal,
+    @Serializable(with = BigDecimalSerializer::class) val marginLoanRatio: BigDecimal = BigDecimal("0.6"),
+    @Serializable(with = BigDecimalSerializer::class) val shortDepositRatio: BigDecimal = BigDecimal("0.9"),
     val includeInSummary: Boolean,
     val sortOrder: Int,
 )
@@ -74,6 +76,7 @@ data class CashFlowBackupDto(
     @Serializable(with = BigDecimalSerializer::class) val amount: BigDecimal,
     @Serializable(with = LocalDateIsoSerializer::class) val date: LocalDate,
     val note: String = "",
+    val groupId: Long? = null,
 )
 
 @Serializable
@@ -92,6 +95,9 @@ data class TransactionBackupDto(
     val note: String = "",
     @Serializable(with = BigDecimalSerializer::class) val realizedPnl: BigDecimal? = null,
     @Serializable(with = BigDecimalSerializer::class) val matchedCostBasis: BigDecimal? = null,
+    @Serializable(with = BigDecimalSerializer::class) val borrowFee: BigDecimal = BigDecimal.ZERO,
+    @Serializable(with = BigDecimalSerializer::class) val interest: BigDecimal = BigDecimal.ZERO,
+    @Serializable(with = BigDecimalSerializer::class) val leverageAmount: BigDecimal = BigDecimal.ZERO,
 )
 
 @Serializable
@@ -142,6 +148,7 @@ data class DividendBackupDto(
     @Serializable(with = BigDecimalSerializer::class) val nhiFee: BigDecimal,
     @Serializable(with = BigDecimalSerializer::class) val remittanceFee: BigDecimal,
     @Serializable(with = BigDecimalSerializer::class) val netCash: BigDecimal,
+    val stockDividendTxId: Long? = null,
 )
 
 @Serializable
@@ -173,25 +180,29 @@ data class ValidatedBackup(
 
 fun AccountEntity.toBackupDto() = AccountBackupDto(
     id, name, note, initialCapital, initialDate, feeDiscount,
-    minFeeRegular, minFeeOddLot, marginRate, shortRate, shortFeeRate, includeInSummary, sortOrder,
+    minFeeRegular, minFeeOddLot, marginRate, shortRate, shortFeeRate,
+    marginLoanRatio, shortDepositRatio, includeInSummary, sortOrder,
 )
 
 fun AccountBackupDto.toEntity() = AccountEntity(
     id, name, note, initialCapital, initialDate, feeDiscount,
-    minFeeRegular, minFeeOddLot, marginRate, shortRate, shortFeeRate, includeInSummary, sortOrder,
+    minFeeRegular, minFeeOddLot, marginRate, shortRate, shortFeeRate,
+    marginLoanRatio, shortDepositRatio, includeInSummary, sortOrder,
 )
 
-fun CashFlowEntity.toBackupDto() = CashFlowBackupDto(id, accountId, type, amount, date, note)
-fun CashFlowBackupDto.toEntity() = CashFlowEntity(id, accountId, type, amount, date, note)
+fun CashFlowEntity.toBackupDto() = CashFlowBackupDto(id, accountId, type, amount, date, note, groupId)
+fun CashFlowBackupDto.toEntity() = CashFlowEntity(id, accountId, type, amount, date, note, groupId)
 
 fun TransactionEntity.toBackupDto() = TransactionBackupDto(
     id, accountId, stockSymbol, stockName, tradeType, shares, price,
     fee, tax, netAmount, date, note, realizedPnl, matchedCostBasis,
+    borrowFee, interest, leverageAmount,
 )
 
 fun TransactionBackupDto.toEntity() = TransactionEntity(
     id, accountId, stockSymbol, stockName, tradeType, shares, price,
     fee, tax, netAmount, date, note, realizedPnl, matchedCostBasis,
+    borrowFee, interest, leverageAmount,
 )
 
 fun InventoryLotEntity.toBackupDto() = InventoryLotBackupDto(
@@ -216,12 +227,12 @@ fun TradeLotMatchBackupDto.toEntity() = TradeLotMatchEntity(
 
 fun DividendEntity.toBackupDto() = DividendBackupDto(
     id, accountId, stockSymbol, stockName, exDate, payDate,
-    cashPerShare, stockPerShare, heldShares, nhiFee, remittanceFee, netCash,
+    cashPerShare, stockPerShare, heldShares, nhiFee, remittanceFee, netCash, stockDividendTxId,
 )
 
 fun DividendBackupDto.toEntity() = DividendEntity(
     id, accountId, stockSymbol, stockName, exDate, payDate,
-    cashPerShare, stockPerShare, heldShares, nhiFee, remittanceFee, netCash,
+    cashPerShare, stockPerShare, heldShares, nhiFee, remittanceFee, netCash, stockDividendTxId,
 )
 
 fun StockSplitEntity.toBackupDto() = StockSplitBackupDto(id, stockSymbol, effectiveDate, numerator, denominator)

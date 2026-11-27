@@ -53,8 +53,23 @@ class Phase3DomainLogicTest {
         assertEquals(2, entries.size)
         assertEquals(CashFlowType.WITHDRAW_PROFIT, entries[0].type)
         assertEquals(BigDecimal("30000"), entries[0].amount)
+        assertEquals(entries[0].id, entries[0].groupId)
         assertEquals(CashFlowType.WITHDRAW_CAPITAL, entries[1].type)
         assertEquals(BigDecimal("50000"), entries[1].amount)
+        assertEquals(entries[0].groupId, entries[1].groupId)
+
+        // 插入另一筆無關資金異動，驗證群組刪除只刪除同組兩筆（H5）
+        val unrelatedId = cashFlowRepo.insert(
+            tw.com.investlife.domain.model.CashFlow(
+                accountId = 1L,
+                type = CashFlowType.ADD_CAPITAL,
+                amount = BigDecimal("10000"),
+                date = LocalDate.of(2026, 6, 2),
+                note = "加碼",
+            ),
+        )
+        cashFlowRepo.deleteGroupOf(entries[1].id)
+        assertEquals(setOf(unrelatedId), store.cashFlows.keys)
     }
 
     @Test

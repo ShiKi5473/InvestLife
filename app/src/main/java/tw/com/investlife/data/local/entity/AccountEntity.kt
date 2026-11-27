@@ -1,5 +1,6 @@
 package tw.com.investlife.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -23,6 +24,10 @@ data class AccountEntity(
     val marginRate: BigDecimal = BigDecimal("0.0625"),
     val shortRate: BigDecimal = BigDecimal("0.002"),
     val shortFeeRate: BigDecimal = BigDecimal("0.0008"),
+    @ColumnInfo(defaultValue = "0.6")
+    val marginLoanRatio: BigDecimal = BigDecimal("0.6"),
+    @ColumnInfo(defaultValue = "0.9")
+    val shortDepositRatio: BigDecimal = BigDecimal("0.9"),
     val includeInSummary: Boolean = true,
     val sortOrder: Int = 0,
 )
