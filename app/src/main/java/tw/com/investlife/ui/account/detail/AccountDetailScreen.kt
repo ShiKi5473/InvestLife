@@ -1,0 +1,608 @@
+package tw.com.investlife.ui.account.detail
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Paid
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import tw.com.investlife.domain.model.Dividend
+import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.domain.usecase.CashFlowInputMode
+import tw.com.investlife.domain.usecase.CashFlowPreview
+import tw.com.investlife.domain.usecase.DividendCalculationResult
+import tw.com.investlife.domain.usecase.LotAllocation
+import tw.com.investlife.domain.usecase.TradeCostBreakdown
+import tw.com.investlife.ui.account.detail.tabs.AccountDividendTab
+import tw.com.investlife.ui.account.detail.tabs.AccountFundsTab
+import tw.com.investlife.ui.account.detail.tabs.AccountInventoryTab
+import tw.com.investlife.ui.account.detail.tabs.AccountRealizedTab
+import tw.com.investlife.ui.account.detail.tabs.AddBuyTradeBottomSheet
+import tw.com.investlife.ui.account.detail.tabs.AddCashFlowBottomSheet
+import tw.com.investlife.ui.account.detail.tabs.AddSellTradeBottomSheet
+import tw.com.investlife.ui.account.detail.tabs.DividendEditorBottomSheet
+import tw.com.investlife.ui.account.detail.tabs.UpdateQuotePriceBottomSheet
+import tw.com.investlife.ui.components.AppBottomSheet
+import tw.com.investlife.ui.theme.InvestLifeTheme
+import java.math.BigDecimal
+import java.time.LocalDate
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AccountDetailScreen(
+    uiState: AccountDetailUiState,
+    onNavigateBack: () -> Unit,
+    onSelectTab: (AccountDetailTab) -> Unit,
+    onSelectDateRange: (DateRangeFilter) -> Unit,
+    onUpdateSelectedStocks: (Set<String>) -> Unit,
+    onUpdateCashFlowSort: (CashFlowSortOption) -> Unit,
+    onUpdateHoldingSort: (HoldingSortField, SortDirection) -> Unit,
+    onUpdateRealizedSort: (RealizedSortOption) -> Unit,
+    onUpdateDividendSort: (DividendSortOption) -> Unit,
+    onTogglePrivacy: () -> Unit,
+    onTogglePinInventorySummaryBar: () -> Unit,
+    onPersistManualOrder: (List<String>) -> Unit,
+    onPreviewCashFlow: (CashFlowInputMode, BigDecimal) -> CashFlowPreview,
+    onRecordCashFlow: (CashFlowInputMode, BigDecimal, LocalDate, String) -> Unit,
+    onDeleteCashFlow: (Long) -> Unit,
+    onPreviewTradeCost: (String, TradeType, BigDecimal, BigDecimal) -> TradeCostBreakdown?,
+    onExecuteTrade: (
+        stockSymbol: String,
+        stockName: String,
+        tradeType: TradeType,
+        shares: BigDecimal,
+        price: BigDecimal,
+        date: LocalDate,
+        note: String,
+        selectedLotAllocations: List<LotAllocation>?,
+        onSuccess: () -> Unit,
+    ) -> Unit,
+    onUpdateQuotePrice: (String, String, BigDecimal, BigDecimal, BigDecimal) -> Unit,
+    onCalculateDividendPreview: (BigDecimal, BigDecimal, BigDecimal, BigDecimal, BigDecimal?) -> DividendCalculationResult,
+    onSaveDividend: (Dividend) -> Unit,
+    onDeleteDividend: (Long) -> Unit,
+    onClearError: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(uiState.errorMessage) {
+        uiState.errorMessage?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            onClearError()
+        }
+    }
+
+    var showStockSearchSheet by rememberSaveable { mutableStateOf(false) }
+    var showSortSheet by rememberSaveable { mutableStateOf(false) }
+    var showAddActionSheet by rememberSaveable { mutableStateOf(false) }
+    var editingQuoteTarget by remember { mutableStateOf<InventoryHoldingUiModel?>(null) }
+    var editingDividendTarget by remember { mutableStateOf<Dividend?>(null) }
+
+    val colors = InvestLifeTheme.colors
+    val spacing = InvestLifeTheme.spacing
+
+    Scaffold(
+        modifier = modifier
+            .fillMaxSize()
+            .imePadding(),
+        containerColor = colors.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = onNavigateBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "返回",
+                            tint = colors.textPrimary,
+                        )
+                    }
+                },
+                title = {
+                    Text(
+                        text = uiState.account?.name ?: "帳戶明細",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
+                actions = {
+                    IconButton(onClick = onTogglePrivacy) {
+                        Icon(
+                            imageVector = if (uiState.isPrivacyMode) {
+                                Icons.Rounded.VisibilityOff
+                            } else {
+                                Icons.Rounded.Visibility
+                            },
+                            contentDescription = "隱私遮罩",
+                            tint = colors.textSecondary,
+                        )
+                    }
+                },
+            )
+        },
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = { showAddActionSheet = true },
+                containerColor = colors.brandAccent,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "新增紀錄",
+                )
+            }
+        },
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                AccountDetailTab.entries.forEach { tab ->
+                    val icon = when (tab) {
+                        AccountDetailTab.FUNDS -> Icons.Rounded.AccountBalanceWallet
+                        AccountDetailTab.INVENTORY -> Icons.Rounded.Inventory2
+                        AccountDetailTab.REALIZED -> Icons.Rounded.Paid
+                        AccountDetailTab.DIVIDEND -> Icons.Rounded.Payments
+                    }
+                    NavigationBarItem(
+                        selected = uiState.selectedTab == tab,
+                        onClick = { onSelectTab(tab) },
+                        icon = { Icon(icon, contentDescription = tab.label) },
+                        label = {
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = colors.brandAccent,
+                            selectedTextColor = colors.brandAccent,
+                            indicatorColor = colors.brandAccentContainer,
+                            unselectedIconColor = colors.textSecondary,
+                            unselectedTextColor = colors.textSecondary,
+                        ),
+                    )
+                }
+            }
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            // 四大分頁共用頂部篩選與排序列
+            SharedFilterToolbar(
+                dateRangeFilter = uiState.dateRangeFilter,
+                selectedStockCount = uiState.selectedStockSymbols.size,
+                showStockFilter = uiState.selectedTab != AccountDetailTab.FUNDS,
+                onSelectDateRange = onSelectDateRange,
+                onOpenStockSearch = { showStockSearchSheet = true },
+                onOpenSortSheet = { showSortSheet = true },
+                modifier = Modifier.padding(
+                    horizontal = spacing.screenHorizontal,
+                    vertical = 4.dp,
+                ),
+            )
+
+            when (uiState.selectedTab) {
+                AccountDetailTab.FUNDS -> AccountFundsTab(
+                    state = uiState.fundsTab,
+                    isPrivacyMode = uiState.isPrivacyMode,
+                    onDeleteCashFlow = onDeleteCashFlow,
+                    modifier = Modifier.weight(1f),
+                )
+
+                AccountDetailTab.INVENTORY -> AccountInventoryTab(
+                    state = uiState.inventoryTab,
+                    isPrivacyMode = uiState.isPrivacyMode,
+                    onTogglePinSummaryBar = onTogglePinInventorySummaryBar,
+                    onPersistManualOrder = onPersistManualOrder,
+                    onEditStockQuote = { editingQuoteTarget = it },
+                    modifier = Modifier.weight(1f),
+                )
+
+                AccountDetailTab.REALIZED -> AccountRealizedTab(
+                    state = uiState.realizedTab,
+                    isPrivacyMode = uiState.isPrivacyMode,
+                    modifier = Modifier.weight(1f),
+                )
+
+                AccountDetailTab.DIVIDEND -> AccountDividendTab(
+                    state = uiState.dividendTab,
+                    isPrivacyMode = uiState.isPrivacyMode,
+                    onEditDividend = { editingDividendTarget = it },
+                    onDeleteDividend = onDeleteDividend,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+
+    if (showStockSearchSheet) {
+        MultiStockSearchBottomSheet(
+            availableStocks = uiState.availableStocks,
+            initialSelection = uiState.selectedStockSymbols,
+            onDismissRequest = { showStockSearchSheet = false },
+            onApplySelection = { selection ->
+                onUpdateSelectedStocks(selection)
+                showStockSearchSheet = false
+            },
+        )
+    }
+
+    if (showSortSheet) {
+        ContextualSortBottomSheet(
+            uiState = uiState,
+            onDismissRequest = { showSortSheet = false },
+            onUpdateCashFlowSort = onUpdateCashFlowSort,
+            onUpdateHoldingSort = onUpdateHoldingSort,
+            onUpdateRealizedSort = onUpdateRealizedSort,
+            onUpdateDividendSort = onUpdateDividendSort,
+        )
+    }
+
+    if (showAddActionSheet) {
+        when (uiState.selectedTab) {
+            AccountDetailTab.FUNDS -> AddCashFlowBottomSheet(
+                onDismissRequest = { showAddActionSheet = false },
+                onPreview = onPreviewCashFlow,
+                onSubmit = onRecordCashFlow,
+            )
+
+            AccountDetailTab.INVENTORY -> AddBuyTradeBottomSheet(
+                recentTenStocks = uiState.recentTenStocks,
+                stockDirectory = uiState.stockDirectory,
+                onDismissRequest = { showAddActionSheet = false },
+                onPreviewCost = onPreviewTradeCost,
+                onSubmitTrade = { symbol, name, type, shares, price, date, note, onSuccess ->
+                    onExecuteTrade(symbol, name, type, shares, price, date, note, null, onSuccess)
+                },
+            )
+
+            AccountDetailTab.REALIZED -> AddSellTradeBottomSheet(
+                sellableHoldings = uiState.realizedTab.sellableHoldings,
+                manualLotSelectionEnabled = uiState.manualLotSelectionEnabled,
+                onDismissRequest = { showAddActionSheet = false },
+                onPreviewCost = onPreviewTradeCost,
+                onSubmitSell = onExecuteTrade,
+            )
+
+            AccountDetailTab.DIVIDEND -> DividendEditorBottomSheet(
+                accountId = uiState.account?.id ?: 0L,
+                initialDividend = null,
+                onDismissRequest = { showAddActionSheet = false },
+                onCalculatePreview = onCalculateDividendPreview,
+                onSave = onSaveDividend,
+            )
+        }
+    }
+
+    editingQuoteTarget?.let { target ->
+        UpdateQuotePriceBottomSheet(
+            holding = target,
+            onDismissRequest = { editingQuoteTarget = null },
+            onConfirm = { newPrice, dailyChange, yieldPercent ->
+                onUpdateQuotePrice(
+                    target.stockSymbol,
+                    target.stockName,
+                    newPrice,
+                    dailyChange,
+                    yieldPercent,
+                )
+            },
+        )
+    }
+
+    editingDividendTarget?.let { div ->
+        DividendEditorBottomSheet(
+            accountId = uiState.account?.id ?: 0L,
+            initialDividend = div,
+            onDismissRequest = { editingDividendTarget = null },
+            onCalculatePreview = onCalculateDividendPreview,
+            onSave = onSaveDividend,
+        )
+    }
+}
+
+@Composable
+private fun SharedFilterToolbar(
+    dateRangeFilter: DateRangeFilter,
+    selectedStockCount: Int,
+    showStockFilter: Boolean,
+    onSelectDateRange: (DateRangeFilter) -> Unit,
+    onOpenStockSearch: () -> Unit,
+    onOpenSortSheet: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        item(key = "sort_chip") {
+            FilterChip(
+                selected = false,
+                onClick = onOpenSortSheet,
+                leadingIcon = {
+                    Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = null)
+                },
+                label = { Text("排序") },
+            )
+        }
+        if (showStockFilter) {
+            item(key = "stock_search_chip") {
+                FilterChip(
+                    selected = selectedStockCount > 0,
+                    onClick = onOpenStockSearch,
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Search, contentDescription = null)
+                    },
+                    label = {
+                        Text(if (selectedStockCount > 0) "個股 ($selectedStockCount)" else "多選個股")
+                    },
+                )
+            }
+        }
+        items(DateRangeFilter.entries, key = { it.name }) { range ->
+            FilterChip(
+                selected = dateRangeFilter == range,
+                onClick = { onSelectDateRange(range) },
+                label = { Text(range.label) },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MultiStockSearchBottomSheet(
+    availableStocks: List<StockFilterOption>,
+    initialSelection: Set<String>,
+    onDismissRequest: () -> Unit,
+    onApplySelection: (Set<String>) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var selection by remember(initialSelection) { mutableStateOf(initialSelection) }
+
+    val filtered = remember(availableStocks, query) {
+        val q = query.trim()
+        if (q.isEmpty()) availableStocks
+        else availableStocks.filter {
+            it.symbol.contains(q, ignoreCase = true) || it.name.contains(q, ignoreCase = true)
+        }
+    }
+
+    AppBottomSheet(
+        onDismissRequest = onDismissRequest,
+        title = "股票多選搜尋",
+        headerAction = {
+            TextButton(onClick = { selection = emptySet() }) {
+                Text("清除全選")
+            }
+        },
+    ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            label = { Text("搜尋代號或名稱") },
+            singleLine = true,
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 280.dp),
+        ) {
+            items(filtered, key = { it.symbol }) { item ->
+                val checked = item.symbol in selection
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(
+                        checked = checked,
+                        onCheckedChange = { isChecked ->
+                            selection = if (isChecked) {
+                                selection + item.symbol
+                            } else {
+                                selection - item.symbol
+                            }
+                        },
+                    )
+                    Text(
+                        text = "${item.symbol} ${item.name}",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = InvestLifeTheme.colors.textPrimary,
+                    )
+                }
+            }
+        }
+
+        Button(
+            onClick = { onApplySelection(selection) },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Icon(Icons.Rounded.Check, contentDescription = null)
+            Text(" 套用篩選 (${selection.size})")
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ContextualSortBottomSheet(
+    uiState: AccountDetailUiState,
+    onDismissRequest: () -> Unit,
+    onUpdateCashFlowSort: (CashFlowSortOption) -> Unit,
+    onUpdateHoldingSort: (HoldingSortField, SortDirection) -> Unit,
+    onUpdateRealizedSort: (RealizedSortOption) -> Unit,
+    onUpdateDividendSort: (DividendSortOption) -> Unit,
+) {
+    AppBottomSheet(
+        onDismissRequest = onDismissRequest,
+        title = "${uiState.selectedTab.label}排序方式",
+    ) {
+        when (uiState.selectedTab) {
+            AccountDetailTab.FUNDS -> {
+                CashFlowSortOption.entries.forEach { option ->
+                    SortOptionRow(
+                        label = option.label,
+                        selected = uiState.cashFlowSort == option,
+                        onClick = {
+                            onUpdateCashFlowSort(option)
+                            onDismissRequest()
+                        },
+                    )
+                }
+            }
+
+            AccountDetailTab.INVENTORY -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SortDirection.entries.forEach { dir ->
+                        FilterChip(
+                            selected = uiState.holdingSortDirection == dir,
+                            onClick = { onUpdateHoldingSort(uiState.holdingSortField, dir) },
+                            label = { Text(dir.label) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                HorizontalDivider(color = InvestLifeTheme.colors.cardBorder)
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                ) {
+                    items(HoldingSortField.entries, key = { it.name }) { field ->
+                        SortOptionRow(
+                            label = field.label,
+                            selected = uiState.holdingSortField == field,
+                            onClick = {
+                                onUpdateHoldingSort(field, uiState.holdingSortDirection)
+                                onDismissRequest()
+                            },
+                        )
+                    }
+                }
+            }
+
+            AccountDetailTab.REALIZED -> {
+                RealizedSortOption.entries.forEach { option ->
+                    SortOptionRow(
+                        label = option.label,
+                        selected = uiState.realizedSort == option,
+                        onClick = {
+                            onUpdateRealizedSort(option)
+                            onDismissRequest()
+                        },
+                    )
+                }
+            }
+
+            AccountDetailTab.DIVIDEND -> {
+                DividendSortOption.entries.forEach { option ->
+                    SortOptionRow(
+                        label = option.label,
+                        selected = uiState.dividendSort == option,
+                        onClick = {
+                            onUpdateDividendSort(option)
+                            onDismissRequest()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SortOptionRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        TextButton(onClick = onClick) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (selected) {
+                    InvestLifeTheme.colors.brandAccent
+                } else {
+                    InvestLifeTheme.colors.textPrimary
+                },
+            )
+        }
+    }
+}

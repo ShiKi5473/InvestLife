@@ -1,0 +1,33 @@
+package tw.com.investlife.domain.model
+
+import androidx.compose.runtime.Immutable
+import java.math.BigDecimal
+
+/**
+ * 帳戶 11 項核心績效指標（全數採用 BigDecimal 計算）
+ */
+@Immutable
+data class AccountMetrics(
+    /** 1. 帳戶現值（帳戶餘額 + 股票市值） */
+    val accountPresentValue: BigDecimal,
+    /** 2. 投資本金（期初本金 + 新增本金 - 提領本金） */
+    val investedCapital: BigDecimal,
+    /** 3. 整體報酬率（%） */
+    val totalReturnRatePercent: BigDecimal,
+    /** 4. 帳戶餘額 */
+    val cashBalance: BigDecimal,
+    /** 5. 股票市值 */
+    val stockMarketValue: BigDecimal,
+    /** 6. 年化報酬率 XIRR（%） */
+    val annualizedReturnXirrPercent: BigDecimal,
+    /** 7. 未實現損益 */
+    val unrealizedPnl: BigDecimal,
+    /** 8. 已實現損益 */
+    val realizedPnl: BigDecimal,
+    /** 9. 已發現金股息 */
+    val receivedCashDividend: BigDecimal,
+    /** 10. 可提領盈餘 */
+    val withdrawableProfit: BigDecimal,
+    /** 11. 已提領盈餘 */
+    val withdrawnProfit: BigDecimal,
+)

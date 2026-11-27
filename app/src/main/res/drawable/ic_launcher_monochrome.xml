@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer thin circular ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,23A31,31 0 1,1 53.99,23Z"
+        android:strokeWidth="1.2"
+        android:strokeColor="#FFFFFFFF" />
+    <!-- 4 ascending rounded pillars -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M36,50C36,48.9 36.9,48 38,48L40.5,48C41.6,48 42.5,48.9 42.5,50L42.5,74C42.5,75.1 41.6,76 40.5,76L38,76C36.9,76 36,75.1 36,74Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M45.5,44C45.5,42.9 46.4,42 47.5,42L50,42C51.1,42 52,42.9 52,44L52,74C52,75.1 51.1,76 50,76L47.5,76C46.4,76 45.5,75.1 45.5,74Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M55,37C55,35.9 55.9,35 57,35L59.5,35C60.6,35 61.5,35.9 61.5,37L61.5,74C61.5,75.1 60.6,76 59.5,76L57,76C55.9,76 55,75.1 55,74Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M64.5,31C64.5,29.9 65.4,29 66.5,29L69,29C70.1,29 71,29.9 71,31L71,74C71,75.1 70.1,76 69,76L66.5,76C65.4,76 64.5,75.1 64.5,74Z" />
+    <!-- Flowing S-curve ribbon across pillars -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M31.5,58.5C40,60.5 46,56.5 53.5,49.5C61,42.5 67.5,41.5 76,43.5"
+        android:strokeWidth="4.6"
+        android:strokeLineCap="round"
+        android:strokeColor="#CCFFFFFF" />
+</vector>

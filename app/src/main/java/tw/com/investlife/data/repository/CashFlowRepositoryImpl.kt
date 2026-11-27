@@ -1,0 +1,32 @@
+package tw.com.investlife.data.repository
+
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import tw.com.investlife.data.local.dao.CashFlowDao
+import tw.com.investlife.data.mapper.toDomain
+import tw.com.investlife.data.mapper.toEntity
+import tw.com.investlife.domain.model.CashFlow
+import tw.com.investlife.domain.repository.CashFlowRepository
+import java.time.LocalDate
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class CashFlowRepositoryImpl @Inject constructor(
+    private val dao: CashFlowDao,
+) : CashFlowRepository {
+    override fun observeAll(): Flow<List<CashFlow>> =
+        dao.observeAll().map { list -> list.map { it.toDomain() } }
+
+    override fun observeByAccount(accountId: Long): Flow<List<CashFlow>> =
+        dao.observeByAccount(accountId).map { list -> list.map { it.toDomain() } }
+
+    override suspend fun getByAccountUpTo(accountId: Long, upToDate: LocalDate): List<CashFlow> =
+        dao.getByAccountUpTo(accountId, upToDate).map { it.toDomain() }
+
+    override suspend fun insert(cashFlow: CashFlow): Long =
+        dao.insert(cashFlow.toEntity())
+
+    override suspend fun deleteById(id: Long) =
+        dao.deleteById(id)
+}

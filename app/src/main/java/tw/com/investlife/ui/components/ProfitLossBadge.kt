@@ -1,0 +1,130 @@
+package tw.com.investlife.ui.components
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import tw.com.investlife.ui.theme.InvestLifeTheme
+import java.math.BigDecimal
+import java.math.RoundingMode
+
+@Immutable
+enum class BadgeTone {
+    /** 依 BigDecimal 正負自動對應台股紅漲綠跌 */
+    AUTO_TREND,
+    PROFIT,
+    LOSS,
+    FLAT,
+    WARNING,
+    BRAND,
+}
+
+/**
+ * 台股損益與漲跌幅膠囊標籤（紅漲綠跌，搭配 12% 透明度語意底色與 tnum 等寬數字）。
+ */
+@Composable
+fun ProfitLossBadge(
+    value: BigDecimal,
+    modifier: Modifier = Modifier,
+    isPercentage: Boolean = true,
+    scale: Int = 2,
+    showArrow: Boolean = true,
+    showPlusSign: Boolean = false,
+    prefix: String = "",
+    isMasked: Boolean = false,
+    tone: BadgeTone = BadgeTone.AUTO_TREND,
+) {
+    val resolvedTone = when (tone) {
+        BadgeTone.AUTO_TREND -> when {
+            value.signum() > 0 -> BadgeTone.PROFIT
+            value.signum() < 0 -> BadgeTone.LOSS
+            else -> BadgeTone.FLAT
+        }
+        else -> tone
+    }
+
+    val arrowPrefix = if (showArrow) {
+        when {
+            value.signum() > 0 -> "▲ "
+            value.signum() < 0 -> "▼ "
+            else -> ""
+        }
+    } else {
+        ""
+    }
+
+    val formattedValue = value.formatFinancial(
+        scale = scale,
+        roundingMode = RoundingMode.HALF_UP,
+        useGrouping = !isPercentage,
+        showPlusSign = showPlusSign && !showArrow,
+        prefix = "$arrowPrefix$prefix",
+        suffix = if (isPercentage) "%" else "",
+    )
+
+    ProfitLossBadge(
+        text = formattedValue,
+        tone = resolvedTone,
+        modifier = modifier,
+        isMasked = isMasked,
+    )
+}
+
+/**
+ * 通用語意狀態標籤（支援獲利、虧損、平盤、琥珀橘警告、品牌藍資訊）。
+ */
+@Composable
+fun ProfitLossBadge(
+    text: String,
+    tone: BadgeTone,
+    modifier: Modifier = Modifier,
+    isMasked: Boolean = false,
+) {
+    val (foregroundColor, backgroundColor) = resolveBadgeColors(tone)
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(backgroundColor)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        AnimatedContent(
+            targetState = isMasked,
+            transitionSpec = {
+                fadeIn(tween(150)).togetherWith(fadeOut(tween(120)))
+            },
+            label = "BadgePrivacyTransition",
+        ) { masked ->
+            FinancialText(
+                text = if (masked) "••••" else text,
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = if (masked) InvestLifeTheme.colors.textSecondary else foregroundColor,
+            )
+        }
+    }
+}
+
+@Composable
+private fun resolveBadgeColors(tone: BadgeTone): Pair<Color, Color> {
+    val colors = InvestLifeTheme.colors
+    return when (tone) {
+        BadgeTone.PROFIT, BadgeTone.AUTO_TREND -> colors.profit to colors.profitContainer
+        BadgeTone.LOSS -> colors.loss to colors.lossContainer
+        BadgeTone.FLAT -> colors.flat to colors.flatContainer
+        BadgeTone.WARNING -> colors.warning to colors.warningContainer
+        BadgeTone.BRAND -> colors.brandAccent to colors.brandAccentContainer
+    }
+}

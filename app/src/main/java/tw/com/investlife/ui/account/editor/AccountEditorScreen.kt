@@ -1,0 +1,320 @@
+package tw.com.investlife.ui.account.editor
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material3.Button
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import tw.com.investlife.ui.components.MetricCard
+import tw.com.investlife.ui.theme.InvestLifeTheme
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AccountEditorScreen(
+    uiState: AccountEditorUiState,
+    onNavigateBack: () -> Unit,
+    onNameChange: (String) -> Unit,
+    onNoteChange: (String) -> Unit,
+    onInitialCapitalChange: (String) -> Unit,
+    onInitialDateChange: (java.time.LocalDate) -> Unit,
+    onIncludeInSummaryChange: (Boolean) -> Unit,
+    onFeeDiscountChange: (String) -> Unit,
+    onMinFeeRegularChange: (String) -> Unit,
+    onMinFeeOddLotChange: (String) -> Unit,
+    onMarginRateChange: (String) -> Unit,
+    onShortRateChange: (String) -> Unit,
+    onShortFeeRateChange: (String) -> Unit,
+    onSave: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LaunchedEffect(uiState.isSaved) {
+        if (uiState.isSaved) {
+            onNavigateBack()
+        }
+    }
+
+    var showDatePicker by remember { mutableStateOf(false) }
+    val colors = InvestLifeTheme.colors
+    val spacing = InvestLifeTheme.spacing
+    val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
+
+    Scaffold(
+        modifier = modifier
+            .fillMaxSize()
+            .imePadding(),
+        containerColor = colors.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = onNavigateBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "返回",
+                            tint = colors.textPrimary,
+                        )
+                    }
+                },
+                title = {
+                    Text(
+                        text = if (uiState.isEditMode) "編輯證券帳戶" else "新增證券帳戶",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = colors.textPrimary,
+                    )
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
+            )
+        },
+        bottomBar = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = spacing.screenHorizontal, vertical = spacing.elementSpacing),
+            ) {
+                Button(
+                    onClick = onSave,
+                    enabled = uiState.canSave && !uiState.isLoading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Text(
+                        text = if (uiState.isEditMode) "儲存帳戶變更" else "建立證券帳戶",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = spacing.screenHorizontal, vertical = spacing.elementSpacing),
+            verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
+        ) {
+            // 第一段：基本設定
+            MetricCard(title = "基本設定") {
+                OutlinedTextField(
+                    value = uiState.name,
+                    onValueChange = onNameChange,
+                    label = { Text("帳戶名稱 *") },
+                    placeholder = { Text("例如：元大主力戶") },
+                    singleLine = true,
+                    isError = uiState.nameError != null,
+                    supportingText = uiState.nameError?.let { err -> { Text(err) } },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedTextField(
+                    value = uiState.note,
+                    onValueChange = onNoteChange,
+                    label = { Text("帳戶備註") },
+                    placeholder = { Text("交割銀行或用途說明") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedTextField(
+                    value = uiState.initialCapitalInput,
+                    onValueChange = onInitialCapitalChange,
+                    label = { Text("初始投入本金（TWD）*") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    isError = uiState.initialCapitalError != null,
+                    supportingText = uiState.initialCapitalError?.let { err -> { Text(err) } },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedButton(
+                    onClick = { showDatePicker = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Icon(Icons.Rounded.CalendarMonth, contentDescription = null)
+                    Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+                    Text("開戶／初始日期：${uiState.initialDate.format(dateFormatter)}")
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "計入首頁總覽彙總",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textPrimary,
+                        )
+                        Text(
+                            text = "關閉後仍可獨立查帳，但不納入首頁總現值統計",
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    Switch(
+                        checked = uiState.includeInSummary,
+                        onCheckedChange = onIncludeInSummaryChange,
+                    )
+                }
+            }
+
+            // 第二段：券商費率設定
+            MetricCard(title = "券商費率與融資券設定") {
+                OutlinedTextField(
+                    value = uiState.feeDiscountInput,
+                    onValueChange = onFeeDiscountChange,
+                    label = { Text("手續費折數（如 28 折請填 0.28）*") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    isError = uiState.feeDiscountError != null,
+                    supportingText = uiState.feeDiscountError?.let { err -> { Text(err) } },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
+                ) {
+                    OutlinedTextField(
+                        value = uiState.minFeeRegularInput,
+                        onValueChange = onMinFeeRegularChange,
+                        label = { Text("整股低消 (元)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        isError = uiState.minFeeRegularError != null,
+                        supportingText = uiState.minFeeRegularError?.let { err -> { Text(err) } },
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = uiState.minFeeOddLotInput,
+                        onValueChange = onMinFeeOddLotChange,
+                        label = { Text("零股低消 (元)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        isError = uiState.minFeeOddLotError != null,
+                        supportingText = uiState.minFeeOddLotError?.let { err -> { Text(err) } },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
+                ) {
+                    OutlinedTextField(
+                        value = uiState.marginRatePercentInput,
+                        onValueChange = onMarginRateChange,
+                        label = { Text("融資年利率 (%)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        isError = uiState.marginRateError != null,
+                        supportingText = uiState.marginRateError?.let { err -> { Text(err) } },
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = uiState.shortRatePercentInput,
+                        onValueChange = onShortRateChange,
+                        label = { Text("融券保證金利率 (%)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        isError = uiState.shortRateError != null,
+                        supportingText = uiState.shortRateError?.let { err -> { Text(err) } },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                OutlinedTextField(
+                    value = uiState.shortFeeRatePercentInput,
+                    onValueChange = onShortFeeRateChange,
+                    label = { Text("融券借券費率 (%)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    isError = uiState.shortFeeRateError != null,
+                    supportingText = uiState.shortFeeRateError?.let { err -> { Text(err) } },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+
+    if (showDatePicker) {
+        val initialMillis = uiState.initialDate
+            .atStartOfDay(ZoneOffset.UTC)
+            .toInstant()
+            .toEpochMilli()
+        val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pickerState.selectedDateMillis?.let { millis ->
+                            val picked = Instant.ofEpochMilli(millis)
+                                .atZone(ZoneOffset.UTC)
+                                .toLocalDate()
+                            onInitialDateChange(picked)
+                        }
+                        showDatePicker = false
+                    },
+                ) {
+                    Text("確定")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text("取消")
+                }
+            },
+        ) {
+            DatePicker(state = pickerState)
+        }
+    }
+}

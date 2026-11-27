@@ -1,0 +1,172 @@
+package tw.com.investlife
+
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
+import tw.com.investlife.domain.usecase.CalculateDividendNhiUseCase
+import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
+import tw.com.investlife.domain.usecase.CashFlowInputMode
+import tw.com.investlife.domain.usecase.ExecuteTradeRequest
+import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
+import tw.com.investlife.domain.usecase.RecordCashFlowUseCase
+import java.math.BigDecimal
+import java.time.LocalDate
+
+class Phase3DomainLogicTest {
+
+    @Test
+    fun recordCashFlow_withdrawProfitFirst_splitsProfitAndCapitalOnOverflow() = runTest {
+        val store = InMemoryLedgerStore()
+        val cashFlowRepo = FakeCashFlowRepository(store)
+        val useCase = RecordCashFlowUseCase(
+            transactionRunner = FakeDatabaseTransactionRunner(store),
+            cashFlowRepository = cashFlowRepo,
+        )
+
+        val preview = useCase.previewImpact(
+            mode = CashFlowInputMode.WITHDRAW_PROFIT_FIRST,
+            amount = BigDecimal("80000"),
+            currentInvestedCapital = BigDecimal("500000"),
+            currentWithdrawableProfit = BigDecimal("30000"),
+            currentCashBalance = BigDecimal("100000"),
+        )
+        assertEquals(BigDecimal("30000"), preview.profitDeducted)
+        assertEquals(BigDecimal("50000"), preview.capitalDeducted)
+        assertEquals(BigDecimal("450000"), preview.newInvestedCapital)
+        assertEquals(BigDecimal("0"), preview.newWithdrawableProfit)
+        assertEquals(BigDecimal("20000"), preview.newCashBalance)
+
+        val entries = useCase(
+            accountId = 1L,
+            mode = CashFlowInputMode.WITHDRAW_PROFIT_FIRST,
+            amount = BigDecimal("80000"),
+            date = LocalDate.of(2026, 6, 1),
+            note = "提領測試",
+            currentWithdrawableProfit = BigDecimal("30000"),
+        )
+        assertEquals(2, entries.size)
+        assertEquals(CashFlowType.WITHDRAW_PROFIT, entries[0].type)
+        assertEquals(BigDecimal("30000"), entries[0].amount)
+        assertEquals(CashFlowType.WITHDRAW_CAPITAL, entries[1].type)
+        assertEquals(BigDecimal("50000"), entries[1].amount)
+    }
+
+    @Test
+    fun calculateDividendNhi_autoTriggersAtTwentyThousandAndAllowsOverride() {
+        val useCase = CalculateDividendNhiUseCase()
+
+        // 19,999 -> 免扣二代健保
+        val below = useCase(
+            heldShares = BigDecimal("1000"),
+            cashPerShare = BigDecimal("19.999"),
+            stockPerShare = BigDecimal.ZERO,
+            remittanceFee = BigDecimal("10"),
+        )
+        assertFalse(below.isNhiTriggered)
+        assertEquals(BigDecimal.ZERO, below.suggestedNhiFee)
+        assertEquals(BigDecimal("19989"), below.netCash)
+
+        // 20,000 -> 自動扣 2.11% = 422 元
+        val triggered = useCase(
+            heldShares = BigDecimal("2000"),
+            cashPerShare = BigDecimal("10"),
+            stockPerShare = BigDecimal("1"),
+            remittanceFee = BigDecimal("10"),
+        )
+        // grossCash = 20,000; stockParValue = 2,000; totalBasis = 22,000 -> 22,000 * 0.0211 = 464.2 -> 464
+        assertTrue(triggered.isNhiTriggered)
+        assertEquals(BigDecimal("464"), triggered.suggestedNhiFee)
+        assertEquals(BigDecimal("200.00"), triggered.stockSharesReceived)
+        assertEquals(BigDecimal("19526"), triggered.netCash)
+
+        // 手動覆寫二代健保
+        val overridden = useCase(
+            heldShares = BigDecimal("2000"),
+            cashPerShare = BigDecimal("10"),
+            stockPerShare = BigDecimal("1"),
+            remittanceFee = BigDecimal("10"),
+            overrideNhiFee = BigDecimal("500"),
+        )
+        assertEquals(BigDecimal("19490"), overridden.netCash)
+    }
+
+    @Test
+    fun executeTrade_generatesReconciledTradeLotMatchesAcrossMultipleLots() = runTest {
+        val store = InMemoryLedgerStore()
+        val accountRepo = FakeAccountRepository(store)
+        val txRepo = FakeTransactionRepository(store)
+        val lotRepo = FakeInventoryLotRepository(store)
+        val matchRepo = FakeTradeLotMatchRepository(store)
+        val splitRepo = FakeStockSplitRepository(store)
+        val prefsRepo = FakeUserPreferencesRepository()
+
+        val accountId = accountRepo.upsertAccount(
+            Account(
+                name = "測試帳戶",
+                initialCapital = BigDecimal("1000000"),
+                initialDate = LocalDate.of(2026, 1, 1),
+            ),
+        )
+
+        val executeTrade = ExecuteTradeUseCase(
+            transactionRunner = FakeDatabaseTransactionRunner(store),
+            accountRepository = accountRepo,
+            transactionRepository = txRepo,
+            inventoryLotRepository = lotRepo,
+            tradeLotMatchRepository = matchRepo,
+            stockSplitRepository = splitRepo,
+            userPreferencesRepository = prefsRepo,
+            calculateTradeCostUseCase = CalculateTradeCostUseCase(),
+            applyStockSplitUseCase = ApplyStockSplitUseCase(),
+        )
+
+        executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.BUY_CASH,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("100"),
+                date = LocalDate.of(2026, 1, 5),
+            ),
+        )
+        executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.BUY_CASH,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("110"),
+                date = LocalDate.of(2026, 1, 15),
+            ),
+        )
+        val sellResult = executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.SELL_CASH,
+                shares = BigDecimal("1500"),
+                price = BigDecimal("120"),
+                date = LocalDate.of(2026, 2, 1),
+            ),
+        )
+
+        assertEquals(2, sellResult.lotMatches.size)
+        val sumMatchPnl = sellResult.lotMatches.fold(BigDecimal.ZERO) { acc, m -> acc.add(m.realizedPnl) }
+        val sumMatchCost = sellResult.lotMatches.fold(BigDecimal.ZERO) { acc, m -> acc.add(m.allocatedCostBasis) }
+        val sumMatchNet = sellResult.lotMatches.fold(BigDecimal.ZERO) { acc, m -> acc.add(m.allocatedNetProceeds) }
+
+        assertEquals(sellResult.transaction.realizedPnl, sumMatchPnl)
+        assertEquals(sellResult.transaction.matchedCostBasis, sumMatchCost)
+        assertEquals(sellResult.transaction.netAmount, sumMatchNet)
+    }
+}

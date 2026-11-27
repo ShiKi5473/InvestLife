@@ -1,0 +1,62 @@
+package tw.com.investlife.ui.home
+
+import androidx.compose.runtime.Immutable
+import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.AccountMetrics
+import tw.com.investlife.domain.model.ThemeMode
+import tw.com.investlife.domain.model.TradeType
+import java.math.BigDecimal
+import java.time.LocalDate
+
+@Immutable
+data class HomeSummaryUiModel(
+    val includedAccountCount: Int = 0,
+    val totalPresentValue: BigDecimal = BigDecimal.ZERO,
+    val totalInvestedCapital: BigDecimal = BigDecimal.ZERO,
+    val todayPnl: BigDecimal = BigDecimal.ZERO,
+    val todayPnlPercent: BigDecimal = BigDecimal.ZERO,
+    val totalPnl: BigDecimal = BigDecimal.ZERO,
+    val totalReturnRatePercent: BigDecimal = BigDecimal.ZERO,
+    val annualizedXirrPercent: BigDecimal = BigDecimal.ZERO,
+    val showAnnualizedReturn: Boolean = true,
+)
+
+@Immutable
+data class AccountCardUiModel(
+    val account: Account,
+    val metrics: AccountMetrics,
+    val todayPnl: BigDecimal,
+)
+
+@Immutable
+data class MonthlyDividendEstimateUiModel(
+    val yearMonthLabel: String = "",
+    val recordCount: Int = 0,
+    val estimatedCashTotal: BigDecimal = BigDecimal.ZERO,
+    val estimatedStockSharesTotal: BigDecimal = BigDecimal.ZERO,
+)
+
+@Immutable
+data class RecentTransactionUiModel(
+    val id: Long,
+    val accountId: Long,
+    val accountName: String,
+    val stockSymbol: String,
+    val stockName: String,
+    val tradeType: TradeType,
+    val shares: BigDecimal,
+    val price: BigDecimal,
+    val netAmount: BigDecimal,
+    val date: LocalDate,
+)
+
+@Immutable
+data class HomeUiState(
+    val isLoading: Boolean = true,
+    val summary: HomeSummaryUiModel = HomeSummaryUiModel(),
+    val accounts: List<AccountCardUiModel> = emptyList(),
+    val monthlyDividend: MonthlyDividendEstimateUiModel = MonthlyDividendEstimateUiModel(),
+    val recentTransactions: List<RecentTransactionUiModel> = emptyList(),
+    val isPrivacyMode: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.DARK,
+)

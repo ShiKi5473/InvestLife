@@ -1,0 +1,414 @@
+package tw.com.investlife
+
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.AppPreferences
+import tw.com.investlife.domain.model.CashFlow
+import tw.com.investlife.domain.model.DailySnapshot
+import tw.com.investlife.domain.model.Dividend
+import tw.com.investlife.domain.model.FeeRoundingMode
+import tw.com.investlife.domain.model.InventoryLot
+import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.ThemeMode
+import tw.com.investlife.domain.model.TradeLotMatch
+import tw.com.investlife.domain.model.Transaction
+import tw.com.investlife.domain.repository.AccountRepository
+import tw.com.investlife.domain.repository.CashFlowRepository
+import tw.com.investlife.domain.repository.DailySnapshotRepository
+import tw.com.investlife.domain.repository.DatabaseTransactionRunner
+import tw.com.investlife.domain.repository.DividendRepository
+import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.StockSplitRepository
+import tw.com.investlife.domain.repository.TradeLotMatchRepository
+import tw.com.investlife.domain.repository.TransactionRepository
+import tw.com.investlife.domain.repository.UserPreferencesRepository
+import java.math.BigDecimal
+import java.time.LocalDate
+
+class InMemoryLedgerStore {
+    val accounts = linkedMapOf<Long, Account>()
+    val cashFlows = linkedMapOf<Long, CashFlow>()
+    val transactions = linkedMapOf<Long, Transaction>()
+    val lots = linkedMapOf<Long, InventoryLot>()
+    val matches = linkedMapOf<Long, TradeLotMatch>()
+    val dividends = linkedMapOf<Long, Dividend>()
+    val splits = linkedMapOf<Long, StockSplit>()
+    val snapshots = linkedMapOf<Pair<LocalDate, Long>, DailySnapshot>()
+
+    var nextAccountId = 1L
+    var nextCashFlowId = 1L
+    var nextTxId = 1L
+    var nextLotId = 1L
+    var nextMatchId = 1L
+    var nextDividendId = 1L
+    var nextSplitId = 1L
+
+    fun snapshot(): StoreSnapshot = StoreSnapshot(
+        accounts = LinkedHashMap(accounts),
+        cashFlows = LinkedHashMap(cashFlows),
+        transactions = LinkedHashMap(transactions),
+        lots = LinkedHashMap(lots),
+        matches = LinkedHashMap(matches),
+        dividends = LinkedHashMap(dividends),
+        splits = LinkedHashMap(splits),
+        snapshots = LinkedHashMap(snapshots),
+        nextAccountId = nextAccountId,
+        nextCashFlowId = nextCashFlowId,
+        nextTxId = nextTxId,
+        nextLotId = nextLotId,
+        nextMatchId = nextMatchId,
+        nextDividendId = nextDividendId,
+        nextSplitId = nextSplitId,
+    )
+
+    fun restore(snap: StoreSnapshot) {
+        accounts.clear(); accounts.putAll(snap.accounts)
+        cashFlows.clear(); cashFlows.putAll(snap.cashFlows)
+        transactions.clear(); transactions.putAll(snap.transactions)
+        lots.clear(); lots.putAll(snap.lots)
+        matches.clear(); matches.putAll(snap.matches)
+        dividends.clear(); dividends.putAll(snap.dividends)
+        splits.clear(); splits.putAll(snap.splits)
+        snapshots.clear(); snapshots.putAll(snap.snapshots)
+        nextAccountId = snap.nextAccountId
+        nextCashFlowId = snap.nextCashFlowId
+        nextTxId = snap.nextTxId
+        nextLotId = snap.nextLotId
+        nextMatchId = snap.nextMatchId
+        nextDividendId = snap.nextDividendId
+        nextSplitId = snap.nextSplitId
+    }
+
+    data class StoreSnapshot(
+        val accounts: LinkedHashMap<Long, Account>,
+        val cashFlows: LinkedHashMap<Long, CashFlow>,
+        val transactions: LinkedHashMap<Long, Transaction>,
+        val lots: LinkedHashMap<Long, InventoryLot>,
+        val matches: LinkedHashMap<Long, TradeLotMatch>,
+        val dividends: LinkedHashMap<Long, Dividend>,
+        val splits: LinkedHashMap<Long, StockSplit>,
+        val snapshots: LinkedHashMap<Pair<LocalDate, Long>, DailySnapshot>,
+        val nextAccountId: Long,
+        val nextCashFlowId: Long,
+        val nextTxId: Long,
+        val nextLotId: Long,
+        val nextMatchId: Long,
+        val nextDividendId: Long,
+        val nextSplitId: Long,
+    )
+}
+
+class FakeDatabaseTransactionRunner(
+    private val store: InMemoryLedgerStore,
+) : DatabaseTransactionRunner {
+    override suspend operator fun <T> invoke(block: suspend () -> T): T {
+        val snap = store.snapshot()
+        return try {
+            block()
+        } catch (t: Throwable) {
+            store.restore(snap)
+            throw t
+        }
+    }
+}
+
+class FakeAccountRepository(private val store: InMemoryLedgerStore) : AccountRepository {
+    private val flow = MutableStateFlow<List<Account>>(emptyList())
+
+    override fun observeAccounts(): Flow<List<Account>> = flow
+
+    override suspend fun getAccountById(accountId: Long): Account? = store.accounts[accountId]
+
+    override suspend fun getAllAccounts(): List<Account> = store.accounts.values.toList()
+
+    override suspend fun upsertAccount(account: Account): Long {
+        val id = if (account.id == 0L) store.nextAccountId++ else account.id
+        store.accounts[id] = account.copy(id = id)
+        flow.value = store.accounts.values.toList()
+        return id
+    }
+
+    override suspend fun deleteAccountById(accountId: Long) {
+        store.accounts.remove(accountId)
+        flow.value = store.accounts.values.toList()
+    }
+}
+
+class FakeCashFlowRepository(private val store: InMemoryLedgerStore) : CashFlowRepository {
+    private val flow = MutableStateFlow<List<CashFlow>>(emptyList())
+
+    override fun observeAll(): Flow<List<CashFlow>> = flow
+
+    override fun observeByAccount(accountId: Long): Flow<List<CashFlow>> =
+        flow.map { list -> list.filter { it.accountId == accountId } }
+
+    override suspend fun getByAccountUpTo(accountId: Long, upToDate: LocalDate): List<CashFlow> =
+        store.cashFlows.values
+            .filter { it.accountId == accountId && !it.date.isAfter(upToDate) }
+            .sortedBy { it.date }
+
+    override suspend fun insert(cashFlow: CashFlow): Long {
+        val id = if (cashFlow.id == 0L) store.nextCashFlowId++ else cashFlow.id
+        store.cashFlows[id] = cashFlow.copy(id = id)
+        flow.value = store.cashFlows.values.toList()
+        return id
+    }
+
+    override suspend fun deleteById(id: Long) {
+        store.cashFlows.remove(id)
+        flow.value = store.cashFlows.values.toList()
+    }
+}
+
+class FakeTransactionRepository(private val store: InMemoryLedgerStore) : TransactionRepository {
+    private val flow = MutableStateFlow<List<Transaction>>(emptyList())
+
+    override fun observeAll(): Flow<List<Transaction>> = flow
+
+    override fun observeRecent(limit: Int): Flow<List<Transaction>> =
+        flow.map { list ->
+            list.sortedWith(compareByDescending<Transaction> { it.date }.thenByDescending { it.id })
+                .take(limit)
+        }
+
+    override fun observeByAccount(accountId: Long): Flow<List<Transaction>> =
+        flow.map { list -> list.filter { it.accountId == accountId } }
+
+    override suspend fun getByAccountUpTo(accountId: Long, upToDate: LocalDate): List<Transaction> =
+        store.transactions.values
+            .filter { it.accountId == accountId && !it.date.isAfter(upToDate) }
+            .sortedWith(compareBy<Transaction> { it.date }.thenBy { it.id })
+
+    override suspend fun getByIds(ids: List<Long>): List<Transaction> =
+        ids.mapNotNull { store.transactions[it] }
+
+    override suspend fun insert(transaction: Transaction): Long {
+        val id = if (transaction.id == 0L) store.nextTxId++ else transaction.id
+        store.transactions[id] = transaction.copy(id = id)
+        flow.value = store.transactions.values.toList()
+        return id
+    }
+
+    override suspend fun deleteById(id: Long) {
+        store.transactions.remove(id)
+        flow.value = store.transactions.values.toList()
+    }
+}
+
+class FakeInventoryLotRepository(private val store: InMemoryLedgerStore) : InventoryLotRepository {
+    private val flow = MutableStateFlow<List<InventoryLot>>(emptyList())
+
+    override fun observeAllOpenLots(): Flow<List<InventoryLot>> =
+        flow.map { list -> list.filter { it.remainingShares > BigDecimal.ZERO } }
+
+    override fun observeOpenLotsByAccount(accountId: Long): Flow<List<InventoryLot>> =
+        flow.map { list ->
+            list.filter { it.accountId == accountId && it.remainingShares > BigDecimal.ZERO }
+        }
+
+    override suspend fun getOpenLotsByAccount(
+        accountId: Long,
+        upToDate: LocalDate,
+    ): List<InventoryLot> = store.lots.values
+        .filter {
+            it.accountId == accountId &&
+                !it.buyDate.isAfter(upToDate) &&
+                it.remainingShares > BigDecimal.ZERO
+        }
+        .sortedWith(compareBy<InventoryLot> { it.buyDate }.thenBy { it.customSortOrder }.thenBy { it.id })
+
+    override suspend fun getOpenLotsForSymbol(
+        accountId: Long,
+        stockSymbol: String,
+    ): List<InventoryLot> = store.lots.values
+        .filter {
+            it.accountId == accountId &&
+                it.stockSymbol == stockSymbol &&
+                it.remainingShares > BigDecimal.ZERO
+        }
+        .sortedWith(compareBy<InventoryLot> { it.buyDate }.thenBy { it.customSortOrder }.thenBy { it.id })
+
+    override suspend fun getLotsByIds(ids: List<Long>): List<InventoryLot> =
+        ids.mapNotNull { store.lots[it] }
+
+    override suspend fun insert(lot: InventoryLot): Long {
+        val id = if (lot.id == 0L) store.nextLotId++ else lot.id
+        store.lots[id] = lot.copy(id = id)
+        flow.value = store.lots.values.toList()
+        return id
+    }
+
+    override suspend fun updateLots(lots: List<InventoryLot>) {
+        lots.forEach { store.lots[it.id] = it }
+        flow.value = store.lots.values.toList()
+    }
+
+    override suspend fun updateSymbolSortOrders(
+        accountId: Long,
+        symbolOrders: Map<String, Int>,
+    ) {
+        store.lots.entries.forEach { (id, lot) ->
+            if (lot.accountId == accountId && lot.stockSymbol in symbolOrders) {
+                store.lots[id] = lot.copy(customSortOrder = symbolOrders.getValue(lot.stockSymbol))
+            }
+        }
+        flow.value = store.lots.values.toList()
+    }
+}
+
+class FakeTradeLotMatchRepository(private val store: InMemoryLedgerStore) : TradeLotMatchRepository {
+    private val flow = MutableStateFlow<List<TradeLotMatch>>(emptyList())
+
+    override fun observeAll(): Flow<List<TradeLotMatch>> = flow
+
+    override fun observeByAccount(accountId: Long): Flow<List<TradeLotMatch>> =
+        flow.map { list -> list.filter { it.accountId == accountId } }
+
+    override suspend fun insertAll(matches: List<TradeLotMatch>) {
+        matches.forEach { match ->
+            val id = if (match.id == 0L) store.nextMatchId++ else match.id
+            store.matches[id] = match.copy(id = id)
+        }
+        flow.value = store.matches.values.toList()
+    }
+}
+
+class FakeDividendRepository(private val store: InMemoryLedgerStore) : DividendRepository {
+    private val flow = MutableStateFlow<List<Dividend>>(emptyList())
+
+    override fun observeAll(): Flow<List<Dividend>> = flow
+
+    override fun observeByAccount(accountId: Long): Flow<List<Dividend>> =
+        flow.map { list -> list.filter { it.accountId == accountId } }
+
+    override suspend fun getByAccountUpToPayDate(
+        accountId: Long,
+        upToDate: LocalDate,
+    ): List<Dividend> = store.dividends.values
+        .filter { it.accountId == accountId && !it.payDate.isAfter(upToDate) }
+        .sortedBy { it.payDate }
+
+    override suspend fun upsert(dividend: Dividend): Long {
+        val id = if (dividend.id == 0L) store.nextDividendId++ else dividend.id
+        store.dividends[id] = dividend.copy(id = id)
+        flow.value = store.dividends.values.toList()
+        return id
+    }
+
+    override suspend fun deleteById(id: Long) {
+        store.dividends.remove(id)
+        flow.value = store.dividends.values.toList()
+    }
+}
+
+class FakeStockSplitRepository(private val store: InMemoryLedgerStore) : StockSplitRepository {
+    private val flow = MutableStateFlow<List<StockSplit>>(emptyList())
+
+    override fun observeAllSplits(): Flow<List<StockSplit>> = flow
+
+    override suspend fun getSplitsForSymbolUpTo(
+        stockSymbol: String,
+        upToDate: LocalDate,
+    ): List<StockSplit> = store.splits.values
+        .filter { it.stockSymbol == stockSymbol && !it.effectiveDate.isAfter(upToDate) }
+        .sortedBy { it.effectiveDate }
+
+    override suspend fun getAllSplitsUpTo(upToDate: LocalDate): List<StockSplit> =
+        store.splits.values
+            .filter { !it.effectiveDate.isAfter(upToDate) }
+            .sortedBy { it.effectiveDate }
+
+    override suspend fun upsert(split: StockSplit): Long {
+        val id = if (split.id == 0L) store.nextSplitId++ else split.id
+        store.splits[id] = split.copy(id = id)
+        flow.value = store.splits.values.toList()
+        return id
+    }
+
+    override suspend fun deleteById(id: Long) {
+        store.splits.remove(id)
+        flow.value = store.splits.values.toList()
+    }
+}
+
+class FakeDailySnapshotRepository(private val store: InMemoryLedgerStore) : DailySnapshotRepository {
+    private val flow = MutableStateFlow<List<DailySnapshot>>(emptyList())
+
+    override fun observeAll(): Flow<List<DailySnapshot>> = flow
+
+    override fun observeByAccount(accountId: Long): Flow<List<DailySnapshot>> =
+        flow.map { list -> list.filter { it.accountId == accountId } }
+
+    override suspend fun upsert(snapshot: DailySnapshot) {
+        store.snapshots[snapshot.date to snapshot.accountId] = snapshot
+        flow.value = store.snapshots.values.toList()
+    }
+}
+
+class FakeUserPreferencesRepository(
+    initial: AppPreferences = AppPreferences(),
+) : UserPreferencesRepository {
+    private val state = MutableStateFlow(initial)
+    override val preferencesFlow: Flow<AppPreferences> = state
+
+    override suspend fun getSnapshot(): AppPreferences = state.value
+
+    override suspend fun setAdjustCostWithDividendInventory(enabled: Boolean) {
+        state.value = state.value.copy(adjustCostWithDividendInventory = enabled)
+    }
+
+    override suspend fun setAdjustCostWithDividendRealized(enabled: Boolean) {
+        state.value = state.value.copy(adjustCostWithDividendRealized = enabled)
+    }
+
+    override suspend fun setIncludeFeeDiscountInUnrealized(enabled: Boolean) {
+        state.value = state.value.copy(includeFeeDiscountInUnrealized = enabled)
+    }
+
+    override suspend fun setFeeRoundingMode(mode: FeeRoundingMode) {
+        state.value = state.value.copy(feeRoundingMode = mode)
+    }
+
+    override suspend fun setManualLotSelectionEnabled(enabled: Boolean) {
+        state.value = state.value.copy(manualLotSelectionEnabled = enabled)
+    }
+
+    override suspend fun setShowHomeAnnualizedReturn(enabled: Boolean) {
+        state.value = state.value.copy(showHomeAnnualizedReturn = enabled)
+    }
+
+    override suspend fun setPinInventorySummaryBar(enabled: Boolean) {
+        state.value = state.value.copy(pinInventorySummaryBar = enabled)
+    }
+
+    override suspend fun setPrivacyMaskEnabled(enabled: Boolean) {
+        state.value = state.value.copy(privacyMaskEnabled = enabled)
+    }
+
+    override suspend fun togglePrivacyMask() {
+        state.value = state.value.copy(privacyMaskEnabled = !state.value.privacyMaskEnabled)
+    }
+
+    override suspend fun setPreventRecentsScreenshot(enabled: Boolean) {
+        state.value = state.value.copy(preventRecentsScreenshot = enabled)
+    }
+
+    override suspend fun setKeepScreenOn(enabled: Boolean) {
+        state.value = state.value.copy(keepScreenOn = enabled)
+    }
+
+    override suspend fun setThemeMode(themeMode: ThemeMode) {
+        state.value = state.value.copy(themeMode = themeMode)
+    }
+
+    override suspend fun toggleThemeMode() {
+        val next = if (state.value.themeMode == ThemeMode.DARK) ThemeMode.LIGHT else ThemeMode.DARK
+        state.value = state.value.copy(themeMode = next)
+    }
+
+    override suspend fun setBiometricLockEnabled(enabled: Boolean) {
+        state.value = state.value.copy(biometricLockEnabled = enabled)
+    }
+}

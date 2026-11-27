@@ -1,0 +1,672 @@
+package tw.com.investlife.ui.account.detail.tabs
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
+import tw.com.investlife.domain.usecase.LotAllocation
+import tw.com.investlife.domain.usecase.TradeCostBreakdown
+import tw.com.investlife.ui.account.detail.RealizedStockGroupUiModel
+import tw.com.investlife.ui.account.detail.RealizedTabState
+import tw.com.investlife.ui.account.detail.SellableHoldingOption
+import tw.com.investlife.ui.components.AppBottomSheet
+import tw.com.investlife.ui.components.FinancialText
+import tw.com.investlife.ui.components.MetricCard
+import tw.com.investlife.ui.components.PrivacyMaskableText
+import tw.com.investlife.ui.components.ProfitLossBadge
+import tw.com.investlife.ui.theme.InvestLifeTheme
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+
+@Composable
+fun AccountRealizedTab(
+    state: RealizedTabState,
+    isPrivacyMode: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val spacing = InvestLifeTheme.spacing
+    val colors = InvestLifeTheme.colors
+    var expandedSymbols by remember { mutableStateOf(setOf<String>()) }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            horizontal = spacing.screenHorizontal,
+            vertical = spacing.elementSpacing,
+        ),
+        verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
+    ) {
+        item(key = "realized_summary", contentType = "RealizedSummary") {
+            MetricCard(
+                title = "累積實現損益摘要",
+                featured = true,
+                headerTrailing = {
+                    ProfitLossBadge(
+                        value = state.totalReturnRatePercent,
+                        isMasked = isPrivacyMode,
+                    )
+                },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text(
+                            text = "總實現損益",
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.textSecondary,
+                        )
+                        PrivacyMaskableText(
+                            amount = state.totalRealizedPnl,
+                            style = InvestLifeTheme.financialTypography.primaryAsset,
+                            trendColoring = true,
+                            isMasked = isPrivacyMode,
+                            prefix = "NT$ ",
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "已沖銷持有成本",
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.textSecondary,
+                        )
+                        PrivacyMaskableText(
+                            amount = state.totalHoldingCost,
+                            style = InvestLifeTheme.financialTypography.cardMetric,
+                            color = colors.textSecondary,
+                            isMasked = isPrivacyMode,
+                            prefix = "NT$ ",
+                        )
+                    }
+                }
+            }
+        }
+
+        if (state.groups.isEmpty()) {
+            item(key = "realized_empty", contentType = "EmptyState") {
+                MetricCard(title = "尚無已實現損益紀錄") {
+                    Text(
+                        text = "賣出持有部位或回補空單後，系統將自動產生逐筆沖銷明細。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textSecondary,
+                    )
+                }
+            }
+        } else {
+            items(
+                items = state.groups,
+                key = { group -> "realized_${group.stockSymbol}" },
+                contentType = { "RealizedGroupCard" },
+            ) { group ->
+                val isExpanded = group.stockSymbol in expandedSymbols
+                RealizedStockGroupCard(
+                    group = group,
+                    isExpanded = isExpanded,
+                    isPrivacyMode = isPrivacyMode,
+                    onToggleExpand = {
+                        expandedSymbols = if (isExpanded) {
+                            expandedSymbols - group.stockSymbol
+                        } else {
+                            expandedSymbols + group.stockSymbol
+                        }
+                    },
+                )
+            }
+        }
+
+        item(key = "realized_bottom_spacer", contentType = "Spacer") {
+            Spacer(modifier = Modifier.height(72.dp))
+        }
+    }
+}
+
+@Composable
+private fun RealizedStockGroupCard(
+    group: RealizedStockGroupUiModel,
+    isExpanded: Boolean,
+    isPrivacyMode: Boolean,
+    onToggleExpand: () -> Unit,
+) {
+    val colors = InvestLifeTheme.colors
+    val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
+
+    MetricCard(
+        title = "${group.stockSymbol} ${group.stockName}",
+        onClick = onToggleExpand,
+        headerTrailing = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ProfitLossBadge(
+                    value = group.returnRatePercent,
+                    isMasked = isPrivacyMode,
+                )
+                Icon(
+                    imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (isExpanded) "收合明細" else "展開明細",
+                    tint = colors.textSecondary,
+                )
+            }
+        },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column {
+                Text(
+                    text = "已沖銷股數",
+                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                    color = colors.textSecondary,
+                )
+                FinancialText(
+                    amount = group.totalMatchedShares,
+                    style = InvestLifeTheme.financialTypography.listValue,
+                    suffix = " 股",
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = "實現損益",
+                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                    color = colors.textSecondary,
+                )
+                PrivacyMaskableText(
+                    amount = group.totalRealizedPnl,
+                    style = InvestLifeTheme.financialTypography.cardMetric,
+                    trendColoring = true,
+                    isMasked = isPrivacyMode,
+                    prefix = "NT$ ",
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = isExpanded) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                HorizontalDivider(color = colors.cardBorder)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "買進均價",
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.textSecondary,
+                        )
+                        FinancialText(
+                            amount = group.avgBuyCost,
+                            style = InvestLifeTheme.financialTypography.listValue,
+                            scale = 2,
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "賣出均價",
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.textSecondary,
+                        )
+                        FinancialText(
+                            amount = group.avgSellPrice,
+                            style = InvestLifeTheme.financialTypography.listValue,
+                            scale = 2,
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.End,
+                    ) {
+                        Text(
+                            text = "手續費 / 稅",
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.textSecondary,
+                        )
+                        FinancialText(
+                            text = "${group.totalFee.toPlainString()} / ${group.totalTax.toPlainString()}",
+                            style = InvestLifeTheme.financialTypography.listValue,
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = colors.cardBorder)
+                Text(
+                    text = "逐筆配對明細 (${group.matches.size} 筆)",
+                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                    color = colors.textSecondary,
+                )
+
+                group.matches.forEach { match ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${match.openDate.format(dateFormatter)} → ${match.closeDate.format(dateFormatter)}",
+                                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                color = colors.textPrimary,
+                            )
+                            FinancialText(
+                                text = "${match.matchedShares.stripTrailingZeros().toPlainString()} 股 · 成本 ${match.openUnitCost.toPlainString()} → 賣 ${match.closePrice.toPlainString()}",
+                                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                color = colors.textSecondary,
+                            )
+                        }
+                        PrivacyMaskableText(
+                            amount = match.realizedPnl,
+                            style = InvestLifeTheme.financialTypography.listValue,
+                            trendColoring = true,
+                            isMasked = isPrivacyMode,
+                            prefix = "NT$ ",
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddSellTradeBottomSheet(
+    sellableHoldings: List<SellableHoldingOption>,
+    manualLotSelectionEnabled: Boolean,
+    onDismissRequest: () -> Unit,
+    onPreviewCost: (String, TradeType, BigDecimal, BigDecimal) -> TradeCostBreakdown?,
+    onSubmitSell: (
+        stockSymbol: String,
+        stockName: String,
+        tradeType: TradeType,
+        shares: BigDecimal,
+        price: BigDecimal,
+        date: LocalDate,
+        note: String,
+        selectedLots: List<LotAllocation>?,
+        onSuccess: () -> Unit,
+    ) -> Unit,
+) {
+    val sellTypes = remember {
+        listOf(
+            TradeType.SELL_CASH to "現股賣出",
+            TradeType.SELL_MARGIN to "融資賣出",
+            TradeType.BUY_SHORT to "融券買進回補",
+            TradeType.DAY_TRADE_BUY_FIRST to "現沖買進",
+        )
+    }
+
+    var selectedHolding by remember(sellableHoldings) {
+        mutableStateOf(sellableHoldings.firstOrNull())
+    }
+    var selectedType by remember { mutableStateOf(TradeType.SELL_CASH) }
+    var date by remember { mutableStateOf(LocalDate.now()) }
+    var showDatePicker by remember { mutableStateOf(false) }
+
+    val splitAdjuster = remember { ApplyStockSplitUseCase() }
+    val holding = selectedHolding
+    val effectiveLots = remember(holding, date) {
+        if (holding == null) {
+            emptyList()
+        } else if (holding.rawLots.isNotEmpty()) {
+            holding.rawLots
+                .filter { !it.buyDate.isAfter(date) && it.remainingShares > BigDecimal.ZERO }
+                .map { lot -> splitAdjuster.adjustLot(lot, holding.splits, date) }
+                .filter { it.adjustedRemainingShares > BigDecimal.ZERO }
+        } else {
+            holding.lots
+                .filter { !it.lot.buyDate.isAfter(date) && it.adjustedRemainingShares > BigDecimal.ZERO }
+        }
+    }
+    val effectiveAvailableShares = remember(effectiveLots) {
+        effectiveLots.fold(BigDecimal.ZERO) { acc, lot -> acc.add(lot.adjustedRemainingShares) }
+    }
+
+    var sharesInput by remember(selectedHolding, effectiveAvailableShares) {
+        mutableStateOf(effectiveAvailableShares.stripTrailingZeros().toPlainString())
+    }
+    var priceInput by remember(selectedHolding) {
+        mutableStateOf(selectedHolding?.latestPrice?.stripTrailingZeros()?.toPlainString().orEmpty())
+    }
+    var noteInput by remember { mutableStateOf("") }
+
+    val selectedLotMap = remember(selectedHolding, manualLotSelectionEnabled) {
+        mutableStateMapOf<Long, Boolean>()
+    }
+
+    val parsedShares = if (manualLotSelectionEnabled && holding != null) {
+        effectiveLots
+            .filter { selectedLotMap[it.lot.id] == true }
+            .fold(BigDecimal.ZERO) { acc, lot -> acc.add(lot.adjustedRemainingShares) }
+    } else {
+        sharesInput.trim().replace(",", "").let { runCatching { BigDecimal(it) }.getOrNull() }
+    }
+    val parsedPrice = priceInput.trim().replace(",", "").let { runCatching { BigDecimal(it) }.getOrNull() }
+
+    val previewCost = if (holding != null && parsedShares != null && parsedShares > BigDecimal.ZERO &&
+        parsedPrice != null && parsedPrice > BigDecimal.ZERO
+    ) {
+        onPreviewCost(holding.stockSymbol, selectedType, parsedShares, parsedPrice)
+    } else {
+        null
+    }
+
+    // 預估沖銷成本與預估實現損益
+    val estimatedCostBasis = remember(effectiveLots, parsedShares, manualLotSelectionEnabled, selectedLotMap.toMap()) {
+        if (effectiveLots.isEmpty() || parsedShares == null || parsedShares <= BigDecimal.ZERO) {
+            BigDecimal.ZERO
+        } else if (manualLotSelectionEnabled) {
+            effectiveLots
+                .filter { selectedLotMap[it.lot.id] == true }
+                .fold(BigDecimal.ZERO) { acc, lot -> acc.add(lot.costBasis) }
+        } else {
+            var remaining: BigDecimal = parsedShares
+            var sum = BigDecimal.ZERO
+            for (lot in effectiveLots) {
+                if (remaining <= BigDecimal.ZERO) break
+                val take = remaining.min(lot.adjustedRemainingShares)
+                val sliceCost = if (take.compareTo(lot.adjustedRemainingShares) == 0) {
+                    lot.costBasis
+                } else {
+                    take.multiply(lot.adjustedUnitCost)
+                }
+                sum = sum.add(sliceCost)
+                remaining = remaining.subtract(take)
+            }
+            sum.setScale(0, RoundingMode.HALF_UP)
+        }
+    }
+    val estimatedPnl = previewCost?.let { cost ->
+        if (selectedType.isSellSide) cost.netAmount.subtract(estimatedCostBasis)
+        else estimatedCostBasis.subtract(cost.netAmount)
+    }
+
+    val colors = InvestLifeTheme.colors
+    val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
+
+    AppBottomSheet(
+        onDismissRequest = onDismissRequest,
+        title = "新增賣出／沖銷交易",
+        subtitle = if (manualLotSelectionEnabled) "已開啟手動指定沖銷批次" else "系統將依 FIFO 先進先出自動沖銷",
+    ) {
+        if (sellableHoldings.isEmpty()) {
+            Text(
+                text = "目前無可賣出之庫存部位。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.textSecondary,
+            )
+        } else {
+            Text(
+                text = "選擇庫存標的（依最近交易排序）",
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.textSecondary,
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(sellableHoldings, key = { it.stockSymbol }) { item ->
+                    FilterChip(
+                        selected = holding?.stockSymbol == item.stockSymbol,
+                        onClick = {
+                            selectedHolding = item
+                            selectedLotMap.clear()
+                        },
+                        label = { Text("${item.stockSymbol} ${item.stockName}") },
+                    )
+                }
+            }
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(sellTypes) { (type, label) ->
+                    FilterChip(
+                        selected = selectedType == type,
+                        onClick = { selectedType = type },
+                        label = { Text(label) },
+                    )
+                }
+            }
+
+            if (manualLotSelectionEnabled && holding != null) {
+                MetricCard(title = "勾選欲沖銷之庫存批次") {
+                    if (effectiveLots.isEmpty()) {
+                        Text(
+                            text = "於所選交易日 ${date.format(dateFormatter)} 尚無可沖銷批次。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
+                    } else {
+                        effectiveLots.forEach { adjLot ->
+                            val checked = selectedLotMap[adjLot.lot.id] == true
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = { isChecked ->
+                                            selectedLotMap[adjLot.lot.id] = isChecked
+                                        },
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "買進日 ${adjLot.lot.buyDate.format(dateFormatter)}",
+                                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                            color = colors.textPrimary,
+                                        )
+                                        FinancialText(
+                                            text = "${adjLot.adjustedRemainingShares.stripTrailingZeros().toPlainString()} 股 @ ${adjLot.adjustedUnitCost.setScale(2, RoundingMode.HALF_UP)}",
+                                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                            color = colors.textSecondary,
+                                        )
+                                    }
+                                }
+                                FinancialText(
+                                    amount = adjLot.costBasis,
+                                    style = InvestLifeTheme.financialTypography.listValue,
+                                    prefix = "NT$ ",
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = if (manualLotSelectionEnabled) {
+                        parsedShares?.stripTrailingZeros()?.toPlainString() ?: "0"
+                    } else {
+                        sharesInput
+                    },
+                    onValueChange = { if (!manualLotSelectionEnabled) sharesInput = it },
+                    enabled = !manualLotSelectionEnabled,
+                    label = { Text("賣出股數 (上限 ${effectiveAvailableShares.stripTrailingZeros().toPlainString()})") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = priceInput,
+                    onValueChange = { priceInput = it },
+                    label = { Text("成交單價 *") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(
+                    onClick = { showDatePicker = true },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Icon(Icons.Rounded.CalendarMonth, contentDescription = null)
+                    Text(" ${date.format(dateFormatter)}")
+                }
+                OutlinedTextField(
+                    value = noteInput,
+                    onValueChange = { noteInput = it },
+                    label = { Text("備註") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            if (previewCost != null && estimatedPnl != null) {
+                MetricCard(title = "預估結算") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column {
+                            Text(
+                                text = "應收股款淨額",
+                                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                color = colors.textSecondary,
+                            )
+                            FinancialText(
+                                amount = previewCost.netAmount,
+                                style = InvestLifeTheme.financialTypography.cardMetric,
+                                color = colors.brandAccent,
+                                prefix = "NT$ ",
+                            )
+                            FinancialText(
+                                text = "手續費 ${previewCost.fee.toPlainString()} · 證交稅 ${previewCost.tax.toPlainString()}",
+                                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                color = colors.textSecondary,
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "預估實現損益",
+                                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                color = colors.textSecondary,
+                            )
+                            FinancialText(
+                                amount = estimatedPnl,
+                                style = InvestLifeTheme.financialTypography.cardMetric,
+                                trendColoring = true,
+                                prefix = "NT$ ",
+                            )
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = {
+                    val target = holding ?: return@Button
+                    val shares = parsedShares ?: return@Button
+                    val price = parsedPrice ?: return@Button
+                    val allocations = if (manualLotSelectionEnabled) {
+                        effectiveLots
+                            .filter { selectedLotMap[it.lot.id] == true }
+                            .map { LotAllocation(it.lot.id, it.adjustedRemainingShares) }
+                    } else {
+                        null
+                    }
+                    onSubmitSell(
+                        target.stockSymbol,
+                        target.stockName,
+                        selectedType,
+                        shares,
+                        price,
+                        date,
+                        noteInput,
+                        allocations,
+                    ) {
+                        onDismissRequest()
+                    }
+                },
+                enabled = holding != null &&
+                    parsedShares != null && parsedShares > BigDecimal.ZERO &&
+                    parsedShares <= effectiveAvailableShares &&
+                    parsedPrice != null && parsedPrice > BigDecimal.ZERO,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Text("確認沖銷賣出")
+            }
+        }
+    }
+
+    if (showDatePicker) {
+        val millis = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val pickerState = rememberDatePickerState(initialSelectedDateMillis = millis)
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pickerState.selectedDateMillis?.let { m ->
+                            date = Instant.ofEpochMilli(m).atZone(ZoneOffset.UTC).toLocalDate()
+                        }
+                        showDatePicker = false
+                    },
+                ) { Text("確定") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text("取消") }
+            },
+        ) { DatePicker(state = pickerState) }
+    }
+}

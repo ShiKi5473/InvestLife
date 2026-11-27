@@ -1,0 +1,834 @@
+package tw.com.investlife.ui.home
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.CallSplit
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.AccountBalance
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.ThemeMode
+import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.ui.components.BadgeTone
+import tw.com.investlife.ui.components.BrandLogoBadge
+import tw.com.investlife.ui.components.FinancialText
+import tw.com.investlife.ui.components.MetricCard
+import tw.com.investlife.ui.components.PrivacyMaskableText
+import tw.com.investlife.ui.components.ProfitLossBadge
+import tw.com.investlife.ui.theme.InvestLifeTheme
+import java.math.BigDecimal
+import java.time.format.DateTimeFormatter
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreen(
+    uiState: HomeUiState,
+    onTogglePrivacy: () -> Unit,
+    onToggleTheme: () -> Unit,
+    onAddAccount: () -> Unit,
+    onEditAccount: (Long) -> Unit,
+    onDeleteAccount: (Long) -> Unit,
+    onToggleIncludeInSummary: (Account) -> Unit,
+    onOpenAccountDetail: (Long) -> Unit,
+    onOpenAnalysis: () -> Unit,
+    onOpenProfitCalculator: () -> Unit,
+    onOpenStockSplitManage: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    var pendingDeleteAccount by remember { mutableStateOf<Account?>(null) }
+
+    val colors = InvestLifeTheme.colors
+    val spacing = InvestLifeTheme.spacing
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        modifier = modifier,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    BrandLogoBadge(
+                        size = 46.dp,
+                        contentDescription = "InvestLife Logo",
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "InvestLife 台股記帳",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = colors.textPrimary,
+                        )
+                        Text(
+                            text = "PRIVATE WEALTH · 精準帳務",
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.brandAccent,
+                        )
+                    }
+                }
+                HorizontalDivider(color = colors.cardBorder)
+                Spacer(modifier = Modifier.height(8.dp))
+                NavigationDrawerItem(
+                    label = { Text("投資分析") },
+                    selected = false,
+                    icon = { Icon(Icons.AutoMirrored.Rounded.TrendingUp, contentDescription = null) },
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onOpenAnalysis()
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+                NavigationDrawerItem(
+                    label = { Text("損益試算機") },
+                    selected = false,
+                    icon = { Icon(Icons.Rounded.Calculate, contentDescription = null) },
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onOpenProfitCalculator()
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+                NavigationDrawerItem(
+                    label = { Text("股票分割管理") },
+                    selected = false,
+                    icon = { Icon(Icons.AutoMirrored.Rounded.CallSplit, contentDescription = null) },
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onOpenStockSplitManage()
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+                NavigationDrawerItem(
+                    label = { Text("系統設定") },
+                    selected = false,
+                    icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onOpenSettings()
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+            }
+        },
+    ) {
+        Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding(),
+            containerColor = colors.background,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            topBar = {
+                TopAppBar(
+                    navigationIcon = {
+                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Menu,
+                                contentDescription = "開啟功能選單",
+                                tint = colors.textPrimary,
+                            )
+                        }
+                    },
+                    title = {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            BrandLogoBadge(
+                                size = 28.dp,
+                                contentDescription = null,
+                            )
+                            Text(
+                                text = "台股資產總覽",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = colors.background,
+                    ),
+                    actions = {
+                        IconButton(onClick = onTogglePrivacy) {
+                            Icon(
+                                imageVector = if (uiState.isPrivacyMode) {
+                                    Icons.Rounded.VisibilityOff
+                                } else {
+                                    Icons.Rounded.Visibility
+                                },
+                                contentDescription = if (uiState.isPrivacyMode) "顯示金額" else "隱藏金額",
+                                tint = colors.textSecondary,
+                            )
+                        }
+                        IconButton(onClick = onToggleTheme) {
+                            Icon(
+                                imageVector = if (uiState.themeMode == ThemeMode.DARK) {
+                                    Icons.Rounded.LightMode
+                                } else {
+                                    Icons.Rounded.DarkMode
+                                },
+                                contentDescription = "切換深淺主題",
+                                tint = colors.textSecondary,
+                            )
+                        }
+                    },
+                )
+            },
+            floatingActionButton = {
+                FloatingActionButton(
+                    onClick = onAddAccount,
+                    containerColor = colors.brandAccent,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "新增證券帳戶",
+                    )
+                }
+            },
+        ) { innerPadding ->
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(
+                    horizontal = spacing.screenHorizontal,
+                    vertical = spacing.elementSpacing,
+                ),
+                verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
+            ) {
+                item(key = "home_hero_summary", contentType = "HeroSummary") {
+                    HomeHeroSummaryCard(summary = uiState.summary)
+                }
+
+                item(key = "home_quick_cards", contentType = "QuickCards") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
+                    ) {
+                        MetricCard(
+                            title = "投資分析",
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenAnalysis,
+                            headerTrailing = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.TrendingUp,
+                                    contentDescription = null,
+                                    tint = colors.brandAccent,
+                                )
+                            },
+                        ) {
+                            Text(
+                                text = "資產配置與報酬趨勢",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "點擊查看彙總圖表",
+                                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                color = colors.textSecondary,
+                            )
+                        }
+
+                        MetricCard(
+                            title = "本月預估股利 (${uiState.monthlyDividend.yearMonthLabel})",
+                            modifier = Modifier.weight(1f),
+                            headerTrailing = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Payments,
+                                    contentDescription = null,
+                                    tint = colors.warning,
+                                )
+                            },
+                        ) {
+                            PrivacyMaskableText(
+                                amount = uiState.monthlyDividend.estimatedCashTotal,
+                                style = InvestLifeTheme.financialTypography.cardMetric,
+                                prefix = "NT$ ",
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "${uiState.monthlyDividend.recordCount} 筆",
+                                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                    color = colors.textSecondary,
+                                )
+                                FinancialText(
+                                    amount = uiState.monthlyDividend.estimatedStockSharesTotal,
+                                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                    color = colors.textSecondary,
+                                    scale = 2,
+                                    prefix = "配股 ",
+                                    suffix = " 股",
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item(key = "accounts_section_header", contentType = "SectionHeader") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "證券帳戶 (${uiState.accounts.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.textPrimary,
+                        )
+                        TextButton(onClick = onAddAccount) {
+                            Text("新增帳戶")
+                        }
+                    }
+                }
+
+                if (uiState.accounts.isEmpty() && !uiState.isLoading) {
+                    item(key = "accounts_empty", contentType = "EmptyState") {
+                        MetricCard(
+                            title = "尚無證券帳戶",
+                            onClick = onAddAccount,
+                            headerTrailing = {
+                                Icon(
+                                    imageVector = Icons.Rounded.AccountBalance,
+                                    contentDescription = null,
+                                    tint = colors.brandAccent,
+                                )
+                            },
+                        ) {
+                            Text(
+                                text = "點擊此卡片或右下角「+」建立您的第一個台股證券帳戶，支援自訂券商折數與低消。",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textSecondary,
+                            )
+                        }
+                    }
+                } else {
+                    items(
+                        items = uiState.accounts,
+                        key = { card -> "account_${card.account.id}" },
+                        contentType = { "AccountCard" },
+                    ) { card ->
+                        BrokerAccountSummaryCard(
+                            model = card,
+                            isPrivacyMode = uiState.isPrivacyMode,
+                            onClick = { onOpenAccountDetail(card.account.id) },
+                            onToggleIncludeInSummary = { onToggleIncludeInSummary(card.account) },
+                            onEdit = { onEditAccount(card.account.id) },
+                            onRequestDelete = { pendingDeleteAccount = card.account },
+                        )
+                    }
+                }
+
+                item(key = "recent_transactions_header", contentType = "SectionHeader") {
+                    Text(
+                        text = "最近交易（近 5 筆）",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                        modifier = Modifier.padding(top = spacing.microSpacing),
+                    )
+                }
+
+                if (uiState.recentTransactions.isEmpty()) {
+                    item(key = "recent_transactions_empty", contentType = "EmptyState") {
+                        MetricCard(title = "尚無交易紀錄") {
+                            Text(
+                                text = "進入任一帳戶即可快速新增買進、賣出與股利發放紀錄。",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textSecondary,
+                            )
+                        }
+                    }
+                } else {
+                    items(
+                        items = uiState.recentTransactions,
+                        key = { tx -> "recent_tx_${tx.id}" },
+                        contentType = { "RecentTransactionRow" },
+                    ) { tx ->
+                        RecentTransactionRowCard(
+                            tx = tx,
+                            onClick = { onOpenAccountDetail(tx.accountId) },
+                        )
+                    }
+                }
+
+                item(key = "home_bottom_spacer", contentType = "Spacer") {
+                    Spacer(modifier = Modifier.height(72.dp))
+                }
+            }
+        }
+    }
+
+    pendingDeleteAccount?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteAccount = null },
+            title = { Text("刪除帳戶「${target.name}」？") },
+            text = { Text("此操作將同步刪除該帳戶下所有交易、庫存、資金進出與股利紀錄，且無法復原。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteAccount(target.id)
+                        pendingDeleteAccount = null
+                    },
+                ) {
+                    Text("確認刪除", color = colors.profit)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteAccount = null }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun HomeHeroSummaryCard(summary: HomeSummaryUiModel) {
+    val colors = InvestLifeTheme.colors
+    val spacing = InvestLifeTheme.spacing
+
+    MetricCard(
+        title = "計入彙總帳戶 (${summary.includedAccountCount} 戶)",
+        featured = true,
+        headerTrailing = {
+            if (summary.showAnnualizedReturn) {
+                ProfitLossBadge(
+                    text = "XIRR ${summary.annualizedXirrPercent.toPlainString()}%",
+                    tone = BadgeTone.BRAND,
+                )
+            }
+        },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(spacing.microSpacing),
+            ) {
+                Text(
+                    text = "總現值",
+                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                    color = colors.textSecondary,
+                )
+                PrivacyMaskableText(
+                    amount = summary.totalPresentValue,
+                    style = InvestLifeTheme.financialTypography.primaryAsset,
+                    prefix = "NT$ ",
+                )
+            }
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(spacing.microSpacing),
+            ) {
+                Text(
+                    text = "總投入本金",
+                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                    color = colors.textSecondary,
+                )
+                PrivacyMaskableText(
+                    amount = summary.totalInvestedCapital,
+                    style = InvestLifeTheme.financialTypography.cardMetric,
+                    color = colors.textSecondary,
+                    prefix = "NT$ ",
+                )
+            }
+        }
+
+        HorizontalDivider(color = colors.cardBorder)
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(spacing.microSpacing),
+            ) {
+                Text(
+                    text = "今日損益",
+                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                    color = colors.textSecondary,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PrivacyMaskableText(
+                        amount = summary.todayPnl,
+                        style = InvestLifeTheme.financialTypography.cardMetric,
+                        trendColoring = true,
+                        prefix = "NT$ ",
+                    )
+                }
+                ProfitLossBadge(value = summary.todayPnlPercent)
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(spacing.microSpacing),
+            ) {
+                Text(
+                    text = "帳戶總損益",
+                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                    color = colors.textSecondary,
+                )
+                PrivacyMaskableText(
+                    amount = summary.totalPnl,
+                    style = InvestLifeTheme.financialTypography.cardMetric,
+                    trendColoring = true,
+                    prefix = "NT$ ",
+                )
+                ProfitLossBadge(value = summary.totalReturnRatePercent)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrokerAccountSummaryCard(
+    model: AccountCardUiModel,
+    isPrivacyMode: Boolean,
+    onClick: () -> Unit,
+    onToggleIncludeInSummary: () -> Unit,
+    onEdit: () -> Unit,
+    onRequestDelete: () -> Unit,
+) {
+    val colors = InvestLifeTheme.colors
+    val spacing = InvestLifeTheme.spacing
+    var menuExpanded by remember { mutableStateOf(false) }
+    val m = model.metrics
+
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(spacing.cardCornerRadius),
+        color = colors.cardBackground,
+        border = BorderStroke(1.dp, colors.cardBorder),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(spacing.cardPadding),
+            verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
+        ) {
+            // 標題列與右側管理選單
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(18.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(colors.brandAccent),
+                    )
+                    Text(
+                        text = model.account.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    ProfitLossBadge(
+                        text = if (model.account.includeInSummary) "已計入彙總" else "未計入",
+                        tone = if (model.account.includeInSummary) BadgeTone.BRAND else BadgeTone.FLAT,
+                    )
+                }
+
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "帳戶選項",
+                            tint = colors.textSecondary,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(if (model.account.includeInSummary) "移出總覽彙總" else "計入總覽彙總")
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onToggleIncludeInSummary()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("編輯帳戶") },
+                            onClick = {
+                                menuExpanded = false
+                                onEdit()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("刪除帳戶", color = colors.profit) },
+                            onClick = {
+                                menuExpanded = false
+                                onRequestDelete()
+                            },
+                        )
+                    }
+                }
+            }
+
+            // 視覺重點列：帳戶現值 + 整體報酬率 + 未實現損益
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "帳戶現值",
+                        style = InvestLifeTheme.financialTypography.secondaryLabel,
+                        color = colors.textSecondary,
+                    )
+                    PrivacyMaskableText(
+                        amount = m.accountPresentValue,
+                        style = InvestLifeTheme.financialTypography.primaryAsset,
+                        isMasked = isPrivacyMode,
+                        prefix = "NT$ ",
+                    )
+                }
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ProfitLossBadge(
+                        value = m.totalReturnRatePercent,
+                        isMasked = isPrivacyMode,
+                    )
+                    PrivacyMaskableText(
+                        amount = m.unrealizedPnl,
+                        style = InvestLifeTheme.financialTypography.cardMetric,
+                        trendColoring = true,
+                        isMasked = isPrivacyMode,
+                        prefix = "未實現 ",
+                    )
+                }
+            }
+
+            HorizontalDivider(color = colors.cardBorder)
+
+            // 其餘指標 3 欄整齊網格（共完整呈現 11 項指標）
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                MetricGridRow(
+                    items = listOf(
+                        GridMetricItem("投資本金", m.investedCapital, trend = false),
+                        GridMetricItem("帳戶餘額", m.cashBalance, trend = false),
+                        GridMetricItem("股票市值", m.stockMarketValue, trend = false),
+                    ),
+                    isPrivacyMode = isPrivacyMode,
+                )
+                MetricGridRow(
+                    items = listOf(
+                        GridMetricItem(
+                            label = "年化 XIRR",
+                            amount = m.annualizedReturnXirrPercent,
+                            trend = true,
+                            isPercent = true,
+                        ),
+                        GridMetricItem("已實現損益", m.realizedPnl, trend = true),
+                        GridMetricItem("已發現金股息", m.receivedCashDividend, trend = false),
+                    ),
+                    isPrivacyMode = isPrivacyMode,
+                )
+                MetricGridRow(
+                    items = listOf(
+                        GridMetricItem("可提領盈餘", m.withdrawableProfit, trend = false),
+                        GridMetricItem("已提領盈餘", m.withdrawnProfit, trend = false),
+                        GridMetricItem("今日損益", model.todayPnl, trend = true),
+                    ),
+                    isPrivacyMode = isPrivacyMode,
+                )
+            }
+        }
+    }
+}
+
+private data class GridMetricItem(
+    val label: String,
+    val amount: BigDecimal,
+    val trend: Boolean,
+    val isPercent: Boolean = false,
+)
+
+@Composable
+private fun MetricGridRow(
+    items: List<GridMetricItem>,
+    isPrivacyMode: Boolean,
+) {
+    val colors = InvestLifeTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items.forEach { item ->
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = item.label,
+                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                PrivacyMaskableText(
+                    amount = item.amount,
+                    style = InvestLifeTheme.financialTypography.listValue,
+                    isMasked = isPrivacyMode,
+                    trendColoring = item.trend,
+                    scale = if (item.isPercent) 2 else 0,
+                    suffix = if (item.isPercent) "%" else "",
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentTransactionRowCard(
+    tx: RecentTransactionUiModel,
+    onClick: () -> Unit,
+) {
+    val colors = InvestLifeTheme.colors
+    val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
+
+    MetricCard(
+        title = "${tx.accountName} · ${tx.date.format(dateFormatter)}",
+        onClick = onClick,
+        headerTrailing = {
+            ProfitLossBadge(
+                text = tx.tradeType.toDisplayLabel(),
+                tone = if (tx.tradeType.isBuySide) BadgeTone.PROFIT else BadgeTone.LOSS,
+            )
+        },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${tx.stockSymbol} ${tx.stockName}",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                FinancialText(
+                    text = "${tx.shares.stripTrailingZeros().toPlainString()} 股 @ ${tx.price.toPlainString()}",
+                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                    color = colors.textSecondary,
+                )
+            }
+            PrivacyMaskableText(
+                amount = tx.netAmount,
+                style = InvestLifeTheme.financialTypography.cardMetric,
+                prefix = "NT$ ",
+            )
+        }
+    }
+}
+
+fun TradeType.toDisplayLabel(): String = when (this) {
+    TradeType.BUY_CASH -> "現股買進"
+    TradeType.SELL_CASH -> "現股賣出"
+    TradeType.BUY_MARGIN -> "融資買進"
+    TradeType.SELL_MARGIN -> "融資賣出"
+    TradeType.SELL_SHORT -> "融券賣出"
+    TradeType.BUY_SHORT -> "融券買進"
+    TradeType.DAY_TRADE_SELL_FIRST -> "現沖先賣"
+    TradeType.DAY_TRADE_BUY_FIRST -> "現沖先買"
+    TradeType.DAY_TRADE_MARGIN_BUY -> "資沖買進"
+    TradeType.DAY_TRADE_SHORT_SELL -> "券沖賣出"
+}

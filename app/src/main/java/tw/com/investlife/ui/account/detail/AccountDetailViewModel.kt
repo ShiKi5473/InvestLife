@@ -1,0 +1,852 @@
+package tw.com.investlife.ui.account.detail
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.navigation.toRoute
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import tw.com.investlife.data.remote.TwseClosingSyncService
+import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.AppPreferences
+import tw.com.investlife.domain.model.CashFlow
+import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.Dividend
+import tw.com.investlife.domain.model.FinancialConstants
+import tw.com.investlife.domain.model.InventoryLot
+import tw.com.investlife.domain.model.StockQuote
+import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.TradeLotMatch
+import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.domain.model.Transaction
+import tw.com.investlife.domain.model.TwStockCatalog
+import tw.com.investlife.domain.repository.AccountRepository
+import tw.com.investlife.domain.repository.CashFlowRepository
+import tw.com.investlife.domain.repository.DividendRepository
+import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.StockQuoteRepository
+import tw.com.investlife.domain.repository.StockSplitRepository
+import tw.com.investlife.domain.repository.TradeLotMatchRepository
+import tw.com.investlife.domain.repository.TransactionRepository
+import tw.com.investlife.domain.repository.UserPreferencesRepository
+import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
+import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
+import tw.com.investlife.domain.usecase.CalculateDividendNhiUseCase
+import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
+import tw.com.investlife.domain.usecase.CashFlowInputMode
+import tw.com.investlife.domain.usecase.CashFlowPreview
+import tw.com.investlife.domain.usecase.DividendCalculationResult
+import tw.com.investlife.domain.usecase.ExecuteTradeRequest
+import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
+import tw.com.investlife.domain.usecase.LotAllocation
+import tw.com.investlife.domain.usecase.RecordCashFlowUseCase
+import tw.com.investlife.domain.usecase.StockSymbolClassifier
+import tw.com.investlife.domain.usecase.TradeCostBreakdown
+import tw.com.investlife.ui.navigation.AppDestination
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.LocalDate
+import javax.inject.Inject
+
+@HiltViewModel
+class AccountDetailViewModel @Inject constructor(
+    savedStateHandle: SavedStateHandle,
+    private val accountRepository: AccountRepository,
+    private val cashFlowRepository: CashFlowRepository,
+    private val transactionRepository: TransactionRepository,
+    private val inventoryLotRepository: InventoryLotRepository,
+    private val tradeLotMatchRepository: TradeLotMatchRepository,
+    private val dividendRepository: DividendRepository,
+    private val stockSplitRepository: StockSplitRepository,
+    private val stockQuoteRepository: StockQuoteRepository,
+    private val userPreferencesRepository: UserPreferencesRepository,
+    private val calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
+    private val calculateTradeCostUseCase: CalculateTradeCostUseCase,
+    private val applyStockSplitUseCase: ApplyStockSplitUseCase,
+    private val executeTradeUseCase: ExecuteTradeUseCase,
+    private val recordCashFlowUseCase: RecordCashFlowUseCase,
+    private val calculateDividendNhiUseCase: CalculateDividendNhiUseCase,
+    private val twseClosingSyncService: TwseClosingSyncService,
+) : ViewModel() {
+
+    init {
+        viewModelScope.launch {
+            runCatching { twseClosingSyncService.ensureMarketDirectoryPopulated() }
+        }
+    }
+
+    private val accountId: Long = savedStateHandle.toRoute<AppDestination.AccountDetail>().accountId
+
+    private val controlState = MutableStateFlow(DetailControlState())
+    private val errorState = MutableStateFlow<String?>(null)
+
+    private val accountFlow: Flow<Account?> = accountRepository.observeAccounts().combine(
+        MutableStateFlow(accountId),
+    ) { list, id -> list.firstOrNull { it.id == id } }
+
+    private val ledgerBundleFlow: Flow<AccountLedgerBundle> = combine(
+        accountFlow,
+        cashFlowRepository.observeByAccount(accountId),
+        transactionRepository.observeByAccount(accountId),
+        inventoryLotRepository.observeOpenLotsByAccount(accountId),
+        tradeLotMatchRepository.observeByAccount(accountId),
+    ) { account, cashFlows, txs, openLots, matches ->
+        AccountLedgerBundle(
+            account = account,
+            cashFlows = cashFlows,
+            transactions = txs,
+            openLots = openLots,
+            matches = matches,
+        )
+    }
+
+    private val marketBundleFlow: Flow<MarketAndConfigBundle> = combine(
+        dividendRepository.observeByAccount(accountId),
+        stockSplitRepository.observeAllSplits(),
+        stockQuoteRepository.observeAllQuotes(),
+        userPreferencesRepository.preferencesFlow,
+    ) { dividends, splits, quotes, prefs ->
+        MarketAndConfigBundle(
+            dividends = dividends,
+            splits = splits,
+            quotes = quotes,
+            prefs = prefs,
+        )
+    }
+
+    val uiState: StateFlow<AccountDetailUiState> = combine(
+        ledgerBundleFlow,
+        marketBundleFlow,
+        controlState,
+        errorState,
+    ) { ledger, market, ctrl, err ->
+        buildUiState(ledger, market, ctrl, err)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = AccountDetailUiState(),
+    )
+
+    private suspend fun buildUiState(
+        ledger: AccountLedgerBundle,
+        market: MarketAndConfigBundle,
+        ctrl: DetailControlState,
+        err: String?,
+    ): AccountDetailUiState {
+        val account = ledger.account ?: return AccountDetailUiState(
+            isLoading = false,
+            account = null,
+            selectedTab = ctrl.selectedTab,
+            errorMessage = err,
+        )
+
+        val today = LocalDate.now()
+        val quoteMap = market.quotes.associateBy { it.symbol }
+        val priceMap = market.quotes.associate { it.symbol to it.lastPrice }
+        val prefs = market.prefs
+
+        val metrics = calculateAccountMetricsUseCase(
+            accountId = account.id,
+            currentPrices = priceMap,
+            valuationDate = today,
+        )
+
+        // 股票代號與名稱索引
+        val nameBySymbol = buildMap<String, String> {
+            ledger.transactions.forEach { put(it.stockSymbol, it.stockName) }
+            market.dividends.forEach { if (it.stockName.isNotBlank()) putIfAbsent(it.stockSymbol, it.stockName) }
+            market.quotes.forEach { if (it.name.isNotBlank()) putIfAbsent(it.symbol, it.name) }
+        }
+
+        val availableStocks = nameBySymbol.entries
+            .sortedBy { it.key }
+            .map { StockFilterOption(it.key, it.value) }
+
+        val recentTenStocks = ledger.transactions
+            .sortedWith(compareByDescending<Transaction> { it.date }.thenByDescending { it.id })
+            .distinctBy { it.stockSymbol }
+            .take(10)
+            .map { StockFilterOption(it.stockSymbol, it.stockName) }
+
+        // 分頁 A：帳戶資金
+        val totalDeposited = ledger.cashFlows
+            .filter { it.type == CashFlowType.ADD_CAPITAL || it.type == CashFlowType.REPLENISH }
+            .fold(BigDecimal.ZERO) { acc, cf -> acc.add(cf.amount) }
+        val totalWithdrawn = ledger.cashFlows
+            .filter { it.type == CashFlowType.WITHDRAW_PROFIT || it.type == CashFlowType.WITHDRAW_CAPITAL }
+            .fold(BigDecimal.ZERO) { acc, cf -> acc.add(cf.amount) }
+
+        val filteredCashFlows = ledger.cashFlows
+            .filter { ctrl.dateRangeFilter.matches(it.date, today) }
+            .let { list ->
+                when (ctrl.cashFlowSort) {
+                    CashFlowSortOption.DATE_DESC ->
+                        list.sortedWith(compareByDescending<CashFlow> { it.date }.thenByDescending { it.id })
+                    CashFlowSortOption.DATE_ASC ->
+                        list.sortedWith(compareBy<CashFlow> { it.date }.thenBy { it.id })
+                    CashFlowSortOption.AMOUNT_DESC -> list.sortedByDescending { it.amount }
+                    CashFlowSortOption.AMOUNT_ASC -> list.sortedBy { it.amount }
+                }
+            }
+
+        val fundsTab = FundsTabState(
+            totalDeposited = totalDeposited,
+            totalWithdrawn = totalWithdrawn,
+            cashBalance = metrics.cashBalance,
+            investedCapital = metrics.investedCapital,
+            withdrawableProfit = metrics.withdrawableProfit,
+            items = filteredCashFlows,
+        )
+
+        // 分頁 B：庫存損益
+        val receivedDivBySymbol = market.dividends
+            .filter { !it.payDate.isAfter(today) }
+            .groupBy { it.stockSymbol }
+            .mapValues { (_, items) -> items.fold(BigDecimal.ZERO) { acc, d -> acc.add(d.netCash) } }
+
+        val openLongLots = ledger.openLots.filter { lot ->
+            val originType = ledger.transactions.firstOrNull { it.id == lot.buyTxId }?.tradeType
+            originType != TradeType.SELL_SHORT &&
+                originType != TradeType.DAY_TRADE_SHORT_SELL &&
+                originType != TradeType.DAY_TRADE_SELL_FIRST
+        }
+
+        val adjustedSummaries = applyStockSplitUseCase.adjustHoldings(
+            lots = openLongLots,
+            allSplits = market.splits,
+            asOfDate = today,
+            receivedDividendsBySymbol = receivedDivBySymbol,
+            adjustCostWithDividendInventory = prefs.adjustCostWithDividendInventory,
+        )
+
+        val effectiveUnrealizedDiscount = if (prefs.includeFeeDiscountInUnrealized) {
+            account.feeDiscount
+        } else {
+            BigDecimal.ONE
+        }
+
+        val rawHoldings = adjustedSummaries.map { summary ->
+            val quote = quoteMap[summary.stockSymbol]
+            val currentPrice = quote?.lastPrice ?: summary.averageUnitCost.max(BigDecimal.ZERO)
+            val dailyChangeAmount = quote?.changeAmount ?: BigDecimal.ZERO
+            val dailyChangePercent = quote?.changePercent ?: BigDecimal.ZERO
+            val dividendYieldPercent = quote?.dividendYieldPercent ?: BigDecimal.ZERO
+            val marketValue = summary.totalShares.multiply(currentPrice).setScale(0, RoundingMode.HALF_UP)
+
+            val estClose = if (summary.totalShares > BigDecimal.ZERO && currentPrice > BigDecimal.ZERO) {
+                calculateTradeCostUseCase(
+                    shares = summary.totalShares,
+                    price = currentPrice,
+                    tradeType = TradeType.SELL_CASH,
+                    feeDiscount = effectiveUnrealizedDiscount,
+                    minFeeRegular = account.minFeeRegular,
+                    minFeeOddLot = account.minFeeOddLot,
+                    feeRoundingMode = prefs.feeRoundingMode,
+                    stockSymbol = summary.stockSymbol,
+                )
+            } else {
+                null
+            }
+            val netCloseValue = estClose?.netAmount ?: marketValue
+            val unrealizedPnl = netCloseValue.subtract(summary.totalCostBasis)
+            val returnRate = if (summary.totalCostBasis > BigDecimal.ZERO) {
+                unrealizedPnl.multiply(FinancialConstants.HUNDRED)
+                    .divide(summary.totalCostBasis, 2, RoundingMode.HALF_UP)
+            } else {
+                BigDecimal.ZERO
+            }
+            val todayPnl = summary.totalShares.multiply(dailyChangeAmount).setScale(0, RoundingMode.HALF_UP)
+            val minSortOrder = summary.lots.minOfOrNull { it.lot.customSortOrder } ?: 0
+
+            InventoryHoldingUiModel(
+                stockSymbol = summary.stockSymbol,
+                stockName = nameBySymbol[summary.stockSymbol].orEmpty(),
+                currentPrice = currentPrice,
+                dailyChangeAmount = dailyChangeAmount,
+                dailyChangePercent = dailyChangePercent,
+                dividendYieldPercent = dividendYieldPercent,
+                shares = summary.totalShares,
+                averageCost = summary.averageUnitCost,
+                totalCost = summary.totalCostBasis,
+                marketValue = marketValue,
+                todayPnl = todayPnl,
+                unrealizedPnl = unrealizedPnl,
+                returnRatePercent = returnRate,
+                customSortOrder = minSortOrder,
+                lots = summary.lots,
+            )
+        }
+
+        val filteredHoldings = rawHoldings
+            .filter { holding ->
+                (ctrl.selectedStockSymbols.isEmpty() || holding.stockSymbol in ctrl.selectedStockSymbols) &&
+                    (ctrl.dateRangeFilter == DateRangeFilter.ALL ||
+                        holding.lots.any { ctrl.dateRangeFilter.matches(it.lot.buyDate, today) })
+            }
+            .sortHoldings(ctrl.holdingSortField, ctrl.holdingSortDirection)
+
+        val invMarketTotal = filteredHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.marketValue) }
+        val invCostTotal = filteredHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.totalCost) }
+        val invUnrealizedTotal = filteredHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.unrealizedPnl) }
+        val invTodayPnl = filteredHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.todayPnl) }
+        val invPrevValue = invMarketTotal.subtract(invTodayPnl)
+        val invTodayPercent = if (invPrevValue > BigDecimal.ZERO) {
+            invTodayPnl.multiply(FinancialConstants.HUNDRED)
+                .divide(invPrevValue, 2, RoundingMode.HALF_UP)
+        } else {
+            BigDecimal.ZERO
+        }
+        val invCumReturn = if (invCostTotal > BigDecimal.ZERO) {
+            invUnrealizedTotal.multiply(FinancialConstants.HUNDRED)
+                .divide(invCostTotal, 2, RoundingMode.HALF_UP)
+        } else {
+            BigDecimal.ZERO
+        }
+
+        val inventoryTab = InventoryTabState(
+            pinSummaryBar = prefs.pinInventorySummaryBar,
+            todayPnl = invTodayPnl,
+            todayPnlPercent = invTodayPercent,
+            cumulativeUnrealizedPnl = invUnrealizedTotal,
+            cumulativeReturnRatePercent = invCumReturn,
+            totalMarketValue = invMarketTotal,
+            totalCost = invCostTotal,
+            holdings = filteredHoldings,
+        )
+
+        // 分頁 C：實現損益
+        val filteredMatches = ledger.matches.filter { match ->
+            ctrl.dateRangeFilter.matches(match.closeDate, today) &&
+                (ctrl.selectedStockSymbols.isEmpty() || match.stockSymbol in ctrl.selectedStockSymbols)
+        }
+        val realizedGroups = filteredMatches
+            .groupBy { it.stockSymbol }
+            .entries
+            .map { (symbol, symbolMatches) ->
+                val totalShares = symbolMatches.fold(BigDecimal.ZERO) { acc, m -> acc.add(m.matchedShares) }
+                val totalCost = symbolMatches.fold(BigDecimal.ZERO) { acc, m -> acc.add(m.allocatedCostBasis) }
+                val totalProceeds = symbolMatches.fold(BigDecimal.ZERO) { acc, m -> acc.add(m.allocatedNetProceeds) }
+                val totalFee = symbolMatches.fold(BigDecimal.ZERO) { acc, m -> acc.add(m.allocatedFee) }
+                val totalTax = symbolMatches.fold(BigDecimal.ZERO) { acc, m -> acc.add(m.allocatedTax) }
+                val rawPnl = symbolMatches.fold(BigDecimal.ZERO) { acc, m -> acc.add(m.realizedPnl) }
+                val divAdd = if (prefs.adjustCostWithDividendRealized) {
+                    receivedDivBySymbol[symbol] ?: BigDecimal.ZERO
+                } else {
+                    BigDecimal.ZERO
+                }
+                val totalPnl = rawPnl.add(divAdd)
+                val avgBuy = if (totalShares > BigDecimal.ZERO) {
+                    totalCost.divide(totalShares, 2, RoundingMode.HALF_UP)
+                } else {
+                    BigDecimal.ZERO
+                }
+                val weightedSellSum = symbolMatches.fold(BigDecimal.ZERO) { acc, m ->
+                    acc.add(m.closePrice.multiply(m.matchedShares))
+                }
+                val avgSell = if (totalShares > BigDecimal.ZERO) {
+                    weightedSellSum.divide(totalShares, 2, RoundingMode.HALF_UP)
+                } else {
+                    BigDecimal.ZERO
+                }
+                val returnRate = if (totalCost > BigDecimal.ZERO) {
+                    totalPnl.multiply(FinancialConstants.HUNDRED)
+                        .divide(totalCost, 2, RoundingMode.HALF_UP)
+                } else {
+                    BigDecimal.ZERO
+                }
+
+                RealizedStockGroupUiModel(
+                    stockSymbol = symbol,
+                    stockName = symbolMatches.firstOrNull()?.stockName ?: nameBySymbol[symbol].orEmpty(),
+                    totalMatchedShares = totalShares,
+                    avgBuyCost = avgBuy,
+                    avgSellPrice = avgSell,
+                    totalFee = totalFee,
+                    totalTax = totalTax,
+                    totalMatchedCost = totalCost,
+                    totalNetProceeds = totalProceeds,
+                    totalRealizedPnl = totalPnl,
+                    returnRatePercent = returnRate,
+                    latestCloseDate = symbolMatches.maxOf { it.closeDate },
+                    matches = symbolMatches.sortedByDescending { it.closeDate },
+                )
+            }
+            .let { groups ->
+                when (ctrl.realizedSort) {
+                    RealizedSortOption.PNL_DESC -> groups.sortedByDescending { it.totalRealizedPnl }
+                    RealizedSortOption.PNL_ASC -> groups.sortedBy { it.totalRealizedPnl }
+                    RealizedSortOption.RETURN_DESC -> groups.sortedByDescending { it.returnRatePercent }
+                    RealizedSortOption.COST_DESC -> groups.sortedByDescending { it.totalMatchedCost }
+                    RealizedSortOption.LATEST_DESC -> groups.sortedByDescending { it.latestCloseDate }
+                }
+            }
+
+        val realizedTotalCost = realizedGroups.fold(BigDecimal.ZERO) { acc, g -> acc.add(g.totalMatchedCost) }
+        val realizedTotalPnl = realizedGroups.fold(BigDecimal.ZERO) { acc, g -> acc.add(g.totalRealizedPnl) }
+        val realizedTotalReturn = if (realizedTotalCost > BigDecimal.ZERO) {
+            realizedTotalPnl.multiply(FinancialConstants.HUNDRED)
+                .divide(realizedTotalCost, 2, RoundingMode.HALF_UP)
+        } else {
+            BigDecimal.ZERO
+        }
+
+        val latestTradeDateBySymbol = ledger.transactions
+            .groupBy { it.stockSymbol }
+            .mapValues { (_, txs) -> txs.maxOf { it.date } }
+
+        val openLongLotsBySymbol = openLongLots.groupBy { it.stockSymbol }
+        val splitsBySymbol = market.splits.groupBy { it.stockSymbol }
+
+        val sellableHoldings = rawHoldings
+            .map { h ->
+                SellableHoldingOption(
+                    stockSymbol = h.stockSymbol,
+                    stockName = h.stockName,
+                    totalAvailableShares = h.shares,
+                    latestPrice = h.currentPrice,
+                    latestTradeDate = latestTradeDateBySymbol[h.stockSymbol] ?: today,
+                    lots = h.lots,
+                    rawLots = openLongLotsBySymbol[h.stockSymbol].orEmpty(),
+                    splits = splitsBySymbol[h.stockSymbol].orEmpty(),
+                )
+            }
+            .sortedByDescending { it.latestTradeDate }
+
+        val realizedTab = RealizedTabState(
+            totalHoldingCost = realizedTotalCost,
+            totalRealizedPnl = realizedTotalPnl,
+            totalReturnRatePercent = realizedTotalReturn,
+            groups = realizedGroups,
+            sellableHoldings = sellableHoldings,
+        )
+
+        // 分頁 D：股利發放
+        val filteredDividends = market.dividends
+            .filter { div ->
+                ctrl.dateRangeFilter.matches(div.payDate, today) &&
+                    (ctrl.selectedStockSymbols.isEmpty() || div.stockSymbol in ctrl.selectedStockSymbols)
+            }
+            .map { div ->
+                val calc = calculateDividendNhiUseCase(
+                    heldShares = div.heldShares,
+                    cashPerShare = div.cashPerShare,
+                    stockPerShare = div.stockPerShare,
+                    remittanceFee = div.remittanceFee,
+                    overrideNhiFee = div.nhiFee,
+                )
+                DividendItemUiModel(dividend = div, stockSharesReceived = calc.stockSharesReceived)
+            }
+            .let { list ->
+                when (ctrl.dividendSort) {
+                    DividendSortOption.PAY_DATE_DESC ->
+                        list.sortedWith(compareByDescending<DividendItemUiModel> { it.dividend.payDate }
+                            .thenByDescending { it.dividend.id })
+                    DividendSortOption.PAY_DATE_ASC ->
+                        list.sortedWith(compareBy<DividendItemUiModel> { it.dividend.payDate }
+                            .thenBy { it.dividend.id })
+                    DividendSortOption.NET_CASH_DESC ->
+                        list.sortedByDescending { it.dividend.netCash }
+                    DividendSortOption.STOCK_SYMBOL_ASC ->
+                        list.sortedBy { it.dividend.stockSymbol }
+                }
+            }
+
+        val dividendTab = DividendTabState(
+            totalNetCash = filteredDividends.fold(BigDecimal.ZERO) { acc, d -> acc.add(d.dividend.netCash) },
+            totalStockShares = filteredDividends.fold(BigDecimal.ZERO) { acc, d -> acc.add(d.stockSharesReceived) },
+            items = filteredDividends,
+        )
+
+        val recentSymbolSet = recentTenStocks.map { it.symbol.uppercase() }.toSet()
+        val holdingBySymbol = rawHoldings.associateBy { it.stockSymbol.uppercase() }
+        val stockDirectory = buildStockDirectory(
+            quotes = market.quotes,
+            ledgerNames = nameBySymbol,
+            holdingBySymbol = holdingBySymbol,
+            recentSymbolSet = recentSymbolSet,
+        )
+
+        return AccountDetailUiState(
+            isLoading = false,
+            account = account,
+            selectedTab = ctrl.selectedTab,
+            dateRangeFilter = ctrl.dateRangeFilter,
+            selectedStockSymbols = ctrl.selectedStockSymbols,
+            availableStocks = availableStocks,
+            recentTenStocks = recentTenStocks,
+            stockDirectory = stockDirectory,
+            isPrivacyMode = prefs.privacyMaskEnabled,
+            manualLotSelectionEnabled = prefs.manualLotSelectionEnabled,
+            feeRoundingMode = prefs.feeRoundingMode,
+            cashFlowSort = ctrl.cashFlowSort,
+            holdingSortField = ctrl.holdingSortField,
+            holdingSortDirection = ctrl.holdingSortDirection,
+            realizedSort = ctrl.realizedSort,
+            dividendSort = ctrl.dividendSort,
+            fundsTab = fundsTab,
+            inventoryTab = inventoryTab,
+            realizedTab = realizedTab,
+            dividendTab = dividendTab,
+            errorMessage = err,
+        )
+    }
+
+    fun selectTab(tab: AccountDetailTab) {
+        controlState.value = controlState.value.copy(selectedTab = tab)
+    }
+
+    fun selectDateRange(filter: DateRangeFilter) {
+        controlState.value = controlState.value.copy(dateRangeFilter = filter)
+    }
+
+    fun updateSelectedStocks(symbols: Set<String>) {
+        controlState.value = controlState.value.copy(selectedStockSymbols = symbols)
+    }
+
+    fun updateCashFlowSort(option: CashFlowSortOption) {
+        controlState.value = controlState.value.copy(cashFlowSort = option)
+    }
+
+    fun updateHoldingSort(field: HoldingSortField, direction: SortDirection) {
+        controlState.value = controlState.value.copy(
+            holdingSortField = field,
+            holdingSortDirection = direction,
+        )
+    }
+
+    fun updateRealizedSort(option: RealizedSortOption) {
+        controlState.value = controlState.value.copy(realizedSort = option)
+    }
+
+    fun updateDividendSort(option: DividendSortOption) {
+        controlState.value = controlState.value.copy(dividendSort = option)
+    }
+
+    fun togglePrivacyMode() {
+        viewModelScope.launch { userPreferencesRepository.togglePrivacyMask() }
+    }
+
+    fun togglePinInventorySummaryBar() {
+        viewModelScope.launch {
+            val current = uiState.value.inventoryTab.pinSummaryBar
+            userPreferencesRepository.setPinInventorySummaryBar(!current)
+        }
+    }
+
+    fun persistManualHoldingOrder(orderedSymbols: List<String>) {
+        controlState.value = controlState.value.copy(
+            holdingSortField = HoldingSortField.MANUAL,
+            holdingSortDirection = SortDirection.ASC,
+        )
+        viewModelScope.launch {
+            val orderMap = orderedSymbols.mapIndexed { index, symbol -> symbol to index }.toMap()
+            inventoryLotRepository.updateSymbolSortOrders(accountId, orderMap)
+        }
+    }
+
+    fun previewCashFlow(mode: CashFlowInputMode, amount: BigDecimal): CashFlowPreview {
+        val funds = uiState.value.fundsTab
+        return recordCashFlowUseCase.previewImpact(
+            mode = mode,
+            amount = amount,
+            currentInvestedCapital = funds.investedCapital,
+            currentWithdrawableProfit = funds.withdrawableProfit,
+            currentCashBalance = funds.cashBalance,
+        )
+    }
+
+    fun recordCashFlow(
+        mode: CashFlowInputMode,
+        amount: BigDecimal,
+        date: LocalDate,
+        note: String,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                recordCashFlowUseCase(
+                    accountId = accountId,
+                    mode = mode,
+                    amount = amount,
+                    date = date,
+                    note = note,
+                    currentWithdrawableProfit = uiState.value.fundsTab.withdrawableProfit,
+                )
+            }.onFailure { e ->
+                errorState.value = e.message ?: "資金紀錄寫入失敗"
+            }
+        }
+    }
+
+    fun deleteCashFlow(id: Long) {
+        viewModelScope.launch { cashFlowRepository.deleteById(id) }
+    }
+
+    fun previewTradeCost(
+        stockSymbol: String,
+        tradeType: TradeType,
+        shares: BigDecimal,
+        price: BigDecimal,
+    ): TradeCostBreakdown? {
+        val account = uiState.value.account ?: return null
+        if (shares <= BigDecimal.ZERO || price <= BigDecimal.ZERO) return null
+        return calculateTradeCostUseCase(
+            account = account,
+            stockSymbol = stockSymbol,
+            tradeType = tradeType,
+            shares = shares,
+            price = price,
+            feeRoundingMode = uiState.value.feeRoundingMode,
+        )
+    }
+
+    fun executeTrade(
+        stockSymbol: String,
+        stockName: String,
+        tradeType: TradeType,
+        shares: BigDecimal,
+        price: BigDecimal,
+        date: LocalDate,
+        note: String = "",
+        selectedLotAllocations: List<LotAllocation>? = null,
+        onSuccess: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                executeTradeUseCase(
+                    ExecuteTradeRequest(
+                        accountId = accountId,
+                        stockSymbol = stockSymbol.trim().uppercase(),
+                        stockName = stockName.trim().ifBlank { stockSymbol.trim().uppercase() },
+                        tradeType = tradeType,
+                        shares = shares,
+                        price = price,
+                        date = date,
+                        note = note.trim(),
+                        selectedLotAllocations = selectedLotAllocations,
+                    ),
+                )
+            }.onSuccess {
+                // 若尚無該股報價快取，寫入成交價作為預設即時價基準
+                val symbol = stockSymbol.trim().uppercase()
+                if (stockQuoteRepository.getQuoteBySymbol(symbol) == null) {
+                    stockQuoteRepository.upsertQuotes(
+                        listOf(
+                            StockQuote(
+                                symbol = symbol,
+                                name = stockName.trim().ifBlank { symbol },
+                                market = "TSE",
+                                lastPrice = price,
+                                previousClose = price,
+                                changeAmount = BigDecimal.ZERO,
+                                changePercent = BigDecimal.ZERO,
+                                updatedAtEpochMillis = System.currentTimeMillis(),
+                            ),
+                        ),
+                    )
+                }
+                onSuccess()
+            }.onFailure { e ->
+                errorState.value = e.message ?: "交易執行失敗"
+            }
+        }
+    }
+
+    fun updateStockQuotePrice(
+        symbol: String,
+        name: String,
+        newPrice: BigDecimal,
+        dailyChange: BigDecimal,
+        dividendYieldPercent: BigDecimal,
+    ) {
+        viewModelScope.launch {
+            val prevClose = newPrice.subtract(dailyChange)
+            val changePercent = if (prevClose > BigDecimal.ZERO) {
+                dailyChange.multiply(FinancialConstants.HUNDRED)
+                    .divide(prevClose, 2, RoundingMode.HALF_UP)
+            } else {
+                BigDecimal.ZERO
+            }
+            stockQuoteRepository.upsertQuotes(
+                listOf(
+                    StockQuote(
+                        symbol = symbol,
+                        name = name,
+                        market = "TSE",
+                        lastPrice = newPrice,
+                        previousClose = prevClose,
+                        changeAmount = dailyChange,
+                        changePercent = changePercent,
+                        dividendYieldPercent = dividendYieldPercent,
+                        updatedAtEpochMillis = System.currentTimeMillis(),
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun calculateDividendPreview(
+        heldShares: BigDecimal,
+        cashPerShare: BigDecimal,
+        stockPerShare: BigDecimal,
+        remittanceFee: BigDecimal,
+        overrideNhiFee: BigDecimal?,
+    ): DividendCalculationResult = calculateDividendNhiUseCase(
+        heldShares = heldShares,
+        cashPerShare = cashPerShare,
+        stockPerShare = stockPerShare,
+        remittanceFee = remittanceFee,
+        overrideNhiFee = overrideNhiFee,
+    )
+
+    fun saveDividend(dividend: Dividend) {
+        viewModelScope.launch {
+            dividendRepository.upsert(dividend.copy(accountId = accountId))
+        }
+    }
+
+    fun deleteDividend(id: Long) {
+        viewModelScope.launch {
+            dividendRepository.deleteById(id)
+        }
+    }
+
+    fun clearError() {
+        errorState.value = null
+    }
+
+    private fun List<InventoryHoldingUiModel>.sortHoldings(
+        field: HoldingSortField,
+        direction: SortDirection,
+    ): List<InventoryHoldingUiModel> {
+        val comparator: Comparator<InventoryHoldingUiModel> = when (field) {
+            HoldingSortField.MANUAL -> compareBy<InventoryHoldingUiModel> { it.customSortOrder }
+                .thenBy { it.stockSymbol }
+            HoldingSortField.STOCK_SYMBOL -> compareBy { it.stockSymbol }
+            HoldingSortField.STOCK_NAME -> compareBy { it.stockName }
+            HoldingSortField.CURRENT_PRICE -> compareBy { it.currentPrice }
+            HoldingSortField.DAILY_CHANGE_AMOUNT -> compareBy { it.dailyChangeAmount }
+            HoldingSortField.DAILY_CHANGE_PERCENT -> compareBy { it.dailyChangePercent }
+            HoldingSortField.TODAY_PNL -> compareBy { it.todayPnl }
+            HoldingSortField.MARKET_VALUE -> compareBy { it.marketValue }
+            HoldingSortField.TOTAL_COST -> compareBy { it.totalCost }
+            HoldingSortField.SHARES -> compareBy { it.shares }
+            HoldingSortField.AVERAGE_COST -> compareBy { it.averageCost }
+            HoldingSortField.UNREALIZED_PNL -> compareBy { it.unrealizedPnl }
+            HoldingSortField.RETURN_RATE -> compareBy { it.returnRatePercent }
+            HoldingSortField.DIVIDEND_YIELD -> compareBy { it.dividendYieldPercent }
+        }
+        return if (field == HoldingSortField.MANUAL || direction == SortDirection.ASC) {
+            sortedWith(comparator)
+        } else {
+            sortedWith(comparator.reversed())
+        }
+    }
+
+    private fun buildStockDirectory(
+        quotes: List<StockQuote>,
+        ledgerNames: Map<String, String>,
+        holdingBySymbol: Map<String, InventoryHoldingUiModel>,
+        recentSymbolSet: Set<String>,
+    ): List<StockSuggestionUiModel> {
+        val map = linkedMapOf<String, StockSuggestionUiModel>()
+
+        fun marketToLabel(market: String): String = when (market.uppercase()) {
+            "TSE" -> "上市"
+            "OTC" -> "上櫃"
+            else -> ""
+        }
+
+        // 1. 內建離線常見台股／ETF 種子目錄
+        for (seed in TwStockCatalog.seeds) {
+            val sym = seed.symbol.uppercase()
+            map[sym] = StockSuggestionUiModel(
+                symbol = sym,
+                name = seed.name,
+                marketLabel = marketToLabel(seed.market),
+                isEtf = StockSymbolClassifier.isEtf(sym),
+            )
+        }
+
+        // 2. 帳戶歷史交易／股利出現過之標的
+        for ((rawSym, rawName) in ledgerNames) {
+            val sym = rawSym.trim().uppercase()
+            if (sym.isEmpty()) continue
+            val existing = map[sym]
+            map[sym] = (existing ?: StockSuggestionUiModel(
+                symbol = sym,
+                name = rawName.ifBlank { sym },
+                marketLabel = "",
+                isEtf = StockSymbolClassifier.isEtf(sym),
+            )).copy(
+                name = rawName.ifBlank { existing?.name ?: sym },
+            )
+        }
+
+        // 3. 疊加全市場收盤／即時報價快取
+        for (quote in quotes) {
+            val sym = quote.symbol.trim().uppercase()
+            if (sym.isEmpty()) continue
+            val existing = map[sym]
+            map[sym] = StockSuggestionUiModel(
+                symbol = sym,
+                name = quote.name.ifBlank { existing?.name ?: sym },
+                marketLabel = marketToLabel(quote.market).ifEmpty { existing?.marketLabel.orEmpty() },
+                isEtf = StockSymbolClassifier.isEtf(sym),
+                lastPrice = quote.lastPrice.takeIf { it > BigDecimal.ZERO },
+                changeAmount = quote.changeAmount,
+                changePercent = quote.changePercent,
+            )
+        }
+
+        // 4. 疊加庫存持有股數與近期常用標記
+        return map.values.map { item ->
+            val holding = holdingBySymbol[item.symbol]
+            item.copy(
+                heldShares = holding?.shares ?: BigDecimal.ZERO,
+                averageCost = holding?.averageCost ?: BigDecimal.ZERO,
+                isRecent = item.symbol in recentSymbolSet,
+            )
+        }.sortedBy { it.symbol }
+    }
+
+    private fun DateRangeFilter.matches(date: LocalDate, today: LocalDate): Boolean = when (this) {
+        DateRangeFilter.ALL -> true
+        DateRangeFilter.THIS_MONTH -> date.year == today.year && date.month == today.month
+        DateRangeFilter.THREE_MONTHS -> !date.isBefore(today.minusMonths(3))
+        DateRangeFilter.SIX_MONTHS -> !date.isBefore(today.minusMonths(6))
+        DateRangeFilter.YTD -> date.year == today.year
+        DateRangeFilter.ONE_YEAR -> !date.isBefore(today.minusYears(1))
+    }
+
+    private data class DetailControlState(
+        val selectedTab: AccountDetailTab = AccountDetailTab.INVENTORY,
+        val dateRangeFilter: DateRangeFilter = DateRangeFilter.ALL,
+        val selectedStockSymbols: Set<String> = emptySet(),
+        val cashFlowSort: CashFlowSortOption = CashFlowSortOption.DATE_DESC,
+        val holdingSortField: HoldingSortField = HoldingSortField.MANUAL,
+        val holdingSortDirection: SortDirection = SortDirection.ASC,
+        val realizedSort: RealizedSortOption = RealizedSortOption.LATEST_DESC,
+        val dividendSort: DividendSortOption = DividendSortOption.PAY_DATE_DESC,
+    )
+
+    private data class AccountLedgerBundle(
+        val account: Account?,
+        val cashFlows: List<CashFlow>,
+        val transactions: List<Transaction>,
+        val openLots: List<InventoryLot>,
+        val matches: List<TradeLotMatch>,
+    )
+
+    private data class MarketAndConfigBundle(
+        val dividends: List<Dividend>,
+        val splits: List<StockSplit>,
+        val quotes: List<StockQuote>,
+        val prefs: AppPreferences,
+    )
+}

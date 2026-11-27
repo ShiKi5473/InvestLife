@@ -1,0 +1,250 @@
+package tw.com.investlife.ui.home
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import tw.com.investlife.domain.math.DatedCashFlow
+import tw.com.investlife.domain.math.XirrCalculator
+import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.FinancialConstants
+import tw.com.investlife.domain.repository.AccountRepository
+import tw.com.investlife.domain.repository.CashFlowRepository
+import tw.com.investlife.domain.repository.DividendRepository
+import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.StockQuoteRepository
+import tw.com.investlife.domain.repository.StockSplitRepository
+import tw.com.investlife.domain.repository.TransactionRepository
+import tw.com.investlife.domain.repository.UserPreferencesRepository
+import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
+import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
+import tw.com.investlife.domain.usecase.CalculateDividendNhiUseCase
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import javax.inject.Inject
+
+@HiltViewModel
+class HomeViewModel @Inject constructor(
+    private val accountRepository: AccountRepository,
+    private val cashFlowRepository: CashFlowRepository,
+    private val transactionRepository: TransactionRepository,
+    private val inventoryLotRepository: InventoryLotRepository,
+    private val dividendRepository: DividendRepository,
+    private val stockSplitRepository: StockSplitRepository,
+    private val stockQuoteRepository: StockQuoteRepository,
+    private val userPreferencesRepository: UserPreferencesRepository,
+    private val calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
+    private val applyStockSplitUseCase: ApplyStockSplitUseCase,
+    private val calculateDividendNhiUseCase: CalculateDividendNhiUseCase,
+) : ViewModel() {
+
+    private val baseDataFlow: Flow<HomeDataBundle> = combine(
+        accountRepository.observeAccounts(),
+        transactionRepository.observeRecent(5),
+        inventoryLotRepository.observeAllOpenLots(),
+        dividendRepository.observeAll(),
+        stockSplitRepository.observeAllSplits(),
+    ) { accounts, recentTxs, openLots, allDividends, allSplits ->
+        HomeDataBundle(
+            accounts = accounts,
+            recentTxs = recentTxs,
+            openLots = openLots,
+            allDividends = allDividends,
+            allSplits = allSplits,
+        )
+    }
+
+    val uiState: StateFlow<HomeUiState> = combine(
+        baseDataFlow,
+        stockQuoteRepository.observeAllQuotes(),
+        userPreferencesRepository.preferencesFlow,
+    ) { bundle, quotes, prefs ->
+        val today = LocalDate.now()
+        val quoteMap = quotes.associateBy { it.symbol }
+        val currentPriceMap = quotes.associate { it.symbol to it.lastPrice }
+
+        val accountCards = bundle.accounts.map { account ->
+            val metrics = calculateAccountMetricsUseCase(
+                accountId = account.id,
+                currentPrices = currentPriceMap,
+                valuationDate = today,
+            )
+            val accountLots = bundle.openLots.filter { it.accountId == account.id }
+            val adjustedHoldings = applyStockSplitUseCase.adjustHoldings(
+                lots = accountLots,
+                allSplits = bundle.allSplits,
+                asOfDate = today,
+            )
+            val todayPnl = adjustedHoldings.fold(BigDecimal.ZERO) { acc, holding ->
+                val dailyChange = quoteMap[holding.stockSymbol]?.changeAmount ?: BigDecimal.ZERO
+                acc.add(holding.totalShares.multiply(dailyChange).setScale(0, RoundingMode.HALF_UP))
+            }
+
+            AccountCardUiModel(
+                account = account,
+                metrics = metrics,
+                todayPnl = todayPnl,
+            )
+        }
+
+        val includedCards = accountCards.filter { it.account.includeInSummary }
+        val totalPresentValue = includedCards.fold(BigDecimal.ZERO) { acc, item ->
+            acc.add(item.metrics.accountPresentValue)
+        }
+        val totalInvestedCapital = includedCards.fold(BigDecimal.ZERO) { acc, item ->
+            acc.add(item.metrics.investedCapital)
+        }
+        val totalWithdrawnProfit = includedCards.fold(BigDecimal.ZERO) { acc, item ->
+            acc.add(item.metrics.withdrawnProfit)
+        }
+        val totalTodayPnl = includedCards.fold(BigDecimal.ZERO) { acc, item ->
+            acc.add(item.todayPnl)
+        }
+        val totalStockValue = includedCards.fold(BigDecimal.ZERO) { acc, item ->
+            acc.add(item.metrics.stockMarketValue)
+        }
+        val totalPnl = totalPresentValue.add(totalWithdrawnProfit).subtract(totalInvestedCapital)
+        val totalReturnRatePercent = if (totalInvestedCapital > BigDecimal.ZERO) {
+            totalPnl.multiply(FinancialConstants.HUNDRED)
+                .divide(totalInvestedCapital, 2, RoundingMode.HALF_UP)
+        } else {
+            BigDecimal.ZERO
+        }
+        val prevDayStockValue = totalStockValue.subtract(totalTodayPnl)
+        val todayPnlPercent = if (prevDayStockValue > BigDecimal.ZERO) {
+            totalTodayPnl.multiply(FinancialConstants.HUNDRED)
+                .divide(prevDayStockValue, 2, RoundingMode.HALF_UP)
+        } else {
+            BigDecimal.ZERO
+        }
+
+        // 彙總所有計入帳戶的現金流求解全體 XIRR
+        val aggregatedXirr = if (includedCards.isNotEmpty() && totalPresentValue > BigDecimal.ZERO) {
+            val allFlows = buildList {
+                for (card in includedCards) {
+                    val acc = card.account
+                    if (acc.initialCapital.signum() != 0) {
+                        add(DatedCashFlow(acc.initialDate, acc.initialCapital.negate()))
+                    }
+                    val flows = cashFlowRepository.getByAccountUpTo(acc.id, today)
+                    for (cf in flows) {
+                        val signed = when (cf.type) {
+                            CashFlowType.ADD_CAPITAL, CashFlowType.REPLENISH -> cf.amount.negate()
+                            CashFlowType.WITHDRAW_CAPITAL, CashFlowType.WITHDRAW_PROFIT -> cf.amount
+                        }
+                        add(DatedCashFlow(cf.date, signed))
+                    }
+                }
+                add(DatedCashFlow(today, totalPresentValue))
+            }
+            XirrCalculator.calculateXirrPercent(allFlows)
+        } else {
+            BigDecimal.ZERO
+        }
+
+        // 本月預估股利（依除權息日或發放日落於當月）
+        val currentMonth = YearMonth.from(today)
+        val monthlyDividends = bundle.allDividends.filter { div ->
+            YearMonth.from(div.payDate) == currentMonth || YearMonth.from(div.exDate) == currentMonth
+        }
+        val estCashTotal = monthlyDividends.fold(BigDecimal.ZERO) { acc, div ->
+            acc.add(div.netCash)
+        }
+        val estStockTotal = monthlyDividends.fold(BigDecimal.ZERO) { acc, div ->
+            val calc = calculateDividendNhiUseCase(
+                heldShares = div.heldShares,
+                cashPerShare = div.cashPerShare,
+                stockPerShare = div.stockPerShare,
+                remittanceFee = div.remittanceFee,
+                overrideNhiFee = div.nhiFee,
+            )
+            acc.add(calc.stockSharesReceived)
+        }
+
+        val accountNameMap = bundle.accounts.associate { it.id to it.name }
+        val recentUi = bundle.recentTxs.map { tx ->
+            RecentTransactionUiModel(
+                id = tx.id,
+                accountId = tx.accountId,
+                accountName = accountNameMap[tx.accountId].orEmpty(),
+                stockSymbol = tx.stockSymbol,
+                stockName = tx.stockName,
+                tradeType = tx.tradeType,
+                shares = tx.shares,
+                price = tx.price,
+                netAmount = tx.netAmount,
+                date = tx.date,
+            )
+        }
+
+        HomeUiState(
+            isLoading = false,
+            summary = HomeSummaryUiModel(
+                includedAccountCount = includedCards.size,
+                totalPresentValue = totalPresentValue,
+                totalInvestedCapital = totalInvestedCapital,
+                todayPnl = totalTodayPnl,
+                todayPnlPercent = todayPnlPercent,
+                totalPnl = totalPnl,
+                totalReturnRatePercent = totalReturnRatePercent,
+                annualizedXirrPercent = aggregatedXirr,
+                showAnnualizedReturn = prefs.showHomeAnnualizedReturn,
+            ),
+            accounts = accountCards,
+            monthlyDividend = MonthlyDividendEstimateUiModel(
+                yearMonthLabel = currentMonth.format(DateTimeFormatter.ofPattern("yyyy/MM")),
+                recordCount = monthlyDividends.size,
+                estimatedCashTotal = estCashTotal,
+                estimatedStockSharesTotal = estStockTotal,
+            ),
+            recentTransactions = recentUi,
+            isPrivacyMode = prefs.privacyMaskEnabled,
+            themeMode = prefs.themeMode,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = HomeUiState(),
+    )
+
+    fun togglePrivacyMode() {
+        viewModelScope.launch {
+            userPreferencesRepository.togglePrivacyMask()
+        }
+    }
+
+    fun toggleThemeMode() {
+        viewModelScope.launch {
+            userPreferencesRepository.toggleThemeMode()
+        }
+    }
+
+    fun toggleIncludeInSummary(account: Account) {
+        viewModelScope.launch {
+            accountRepository.upsertAccount(account.copy(includeInSummary = !account.includeInSummary))
+        }
+    }
+
+    fun deleteAccount(accountId: Long) {
+        viewModelScope.launch {
+            accountRepository.deleteAccountById(accountId)
+        }
+    }
+
+    private data class HomeDataBundle(
+        val accounts: List<Account>,
+        val recentTxs: List<tw.com.investlife.domain.model.Transaction>,
+        val openLots: List<tw.com.investlife.domain.model.InventoryLot>,
+        val allDividends: List<tw.com.investlife.domain.model.Dividend>,
+        val allSplits: List<tw.com.investlife.domain.model.StockSplit>,
+    )
+}

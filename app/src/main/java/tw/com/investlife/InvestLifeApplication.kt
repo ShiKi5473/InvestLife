@@ -1,0 +1,52 @@
+package tw.com.investlife
+
+import android.app.Application
+import androidx.hilt.work.HiltWorkerFactory
+import androidx.work.Configuration
+import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import tw.com.investlife.data.backup.AutoImportStartupRunner
+import tw.com.investlife.data.remote.TwseClosingSyncService
+import tw.com.investlife.worker.WorkScheduler
+import javax.inject.Inject
+
+/**
+ * InvestLife 台股記帳 App 應用程式進入點
+ * - 提供 HiltWorkerFactory 給 WorkManager 背景任務
+ * - 啟動時檢查一次性外部備份檔並匯入、確保全市場股票目錄已快取
+ * - 啟動每日 08:30 除權息通知與 14:30 收盤快照排程
+ */
+@HiltAndroidApp
+class InvestLifeApplication : Application(), Configuration.Provider {
+
+    @Inject
+    lateinit var workerFactory: HiltWorkerFactory
+
+    @Inject
+    lateinit var workScheduler: WorkScheduler
+
+    @Inject
+    lateinit var autoImportStartupRunner: AutoImportStartupRunner
+
+    @Inject
+    lateinit var twseClosingSyncService: TwseClosingSyncService
+
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder()
+            .setWorkerFactory(workerFactory)
+            .build()
+
+    override fun onCreate() {
+        super.onCreate()
+        applicationScope.launch {
+            autoImportStartupRunner.importPendingExternalBackupIfPresent()
+            runCatching { twseClosingSyncService.ensureMarketDirectoryPopulated() }
+        }
+        workScheduler.scheduleDailyTasks()
+    }
+}

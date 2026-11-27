@@ -1,0 +1,218 @@
+package tw.com.investlife.ui.analytics
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import tw.com.investlife.domain.analytics.AnalyticsPeriod
+import tw.com.investlife.domain.analytics.DonutDimension
+import tw.com.investlife.domain.analytics.HoldingTrendScope
+import tw.com.investlife.domain.analytics.PortfolioAnalyticsCalculator
+import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.AppPreferences
+import tw.com.investlife.domain.model.CashFlow
+import tw.com.investlife.domain.model.DailySnapshot
+import tw.com.investlife.domain.model.Dividend
+import tw.com.investlife.domain.model.InventoryLot
+import tw.com.investlife.domain.model.StockQuote
+import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.TradeLotMatch
+import tw.com.investlife.domain.model.Transaction
+import tw.com.investlife.domain.repository.AccountRepository
+import tw.com.investlife.domain.repository.CashFlowRepository
+import tw.com.investlife.domain.repository.DailySnapshotRepository
+import tw.com.investlife.domain.repository.DividendRepository
+import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.StockQuoteRepository
+import tw.com.investlife.domain.repository.StockSplitRepository
+import tw.com.investlife.domain.repository.TradeLotMatchRepository
+import tw.com.investlife.domain.repository.TransactionRepository
+import tw.com.investlife.domain.repository.UserPreferencesRepository
+import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
+import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
+import java.math.BigDecimal
+import java.time.LocalDate
+import javax.inject.Inject
+
+@HiltViewModel
+class AnalyticsViewModel @Inject constructor(
+    accountRepository: AccountRepository,
+    cashFlowRepository: CashFlowRepository,
+    transactionRepository: TransactionRepository,
+    inventoryLotRepository: InventoryLotRepository,
+    tradeLotMatchRepository: TradeLotMatchRepository,
+    dividendRepository: DividendRepository,
+    stockSplitRepository: StockSplitRepository,
+    dailySnapshotRepository: DailySnapshotRepository,
+    stockQuoteRepository: StockQuoteRepository,
+    userPreferencesRepository: UserPreferencesRepository,
+    private val calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
+    private val applyStockSplitUseCase: ApplyStockSplitUseCase,
+    private val analyticsCalculator: PortfolioAnalyticsCalculator,
+) : ViewModel() {
+
+    private val controls = MutableStateFlow(AnalyticsControls())
+
+    private val ledgerBundleFlow: Flow<AnalyticsLedgerBundle> = combine(
+        accountRepository.observeAccounts(),
+        cashFlowRepository.observeAll(),
+        transactionRepository.observeAll(),
+        inventoryLotRepository.observeAllOpenLots(),
+        tradeLotMatchRepository.observeAll(),
+    ) { accounts, cashFlows, txs, lots, matches ->
+        AnalyticsLedgerBundle(accounts, cashFlows, txs, lots, matches)
+    }
+
+    private val marketBundleFlow: Flow<AnalyticsMarketBundle> = combine(
+        dividendRepository.observeAll(),
+        stockSplitRepository.observeAllSplits(),
+        dailySnapshotRepository.observeAll(),
+        stockQuoteRepository.observeAllQuotes(),
+        userPreferencesRepository.preferencesFlow,
+    ) { dividends, splits, snapshots, quotes, prefs ->
+        AnalyticsMarketBundle(dividends, splits, snapshots, quotes, prefs)
+    }
+
+    val uiState: StateFlow<AnalyticsUiState> = combine(
+        ledgerBundleFlow,
+        marketBundleFlow,
+        controls,
+    ) { ledger, market, ctrl ->
+        val today = LocalDate.now()
+        val targetAccounts = if (ctrl.selectedAccountId != null) {
+            ledger.accounts.filter { it.id == ctrl.selectedAccountId }
+        } else {
+            ledger.accounts.filter { it.includeInSummary }
+        }
+        val targetIds = targetAccounts.map { it.id }.toSet()
+
+        val quoteMap = market.quotes.associateBy { it.symbol }
+        val priceMap = market.quotes.associate { it.symbol to it.lastPrice }
+
+        val metricsList = targetAccounts.map { account ->
+            calculateAccountMetricsUseCase(
+                accountId = account.id,
+                currentPrices = priceMap,
+                valuationDate = today,
+            )
+        }
+
+        val filteredCashFlows = ledger.cashFlows.filter { it.accountId in targetIds }
+        val filteredTxs = ledger.transactions.filter { it.accountId in targetIds }
+        val filteredLots = ledger.openLots.filter { it.accountId in targetIds }
+        val filteredMatches = ledger.matches.filter { it.accountId in targetIds }
+        val filteredDividends = market.dividends.filter { it.accountId in targetIds && !it.payDate.isAfter(today) }
+        val filteredSnapshots = market.snapshots.filter { it.accountId in targetIds }
+
+        val fundsReport = analyticsCalculator.computeFundsAnalytics(
+            accounts = targetAccounts,
+            cashFlows = filteredCashFlows,
+            accountMetricsList = metricsList,
+            period = ctrl.fundsPeriod,
+            today = today,
+        )
+
+        val divBySymbol = filteredDividends
+            .groupBy { it.stockSymbol }
+            .mapValues { (_, list) -> list.fold(BigDecimal.ZERO) { acc, d -> acc.add(d.netCash) } }
+
+        val adjustedHoldings = applyStockSplitUseCase.adjustHoldings(
+            lots = filteredLots,
+            allSplits = market.splits,
+            asOfDate = today,
+            receivedDividendsBySymbol = divBySymbol,
+            adjustCostWithDividendInventory = market.prefs.adjustCostWithDividendInventory,
+        )
+
+        val holdingsReport = analyticsCalculator.computeHoldingsAnalytics(
+            holdings = adjustedHoldings,
+            transactions = filteredTxs,
+            matches = filteredMatches,
+            snapshots = filteredSnapshots,
+            quotes = quoteMap,
+            trendScope = ctrl.trendScope,
+            selectedTrendSymbol = ctrl.selectedTrendSymbol,
+            trendPeriod = ctrl.trendPeriod,
+            donutDimension = ctrl.donutDimension,
+            today = today,
+        )
+
+        AnalyticsUiState(
+            isLoading = false,
+            mode = ctrl.mode,
+            selectedAccountId = ctrl.selectedAccountId,
+            accounts = ledger.accounts,
+            fundsPeriod = ctrl.fundsPeriod,
+            trendPeriod = ctrl.trendPeriod,
+            trendScope = ctrl.trendScope,
+            selectedTrendSymbol = ctrl.selectedTrendSymbol,
+            donutDimension = ctrl.donutDimension,
+            isPrivacyMode = market.prefs.privacyMaskEnabled,
+            fundsReport = fundsReport,
+            holdingsReport = holdingsReport,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = AnalyticsUiState(),
+    )
+
+    fun setMode(mode: AnalyticsMode) {
+        controls.value = controls.value.copy(mode = mode)
+    }
+
+    fun selectAccount(accountId: Long?) {
+        controls.value = controls.value.copy(selectedAccountId = accountId)
+    }
+
+    fun setFundsPeriod(period: AnalyticsPeriod) {
+        controls.value = controls.value.copy(fundsPeriod = period)
+    }
+
+    fun setTrendPeriod(period: AnalyticsPeriod) {
+        controls.value = controls.value.copy(trendPeriod = period)
+    }
+
+    fun setTrendScope(scope: HoldingTrendScope) {
+        controls.value = controls.value.copy(trendScope = scope)
+    }
+
+    fun setSelectedTrendSymbol(symbol: String) {
+        controls.value = controls.value.copy(selectedTrendSymbol = symbol)
+    }
+
+    fun setDonutDimension(dimension: DonutDimension) {
+        controls.value = controls.value.copy(donutDimension = dimension)
+    }
+
+    private data class AnalyticsControls(
+        val mode: AnalyticsMode = AnalyticsMode.FUNDS,
+        val selectedAccountId: Long? = null,
+        val fundsPeriod: AnalyticsPeriod = AnalyticsPeriod.MONTH,
+        val trendPeriod: AnalyticsPeriod = AnalyticsPeriod.MONTH,
+        val trendScope: HoldingTrendScope = HoldingTrendScope.ALL_HISTORICAL,
+        val selectedTrendSymbol: String? = null,
+        val donutDimension: DonutDimension = DonutDimension.MARKET_VALUE,
+    )
+
+    private data class AnalyticsLedgerBundle(
+        val accounts: List<Account>,
+        val cashFlows: List<CashFlow>,
+        val transactions: List<Transaction>,
+        val openLots: List<InventoryLot>,
+        val matches: List<TradeLotMatch>,
+    )
+
+    private data class AnalyticsMarketBundle(
+        val dividends: List<Dividend>,
+        val splits: List<StockSplit>,
+        val snapshots: List<DailySnapshot>,
+        val quotes: List<StockQuote>,
+        val prefs: AppPreferences,
+    )
+}

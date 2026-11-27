@@ -1,0 +1,131 @@
+package tw.com.investlife.worker
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.hilt.work.HiltWorker
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedInject
+import kotlinx.coroutines.flow.first
+import tw.com.investlife.R
+import tw.com.investlife.domain.repository.DividendRepository
+import java.time.LocalDate
+
+/**
+ * 每日 08:30 檢查 DividendEntity 的除權息日與發放日並發送本地通知
+ */
+@HiltWorker
+class DividendReminderWorker @AssistedInject constructor(
+    @Assisted appContext: Context,
+    @Assisted workerParams: WorkerParameters,
+    private val dividendRepository: DividendRepository,
+) : CoroutineWorker(appContext, workerParams) {
+
+    override suspend fun doWork(): Result {
+        val today = LocalDate.now()
+        val tomorrow = today.plusDays(1)
+        val allDividends = dividendRepository.observeAll().first()
+
+        val exToday = allDividends.filter { it.exDate == today }
+        val exTomorrow = allDividends.filter { it.exDate == tomorrow }
+        val payToday = allDividends.filter { it.payDate == today }
+
+        if (exToday.isEmpty() && exTomorrow.isEmpty() && payToday.isEmpty()) {
+            return Result.success()
+        }
+
+        ensureNotificationChannel()
+
+        val hasPermission = ContextCompat.checkSelfPermission(
+            applicationContext,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (!hasPermission) {
+            return Result.success()
+        }
+
+        val manager = NotificationManagerCompat.from(applicationContext)
+        if (!manager.areNotificationsEnabled()) {
+            return Result.success()
+        }
+
+        if (exToday.isNotEmpty()) {
+            val symbols = exToday.joinToString("、") { "${it.stockSymbol} ${it.stockName}".trim() }
+            postNotification(
+                id = NOTIFICATION_ID_EX_TODAY,
+                title = "今日除權息提醒 (${exToday.size} 檔)",
+                body = "今日為 $symbols 之除權息交易日。",
+            )
+        }
+
+        if (exTomorrow.isNotEmpty()) {
+            val symbols = exTomorrow.joinToString("、") { "${it.stockSymbol} ${it.stockName}".trim() }
+            postNotification(
+                id = NOTIFICATION_ID_EX_TOMORROW,
+                title = "明日除權息預告 (${exTomorrow.size} 檔)",
+                body = "$symbols 將於明日除權息，請留意持倉規劃。",
+            )
+        }
+
+        if (payToday.isNotEmpty()) {
+            val totalCash = payToday.fold(java.math.BigDecimal.ZERO) { acc, d -> acc.add(d.netCash) }
+            val symbols = payToday.joinToString("、") { it.stockSymbol }
+            postNotification(
+                id = NOTIFICATION_ID_PAY_TODAY,
+                title = "今日股利發放通知 (${payToday.size} 筆)",
+                body = "$symbols 今日入帳，實收現金股利合計 NT$ ${totalCash.toPlainString()}。",
+            )
+        }
+
+        return Result.success()
+    }
+
+    private fun ensureNotificationChannel() {
+        val manager = applicationContext.getSystemService(NotificationManager::class.java)
+        val existing = manager.getNotificationChannel(CHANNEL_ID)
+        if (existing == null) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "除權息與股利發放提醒",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "每日上午提醒當日／隔日除權息與股利發放日"
+            }
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun postNotification(id: Int, title: String, body: String) {
+        if (ContextCompat.checkSelfPermission(
+                applicationContext,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setAutoCancel(true)
+            .build()
+
+        NotificationManagerCompat.from(applicationContext).notify(id, notification)
+    }
+
+    companion object {
+        const val CHANNEL_ID = "investlife_dividend_channel"
+        private const val NOTIFICATION_ID_EX_TODAY = 1001
+        private const val NOTIFICATION_ID_EX_TOMORROW = 1002
+        private const val NOTIFICATION_ID_PAY_TODAY = 1003
+    }
+}

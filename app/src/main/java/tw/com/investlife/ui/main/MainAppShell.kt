@@ -1,0 +1,177 @@
+package tw.com.investlife.ui.main
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import tw.com.investlife.ui.account.detail.AccountDetailScreen
+import tw.com.investlife.ui.account.detail.AccountDetailViewModel
+import tw.com.investlife.ui.account.editor.AccountEditorScreen
+import tw.com.investlife.ui.account.editor.AccountEditorViewModel
+import tw.com.investlife.ui.analytics.AnalyticsScreen
+import tw.com.investlife.ui.analytics.AnalyticsViewModel
+import tw.com.investlife.ui.home.HomeScreen
+import tw.com.investlife.ui.home.HomeViewModel
+import tw.com.investlife.ui.navigation.AppDestination
+import tw.com.investlife.ui.tools.ProfitCalculatorScreen
+import tw.com.investlife.ui.tools.SettingsScreen
+import tw.com.investlife.ui.tools.SettingsViewModel
+import tw.com.investlife.ui.tools.StockSplitManageScreen
+import tw.com.investlife.ui.tools.StockSplitManageViewModel
+
+/**
+ * 單一 Activity 導覽根圖（連接首頁儀表板、帳戶編輯、帳戶四大分頁、視覺化投資分析與系統工具）
+ */
+@Composable
+fun MainAppShell(
+    modifier: Modifier = Modifier,
+) {
+    val navController = rememberNavController()
+
+    NavHost(
+        navController = navController,
+        startDestination = AppDestination.Home,
+        modifier = modifier,
+    ) {
+        composable<AppDestination.Home> {
+            val viewModel: HomeViewModel = hiltViewModel()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+            HomeScreen(
+                uiState = uiState,
+                onTogglePrivacy = viewModel::togglePrivacyMode,
+                onToggleTheme = viewModel::toggleThemeMode,
+                onAddAccount = {
+                    navController.navigate(AppDestination.AccountEditor(accountId = -1L))
+                },
+                onEditAccount = { accountId ->
+                    navController.navigate(AppDestination.AccountEditor(accountId = accountId))
+                },
+                onDeleteAccount = viewModel::deleteAccount,
+                onToggleIncludeInSummary = viewModel::toggleIncludeInSummary,
+                onOpenAccountDetail = { accountId ->
+                    navController.navigate(AppDestination.AccountDetail(accountId = accountId))
+                },
+                onOpenAnalysis = {
+                    navController.navigate(AppDestination.InvestmentAnalysis)
+                },
+                onOpenProfitCalculator = {
+                    navController.navigate(AppDestination.ProfitCalculator)
+                },
+                onOpenStockSplitManage = {
+                    navController.navigate(AppDestination.StockSplitManage)
+                },
+                onOpenSettings = {
+                    navController.navigate(AppDestination.Settings)
+                },
+            )
+        }
+
+        composable<AppDestination.AccountEditor> {
+            val viewModel: AccountEditorViewModel = hiltViewModel()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+            AccountEditorScreen(
+                uiState = uiState,
+                onNavigateBack = { navController.popBackStack() },
+                onNameChange = viewModel::onNameChange,
+                onNoteChange = viewModel::onNoteChange,
+                onInitialCapitalChange = viewModel::onInitialCapitalChange,
+                onInitialDateChange = viewModel::onInitialDateChange,
+                onIncludeInSummaryChange = viewModel::onIncludeInSummaryChange,
+                onFeeDiscountChange = viewModel::onFeeDiscountChange,
+                onMinFeeRegularChange = viewModel::onMinFeeRegularChange,
+                onMinFeeOddLotChange = viewModel::onMinFeeOddLotChange,
+                onMarginRateChange = viewModel::onMarginRateChange,
+                onShortRateChange = viewModel::onShortRateChange,
+                onShortFeeRateChange = viewModel::onShortFeeRateChange,
+                onSave = viewModel::saveAccount,
+            )
+        }
+
+        composable<AppDestination.AccountDetail> {
+            val viewModel: AccountDetailViewModel = hiltViewModel()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+            AccountDetailScreen(
+                uiState = uiState,
+                onNavigateBack = { navController.popBackStack() },
+                onSelectTab = viewModel::selectTab,
+                onSelectDateRange = viewModel::selectDateRange,
+                onUpdateSelectedStocks = viewModel::updateSelectedStocks,
+                onUpdateCashFlowSort = viewModel::updateCashFlowSort,
+                onUpdateHoldingSort = viewModel::updateHoldingSort,
+                onUpdateRealizedSort = viewModel::updateRealizedSort,
+                onUpdateDividendSort = viewModel::updateDividendSort,
+                onTogglePrivacy = viewModel::togglePrivacyMode,
+                onTogglePinInventorySummaryBar = viewModel::togglePinInventorySummaryBar,
+                onPersistManualOrder = viewModel::persistManualHoldingOrder,
+                onPreviewCashFlow = viewModel::previewCashFlow,
+                onRecordCashFlow = viewModel::recordCashFlow,
+                onDeleteCashFlow = viewModel::deleteCashFlow,
+                onPreviewTradeCost = viewModel::previewTradeCost,
+                onExecuteTrade = viewModel::executeTrade,
+                onUpdateQuotePrice = viewModel::updateStockQuotePrice,
+                onCalculateDividendPreview = viewModel::calculateDividendPreview,
+                onSaveDividend = viewModel::saveDividend,
+                onDeleteDividend = viewModel::deleteDividend,
+                onClearError = viewModel::clearError,
+            )
+        }
+
+        composable<AppDestination.InvestmentAnalysis> {
+            val viewModel: AnalyticsViewModel = hiltViewModel()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+            AnalyticsScreen(
+                uiState = uiState,
+                onNavigateBack = { navController.popBackStack() },
+                onSelectMode = viewModel::setMode,
+                onSelectAccount = viewModel::selectAccount,
+                onSelectFundsPeriod = viewModel::setFundsPeriod,
+                onSelectTrendPeriod = viewModel::setTrendPeriod,
+                onSelectTrendScope = viewModel::setTrendScope,
+                onSelectTrendSymbol = viewModel::setSelectedTrendSymbol,
+                onSelectDonutDimension = viewModel::setDonutDimension,
+            )
+        }
+
+        composable<AppDestination.ProfitCalculator> {
+            ProfitCalculatorScreen(
+                onNavigateBack = { navController.popBackStack() },
+            )
+        }
+
+        composable<AppDestination.StockSplitManage> {
+            val viewModel: StockSplitManageViewModel = hiltViewModel()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+            StockSplitManageScreen(
+                uiState = uiState,
+                onAddSplit = viewModel::addSplit,
+                onDeleteSplit = viewModel::deleteSplit,
+                onDismissMessage = viewModel::clearStatusMessage,
+                onNavigateBack = { navController.popBackStack() },
+            )
+        }
+
+        composable<AppDestination.Settings> {
+            val viewModel: SettingsViewModel = hiltViewModel()
+            val prefs by viewModel.prefs.collectAsStateWithLifecycle()
+            val pendingRestore by viewModel.pendingRestoreBackup.collectAsStateWithLifecycle()
+            val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+
+            SettingsScreen(
+                prefs = prefs,
+                pendingRestoreBackup = pendingRestore,
+                statusMessage = statusMessage,
+                viewModel = viewModel,
+                onNavigateBack = { navController.popBackStack() },
+            )
+        }
+    }
+}

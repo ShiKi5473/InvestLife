@@ -1,0 +1,197 @@
+package tw.com.investlife.ui.account.editor
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.navigation.toRoute
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.FinancialConstants
+import tw.com.investlife.domain.repository.AccountRepository
+import tw.com.investlife.ui.navigation.AppDestination
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.LocalDate
+import javax.inject.Inject
+
+@HiltViewModel
+class AccountEditorViewModel @Inject constructor(
+    savedStateHandle: SavedStateHandle,
+    private val accountRepository: AccountRepository,
+) : ViewModel() {
+
+    private val route = savedStateHandle.toRoute<AppDestination.AccountEditor>()
+    private val targetAccountId: Long = route.accountId
+
+    private val _uiState = MutableStateFlow(
+        AccountEditorUiState(
+            accountId = targetAccountId,
+            isEditMode = targetAccountId > 0L,
+            isLoading = targetAccountId > 0L,
+        ),
+    )
+    val uiState: StateFlow<AccountEditorUiState> = _uiState.asStateFlow()
+
+    private var existingSortOrder: Int = 0
+
+    init {
+        if (targetAccountId > 0L) {
+            viewModelScope.launch {
+                val account = accountRepository.getAccountById(targetAccountId)
+                if (account != null) {
+                    existingSortOrder = account.sortOrder
+                    _uiState.update {
+                        validateState(
+                            it.copy(
+                                isLoading = false,
+                                name = account.name,
+                                note = account.note,
+                                initialCapitalInput = account.initialCapital.stripTrailingZeros().toPlainString(),
+                                initialDate = account.initialDate,
+                                includeInSummary = account.includeInSummary,
+                                feeDiscountInput = account.feeDiscount.stripTrailingZeros().toPlainString(),
+                                minFeeRegularInput = account.minFeeRegular.stripTrailingZeros().toPlainString(),
+                                minFeeOddLotInput = account.minFeeOddLot.stripTrailingZeros().toPlainString(),
+                                marginRatePercentInput = account.marginRate.multiply(FinancialConstants.HUNDRED)
+                                    .stripTrailingZeros().toPlainString(),
+                                shortRatePercentInput = account.shortRate.multiply(FinancialConstants.HUNDRED)
+                                    .stripTrailingZeros().toPlainString(),
+                                shortFeeRatePercentInput = account.shortFeeRate.multiply(FinancialConstants.HUNDRED)
+                                    .stripTrailingZeros().toPlainString(),
+                            ),
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(isLoading = false) }
+                }
+            }
+        }
+    }
+
+    fun onNameChange(value: String) = updateAndValidate { it.copy(name = value) }
+    fun onNoteChange(value: String) = updateAndValidate { it.copy(note = value) }
+    fun onInitialCapitalChange(value: String) = updateAndValidate { it.copy(initialCapitalInput = value) }
+    fun onInitialDateChange(date: LocalDate) = updateAndValidate { it.copy(initialDate = date) }
+    fun onIncludeInSummaryChange(include: Boolean) = updateAndValidate { it.copy(includeInSummary = include) }
+    fun onFeeDiscountChange(value: String) = updateAndValidate { it.copy(feeDiscountInput = value) }
+    fun onMinFeeRegularChange(value: String) = updateAndValidate { it.copy(minFeeRegularInput = value) }
+    fun onMinFeeOddLotChange(value: String) = updateAndValidate { it.copy(minFeeOddLotInput = value) }
+    fun onMarginRateChange(value: String) = updateAndValidate { it.copy(marginRatePercentInput = value) }
+    fun onShortRateChange(value: String) = updateAndValidate { it.copy(shortRatePercentInput = value) }
+    fun onShortFeeRateChange(value: String) = updateAndValidate { it.copy(shortFeeRatePercentInput = value) }
+
+    fun saveAccount() {
+        val current = validateState(_uiState.value)
+        if (!current.canSave) {
+            _uiState.value = current
+            return
+        }
+
+        viewModelScope.launch {
+            val account = Account(
+                id = if (current.isEditMode) current.accountId else 0L,
+                name = current.name.trim(),
+                note = current.note.trim(),
+                initialCapital = parseDecimal(current.initialCapitalInput)!!,
+                initialDate = current.initialDate,
+                feeDiscount = parseDecimal(current.feeDiscountInput)!!,
+                minFeeRegular = parseDecimal(current.minFeeRegularInput)!!,
+                minFeeOddLot = parseDecimal(current.minFeeOddLotInput)!!,
+                marginRate = parseDecimal(current.marginRatePercentInput)!!
+                    .divide(FinancialConstants.HUNDRED, 6, RoundingMode.HALF_UP),
+                shortRate = parseDecimal(current.shortRatePercentInput)!!
+                    .divide(FinancialConstants.HUNDRED, 6, RoundingMode.HALF_UP),
+                shortFeeRate = parseDecimal(current.shortFeeRatePercentInput)!!
+                    .divide(FinancialConstants.HUNDRED, 6, RoundingMode.HALF_UP),
+                includeInSummary = current.includeInSummary,
+                sortOrder = existingSortOrder,
+            )
+            accountRepository.upsertAccount(account)
+            _uiState.update { it.copy(isSaved = true) }
+        }
+    }
+
+    private fun updateAndValidate(transform: (AccountEditorUiState) -> AccountEditorUiState) {
+        _uiState.update { validateState(transform(it)) }
+    }
+
+    private fun validateState(state: AccountEditorUiState): AccountEditorUiState {
+        val nameError = if (state.name.isBlank()) "請輸入帳戶名稱" else null
+
+        val capital = parseDecimal(state.initialCapitalInput)
+        val capitalError = when {
+            capital == null -> "請輸入有效的數字金額"
+            capital < BigDecimal.ZERO -> "初始本金不可小於 0"
+            else -> null
+        }
+
+        val discount = parseDecimal(state.feeDiscountInput)
+        val discountError = when {
+            discount == null -> "請輸入有效折數（例如 0.28）"
+            discount <= BigDecimal.ZERO || discount > BigDecimal.ONE -> "折數需介於 0.01 ～ 1.00"
+            else -> null
+        }
+
+        val minReg = parseDecimal(state.minFeeRegularInput)
+        val minRegError = when {
+            minReg == null -> "請輸入有效金額"
+            minReg < BigDecimal.ZERO -> "低消不可小於 0"
+            else -> null
+        }
+
+        val minOdd = parseDecimal(state.minFeeOddLotInput)
+        val minOddError = when {
+            minOdd == null -> "請輸入有效金額"
+            minOdd < BigDecimal.ZERO -> "低消不可小於 0"
+            else -> null
+        }
+
+        val margin = parseDecimal(state.marginRatePercentInput)
+        val marginError = validateRatePercent(margin)
+
+        val shortRate = parseDecimal(state.shortRatePercentInput)
+        val shortRateError = validateRatePercent(shortRate)
+
+        val shortFee = parseDecimal(state.shortFeeRatePercentInput)
+        val shortFeeError = validateRatePercent(shortFee)
+
+        val canSave = listOf(
+            nameError,
+            capitalError,
+            discountError,
+            minRegError,
+            minOddError,
+            marginError,
+            shortRateError,
+            shortFeeError,
+        ).all { it == null }
+
+        return state.copy(
+            nameError = nameError,
+            initialCapitalError = capitalError,
+            feeDiscountError = discountError,
+            minFeeRegularError = minRegError,
+            minFeeOddLotError = minOddError,
+            marginRateError = marginError,
+            shortRateError = shortRateError,
+            shortFeeRateError = shortFeeError,
+            canSave = canSave,
+        )
+    }
+
+    private fun validateRatePercent(value: BigDecimal?): String? = when {
+        value == null -> "請輸入有效百分比"
+        value < BigDecimal.ZERO || value > FinancialConstants.HUNDRED -> "比率須介於 0% ～ 100%"
+        else -> null
+    }
+
+    private fun parseDecimal(raw: String): BigDecimal? =
+        raw.trim().replace(",", "").takeIf { it.isNotEmpty() }?.let {
+            runCatching { BigDecimal(it) }.getOrNull()
+        }
+}
