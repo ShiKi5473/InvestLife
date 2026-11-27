@@ -7,13 +7,20 @@ import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.TradeType
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.LocalDate
 import javax.inject.Inject
 
 /**
- * 台股股票代號分類輔助（00 開頭視為 ETF，適用 0.1% 證交稅率）
+ * 台股股票代號分類輔助（00 開頭視為 ETF；00xxxB 為債券 ETF）
  */
 object StockSymbolClassifier {
-    fun isEtf(stockSymbol: String): Boolean = stockSymbol.trim().startsWith("00")
+    fun isEtf(stockSymbol: String): Boolean =
+        stockSymbol.trim().uppercase().startsWith("00")
+
+    fun isBondEtf(stockSymbol: String): Boolean {
+        val sym = stockSymbol.trim().uppercase()
+        return sym.startsWith("00") && sym.endsWith("B")
+    }
 }
 
 /**
@@ -26,10 +33,12 @@ data class TradeCostBreakdown(
     val tax: BigDecimal,
     val netAmount: BigDecimal,
     val signedCashFlow: BigDecimal,
+    val borrowFee: BigDecimal = BigDecimal.ZERO,
+    val leverageAmount: BigDecimal = BigDecimal.ZERO,
 )
 
 /**
- * 計算台股買賣手續費（含整股/零股低消與進位模式）與證交稅（現股 0.3%、ETF 0.1%、當沖 0.15%）。
+ * 計算台股買賣手續費（含整股/零股低消與進位模式）與證交稅（現股 0.3%、當沖 0.15%、ETF 0.1%、債券 ETF 停徵免稅）。
  */
 class CalculateTradeCostUseCase @Inject constructor() {
 
@@ -41,6 +50,8 @@ class CalculateTradeCostUseCase @Inject constructor() {
         price: BigDecimal,
         feeRoundingMode: FeeRoundingMode = FeeRoundingMode.FLOOR,
         isEtf: Boolean? = null,
+        tradeDate: LocalDate = LocalDate.now(),
+        dayTradeEligibleShares: BigDecimal? = null,
     ): TradeCostBreakdown = invoke(
         shares = shares,
         price = price,
@@ -51,6 +62,11 @@ class CalculateTradeCostUseCase @Inject constructor() {
         feeRoundingMode = feeRoundingMode,
         stockSymbol = stockSymbol,
         isEtf = isEtf,
+        tradeDate = tradeDate,
+        dayTradeEligibleShares = dayTradeEligibleShares,
+        marginLoanRatio = account.marginLoanRatio,
+        shortDepositRatio = account.shortDepositRatio,
+        shortFeeRate = account.shortFeeRate,
     )
 
     operator fun invoke(
@@ -63,7 +79,21 @@ class CalculateTradeCostUseCase @Inject constructor() {
         feeRoundingMode: FeeRoundingMode = FeeRoundingMode.FLOOR,
         stockSymbol: String = "",
         isEtf: Boolean? = null,
+        tradeDate: LocalDate = LocalDate.now(),
+        dayTradeEligibleShares: BigDecimal? = null,
+        marginLoanRatio: BigDecimal = BigDecimal("0.6"),
+        shortDepositRatio: BigDecimal = BigDecimal("0.9"),
+        shortFeeRate: BigDecimal = BigDecimal.ZERO,
     ): TradeCostBreakdown {
+        if (tradeType == TradeType.STOCK_DIVIDEND) {
+            return TradeCostBreakdown(
+                grossAmount = BigDecimal.ZERO,
+                fee = BigDecimal.ZERO,
+                tax = BigDecimal.ZERO,
+                netAmount = BigDecimal.ZERO,
+                signedCashFlow = BigDecimal.ZERO,
+            )
+        }
         require(shares > BigDecimal.ZERO) { "交易股數必須大於 0" }
         require(price > BigDecimal.ZERO) { "成交價格必須大於 0" }
         require(feeDiscount >= BigDecimal.ZERO) { "手續費折數不可小於 0" }
@@ -82,16 +112,39 @@ class CalculateTradeCostUseCase @Inject constructor() {
         }
         val fee = if (rawFee > minimumFee) rawFee else minimumFee
 
+        val resolvedIsBondEtf = isEtf != false && StockSymbolClassifier.isBondEtf(stockSymbol)
         val resolvedIsEtf = isEtf ?: StockSymbolClassifier.isEtf(stockSymbol)
-        val tax = if (tradeType.isBuySide) {
-            BigDecimal.ZERO
-        } else {
-            val taxRate = when {
-                resolvedIsEtf -> FinancialConstants.TW_TAX_RATE_ETF
-                tradeType.isDayTrade -> FinancialConstants.TW_TAX_RATE_DAY_TRADE
-                else -> FinancialConstants.TW_TAX_RATE_NORMAL
+        val tax = when {
+            tradeType.isBuySide -> BigDecimal.ZERO
+            resolvedIsBondEtf && !tradeDate.isAfter(FinancialConstants.BOND_ETF_TAX_EXEMPT_UNTIL) -> BigDecimal.ZERO
+            resolvedIsEtf -> grossAmount.multiply(FinancialConstants.TW_TAX_RATE_ETF).setScale(0, RoundingMode.FLOOR)
+            tradeType == TradeType.DAY_TRADE_SHORT_SELL ->
+                grossAmount.multiply(FinancialConstants.TW_TAX_RATE_NORMAL).setScale(0, RoundingMode.FLOOR)
+            dayTradeEligibleShares != null -> {
+                val eligible = dayTradeEligibleShares.coerceAtLeast(BigDecimal.ZERO).min(shares)
+                when {
+                    eligible.signum() == 0 ->
+                        grossAmount.multiply(FinancialConstants.TW_TAX_RATE_NORMAL).setScale(0, RoundingMode.FLOOR)
+                    eligible.compareTo(shares) == 0 ->
+                        grossAmount.multiply(FinancialConstants.TW_TAX_RATE_DAY_TRADE).setScale(0, RoundingMode.FLOOR)
+                    else -> {
+                        val dayTradeGross = grossAmount.multiply(eligible)
+                            .divide(shares, 0, RoundingMode.HALF_UP)
+                        val normalGross = grossAmount.subtract(dayTradeGross)
+                        val dayTradeTax = dayTradeGross
+                            .multiply(FinancialConstants.TW_TAX_RATE_DAY_TRADE)
+                            .setScale(0, RoundingMode.FLOOR)
+                        val normalTax = normalGross
+                            .multiply(FinancialConstants.TW_TAX_RATE_NORMAL)
+                            .setScale(0, RoundingMode.FLOOR)
+                        dayTradeTax.add(normalTax)
+                    }
+                }
             }
-            grossAmount.multiply(taxRate).setScale(0, RoundingMode.FLOOR)
+            tradeType.isDayTrade ->
+                grossAmount.multiply(FinancialConstants.TW_TAX_RATE_DAY_TRADE).setScale(0, RoundingMode.FLOOR)
+            else ->
+                grossAmount.multiply(FinancialConstants.TW_TAX_RATE_NORMAL).setScale(0, RoundingMode.FLOOR)
         }
 
         val netAmount = if (tradeType.isBuySide) {
@@ -99,7 +152,34 @@ class CalculateTradeCostUseCase @Inject constructor() {
         } else {
             grossAmount.subtract(fee).subtract(tax)
         }
-        val signedCashFlow = if (tradeType.isBuySide) netAmount.negate() else netAmount
+
+        val borrowFee = if (tradeType == TradeType.SELL_SHORT) {
+            grossAmount.multiply(shortFeeRate).setScale(0, RoundingMode.FLOOR)
+        } else {
+            BigDecimal.ZERO
+        }
+
+        val leverageAmount = when (tradeType) {
+            TradeType.BUY_MARGIN -> grossAmount
+                .multiply(marginLoanRatio)
+                .divide(FinancialConstants.SHARES_PER_LOT, 0, RoundingMode.FLOOR)
+                .multiply(FinancialConstants.SHARES_PER_LOT)
+                .min(grossAmount)
+            TradeType.SELL_SHORT -> grossAmount
+                .multiply(shortDepositRatio)
+                .setScale(0, RoundingMode.FLOOR)
+            else -> BigDecimal.ZERO
+        }
+
+        val signedCashFlow = when (tradeType) {
+            TradeType.BUY_MARGIN -> netAmount.subtract(leverageAmount).negate()
+            TradeType.SELL_SHORT -> if (leverageAmount.signum() > 0) {
+                leverageAmount.add(borrowFee).negate()
+            } else {
+                netAmount
+            }
+            else -> if (tradeType.isBuySide) netAmount.negate() else netAmount
+        }
 
         return TradeCostBreakdown(
             grossAmount = grossAmount,
@@ -107,6 +187,8 @@ class CalculateTradeCostUseCase @Inject constructor() {
             tax = tax,
             netAmount = netAmount,
             signedCashFlow = signedCashFlow,
+            borrowFee = borrowFee,
+            leverageAmount = leverageAmount,
         )
     }
 }

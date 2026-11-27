@@ -6,6 +6,7 @@ import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
 import java.math.BigDecimal
+import java.time.LocalDate
 
 class CalculateTradeCostUseCaseTest {
 
@@ -109,5 +110,76 @@ class CalculateTradeCostUseCaseTest {
         )
         // 100,000 * 0.0015 = 150
         assertEquals(BigDecimal("150"), dayTradeSell.tax)
+    }
+
+    @Test
+    fun dayTradeTax_appliesMatchedCashDayTradeRules() {
+        // 1. 同日現股當沖（1,000 股全部沖同日現股）：0.15% = 150
+        val sameDay = useCase(
+            shares = BigDecimal("1000"),
+            price = BigDecimal("100"),
+            tradeType = TradeType.SELL_CASH,
+            feeDiscount = BigDecimal("0.28"),
+            stockSymbol = "2330",
+            dayTradeEligibleShares = BigDecimal("1000"),
+        )
+        assertEquals(BigDecimal("150"), sameDay.tax)
+
+        // 2. 跨日沖銷（0 股同日現股）：0.3% = 300
+        val crossDay = useCase(
+            shares = BigDecimal("1000"),
+            price = BigDecimal("100"),
+            tradeType = TradeType.DAY_TRADE_SELL_FIRST,
+            feeDiscount = BigDecimal("0.28"),
+            stockSymbol = "2330",
+            dayTradeEligibleShares = BigDecimal.ZERO,
+        )
+        assertEquals(BigDecimal("300"), crossDay.tax)
+
+        // 3. 混合沖銷（500 股當沖 + 500 股跨日）：floor(50,000 * 0.0015) + floor(50,000 * 0.003) = 75 + 150 = 225
+        val mixed = useCase(
+            shares = BigDecimal("1000"),
+            price = BigDecimal("100"),
+            tradeType = TradeType.SELL_CASH,
+            feeDiscount = BigDecimal("0.28"),
+            stockSymbol = "2330",
+            dayTradeEligibleShares = BigDecimal("500"),
+        )
+        assertEquals(BigDecimal("225"), mixed.tax)
+
+        // 4. 資券當沖：固定 0.3% = 300
+        val marginShortDayTrade = useCase(
+            shares = BigDecimal("1000"),
+            price = BigDecimal("100"),
+            tradeType = TradeType.DAY_TRADE_SHORT_SELL,
+            feeDiscount = BigDecimal("0.28"),
+            stockSymbol = "2330",
+        )
+        assertEquals(BigDecimal("300"), marginShortDayTrade.tax)
+    }
+
+    @Test
+    fun bondEtfTax_exemptUntilPolicyDeadlineAndTaxedAfter() {
+        // 停徵期限內（2027-12-31）：00679B 證交稅為 0
+        val exemptTrade = useCase(
+            shares = BigDecimal("1000"),
+            price = BigDecimal("100"),
+            tradeType = TradeType.SELL_CASH,
+            feeDiscount = BigDecimal("0.28"),
+            stockSymbol = "00679B",
+            tradeDate = LocalDate.of(2027, 12, 31),
+        )
+        assertEquals(BigDecimal.ZERO, exemptTrade.tax)
+
+        // 期限屆滿後（2028-01-02）：恢復課徵 0.1% ETF 證交稅 = 100
+        val taxedAfter = useCase(
+            shares = BigDecimal("1000"),
+            price = BigDecimal("100"),
+            tradeType = TradeType.SELL_CASH,
+            feeDiscount = BigDecimal("0.28"),
+            stockSymbol = "00679B",
+            tradeDate = LocalDate.of(2028, 1, 2),
+        )
+        assertEquals(BigDecimal("100"), taxedAfter.tax)
     }
 }

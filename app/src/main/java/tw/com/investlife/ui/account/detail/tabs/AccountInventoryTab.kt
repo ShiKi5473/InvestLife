@@ -203,6 +203,29 @@ fun AccountInventoryTab(
                 }
             }
 
+            if (state.shortHoldings.isNotEmpty()) {
+                item(key = "short_holdings_header", contentType = "SectionHeader") {
+                    Text(
+                        text = "融券／先賣部位",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+                items(
+                    items = state.shortHoldings,
+                    key = { holding -> "short_${holding.stockSymbol}" },
+                    contentType = { "ShortHoldingCard" },
+                ) { shortHolding ->
+                    InventoryHoldingCard(
+                        holding = shortHolding,
+                        isPrivacyMode = isPrivacyMode,
+                        isDragging = false,
+                        onEditQuote = { onEditStockQuote(shortHolding) },
+                    )
+                }
+            }
+
             item(key = "inventory_bottom_spacer", contentType = "Spacer") {
                 Spacer(modifier = Modifier.height(72.dp))
             }
@@ -359,7 +382,12 @@ private fun InventoryHoldingCard(
                                 value = holding.dailyChangePercent,
                                 showArrow = true,
                             )
-                            if (holding.dividendYieldPercent > BigDecimal.ZERO) {
+                            if (holding.isShortPosition) {
+                                ProfitLossBadge(
+                                    text = "空單負債",
+                                    tone = BadgeTone.LOSS,
+                                )
+                            } else if (holding.dividendYieldPercent > BigDecimal.ZERO) {
                                 ProfitLossBadge(
                                     text = "殖利率 ${holding.dividendYieldPercent.toPlainString()}%",
                                     tone = BadgeTone.BRAND,
@@ -406,7 +434,7 @@ private fun InventoryHoldingCard(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "持有市值",
+                        text = if (holding.isShortPosition) "空單負債市值" else "持有市值",
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                         color = colors.textSecondary,
                     )
@@ -456,7 +484,7 @@ fun AddBuyTradeBottomSheet(
     recentTenStocks: List<StockFilterOption>,
     stockDirectory: List<StockSuggestionUiModel> = emptyList(),
     onDismissRequest: () -> Unit,
-    onPreviewCost: (String, TradeType, BigDecimal, BigDecimal) -> TradeCostBreakdown?,
+    onPreviewCost: (String, TradeType, BigDecimal, BigDecimal, LocalDate, BigDecimal?) -> TradeCostBreakdown?,
     onSubmitTrade: (
         stockSymbol: String,
         stockName: String,
@@ -521,7 +549,7 @@ fun AddBuyTradeBottomSheet(
     val parsedShares = sharesInput.trim().replace(",", "").let { runCatching { BigDecimal(it) }.getOrNull() }
     val parsedPrice = priceInput.trim().replace(",", "").let { runCatching { BigDecimal(it) }.getOrNull() }
     val preview = if (parsedShares != null && parsedPrice != null && symbolInput.isNotBlank()) {
-        onPreviewCost(symbolInput.trim().uppercase(), selectedType, parsedShares, parsedPrice)
+        onPreviewCost(symbolInput.trim().uppercase(), selectedType, parsedShares, parsedPrice, date, null)
     } else {
         null
     }
@@ -733,15 +761,37 @@ fun AddBuyTradeBottomSheet(
                             text = "NT$ ${preview.fee.toPlainString()} / ${preview.tax.toPlainString()}",
                             style = InvestLifeTheme.financialTypography.listValue,
                         )
+                        if (selectedType == TradeType.BUY_MARGIN && preview.leverageAmount > BigDecimal.ZERO) {
+                            FinancialText(
+                                text = "融資 ${preview.leverageAmount.toPlainString()} · 自備款 ${preview.signedCashFlow.abs().toPlainString()}",
+                                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                color = colors.textSecondary,
+                            )
+                        } else if (selectedType == TradeType.SELL_SHORT && preview.leverageAmount > BigDecimal.ZERO) {
+                            FinancialText(
+                                text = "保證金 ${preview.leverageAmount.toPlainString()} · 借券費 ${preview.borrowFee.toPlainString()}",
+                                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                color = colors.textSecondary,
+                            )
+                        }
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
-                            text = if (selectedType.isBuySide) "應付交割股款" else "預估應收股款",
+                            text = when (selectedType) {
+                                TradeType.BUY_MARGIN -> "自備交割現金"
+                                TradeType.SELL_SHORT -> "需扣保證金＋借券費"
+                                else -> if (selectedType.isBuySide) "應付交割股款" else "預估應收股款"
+                            },
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
+                        val displayCash = when {
+                            selectedType == TradeType.BUY_MARGIN || selectedType == TradeType.SELL_SHORT ->
+                                preview.signedCashFlow.abs()
+                            else -> preview.netAmount
+                        }
                         FinancialText(
-                            amount = preview.netAmount,
+                            amount = displayCash,
                             style = InvestLifeTheme.financialTypography.cardMetric,
                             color = colors.brandAccent,
                             prefix = "NT$ ",

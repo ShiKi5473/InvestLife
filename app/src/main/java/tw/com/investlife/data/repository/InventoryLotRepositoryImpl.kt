@@ -55,6 +55,9 @@ class InventoryLotRepositoryImpl @Inject constructor(
     override suspend fun getLotsByIds(ids: List<Long>): List<InventoryLot> =
         if (ids.isEmpty()) emptyList() else dao.getByIds(ids).map { it.toDomain() }
 
+    override suspend fun getLotByBuyTxId(buyTxId: Long): InventoryLot? =
+        dao.getByBuyTxId(buyTxId)?.toDomain()
+
     override suspend fun insert(lot: InventoryLot): Long =
         dao.insert(lot.toEntity())
 

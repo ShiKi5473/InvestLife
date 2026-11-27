@@ -30,5 +30,20 @@ data class Transaction(
     val leverageAmount: BigDecimal = BigDecimal.ZERO,
 ) {
     val signedCashFlow: BigDecimal
-        get() = if (tradeType.isBuySide) netAmount.negate() else netAmount
+        get() = when (tradeType) {
+            TradeType.STOCK_DIVIDEND -> BigDecimal.ZERO
+            TradeType.BUY_MARGIN -> netAmount.subtract(leverageAmount).negate()
+            TradeType.SELL_MARGIN -> netAmount.subtract(leverageAmount).subtract(interest)
+            TradeType.SELL_SHORT -> if (leverageAmount.signum() > 0) {
+                leverageAmount.add(borrowFee).negate()
+            } else {
+                netAmount
+            }
+            TradeType.BUY_SHORT -> if (leverageAmount.signum() > 0) {
+                leverageAmount.add(interest).subtract(netAmount)
+            } else {
+                netAmount.negate()
+            }
+            else -> if (tradeType.isBuySide) netAmount.negate() else netAmount
+        }
 }

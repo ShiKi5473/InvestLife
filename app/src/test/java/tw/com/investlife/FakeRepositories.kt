@@ -277,6 +277,9 @@ class FakeInventoryLotRepository(private val store: InMemoryLedgerStore) : Inven
     override suspend fun getLotsByIds(ids: List<Long>): List<InventoryLot> =
         ids.mapNotNull { store.lots[it] }
 
+    override suspend fun getLotByBuyTxId(buyTxId: Long): InventoryLot? =
+        store.lots.values.firstOrNull { it.buyTxId == buyTxId }
+
     override suspend fun insert(lot: InventoryLot): Long {
         val id = if (lot.id == 0L) store.nextLotId++ else lot.id
         store.lots[id] = lot.copy(id = id)
@@ -326,6 +329,8 @@ class FakeDividendRepository(private val store: InMemoryLedgerStore) : DividendR
 
     override fun observeByAccount(accountId: Long): Flow<List<Dividend>> =
         flow.map { list -> list.filter { it.accountId == accountId } }
+
+    override suspend fun getById(id: Long): Dividend? = store.dividends[id]
 
     override suspend fun getByAccountUpToPayDate(
         accountId: Long,

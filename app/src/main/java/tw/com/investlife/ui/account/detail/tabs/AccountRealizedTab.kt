@@ -325,7 +325,7 @@ fun AddSellTradeBottomSheet(
     sellableHoldings: List<SellableHoldingOption>,
     manualLotSelectionEnabled: Boolean,
     onDismissRequest: () -> Unit,
-    onPreviewCost: (String, TradeType, BigDecimal, BigDecimal) -> TradeCostBreakdown?,
+    onPreviewCost: (String, TradeType, BigDecimal, BigDecimal, LocalDate, BigDecimal?) -> TradeCostBreakdown?,
     onSubmitSell: (
         stockSymbol: String,
         stockName: String,
@@ -347,21 +347,48 @@ fun AddSellTradeBottomSheet(
         )
     }
 
-    var selectedHolding by remember(sellableHoldings) {
-        mutableStateOf(sellableHoldings.firstOrNull())
-    }
     var selectedType by remember { mutableStateOf(TradeType.SELL_CASH) }
+    val eligibleOriginTypes = remember(selectedType) {
+        when (selectedType) {
+            TradeType.SELL_CASH -> setOf(
+                TradeType.BUY_CASH,
+                TradeType.DAY_TRADE_BUY_FIRST,
+                TradeType.STOCK_DIVIDEND,
+            )
+            TradeType.SELL_MARGIN -> setOf(TradeType.BUY_MARGIN, TradeType.DAY_TRADE_MARGIN_BUY)
+            TradeType.BUY_SHORT -> setOf(TradeType.SELL_SHORT, TradeType.DAY_TRADE_SHORT_SELL)
+            TradeType.DAY_TRADE_BUY_FIRST -> setOf(TradeType.DAY_TRADE_SELL_FIRST, TradeType.SELL_SHORT)
+            else -> emptySet()
+        }
+    }
+    val typeFilteredHoldings = remember(sellableHoldings, eligibleOriginTypes) {
+        sellableHoldings.filter { holding ->
+            if (holding.lotOriginTypeById.isEmpty()) {
+                selectedType == TradeType.SELL_CASH
+            } else {
+                holding.rawLots.any { holding.lotOriginTypeById[it.id] in eligibleOriginTypes }
+            }
+        }
+    }
+
+    var selectedHolding by remember(typeFilteredHoldings) {
+        mutableStateOf(typeFilteredHoldings.firstOrNull())
+    }
     var date by remember { mutableStateOf(LocalDate.now()) }
     var showDatePicker by remember { mutableStateOf(false) }
 
     val splitAdjuster = remember { ApplyStockSplitUseCase() }
     val holding = selectedHolding
-    val effectiveLots = remember(holding, date) {
+    val effectiveLots = remember(holding, date, eligibleOriginTypes) {
         if (holding == null) {
             emptyList()
         } else if (holding.rawLots.isNotEmpty()) {
             holding.rawLots
-                .filter { !it.buyDate.isAfter(date) && it.remainingShares > BigDecimal.ZERO }
+                .filter { lot ->
+                    val originOk = holding.lotOriginTypeById.isEmpty() ||
+                        holding.lotOriginTypeById[lot.id] in eligibleOriginTypes
+                    originOk && !lot.buyDate.isAfter(date) && lot.remainingShares > BigDecimal.ZERO
+                }
                 .map { lot -> splitAdjuster.adjustLot(lot, holding.splits, date) }
                 .filter { it.adjustedRemainingShares > BigDecimal.ZERO }
         } else {
@@ -381,7 +408,7 @@ fun AddSellTradeBottomSheet(
     }
     var noteInput by remember { mutableStateOf("") }
 
-    val selectedLotMap = remember(selectedHolding, manualLotSelectionEnabled) {
+    val selectedLotMap = remember(selectedHolding, manualLotSelectionEnabled, selectedType) {
         mutableStateMapOf<Long, Boolean>()
     }
 
@@ -394,10 +421,52 @@ fun AddSellTradeBottomSheet(
     }
     val parsedPrice = priceInput.trim().replace(",", "").let { runCatching { BigDecimal(it) }.getOrNull() }
 
+    val dayTradeEligibleShares = remember(
+        effectiveLots,
+        parsedShares,
+        selectedType,
+        date,
+        manualLotSelectionEnabled,
+        selectedLotMap.toMap(),
+        holding,
+    ) {
+        val currentHolding = holding ?: return@remember null
+        val requestedShares = parsedShares ?: return@remember null
+        when {
+            requestedShares <= BigDecimal.ZERO || selectedType != TradeType.SELL_CASH -> null
+            manualLotSelectionEnabled -> effectiveLots
+                .filter { adj ->
+                    selectedLotMap[adj.lot.id] == true &&
+                        adj.lot.buyDate == date &&
+                        currentHolding.lotOriginTypeById[adj.lot.id] in setOf(
+                            TradeType.BUY_CASH,
+                            TradeType.DAY_TRADE_BUY_FIRST,
+                        )
+                }
+                .fold(BigDecimal.ZERO) { acc, adj -> acc.add(adj.adjustedRemainingShares) }
+            else -> {
+                var remaining: BigDecimal = requestedShares
+                var eligible = BigDecimal.ZERO
+                for (adj in effectiveLots) {
+                    if (remaining <= BigDecimal.ZERO) break
+                    val take = remaining.min(adj.adjustedRemainingShares)
+                    val originType = currentHolding.lotOriginTypeById[adj.lot.id]
+                    if (adj.lot.buyDate == date &&
+                        (originType == null || originType == TradeType.BUY_CASH || originType == TradeType.DAY_TRADE_BUY_FIRST)
+                    ) {
+                        eligible = eligible.add(take)
+                    }
+                    remaining = remaining.subtract(take)
+                }
+                eligible
+            }
+        }
+    }
+
     val previewCost = if (holding != null && parsedShares != null && parsedShares > BigDecimal.ZERO &&
         parsedPrice != null && parsedPrice > BigDecimal.ZERO
     ) {
-        onPreviewCost(holding.stockSymbol, selectedType, parsedShares, parsedPrice)
+        onPreviewCost(holding.stockSymbol, selectedType, parsedShares, parsedPrice, date, dayTradeEligibleShares)
     } else {
         null
     }
@@ -440,20 +509,30 @@ fun AddSellTradeBottomSheet(
         title = "新增賣出／沖銷交易",
         subtitle = if (manualLotSelectionEnabled) "已開啟手動指定沖銷批次" else "系統將依 FIFO 先進先出自動沖銷",
     ) {
-        if (sellableHoldings.isEmpty()) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(sellTypes) { (type, label) ->
+                FilterChip(
+                    selected = selectedType == type,
+                    onClick = { selectedType = type },
+                    label = { Text(label) },
+                )
+            }
+        }
+
+        if (typeFilteredHoldings.isEmpty()) {
             Text(
-                text = "目前無可賣出之庫存部位。",
+                text = "目前無符合此沖銷類型的未沖銷部位。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.textSecondary,
             )
         } else {
             Text(
-                text = "選擇庫存標的（依最近交易排序）",
+                text = "選擇可沖銷標的（依最近交易排序）",
                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                 color = colors.textSecondary,
             )
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(sellableHoldings, key = { it.stockSymbol }) { item ->
+                items(typeFilteredHoldings, key = { it.stockSymbol }) { item ->
                     FilterChip(
                         selected = holding?.stockSymbol == item.stockSymbol,
                         onClick = {
@@ -461,16 +540,6 @@ fun AddSellTradeBottomSheet(
                             selectedLotMap.clear()
                         },
                         label = { Text("${item.stockSymbol} ${item.stockName}") },
-                    )
-                }
-            }
-
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(sellTypes) { (type, label) ->
-                    FilterChip(
-                        selected = selectedType == type,
-                        onClick = { selectedType = type },
-                        label = { Text(label) },
                     )
                 }
             }
@@ -579,7 +648,7 @@ fun AddSellTradeBottomSheet(
                     ) {
                         Column {
                             Text(
-                                text = "應收股款淨額",
+                                text = if (selectedType.isBuySide) "應付回補款" else "應收股款淨額",
                                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                                 color = colors.textSecondary,
                             )

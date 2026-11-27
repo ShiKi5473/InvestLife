@@ -36,6 +36,7 @@ import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TradeLotMatchRepository
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
+import tw.com.investlife.domain.usecase.AllocateDividendUseCase
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.domain.usecase.CalculateDividendNhiUseCase
@@ -47,11 +48,11 @@ import tw.com.investlife.domain.usecase.ExecuteTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
 import tw.com.investlife.domain.usecase.LotAllocation
 import tw.com.investlife.domain.usecase.RecordCashFlowUseCase
+import tw.com.investlife.domain.usecase.RecordStockDividendUseCase
 import tw.com.investlife.domain.usecase.StockSymbolClassifier
 import tw.com.investlife.domain.usecase.TradeCostBreakdown
 import tw.com.investlife.ui.navigation.AppDestination
 import tw.com.investlife.util.launchCatching
-import tw.com.investlife.util.runSuspendCatching
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -72,8 +73,10 @@ class AccountDetailViewModel @Inject constructor(
     private val calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
     private val calculateTradeCostUseCase: CalculateTradeCostUseCase,
     private val applyStockSplitUseCase: ApplyStockSplitUseCase,
+    private val allocateDividendUseCase: AllocateDividendUseCase,
     private val executeTradeUseCase: ExecuteTradeUseCase,
     private val recordCashFlowUseCase: RecordCashFlowUseCase,
+    private val recordStockDividendUseCase: RecordStockDividendUseCase,
     private val calculateDividendNhiUseCase: CalculateDividendNhiUseCase,
     private val twseClosingSyncService: TwseClosingSyncService,
 ) : ViewModel() {
@@ -215,25 +218,31 @@ class AccountDetailViewModel @Inject constructor(
             items = filteredCashFlows,
         )
 
-        // 分頁 B：庫存損益
-        val receivedDivBySymbol = market.dividends
-            .filter { !it.payDate.isAfter(today) }
-            .groupBy { it.stockSymbol }
-            .mapValues { (_, items) -> items.fold(BigDecimal.ZERO) { acc, d -> acc.add(d.netCash) } }
-
-        val openLongLots = ledger.openLots.filter { lot ->
-            val originType = ledger.transactions.firstOrNull { it.id == lot.buyTxId }?.tradeType
-            originType != TradeType.SELL_SHORT &&
-                originType != TradeType.DAY_TRADE_SHORT_SELL &&
-                originType != TradeType.DAY_TRADE_SELL_FIRST
-        }
+        // 分頁 B：庫存損益（M3 股利比例分配；M5a 多空批次共同拆分）
+        val paidDividends = market.dividends.filter { !it.payDate.isAfter(today) }
+        val txById = ledger.transactions.associateBy { it.id }
+        val (openLongLots, openShortLots) = ApplyStockSplitUseCase.partitionLongShort(
+            openLots = ledger.openLots,
+            txById = txById,
+        )
+        val divAllocation = allocateDividendUseCase(
+            dividends = paidDividends,
+            longOpenLots = openLongLots,
+            allSplits = market.splits,
+        )
 
         val adjustedSummaries = applyStockSplitUseCase.adjustHoldings(
             lots = openLongLots,
             allSplits = market.splits,
             asOfDate = today,
-            receivedDividendsBySymbol = receivedDivBySymbol,
+            receivedDividendsBySymbol = divAllocation.inventoryPortionBySymbol,
             adjustCostWithDividendInventory = prefs.adjustCostWithDividendInventory,
+        )
+        val adjustedShortSummaries = applyStockSplitUseCase.adjustHoldings(
+            lots = openShortLots,
+            allSplits = market.splits,
+            asOfDate = today,
+            adjustCostWithDividendInventory = false,
         )
 
         val effectiveUnrealizedDiscount = if (prefs.includeFeeDiscountInUnrealized) {
@@ -260,6 +269,7 @@ class AccountDetailViewModel @Inject constructor(
                     minFeeOddLot = account.minFeeOddLot,
                     feeRoundingMode = prefs.feeRoundingMode,
                     stockSymbol = summary.stockSymbol,
+                    tradeDate = today,
                 )
             } else {
                 null
@@ -291,6 +301,61 @@ class AccountDetailViewModel @Inject constructor(
                 returnRatePercent = returnRate,
                 customSortOrder = minSortOrder,
                 lots = summary.lots,
+                isShortPosition = false,
+            )
+        }
+
+        val rawShortHoldings = adjustedShortSummaries.map { summary ->
+            val quote = quoteMap[summary.stockSymbol]
+            val currentPrice = quote?.lastPrice ?: summary.averageUnitCost.max(BigDecimal.ZERO)
+            val dailyChangeAmount = quote?.changeAmount ?: BigDecimal.ZERO
+            val dailyChangePercent = quote?.changePercent ?: BigDecimal.ZERO
+            val dividendYieldPercent = quote?.dividendYieldPercent ?: BigDecimal.ZERO
+            val marketValue = summary.totalShares.multiply(currentPrice).setScale(0, RoundingMode.HALF_UP)
+
+            val estCover = if (summary.totalShares > BigDecimal.ZERO && currentPrice > BigDecimal.ZERO) {
+                calculateTradeCostUseCase(
+                    shares = summary.totalShares,
+                    price = currentPrice,
+                    tradeType = TradeType.BUY_SHORT,
+                    feeDiscount = effectiveUnrealizedDiscount,
+                    minFeeRegular = account.minFeeRegular,
+                    minFeeOddLot = account.minFeeOddLot,
+                    feeRoundingMode = prefs.feeRoundingMode,
+                    stockSymbol = summary.stockSymbol,
+                    tradeDate = today,
+                )
+            } else {
+                null
+            }
+            val coverOutlay = estCover?.netAmount ?: marketValue
+            val unrealizedPnl = summary.totalCostBasis.subtract(coverOutlay)
+            val returnRate = if (summary.totalCostBasis > BigDecimal.ZERO) {
+                unrealizedPnl.multiply(FinancialConstants.HUNDRED)
+                    .divide(summary.totalCostBasis, 2, RoundingMode.HALF_UP)
+            } else {
+                BigDecimal.ZERO
+            }
+            val todayPnl = summary.totalShares.multiply(dailyChangeAmount).setScale(0, RoundingMode.HALF_UP).negate()
+            val minSortOrder = summary.lots.minOfOrNull { it.lot.customSortOrder } ?: 0
+
+            InventoryHoldingUiModel(
+                stockSymbol = summary.stockSymbol,
+                stockName = nameBySymbol[summary.stockSymbol].orEmpty(),
+                currentPrice = currentPrice,
+                dailyChangeAmount = dailyChangeAmount,
+                dailyChangePercent = dailyChangePercent,
+                dividendYieldPercent = dividendYieldPercent,
+                shares = summary.totalShares,
+                averageCost = summary.averageUnitCost,
+                totalCost = summary.totalCostBasis,
+                marketValue = marketValue,
+                todayPnl = todayPnl,
+                unrealizedPnl = unrealizedPnl,
+                returnRatePercent = returnRate,
+                customSortOrder = minSortOrder,
+                lots = summary.lots,
+                isShortPosition = true,
             )
         }
 
@@ -302,10 +367,22 @@ class AccountDetailViewModel @Inject constructor(
             }
             .sortHoldings(ctrl.holdingSortField, ctrl.holdingSortDirection)
 
+        val filteredShortHoldings = rawShortHoldings
+            .filter { holding ->
+                (ctrl.selectedStockSymbols.isEmpty() || holding.stockSymbol in ctrl.selectedStockSymbols) &&
+                    (ctrl.dateRangeFilter == DateRangeFilter.ALL ||
+                        holding.lots.any { ctrl.dateRangeFilter.matches(it.lot.buyDate, today) })
+            }
+            .sortHoldings(ctrl.holdingSortField, ctrl.holdingSortDirection)
+
         val invMarketTotal = filteredHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.marketValue) }
+            .subtract(filteredShortHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.marketValue) })
         val invCostTotal = filteredHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.totalCost) }
+            .subtract(filteredShortHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.totalCost) })
         val invUnrealizedTotal = filteredHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.unrealizedPnl) }
+            .add(filteredShortHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.unrealizedPnl) })
         val invTodayPnl = filteredHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.todayPnl) }
+            .add(filteredShortHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.todayPnl) })
         val invPrevValue = invMarketTotal.subtract(invTodayPnl)
         val invTodayPercent = if (invPrevValue > BigDecimal.ZERO) {
             invTodayPnl.multiply(FinancialConstants.HUNDRED)
@@ -329,9 +406,28 @@ class AccountDetailViewModel @Inject constructor(
             totalMarketValue = invMarketTotal,
             totalCost = invCostTotal,
             holdings = filteredHoldings,
+            shortHoldings = filteredShortHoldings,
         )
 
-        // 分頁 C：實現損益
+        // 分頁 C：實現損益（M3 股利依發放日篩選並避免與庫存重複扣減）
+        val filteredPaidDividends = paidDividends.filter { div ->
+            ctrl.dateRangeFilter.matches(div.payDate, today) &&
+                (ctrl.selectedStockSymbols.isEmpty() || div.stockSymbol in ctrl.selectedStockSymbols)
+        }
+        val realizedDivAllocation = allocateDividendUseCase(
+            dividends = filteredPaidDividends,
+            longOpenLots = openLongLots,
+            allSplits = market.splits,
+        )
+        val filteredDivTotalBySymbol = filteredPaidDividends
+            .groupBy { it.stockSymbol }
+            .mapValues { (_, items) -> items.fold(BigDecimal.ZERO) { acc, d -> acc.add(d.netCash) } }
+        val realizedDivAddBySymbol = when {
+            !prefs.adjustCostWithDividendRealized -> emptyMap()
+            prefs.adjustCostWithDividendInventory -> realizedDivAllocation.soldPortionBySymbol
+            else -> filteredDivTotalBySymbol
+        }
+
         val filteredMatches = ledger.matches.filter { match ->
             ctrl.dateRangeFilter.matches(match.closeDate, today) &&
                 (ctrl.selectedStockSymbols.isEmpty() || match.stockSymbol in ctrl.selectedStockSymbols)
@@ -346,11 +442,7 @@ class AccountDetailViewModel @Inject constructor(
                 val totalFee = symbolMatches.fold(BigDecimal.ZERO) { acc, m -> acc.add(m.allocatedFee) }
                 val totalTax = symbolMatches.fold(BigDecimal.ZERO) { acc, m -> acc.add(m.allocatedTax) }
                 val rawPnl = symbolMatches.fold(BigDecimal.ZERO) { acc, m -> acc.add(m.realizedPnl) }
-                val divAdd = if (prefs.adjustCostWithDividendRealized) {
-                    receivedDivBySymbol[symbol] ?: BigDecimal.ZERO
-                } else {
-                    BigDecimal.ZERO
-                }
+                val divAdd = realizedDivAddBySymbol[symbol] ?: BigDecimal.ZERO
                 val totalPnl = rawPnl.add(divAdd)
                 val avgBuy = if (totalShares > BigDecimal.ZERO) {
                     totalCost.divide(totalShares, 2, RoundingMode.HALF_UP)
@@ -411,20 +503,29 @@ class AccountDetailViewModel @Inject constructor(
             .groupBy { it.stockSymbol }
             .mapValues { (_, txs) -> txs.maxOf { it.date } }
 
-        val openLongLotsBySymbol = openLongLots.groupBy { it.stockSymbol }
+        val openLotsBySymbol = ledger.openLots.groupBy { it.stockSymbol }
         val splitsBySymbol = market.splits.groupBy { it.stockSymbol }
+        val lotOriginTypeById = ledger.openLots.associate { lot ->
+            lot.id to (txById[lot.buyTxId]?.tradeType ?: TradeType.BUY_CASH)
+        }
 
-        val sellableHoldings = rawHoldings
-            .map { h ->
+        val sellableHoldings = (rawHoldings + rawShortHoldings)
+            .groupBy { it.stockSymbol }
+            .values
+            .map { symbolHoldings ->
+                val first = symbolHoldings.first()
                 SellableHoldingOption(
-                    stockSymbol = h.stockSymbol,
-                    stockName = h.stockName,
-                    totalAvailableShares = h.shares,
-                    latestPrice = h.currentPrice,
-                    latestTradeDate = latestTradeDateBySymbol[h.stockSymbol] ?: today,
-                    lots = h.lots,
-                    rawLots = openLongLotsBySymbol[h.stockSymbol].orEmpty(),
-                    splits = splitsBySymbol[h.stockSymbol].orEmpty(),
+                    stockSymbol = first.stockSymbol,
+                    stockName = first.stockName,
+                    totalAvailableShares = symbolHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.shares) },
+                    latestPrice = first.currentPrice,
+                    latestTradeDate = latestTradeDateBySymbol[first.stockSymbol] ?: today,
+                    lots = symbolHoldings.flatMap { it.lots },
+                    rawLots = openLotsBySymbol[first.stockSymbol].orEmpty(),
+                    splits = splitsBySymbol[first.stockSymbol].orEmpty(),
+                    lotOriginTypeById = openLotsBySymbol[first.stockSymbol]
+                        .orEmpty()
+                        .associate { lot -> lot.id to lotOriginTypeById.getValue(lot.id) },
                 )
             }
             .sortedByDescending { it.latestTradeDate }
@@ -599,6 +700,8 @@ class AccountDetailViewModel @Inject constructor(
         tradeType: TradeType,
         shares: BigDecimal,
         price: BigDecimal,
+        tradeDate: LocalDate = LocalDate.now(),
+        dayTradeEligibleShares: BigDecimal? = null,
     ): TradeCostBreakdown? {
         val account = uiState.value.account ?: return null
         if (shares <= BigDecimal.ZERO || price <= BigDecimal.ZERO) return null
@@ -609,6 +712,8 @@ class AccountDetailViewModel @Inject constructor(
             shares = shares,
             price = price,
             feeRoundingMode = uiState.value.feeRoundingMode,
+            tradeDate = tradeDate,
+            dayTradeEligibleShares = dayTradeEligibleShares,
         )
     }
 
@@ -708,13 +813,13 @@ class AccountDetailViewModel @Inject constructor(
 
     fun saveDividend(dividend: Dividend) {
         launchCatching("儲存股利紀錄失敗") {
-            dividendRepository.upsert(dividend.copy(accountId = accountId))
+            recordStockDividendUseCase.save(dividend.copy(accountId = accountId))
         }
     }
 
     fun deleteDividend(id: Long) {
         launchCatching("刪除股利紀錄失敗") {
-            dividendRepository.deleteById(id)
+            recordStockDividendUseCase.delete(id)
         }
     }
 

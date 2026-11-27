@@ -33,6 +33,7 @@ import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TradeLotMatchRepository
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
+import tw.com.investlife.domain.usecase.AllocateDividendUseCase
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import java.math.BigDecimal
@@ -53,6 +54,7 @@ class AnalyticsViewModel @Inject constructor(
     userPreferencesRepository: UserPreferencesRepository,
     private val calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
     private val applyStockSplitUseCase: ApplyStockSplitUseCase,
+    private val allocateDividendUseCase: AllocateDividendUseCase,
     private val analyticsCalculator: PortfolioAnalyticsCalculator,
 ) : ViewModel() {
 
@@ -117,15 +119,19 @@ class AnalyticsViewModel @Inject constructor(
             today = today,
         )
 
-        val divBySymbol = filteredDividends
-            .groupBy { it.stockSymbol }
-            .mapValues { (_, list) -> list.fold(BigDecimal.ZERO) { acc, d -> acc.add(d.netCash) } }
+        val filteredTxById = filteredTxs.associateBy { it.id }
+        val (longFilteredLots, _) = ApplyStockSplitUseCase.partitionLongShort(filteredLots, filteredTxById)
+        val divAllocation = allocateDividendUseCase(
+            dividends = filteredDividends,
+            longOpenLots = longFilteredLots,
+            allSplits = market.splits,
+        )
 
         val adjustedHoldings = applyStockSplitUseCase.adjustHoldings(
-            lots = filteredLots,
+            lots = longFilteredLots,
             allSplits = market.splits,
             asOfDate = today,
-            receivedDividendsBySymbol = divBySymbol,
+            receivedDividendsBySymbol = divAllocation.inventoryPortionBySymbol,
             adjustCostWithDividendInventory = market.prefs.adjustCostWithDividendInventory,
         )
 

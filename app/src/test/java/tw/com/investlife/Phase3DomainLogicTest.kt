@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateDividendNhiUseCase
@@ -15,6 +16,7 @@ import tw.com.investlife.domain.usecase.CashFlowInputMode
 import tw.com.investlife.domain.usecase.ExecuteTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
 import tw.com.investlife.domain.usecase.RecordCashFlowUseCase
+import tw.com.investlife.domain.usecase.RecordStockDividendUseCase
 import java.math.BigDecimal
 import java.time.LocalDate
 
@@ -183,5 +185,154 @@ class Phase3DomainLogicTest {
         assertEquals(sellResult.transaction.realizedPnl, sumMatchPnl)
         assertEquals(sellResult.transaction.matchedCostBasis, sumMatchCost)
         assertEquals(sellResult.transaction.netAmount, sumMatchNet)
+    }
+
+    @Test
+    fun executeTrade_dayTradeTaxDependsOnMatchedLotDatesAndTypes() = runTest {
+        val store = InMemoryLedgerStore()
+        val accountRepo = FakeAccountRepository(store)
+        val txRepo = FakeTransactionRepository(store)
+        val lotRepo = FakeInventoryLotRepository(store)
+        val matchRepo = FakeTradeLotMatchRepository(store)
+        val splitRepo = FakeStockSplitRepository(store)
+        val prefsRepo = FakeUserPreferencesRepository()
+
+        val accountId = accountRepo.upsertAccount(
+            Account(
+                name = "當沖稅率測試戶",
+                initialCapital = BigDecimal("1000000"),
+                initialDate = LocalDate.of(2026, 1, 1),
+            ),
+        )
+
+        val executeTrade = ExecuteTradeUseCase(
+            transactionRunner = FakeDatabaseTransactionRunner(store),
+            accountRepository = accountRepo,
+            transactionRepository = txRepo,
+            inventoryLotRepository = lotRepo,
+            tradeLotMatchRepository = matchRepo,
+            stockSplitRepository = splitRepo,
+            userPreferencesRepository = prefsRepo,
+            calculateTradeCostUseCase = CalculateTradeCostUseCase(),
+            applyStockSplitUseCase = ApplyStockSplitUseCase(),
+        )
+
+        // 前一日現股買進 500 股 @ 100
+        executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.BUY_CASH,
+                shares = BigDecimal("500"),
+                price = BigDecimal("100"),
+                date = LocalDate.of(2026, 2, 1),
+            ),
+        )
+        // 同日現股買進 500 股 @ 100
+        executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.BUY_CASH,
+                shares = BigDecimal("500"),
+                price = BigDecimal("100"),
+                date = LocalDate.of(2026, 2, 2),
+            ),
+        )
+        // 同日 2026-02-02 賣出 1,000 股 @ 100（500 同日當沖 0.15% + 500 跨日 0.3%）=> 75 + 150 = 225
+        val mixedSell = executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.SELL_CASH,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("100"),
+                date = LocalDate.of(2026, 2, 2),
+            ),
+        )
+        assertEquals(BigDecimal("225"), mixedSell.transaction.tax)
+    }
+
+    @Test
+    fun recordStockDividend_writesZeroCostLotAndBlocksEditAfterPartialSell() = runTest {
+        val store = InMemoryLedgerStore()
+        val accountRepo = FakeAccountRepository(store)
+        val txRepo = FakeTransactionRepository(store)
+        val lotRepo = FakeInventoryLotRepository(store)
+        val matchRepo = FakeTradeLotMatchRepository(store)
+        val splitRepo = FakeStockSplitRepository(store)
+        val dividendRepo = FakeDividendRepository(store)
+        val prefsRepo = FakeUserPreferencesRepository()
+
+        val accountId = accountRepo.upsertAccount(
+            Account(
+                name = "配股測試戶",
+                initialCapital = BigDecimal("500000"),
+                initialDate = LocalDate.of(2026, 1, 1),
+            ),
+        )
+
+        val recordStockDividend = RecordStockDividendUseCase(
+            dividendRepository = dividendRepo,
+            transactionRepository = txRepo,
+            inventoryLotRepository = lotRepo,
+            calculateDividendNhiUseCase = CalculateDividendNhiUseCase(),
+            transactionRunner = FakeDatabaseTransactionRunner(store),
+        )
+        val executeTrade = ExecuteTradeUseCase(
+            transactionRunner = FakeDatabaseTransactionRunner(store),
+            accountRepository = accountRepo,
+            transactionRepository = txRepo,
+            inventoryLotRepository = lotRepo,
+            tradeLotMatchRepository = matchRepo,
+            stockSplitRepository = splitRepo,
+            userPreferencesRepository = prefsRepo,
+            calculateTradeCostUseCase = CalculateTradeCostUseCase(),
+            applyStockSplitUseCase = ApplyStockSplitUseCase(),
+        )
+
+        // 每股配股 1 元（100 股 / 千股），持股 1,000 股 => 入庫 100 股、單位成本 0
+        val divId = recordStockDividend.save(
+            Dividend(
+                accountId = accountId,
+                stockSymbol = "2884",
+                stockName = "玉山金",
+                exDate = LocalDate.of(2026, 7, 1),
+                payDate = LocalDate.of(2026, 8, 1),
+                cashPerShare = BigDecimal.ZERO,
+                stockPerShare = BigDecimal("1"),
+                heldShares = BigDecimal("1000"),
+                nhiFee = BigDecimal.ZERO,
+                remittanceFee = BigDecimal.ZERO,
+                netCash = BigDecimal.ZERO,
+            ),
+        )
+        val savedDiv = dividendRepo.getById(divId)!!
+        val stockLot = lotRepo.getLotByBuyTxId(savedDiv.stockDividendTxId!!)!!
+        assertEquals(BigDecimal("100"), stockLot.originalShares)
+        assertEquals(BigDecimal.ZERO, stockLot.unitCost)
+
+        // 賣出 100 股 @ 30：配股成本為 0，已實現損益應等於賣出淨收入
+        val sell = executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2884",
+                stockName = "玉山金",
+                tradeType = TradeType.SELL_CASH,
+                shares = BigDecimal("100"),
+                price = BigDecimal("30"),
+                date = LocalDate.of(2026, 9, 1),
+            ),
+        )
+        assertEquals(sell.transaction.netAmount, sell.transaction.realizedPnl)
+
+        // 配股已賣出後，禁止修改或刪除股票股利
+        val error = runCatching {
+            recordStockDividend.save(savedDiv.copy(stockPerShare = BigDecimal("2")))
+        }.exceptionOrNull()
+        assertTrue(error is IllegalStateException && error.message!!.contains("配股已部分賣出"))
     }
 }

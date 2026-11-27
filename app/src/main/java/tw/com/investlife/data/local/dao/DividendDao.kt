@@ -20,6 +20,9 @@ interface DividendDao {
     @Query("SELECT * FROM dividends WHERE accountId = :accountId ORDER BY payDate DESC, id DESC")
     fun observeByAccount(accountId: Long): Flow<List<DividendEntity>>
 
+    @Query("SELECT * FROM dividends WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): DividendEntity?
+
     @Query("SELECT * FROM dividends WHERE accountId = :accountId AND payDate <= :upToDate ORDER BY payDate ASC, id ASC")
     suspend fun getByAccountUpToPayDate(accountId: Long, upToDate: LocalDate): List<DividendEntity>
 

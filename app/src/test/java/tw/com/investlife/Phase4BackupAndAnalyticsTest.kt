@@ -343,6 +343,7 @@ private class FakeInventoryLotDao : InventoryLotDao {
     override suspend fun getByAccountUpTo(accountId: Long, upToDate: LocalDate): List<InventoryLotEntity> = emptyList()
     override suspend fun getByAccountAndSymbol(accountId: Long, stockSymbol: String): List<InventoryLotEntity> = emptyList()
     override suspend fun getByIds(ids: List<Long>): List<InventoryLotEntity> = emptyList()
+    override suspend fun getByBuyTxId(buyTxId: Long): InventoryLotEntity? = items.firstOrNull { it.buyTxId == buyTxId }
     override suspend fun insert(lot: InventoryLotEntity): Long { items.add(lot); return lot.id }
     override suspend fun insertAll(lots: List<InventoryLotEntity>) { items.addAll(lots) }
     override suspend fun updateAll(lots: List<InventoryLotEntity>) {}
@@ -364,6 +365,7 @@ private class FakeDividendDao : DividendDao {
     override fun observeAll(): Flow<List<DividendEntity>> = MutableStateFlow(items.toList())
     override suspend fun getAll(): List<DividendEntity> = items.toList()
     override fun observeByAccount(accountId: Long): Flow<List<DividendEntity>> = MutableStateFlow(emptyList())
+    override suspend fun getById(id: Long): DividendEntity? = items.firstOrNull { it.id == id }
     override suspend fun getByAccountUpToPayDate(accountId: Long, upToDate: LocalDate): List<DividendEntity> = emptyList()
     override suspend fun upsert(dividend: DividendEntity): Long { items.add(dividend); return dividend.id }
     override suspend fun insertAll(dividends: List<DividendEntity>) { items.addAll(dividends) }

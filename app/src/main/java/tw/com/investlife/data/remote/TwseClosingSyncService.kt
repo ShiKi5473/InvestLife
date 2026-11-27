@@ -93,17 +93,13 @@ class TwseClosingSyncService @Inject constructor(
                 currentPrices = latestPrices,
                 valuationDate = valuationDate,
             )
-            val openLots = inventoryLotRepository.getOpenLotsByAccount(account.id, valuationDate)
-            val totalCost = applyStockSplitUseCase
-                .adjustHoldings(openLots, allSplits, valuationDate)
-                .fold(BigDecimal.ZERO) { acc, h -> acc.add(h.totalCostBasis) }
 
             dailySnapshotRepository.upsert(
                 DailySnapshot(
                     date = valuationDate,
                     accountId = account.id,
                     totalMarketValue = metrics.stockMarketValue,
-                    totalCost = totalCost,
+                    totalCost = metrics.stockCostBasis,
                     cashBalance = metrics.cashBalance,
                 ),
             )

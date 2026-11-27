@@ -843,4 +843,5 @@ fun TradeType.toDisplayLabel(): String = when (this) {
     TradeType.DAY_TRADE_BUY_FIRST -> "現沖先買"
     TradeType.DAY_TRADE_MARGIN_BUY -> "資沖買進"
     TradeType.DAY_TRADE_SHORT_SELL -> "券沖賣出"
+    TradeType.STOCK_DIVIDEND -> "配股入帳"
 }

@@ -121,6 +121,7 @@ data class InventoryHoldingUiModel(
     val returnRatePercent: BigDecimal,
     val customSortOrder: Int,
     val lots: List<AdjustedInventoryLot>,
+    val isShortPosition: Boolean = false,
 )
 
 @Immutable
@@ -133,6 +134,7 @@ data class InventoryTabState(
     val totalMarketValue: BigDecimal = BigDecimal.ZERO,
     val totalCost: BigDecimal = BigDecimal.ZERO,
     val holdings: List<InventoryHoldingUiModel> = emptyList(),
+    val shortHoldings: List<InventoryHoldingUiModel> = emptyList(),
 )
 
 @Immutable
@@ -162,6 +164,7 @@ data class SellableHoldingOption(
     val lots: List<AdjustedInventoryLot>,
     val rawLots: List<InventoryLot> = emptyList(),
     val splits: List<StockSplit> = emptyList(),
+    val lotOriginTypeById: Map<Long, tw.com.investlife.domain.model.TradeType> = emptyMap(),
 )
 
 @Immutable

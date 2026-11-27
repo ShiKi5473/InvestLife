@@ -13,7 +13,8 @@ enum class TradeType {
     DAY_TRADE_SELL_FIRST,
     DAY_TRADE_BUY_FIRST,
     DAY_TRADE_MARGIN_BUY,
-    DAY_TRADE_SHORT_SELL;
+    DAY_TRADE_SHORT_SELL,
+    STOCK_DIVIDEND;
 
     val isBuySide: Boolean
         get() = when (this) {
@@ -21,7 +22,8 @@ enum class TradeType {
             BUY_MARGIN,
             BUY_SHORT,
             DAY_TRADE_BUY_FIRST,
-            DAY_TRADE_MARGIN_BUY -> true
+            DAY_TRADE_MARGIN_BUY,
+            STOCK_DIVIDEND -> true
 
             SELL_CASH,
             SELL_MARGIN,
@@ -45,7 +47,8 @@ enum class TradeType {
             BUY_MARGIN,
             SELL_MARGIN,
             SELL_SHORT,
-            BUY_SHORT -> false
+            BUY_SHORT,
+            STOCK_DIVIDEND -> false
         }
 
     val isShortRelated: Boolean

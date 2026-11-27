@@ -21,6 +21,9 @@ class DividendRepositoryImpl @Inject constructor(
     override fun observeByAccount(accountId: Long): Flow<List<Dividend>> =
         dao.observeByAccount(accountId).map { list -> list.map { it.toDomain() } }
 
+    override suspend fun getById(id: Long): Dividend? =
+        dao.getById(id)?.toDomain()
+
     override suspend fun getByAccountUpToPayDate(
         accountId: Long,
         upToDate: LocalDate,

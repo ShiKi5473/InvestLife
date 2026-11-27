@@ -29,6 +29,9 @@ interface InventoryLotDao {
     @Query("SELECT * FROM inventory_lots WHERE id IN (:ids)")
     suspend fun getByIds(ids: List<Long>): List<InventoryLotEntity>
 
+    @Query("SELECT * FROM inventory_lots WHERE buyTxId = :buyTxId LIMIT 1")
+    suspend fun getByBuyTxId(buyTxId: Long): InventoryLotEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(lot: InventoryLotEntity): Long
 

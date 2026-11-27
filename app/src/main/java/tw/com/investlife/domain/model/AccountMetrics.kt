@@ -30,4 +30,14 @@ data class AccountMetrics(
     val withdrawableProfit: BigDecimal,
     /** 11. 已提領盈餘 */
     val withdrawnProfit: BigDecimal,
+    /** 12. 純交易已實現損益（不含股利調整） */
+    val tradeRealizedPnl: BigDecimal = realizedPnl,
+    /** 13. 淨庫存成本基礎（多單成本 − 空單成本基礎） */
+    val stockCostBasis: BigDecimal = BigDecimal.ZERO,
+    /** 14. 未償融資借款金額 */
+    val marginLoanOutstanding: BigDecimal = BigDecimal.ZERO,
+    /** 15. 融券擔保金與擔保價款應收餘額 */
+    val shortCollateralReceivable: BigDecimal = BigDecimal.ZERO,
+    /** 16. 帳戶淨資產（帳戶現值 − 總負債） */
+    val netAssetValue: BigDecimal = accountPresentValue,
 )

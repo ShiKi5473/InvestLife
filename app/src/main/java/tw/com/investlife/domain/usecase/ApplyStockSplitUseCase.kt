@@ -5,6 +5,7 @@ import tw.com.investlife.domain.model.AdjustedInventoryLot
 import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.TradeType
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -200,6 +201,20 @@ class ApplyStockSplitUseCase @Inject constructor() {
     }
 
     companion object {
+        fun isShortOriginType(tradeType: TradeType?): Boolean =
+            tradeType == TradeType.SELL_SHORT ||
+                tradeType == TradeType.DAY_TRADE_SHORT_SELL ||
+                tradeType == TradeType.DAY_TRADE_SELL_FIRST
+
+        /**
+         * 共用多空未沖銷批次拆分：依開倉交易類型將批次分為「多單」與「空單」。
+         */
+        fun partitionLongShort(
+            openLots: List<InventoryLot>,
+            txById: Map<Long, tw.com.investlife.domain.model.Transaction>,
+        ): Pair<List<InventoryLot>, List<InventoryLot>> =
+            openLots.partition { lot -> !isShortOriginType(txById[lot.buyTxId]?.tradeType) }
+
         private val SNAP_EPSILON = BigDecimal("0.000001")
     }
 }

@@ -64,6 +64,10 @@ class AccountEditorViewModel @Inject constructor(
                                     .stripTrailingZeros().toPlainString(),
                                 shortFeeRatePercentInput = account.shortFeeRate.multiply(FinancialConstants.HUNDRED)
                                     .stripTrailingZeros().toPlainString(),
+                                marginLoanRatioPercentInput = account.marginLoanRatio.multiply(FinancialConstants.HUNDRED)
+                                    .stripTrailingZeros().toPlainString(),
+                                shortDepositRatioPercentInput = account.shortDepositRatio.multiply(FinancialConstants.HUNDRED)
+                                    .stripTrailingZeros().toPlainString(),
                             ),
                         )
                     }
@@ -85,6 +89,8 @@ class AccountEditorViewModel @Inject constructor(
     fun onMarginRateChange(value: String) = updateAndValidate { it.copy(marginRatePercentInput = value) }
     fun onShortRateChange(value: String) = updateAndValidate { it.copy(shortRatePercentInput = value) }
     fun onShortFeeRateChange(value: String) = updateAndValidate { it.copy(shortFeeRatePercentInput = value) }
+    fun onMarginLoanRatioChange(value: String) = updateAndValidate { it.copy(marginLoanRatioPercentInput = value) }
+    fun onShortDepositRatioChange(value: String) = updateAndValidate { it.copy(shortDepositRatioPercentInput = value) }
 
     fun saveAccount() {
         val current = validateState(_uiState.value)
@@ -108,6 +114,10 @@ class AccountEditorViewModel @Inject constructor(
                 shortRate = parseDecimal(current.shortRatePercentInput)!!
                     .divide(FinancialConstants.HUNDRED, 6, RoundingMode.HALF_UP),
                 shortFeeRate = parseDecimal(current.shortFeeRatePercentInput)!!
+                    .divide(FinancialConstants.HUNDRED, 6, RoundingMode.HALF_UP),
+                marginLoanRatio = parseDecimal(current.marginLoanRatioPercentInput)!!
+                    .divide(FinancialConstants.HUNDRED, 6, RoundingMode.HALF_UP),
+                shortDepositRatio = parseDecimal(current.shortDepositRatioPercentInput)!!
                     .divide(FinancialConstants.HUNDRED, 6, RoundingMode.HALF_UP),
                 includeInSummary = current.includeInSummary,
                 sortOrder = existingSortOrder,
@@ -183,6 +193,17 @@ class AccountEditorViewModel @Inject constructor(
         val shortFee = parseDecimal(state.shortFeeRatePercentInput)
         val shortFeeError = validateRatePercent(shortFee)
 
+        val marginLoanRatio = parseDecimal(state.marginLoanRatioPercentInput)
+        val marginLoanRatioError = validateRatePercent(marginLoanRatio)
+
+        val shortDepositRatio = parseDecimal(state.shortDepositRatioPercentInput)
+        val shortDepositRatioError = when {
+            shortDepositRatio == null -> "請輸入有效百分比"
+            shortDepositRatio < BigDecimal.ZERO || shortDepositRatio > BigDecimal("200") ->
+                "比率須介於 0% ～ 200%"
+            else -> null
+        }
+
         val canSave = listOf(
             nameError,
             capitalError,
@@ -192,6 +213,8 @@ class AccountEditorViewModel @Inject constructor(
             marginError,
             shortRateError,
             shortFeeError,
+            marginLoanRatioError,
+            shortDepositRatioError,
         ).all { it == null }
 
         return state.copy(
@@ -203,6 +226,8 @@ class AccountEditorViewModel @Inject constructor(
             marginRateError = marginError,
             shortRateError = shortRateError,
             shortFeeRateError = shortFeeError,
+            marginLoanRatioError = marginLoanRatioError,
+            shortDepositRatioError = shortDepositRatioError,
             canSave = canSave,
         )
     }

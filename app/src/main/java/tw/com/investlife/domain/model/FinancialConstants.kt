@@ -3,6 +3,7 @@ package tw.com.investlife.domain.model
 import java.math.BigDecimal
 import java.math.MathContext
 import java.math.RoundingMode
+import java.time.LocalDate
 
 /**
  * 台股金融運算規範常數（Domain 層嚴禁使用 Double，全數以 BigDecimal 計算）
@@ -21,6 +22,9 @@ object FinancialConstants {
     val TW_TAX_RATE_NORMAL: BigDecimal = BigDecimal("0.003")
     val TW_TAX_RATE_DAY_TRADE: BigDecimal = BigDecimal("0.0015")
     val TW_TAX_RATE_ETF: BigDecimal = BigDecimal("0.001")
+
+    /** 債券 ETF 停徵證交稅截止日（集中管理以利後續政策延長調整） */
+    val BOND_ETF_TAX_EXEMPT_UNTIL: LocalDate = LocalDate.of(2027, 12, 31)
 
     val HUNDRED: BigDecimal = BigDecimal("100")
     val SHARES_PER_LOT: BigDecimal = BigDecimal("1000")

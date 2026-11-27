@@ -208,6 +208,7 @@ class CalculateAccountMetricsUseCaseTest {
         assertEquals(BigDecimal("146924"), metricsDefault.unrealizedPnl)
 
         // 開啟：庫存股利降成本 + 實現含息 + 未實現含手續費折扣
+        // 本案例 9,000 股利為除息時持有 1,000 股且目前全數仍持有，應全歸屬庫存成本扣除，不再重複計入已實現損益
         prefsRepo.setAdjustCostWithDividendInventory(true)
         prefsRepo.setAdjustCostWithDividendRealized(true)
         prefsRepo.setIncludeFeeDiscountInUnrealized(true)
@@ -217,11 +218,151 @@ class CalculateAccountMetricsUseCaseTest {
             currentPrices = mapOf("2330" to BigDecimal("650")),
             valuationDate = valuationDate,
         )
-        // 實現損益含息 = 97,761 + 9,000 = 106,761
-        assertEquals(BigDecimal("106761"), metricsAdjusted.realizedPnl)
+        assertEquals(BigDecimal("97761"), metricsAdjusted.realizedPnl)
+        assertEquals(BigDecimal("97761"), metricsAdjusted.tradeRealizedPnl)
         // 賣出預估費用含 0.28 折：fee = floor(650,000 * 0.001425 * 0.28) = 259；tax = 1,950
         // 淨清算值 = 650,000 - 259 - 1,950 = 647,791；剩餘成本降股利 = 500,200 - 9,000 = 491,200
         // 未實現 = 647,791 - 491,200 = 156,591
         assertEquals(BigDecimal("156591"), metricsAdjusted.unrealizedPnl)
+
+        // 若僅開啟實現含息（未開庫存降成本），則全額 9,000 計入已實現損益 = 97,761 + 9,000 = 106,761
+        prefsRepo.setAdjustCostWithDividendInventory(false)
+        val metricsRealizedOnly = calculateMetrics(
+            accountId = accountId,
+            currentPrices = mapOf("2330" to BigDecimal("650")),
+            valuationDate = valuationDate,
+        )
+        assertEquals(BigDecimal("106761"), metricsRealizedOnly.realizedPnl)
+        assertEquals(BigDecimal("97761"), metricsRealizedOnly.tradeRealizedPnl)
+    }
+
+    @Test
+    fun marginRoundTrip_tracksLoanLiabilityInterestAndNetAssetValueAccurately() = runTest {
+        val marginAccId = accountRepo.upsertAccount(
+            Account(
+                name = "融資測試戶",
+                initialCapital = BigDecimal("500000"),
+                initialDate = LocalDate.of(2026, 1, 1),
+                feeDiscount = BigDecimal("0.28"),
+                marginRate = BigDecimal("0.0625"),
+                marginLoanRatio = BigDecimal("0.6"),
+            ),
+        )
+
+        // 融資買進 1,000 股 @ 100 -> fee=39, net=100,039, 融資金額=60,000, 自備款現金流出=40,039
+        executeTrade(
+            ExecuteTradeRequest(
+                accountId = marginAccId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.BUY_MARGIN,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("100"),
+                date = LocalDate.of(2026, 1, 10),
+            ),
+        )
+
+        val openMetrics = calculateMetrics(
+            accountId = marginAccId,
+            currentPrices = mapOf("2330" to BigDecimal("100")),
+            valuationDate = LocalDate.of(2026, 1, 10),
+        )
+        assertEquals(BigDecimal("459961"), openMetrics.cashBalance)
+        assertEquals(BigDecimal("60000"), openMetrics.marginLoanOutstanding)
+        assertEquals(BigDecimal("499961"), openMetrics.netAssetValue)
+
+        // 100 天後融資賣出 @ 120 -> fee=47, tax=360, sellNet=119,593, 還款=60,000, 利息=floor(60000*0.0625*100/365)=1027
+        val sellResult = executeTrade(
+            ExecuteTradeRequest(
+                accountId = marginAccId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.SELL_MARGIN,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("120"),
+                date = LocalDate.of(2026, 4, 20),
+            ),
+        )
+        assertEquals(BigDecimal("60000"), sellResult.transaction.leverageAmount)
+        assertEquals(BigDecimal("1027"), sellResult.transaction.interest)
+        assertEquals(BigDecimal("18527"), sellResult.transaction.realizedPnl)
+
+        val closedMetrics = calculateMetrics(
+            accountId = marginAccId,
+            currentPrices = mapOf("2330" to BigDecimal("120")),
+            valuationDate = LocalDate.of(2026, 4, 20),
+        )
+        assertEquals(BigDecimal.ZERO, closedMetrics.marginLoanOutstanding)
+        assertEquals(BigDecimal("518527"), closedMetrics.cashBalance)
+        assertEquals(BigDecimal("518527"), closedMetrics.netAssetValue)
+    }
+
+    @Test
+    fun shortRoundTripAndLegacyZeroLeverage_reconcileCashAndStockCostBasis() = runTest {
+        val shortAccId = accountRepo.upsertAccount(
+            Account(
+                name = "融券測試戶",
+                initialCapital = BigDecimal("500000"),
+                initialDate = LocalDate.of(2026, 1, 1),
+                feeDiscount = BigDecimal("0.28"),
+                shortRate = BigDecimal("0.002"),
+                shortFeeRate = BigDecimal("0.0008"),
+                shortDepositRatio = BigDecimal("0.9"),
+            ),
+        )
+
+        // 融券賣出 1,000 股 @ 100 -> fee=39, tax=300, net=99,661, borrowFee=80, 保證金=90,000
+        val shortOpen = executeTrade(
+            ExecuteTradeRequest(
+                accountId = shortAccId,
+                stockSymbol = "2002",
+                stockName = "中鋼",
+                tradeType = TradeType.SELL_SHORT,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("100"),
+                date = LocalDate.of(2026, 1, 10),
+            ),
+        )
+        val openMetrics = calculateMetrics(
+            accountId = shortAccId,
+            currentPrices = mapOf("2002" to BigDecimal("95")),
+            valuationDate = LocalDate.of(2026, 1, 10),
+        )
+        assertEquals(BigDecimal("409920"), openMetrics.cashBalance)
+        assertEquals(BigDecimal("189661"), openMetrics.shortCollateralReceivable)
+        // M6: 空單市值為 -95,000，stockCostBasis 為 -99,661（兩者差額 = +4,661 未含回補費用之未實現獲利）
+        assertEquals(BigDecimal("-95000"), openMetrics.stockMarketValue)
+        assertEquals(BigDecimal("-99661"), openMetrics.stockCostBasis)
+        assertEquals(BigDecimal("4661"), openMetrics.stockMarketValue.subtract(openMetrics.stockCostBasis))
+
+        // 100 天後回補 @ 80 -> fee=31, coverNet=80,031, shortInterest=floor(189661*0.002*100/365)=103
+        val cover = executeTrade(
+            ExecuteTradeRequest(
+                accountId = shortAccId,
+                stockSymbol = "2002",
+                stockName = "中鋼",
+                tradeType = TradeType.BUY_SHORT,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("80"),
+                date = LocalDate.of(2026, 4, 20),
+            ),
+        )
+        assertEquals(BigDecimal("103"), cover.transaction.interest)
+        assertEquals(BigDecimal("19653"), cover.transaction.realizedPnl)
+
+        val closedMetrics = calculateMetrics(
+            accountId = shortAccId,
+            currentPrices = emptyMap(),
+            valuationDate = LocalDate.of(2026, 4, 20),
+        )
+        assertEquals(BigDecimal.ZERO, closedMetrics.shortCollateralReceivable)
+        assertEquals(BigDecimal("519653"), closedMetrics.cashBalance)
+
+        // 驗證舊資料 leverageAmount = 0 維持全額進出現金相容性
+        val legacyShortOpen = shortOpen.transaction.copy(
+            leverageAmount = BigDecimal.ZERO,
+            borrowFee = BigDecimal.ZERO,
+        )
+        assertEquals(BigDecimal("99661"), legacyShortOpen.signedCashFlow)
     }
 }

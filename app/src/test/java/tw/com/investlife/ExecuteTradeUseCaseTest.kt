@@ -479,10 +479,10 @@ class ExecuteTradeUseCaseTest {
 
         assertEquals(0, store.lots.getValue(lotId).remainingShares.compareTo(BigDecimal.ZERO))
         assertEquals(0, cover.transaction.matchedCostBasis!!.compareTo(shortSell.transaction.netAmount))
-        assertEquals(
-            0,
-            cover.transaction.realizedPnl!!
-                .compareTo(shortSell.transaction.netAmount.subtract(cover.transaction.netAmount)),
-        )
+        val expectedPnl = shortSell.transaction.netAmount
+            .subtract(cover.transaction.netAmount)
+            .subtract(shortSell.transaction.borrowFee)
+            .add(cover.transaction.interest)
+        assertEquals(0, cover.transaction.realizedPnl!!.compareTo(expectedPnl))
     }
 }

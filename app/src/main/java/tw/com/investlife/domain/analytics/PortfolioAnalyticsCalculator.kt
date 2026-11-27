@@ -11,6 +11,7 @@ import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.model.Transaction
+import tw.com.investlife.domain.usecase.StockSymbolClassifier
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -127,10 +128,9 @@ data class HoldingsAnalyticsReport(
 
 object TaiwanAssetClassifier {
     fun classifyCategory(stockSymbol: String): AssetCategory {
-        val sym = stockSymbol.trim().uppercase()
         return when {
-            sym.startsWith("00") && sym.endsWith("B") -> AssetCategory.BOND
-            sym.startsWith("00") -> AssetCategory.ETF
+            StockSymbolClassifier.isBondEtf(stockSymbol) -> AssetCategory.BOND
+            StockSymbolClassifier.isEtf(stockSymbol) -> AssetCategory.ETF
             else -> AssetCategory.STOCK
         }
     }
@@ -190,7 +190,7 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
             acc.add(m.withdrawableProfit)
         }
         val totalRealizedAndDiv = accountMetricsList.fold(BigDecimal.ZERO) { acc, m ->
-            acc.add(m.realizedPnl).add(m.receivedCashDividend)
+            acc.add(m.tradeRealizedPnl).add(m.receivedCashDividend)
         }
         val pendingReplenish = withdrawCap
             .add(netWithdrawnProfit.subtract(totalRealizedAndDiv.max(BigDecimal.ZERO)).max(BigDecimal.ZERO))

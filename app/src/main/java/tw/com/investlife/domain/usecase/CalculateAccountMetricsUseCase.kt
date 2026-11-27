@@ -34,6 +34,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
     private val userPreferencesRepository: UserPreferencesRepository,
     private val applyStockSplitUseCase: ApplyStockSplitUseCase,
     private val calculateTradeCostUseCase: CalculateTradeCostUseCase,
+    private val allocateDividendUseCase: AllocateDividendUseCase = AllocateDividendUseCase(applyStockSplitUseCase),
 ) {
 
     suspend operator fun invoke(
@@ -99,10 +100,6 @@ class CalculateAccountMetricsUseCase @Inject constructor(
         val withdrawnProfit = withdrawProfitSum.subtract(replenishSum)
 
         // 2. 已發現金股息
-        val receivedDividendsBySymbol = dividends
-            .groupBy { it.stockSymbol }
-            .mapValues { (_, list) -> list.fold(BigDecimal.ZERO) { acc, d -> acc.add(d.netCash) } }
-
         val receivedCashDividend = dividends.fold(BigDecimal.ZERO) { acc, d ->
             acc.add(d.netCash)
         }
@@ -127,19 +124,19 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             .add(netTradeCashImpact)
             .add(receivedCashDividend)
 
-        // 4. 動態分割還原後之股票市值與未實現損益
-        val (longLots, shortLots) = openLots.partition { lot ->
-            val originType = txById[lot.buyTxId]?.tradeType
-            originType != TradeType.SELL_SHORT &&
-                originType != TradeType.DAY_TRADE_SHORT_SELL &&
-                originType != TradeType.DAY_TRADE_SELL_FIRST
-        }
+        // 4. 動態分割還原後之股票市值與未實現損益（M3 依持有比例分配股利；M5a 共用多空拆分）
+        val (longLots, shortLots) = ApplyStockSplitUseCase.partitionLongShort(openLots, txById)
+        val dividendAllocation = allocateDividendUseCase(
+            dividends = dividends,
+            longOpenLots = longLots,
+            allSplits = splits,
+        )
 
         val longHoldings = applyStockSplitUseCase.adjustHoldings(
             lots = longLots,
             allSplits = splits,
             asOfDate = valuationDate,
-            receivedDividendsBySymbol = receivedDividendsBySymbol,
+            receivedDividendsBySymbol = dividendAllocation.inventoryPortionBySymbol,
             adjustCostWithDividendInventory = prefs.adjustCostWithDividendInventory,
         )
 
@@ -149,6 +146,40 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             asOfDate = valuationDate,
             adjustCostWithDividendInventory = false,
         )
+
+        var marginLoanOutstanding = BigDecimal.ZERO
+        for (lot in longLots) {
+            val openTx = txById[lot.buyTxId] ?: continue
+            if (openTx.tradeType == TradeType.BUY_MARGIN &&
+                openTx.leverageAmount > BigDecimal.ZERO &&
+                lot.originalShares > BigDecimal.ZERO
+            ) {
+                val loanLeft = openTx.leverageAmount
+                    .multiply(lot.remainingShares, FinancialConstants.DIVISION_CONTEXT)
+                    .divide(lot.originalShares, 0, RoundingMode.HALF_UP)
+                marginLoanOutstanding = marginLoanOutstanding.add(loanLeft)
+            }
+        }
+
+        var shortCollateralReceivable = BigDecimal.ZERO
+        for (lot in shortLots) {
+            val openTx = txById[lot.buyTxId] ?: continue
+            if (openTx.tradeType == TradeType.SELL_SHORT &&
+                openTx.leverageAmount > BigDecimal.ZERO &&
+                lot.originalShares > BigDecimal.ZERO
+            ) {
+                val remainingRatio = lot.remainingShares
+                    .divide(lot.originalShares, FinancialConstants.DIVISION_CONTEXT)
+                val collateral = openTx.leverageAmount.add(openTx.netAmount)
+                    .multiply(remainingRatio, FinancialConstants.DIVISION_CONTEXT)
+                    .setScale(0, RoundingMode.HALF_UP)
+                shortCollateralReceivable = shortCollateralReceivable.add(collateral)
+            }
+        }
+
+        val longCostBasis = longHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.totalCostBasis) }
+        val shortCostBasis = shortHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.totalCostBasis) }
+        val stockCostBasis = longCostBasis.subtract(shortCostBasis)
 
         val effectiveUnrealizedDiscount = if (prefs.includeFeeDiscountInUnrealized) {
             account.feeDiscount
@@ -174,6 +205,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
                     minFeeOddLot = account.minFeeOddLot,
                     feeRoundingMode = prefs.feeRoundingMode,
                     stockSymbol = holding.stockSymbol,
+                    tradeDate = valuationDate,
                 )
             } else {
                 null
@@ -198,6 +230,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
                     minFeeOddLot = account.minFeeOddLot,
                     feeRoundingMode = prefs.feeRoundingMode,
                     stockSymbol = shortHolding.stockSymbol,
+                    tradeDate = valuationDate,
                 )
             } else {
                 null
@@ -208,11 +241,17 @@ class CalculateAccountMetricsUseCase @Inject constructor(
         }
 
         // 5. 彙總其餘指標
-        val accountPresentValue = cashBalance.add(stockMarketValue)
-        val realizedPnl = if (prefs.adjustCostWithDividendRealized) {
-            pureTradeRealizedPnl.add(receivedCashDividend)
-        } else {
-            pureTradeRealizedPnl
+        val accountPresentValue = cashBalance
+            .add(stockMarketValue)
+            .add(shortCollateralReceivable)
+        val netAssetValue = accountPresentValue.subtract(marginLoanOutstanding)
+
+        val totalSoldDividendPortion = dividendAllocation.soldPortionBySymbol.values
+            .fold(BigDecimal.ZERO) { acc, v -> acc.add(v) }
+        val realizedPnl = when {
+            !prefs.adjustCostWithDividendRealized -> pureTradeRealizedPnl
+            prefs.adjustCostWithDividendInventory -> pureTradeRealizedPnl.add(totalSoldDividendPortion)
+            else -> pureTradeRealizedPnl.add(receivedCashDividend)
         }
 
         val withdrawableProfit = pureTradeRealizedPnl
@@ -221,7 +260,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             .max(BigDecimal.ZERO)
 
         val totalReturnRatePercent = if (investedCapital > BigDecimal.ZERO) {
-            accountPresentValue
+            netAssetValue
                 .add(withdrawnProfit)
                 .subtract(investedCapital)
                 .multiply(FinancialConstants.HUNDRED)
@@ -242,7 +281,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
                 }
                 add(DatedCashFlow(date = cf.date, amount = signedFlow))
             }
-            add(DatedCashFlow(date = valuationDate, amount = accountPresentValue))
+            add(DatedCashFlow(date = valuationDate, amount = netAssetValue))
         }
         val annualizedReturnXirrPercent = XirrCalculator.calculateXirrPercent(xirrFlows)
 
@@ -258,6 +297,11 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             receivedCashDividend = receivedCashDividend,
             withdrawableProfit = withdrawableProfit,
             withdrawnProfit = withdrawnProfit,
+            tradeRealizedPnl = pureTradeRealizedPnl,
+            stockCostBasis = stockCostBasis,
+            marginLoanOutstanding = marginLoanOutstanding,
+            shortCollateralReceivable = shortCollateralReceivable,
+            netAssetValue = netAssetValue,
         )
     }
 }

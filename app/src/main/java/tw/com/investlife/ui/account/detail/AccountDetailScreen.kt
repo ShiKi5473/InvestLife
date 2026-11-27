@@ -98,7 +98,7 @@ fun AccountDetailScreen(
     onPreviewCashFlow: (CashFlowInputMode, BigDecimal) -> CashFlowPreview,
     onRecordCashFlow: (CashFlowInputMode, BigDecimal, LocalDate, String) -> Unit,
     onDeleteCashFlow: (Long) -> Unit,
-    onPreviewTradeCost: (String, TradeType, BigDecimal, BigDecimal) -> TradeCostBreakdown?,
+    onPreviewTradeCost: (String, TradeType, BigDecimal, BigDecimal, LocalDate, BigDecimal?) -> TradeCostBreakdown?,
     onExecuteTrade: (
         stockSymbol: String,
         stockName: String,

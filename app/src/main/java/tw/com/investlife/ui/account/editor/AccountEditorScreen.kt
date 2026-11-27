@@ -68,6 +68,8 @@ fun AccountEditorScreen(
     onMarginRateChange: (String) -> Unit,
     onShortRateChange: (String) -> Unit,
     onShortFeeRateChange: (String) -> Unit,
+    onMarginLoanRatioChange: (String) -> Unit = {},
+    onShortDepositRatioChange: (String) -> Unit = {},
     onSave: () -> Unit,
     onClearError: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -290,6 +292,32 @@ fun AccountEditorScreen(
                     supportingText = uiState.shortFeeRateError?.let { err -> { Text(err) } },
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
+                ) {
+                    OutlinedTextField(
+                        value = uiState.marginLoanRatioPercentInput,
+                        onValueChange = onMarginLoanRatioChange,
+                        label = { Text("融資成數 (%)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        isError = uiState.marginLoanRatioError != null,
+                        supportingText = uiState.marginLoanRatioError?.let { err -> { Text(err) } },
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = uiState.shortDepositRatioPercentInput,
+                        onValueChange = onShortDepositRatioChange,
+                        label = { Text("融券保證金成數 (%)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        isError = uiState.shortDepositRatioError != null,
+                        supportingText = uiState.shortDepositRatioError?.let { err -> { Text(err) } },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))

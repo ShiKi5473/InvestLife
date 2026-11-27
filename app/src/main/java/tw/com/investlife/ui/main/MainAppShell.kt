@@ -90,6 +90,8 @@ fun MainAppShell(
                 onMarginRateChange = viewModel::onMarginRateChange,
                 onShortRateChange = viewModel::onShortRateChange,
                 onShortFeeRateChange = viewModel::onShortFeeRateChange,
+                onMarginLoanRatioChange = viewModel::onMarginLoanRatioChange,
+                onShortDepositRatioChange = viewModel::onShortDepositRatioChange,
                 onSave = viewModel::saveAccount,
                 onClearError = viewModel::clearErrorMessage,
             )
