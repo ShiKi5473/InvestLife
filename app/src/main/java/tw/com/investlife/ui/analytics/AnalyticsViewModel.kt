@@ -3,11 +3,13 @@ package tw.com.investlife.ui.analytics
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import tw.com.investlife.domain.analytics.AnalyticsPeriod
 import tw.com.investlife.domain.analytics.DonutDimension
@@ -162,7 +164,8 @@ class AnalyticsViewModel @Inject constructor(
             fundsReport = fundsReport,
             holdingsReport = holdingsReport,
         )
-    }.stateIn(
+    }.flowOn(Dispatchers.Default)
+        .stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = AnalyticsUiState(),

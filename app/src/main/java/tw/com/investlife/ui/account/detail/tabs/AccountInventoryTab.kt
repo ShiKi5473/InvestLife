@@ -498,6 +498,7 @@ fun AddBuyTradeBottomSheet(
         date: LocalDate,
         note: String,
         onSuccess: () -> Unit,
+        onComplete: () -> Unit,
     ) -> Unit,
 ) {
     val buyTradeTypes = remember {
@@ -521,6 +522,7 @@ fun AddBuyTradeBottomSheet(
     var date by remember { mutableStateOf(LocalDate.now()) }
     var showDatePicker by remember { mutableStateOf(false) }
     var savedCount by remember { mutableStateOf(0) }
+    var isSubmitting by remember { mutableStateOf(false) }
 
     fun applyStockSuggestion(item: StockSuggestionUiModel) {
         symbolInput = item.symbol
@@ -551,9 +553,24 @@ fun AddBuyTradeBottomSheet(
     }
 
     val parsedShares = sharesInput.trim().replace(",", "").let { runCatching { BigDecimal(it) }.getOrNull() }
+    val sharesValid = parsedShares != null &&
+        parsedShares > BigDecimal.ZERO &&
+        parsedShares.stripTrailingZeros().scale() <= 0
+    val sharesError = when {
+        sharesInput.isBlank() -> null
+        parsedShares == null -> "請輸入有效數字"
+        parsedShares <= BigDecimal.ZERO || parsedShares.stripTrailingZeros().scale() > 0 ->
+            "股數須為正整數"
+        else -> null
+    }
     val parsedPrice = priceInput.trim().replace(",", "").let { runCatching { BigDecimal(it) }.getOrNull() }
-    val preview = if (parsedShares != null && parsedPrice != null && symbolInput.isNotBlank()) {
-        onPreviewCost(symbolInput.trim().uppercase(), selectedType, parsedShares, parsedPrice, date, null)
+    val priceError = if (priceInput.isNotBlank() && (parsedPrice == null || parsedPrice <= BigDecimal.ZERO)) {
+        "成交價須大於 0"
+    } else {
+        null
+    }
+    val preview = if (sharesValid && parsedPrice != null && parsedPrice > BigDecimal.ZERO && symbolInput.isNotBlank()) {
+        onPreviewCost(symbolInput.trim().uppercase(), selectedType, parsedShares!!, parsedPrice, date, null)
     } else {
         null
     }
@@ -711,7 +728,9 @@ fun AddBuyTradeBottomSheet(
                 onValueChange = { sharesInput = it },
                 label = { Text("股數 *") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                isError = sharesError != null,
+                supportingText = sharesError?.let { err -> { Text(err) } },
                 modifier = Modifier.weight(1f),
             )
             OutlinedTextField(
@@ -723,6 +742,8 @@ fun AddBuyTradeBottomSheet(
                 label = { Text("成交價 *") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                isError = priceError != null,
+                supportingText = priceError?.let { err -> { Text(err) } },
                 modifier = Modifier.weight(1f),
             )
         }
@@ -809,6 +830,8 @@ fun AddBuyTradeBottomSheet(
             onClick = {
                 val shares = parsedShares ?: return@Button
                 val price = parsedPrice ?: return@Button
+                if (isSubmitting) return@Button
+                isSubmitting = true
                 onSubmitTrade(
                     symbolInput,
                     nameInput,
@@ -817,23 +840,26 @@ fun AddBuyTradeBottomSheet(
                     price,
                     date,
                     noteInput,
-                ) {
-                    if (continuousMode) {
-                        savedCount++
-                        symbolInput = ""
-                        nameInput = ""
-                        sharesInput = ""
-                        priceInput = ""
-                        priceAutoFilled = false
-                        suggestionsDismissedForQuery = null
-                        noteInput = ""
-                    } else {
-                        onDismissRequest()
-                    }
-                }
+                    {
+                        if (continuousMode) {
+                            savedCount++
+                            symbolInput = ""
+                            nameInput = ""
+                            sharesInput = ""
+                            priceInput = ""
+                            priceAutoFilled = false
+                            suggestionsDismissedForQuery = null
+                            noteInput = ""
+                        } else {
+                            onDismissRequest()
+                        }
+                    },
+                    { isSubmitting = false },
+                )
             },
-            enabled = symbolInput.isNotBlank() &&
-                parsedShares != null && parsedShares > BigDecimal.ZERO &&
+            enabled = !isSubmitting &&
+                symbolInput.isNotBlank() &&
+                sharesValid &&
                 parsedPrice != null && parsedPrice > BigDecimal.ZERO,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
@@ -875,9 +901,28 @@ fun UpdateQuotePriceBottomSheet(
     var changeInput by remember { mutableStateOf(holding.dailyChangeAmount.stripTrailingZeros().toPlainString()) }
     var yieldInput by remember { mutableStateOf(holding.dividendYieldPercent.stripTrailingZeros().toPlainString()) }
 
-    val parsedPrice = priceInput.trim().let { runCatching { BigDecimal(it) }.getOrNull() }
-    val parsedChange = changeInput.trim().let { runCatching { BigDecimal(it) }.getOrNull() } ?: BigDecimal.ZERO
-    val parsedYield = yieldInput.trim().let { runCatching { BigDecimal(it) }.getOrNull() } ?: BigDecimal.ZERO
+    val parsedPrice = priceInput.trim().replace(",", "").let { runCatching { BigDecimal(it) }.getOrNull() }
+    val priceError = if (priceInput.isBlank() || parsedPrice == null || parsedPrice <= BigDecimal.ZERO) {
+        "請輸入大於 0 的有效股價"
+    } else {
+        null
+    }
+
+    val changeTrimmed = changeInput.trim().replace(",", "")
+    val parsedChange = if (changeTrimmed.isEmpty()) BigDecimal.ZERO else runCatching { BigDecimal(changeTrimmed) }.getOrNull()
+    val changeError = if (changeTrimmed.isNotEmpty() && parsedChange == null) {
+        "請輸入有效數字"
+    } else {
+        null
+    }
+
+    val yieldTrimmed = yieldInput.trim().replace(",", "")
+    val parsedYield = if (yieldTrimmed.isEmpty()) BigDecimal.ZERO else runCatching { BigDecimal(yieldTrimmed) }.getOrNull()
+    val yieldError = if (yieldTrimmed.isNotEmpty() && (parsedYield == null || parsedYield < BigDecimal.ZERO)) {
+        "殖利率不可小於 0"
+    } else {
+        null
+    }
 
     AppBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -890,6 +935,8 @@ fun UpdateQuotePriceBottomSheet(
             label = { Text("最新股價（TWD）") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            isError = priceError != null,
+            supportingText = priceError?.let { err -> { Text(err) } },
             modifier = Modifier.fillMaxWidth(),
         )
         Row(
@@ -902,6 +949,24 @@ fun UpdateQuotePriceBottomSheet(
                 label = { Text("當日漲跌 (元)") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                isError = changeError != null,
+                supportingText = changeError?.let { err -> { Text(err) } },
+                trailingIcon = {
+                    TextButton(
+                        onClick = {
+                            val trimmed = changeInput.trim()
+                            changeInput = if (trimmed.startsWith("-")) {
+                                trimmed.removePrefix("-")
+                            } else if (trimmed.isEmpty()) {
+                                "-"
+                            } else {
+                                "-$trimmed"
+                            }
+                        },
+                    ) {
+                        Text("±")
+                    }
+                },
                 modifier = Modifier.weight(1f),
             )
             OutlinedTextField(
@@ -910,16 +975,20 @@ fun UpdateQuotePriceBottomSheet(
                 label = { Text("現金殖利率 (%)") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                isError = yieldError != null,
+                supportingText = yieldError?.let { err -> { Text(err) } },
                 modifier = Modifier.weight(1f),
             )
         }
         Button(
             onClick = {
                 val validPrice = parsedPrice ?: return@Button
-                onConfirm(validPrice, parsedChange, parsedYield)
+                val validChange = parsedChange ?: return@Button
+                val validYield = parsedYield ?: return@Button
+                onConfirm(validPrice, validChange, validYield)
                 onDismissRequest()
             },
-            enabled = parsedPrice != null && parsedPrice > BigDecimal.ZERO,
+            enabled = priceError == null && changeError == null && yieldError == null,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
         ) {

@@ -26,10 +26,11 @@ class DividendReminderWorker @AssistedInject constructor(
     @Assisted appContext: Context,
     @Assisted workerParams: WorkerParameters,
     private val dividendRepository: DividendRepository,
+    private val workScheduler: WorkScheduler,
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
-        val today = LocalDate.now()
+        val today = LocalDate.now(WorkScheduler.TAIPEI_ZONE)
         val tomorrow = today.plusDays(1)
         val allDividends = dividendRepository.observeAll().first()
 
@@ -38,6 +39,7 @@ class DividendReminderWorker @AssistedInject constructor(
         val payToday = allDividends.filter { it.payDate == today }
 
         if (exToday.isEmpty() && exTomorrow.isEmpty() && payToday.isEmpty()) {
+            workScheduler.scheduleDividendCheckAt0830()
             return Result.success()
         }
 
@@ -49,11 +51,13 @@ class DividendReminderWorker @AssistedInject constructor(
         ) == PackageManager.PERMISSION_GRANTED
 
         if (!hasPermission) {
+            workScheduler.scheduleDividendCheckAt0830()
             return Result.success()
         }
 
         val manager = NotificationManagerCompat.from(applicationContext)
         if (!manager.areNotificationsEnabled()) {
+            workScheduler.scheduleDividendCheckAt0830()
             return Result.success()
         }
 
@@ -85,6 +89,7 @@ class DividendReminderWorker @AssistedInject constructor(
             )
         }
 
+        workScheduler.scheduleDividendCheckAt0830()
         return Result.success()
     }
 

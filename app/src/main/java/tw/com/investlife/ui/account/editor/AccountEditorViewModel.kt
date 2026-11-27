@@ -94,10 +94,11 @@ class AccountEditorViewModel @Inject constructor(
 
     fun saveAccount() {
         val current = validateState(_uiState.value)
-        if (!current.canSave) {
+        if (current.isSaving || !current.canSave) {
             _uiState.value = current
             return
         }
+        _uiState.update { it.copy(isSaving = true) }
 
         launchCatching("儲存帳戶失敗") {
             val account = Account(
@@ -123,7 +124,7 @@ class AccountEditorViewModel @Inject constructor(
                 sortOrder = existingSortOrder,
             )
             accountRepository.upsertAccount(account)
-            _uiState.update { it.copy(isSaved = true) }
+            _uiState.update { it.copy(isSaving = false, isSaved = true) }
         }
     }
 
@@ -140,6 +141,7 @@ class AccountEditorViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         isLoading = false,
+                        isSaving = false,
                         errorMessage = e.message ?: fallbackMessage,
                     )
                 }

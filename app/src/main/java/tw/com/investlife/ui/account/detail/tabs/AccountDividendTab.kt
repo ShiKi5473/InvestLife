@@ -294,11 +294,53 @@ fun DividendEditorBottomSheet(
 
     var datePickerTarget by remember { mutableStateOf<String?>(null) }
 
-    val heldShares = heldSharesInput.trim().let { runCatching { BigDecimal(it) }.getOrNull() } ?: BigDecimal.ZERO
-    val cashPerShare = cashPerShareInput.trim().let { runCatching { BigDecimal(it) }.getOrNull() } ?: BigDecimal.ZERO
-    val stockPerShare = stockPerShareInput.trim().let { runCatching { BigDecimal(it) }.getOrNull() } ?: BigDecimal.ZERO
-    val remittance = remittanceInput.trim().let { runCatching { BigDecimal(it) }.getOrNull() } ?: BigDecimal.ZERO
-    val manualNhi = nhiOverrideInput?.trim()?.let { runCatching { BigDecimal(it) }.getOrNull() }
+    val heldTrimmed = heldSharesInput.trim().replace(",", "")
+    val parsedHeldShares = runCatching { BigDecimal(heldTrimmed) }.getOrNull()
+    val heldSharesError = when {
+        heldTrimmed.isEmpty() || parsedHeldShares == null -> "請輸入有效股數"
+        parsedHeldShares <= BigDecimal.ZERO -> "持有股數須大於 0"
+        else -> null
+    }
+    val heldShares = parsedHeldShares?.takeIf { it > BigDecimal.ZERO } ?: BigDecimal.ZERO
+
+    val cashTrimmed = cashPerShareInput.trim().replace(",", "")
+    val parsedCash = if (cashTrimmed.isEmpty()) BigDecimal.ZERO else runCatching { BigDecimal(cashTrimmed) }.getOrNull()
+    val cashError = when {
+        cashTrimmed.isNotEmpty() && parsedCash == null -> "請輸入有效數字"
+        parsedCash != null && parsedCash < BigDecimal.ZERO -> "不可小於 0"
+        else -> null
+    }
+    val cashPerShare = parsedCash?.takeIf { it >= BigDecimal.ZERO } ?: BigDecimal.ZERO
+
+    val stockTrimmed = stockPerShareInput.trim().replace(",", "")
+    val parsedStock = if (stockTrimmed.isEmpty()) BigDecimal.ZERO else runCatching { BigDecimal(stockTrimmed) }.getOrNull()
+    val stockError = when {
+        stockTrimmed.isNotEmpty() && parsedStock == null -> "請輸入有效數字"
+        parsedStock != null && parsedStock < BigDecimal.ZERO -> "不可小於 0"
+        else -> null
+    }
+    val stockPerShare = parsedStock?.takeIf { it >= BigDecimal.ZERO } ?: BigDecimal.ZERO
+
+    val remTrimmed = remittanceInput.trim().replace(",", "")
+    val parsedRemittance = if (remTrimmed.isEmpty()) BigDecimal.ZERO else runCatching { BigDecimal(remTrimmed) }.getOrNull()
+    val remittanceError = when {
+        remTrimmed.isNotEmpty() && parsedRemittance == null -> "請輸入有效數字"
+        parsedRemittance != null && parsedRemittance < BigDecimal.ZERO -> "不可小於 0"
+        else -> null
+    }
+    val remittance = parsedRemittance?.takeIf { it >= BigDecimal.ZERO } ?: BigDecimal.ZERO
+
+    val nhiTrimmed = nhiOverrideInput?.trim()?.replace(",", "")
+    val manualNhi = nhiTrimmed?.takeIf { it.isNotEmpty() }?.let { runCatching { BigDecimal(it) }.getOrNull() }
+    val nhiError = when {
+        nhiTrimmed != null && nhiTrimmed.isNotEmpty() && manualNhi == null -> "請輸入有效數字"
+        manualNhi != null && manualNhi < BigDecimal.ZERO -> "不可小於 0"
+        else -> null
+    }
+    val bothDividendsZero = cashError == null &&
+        stockError == null &&
+        cashPerShare.signum() == 0 &&
+        stockPerShare.signum() == 0
 
     val calc = onCalculatePreview(heldShares, cashPerShare, stockPerShare, remittance, manualNhi)
     val displayedNhi = nhiOverrideInput ?: calc.suggestedNhiFee.toPlainString()
@@ -362,6 +404,8 @@ fun DividendEditorBottomSheet(
             label = { Text("基準日持有股數 *") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            isError = heldSharesError != null,
+            supportingText = heldSharesError?.let { err -> { Text(err) } },
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -378,6 +422,8 @@ fun DividendEditorBottomSheet(
                 label = { Text("每股現金 (元)") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                isError = cashError != null,
+                supportingText = cashError?.let { err -> { Text(err) } },
                 modifier = Modifier.weight(1f),
             )
             OutlinedTextField(
@@ -389,6 +435,8 @@ fun DividendEditorBottomSheet(
                 label = { Text("每股配股 (元)") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                isError = stockError != null,
+                supportingText = stockError?.let { err -> { Text(err) } },
                 modifier = Modifier.weight(1f),
             )
         }
@@ -404,6 +452,8 @@ fun DividendEditorBottomSheet(
                 label = { Text("二代健保補充保費") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                isError = nhiError != null,
+                supportingText = nhiError?.let { err -> { Text(err) } },
                 modifier = Modifier.weight(1f),
             )
             OutlinedTextField(
@@ -412,6 +462,8 @@ fun DividendEditorBottomSheet(
                 label = { Text("匯費 (元)") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                isError = remittanceError != null,
+                supportingText = remittanceError?.let { err -> { Text(err) } },
                 modifier = Modifier.weight(1f),
             )
         }
@@ -477,7 +529,13 @@ fun DividendEditorBottomSheet(
                 )
                 onDismissRequest()
             },
-            enabled = symbolInput.isNotBlank() && heldShares > BigDecimal.ZERO,
+            enabled = symbolInput.isNotBlank() &&
+                heldSharesError == null &&
+                cashError == null &&
+                stockError == null &&
+                remittanceError == null &&
+                nhiError == null &&
+                !bothDividendsZero,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
         ) {

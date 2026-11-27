@@ -128,7 +128,7 @@ fun AccountEditorScreen(
             ) {
                 Button(
                     onClick = onSave,
-                    enabled = uiState.canSave && !uiState.isLoading,
+                    enabled = uiState.canSave && !uiState.isLoading && !uiState.isSaving,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp),

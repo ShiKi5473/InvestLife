@@ -624,18 +624,25 @@ fun ProfitCalculatorScreen(
     var sellPriceInput by remember { mutableStateOf("110") }
     var discountInput by remember { mutableStateOf("0.28") }
 
-    val shares = sharesInput.toBigDecimalOrNull() ?: BigDecimal.ZERO
-    val buyPrice = buyPriceInput.toBigDecimalOrNull() ?: BigDecimal.ZERO
-    val sellPrice = sellPriceInput.toBigDecimalOrNull() ?: BigDecimal.ZERO
-    val discount = discountInput.toBigDecimalOrNull() ?: BigDecimal("0.28")
+    val shares = sharesInput.trim().replace(",", "").toBigDecimalOrNull()
+    val buyPrice = buyPriceInput.trim().replace(",", "").toBigDecimalOrNull()
+    val sellPrice = sellPriceInput.trim().replace(",", "").toBigDecimalOrNull()
+    val discount = discountInput.trim().replace(",", "").toBigDecimalOrNull()
 
-    val buyCost = if (shares > BigDecimal.ZERO && buyPrice > BigDecimal.ZERO) {
-        costCalculator(shares, buyPrice, TradeType.BUY_CASH, discount, stockSymbol = symbolInput)
+    val sharesValid = shares != null &&
+        shares > BigDecimal.ZERO &&
+        shares.stripTrailingZeros().scale() <= 0
+    val buyValid = buyPrice != null && buyPrice > BigDecimal.ZERO
+    val sellValid = sellPrice != null && sellPrice > BigDecimal.ZERO
+    val discountValid = discount != null && discount > BigDecimal.ZERO && discount <= BigDecimal.ONE
+
+    val buyCost = if (sharesValid && buyValid && discountValid) {
+        costCalculator(shares!!, buyPrice!!, TradeType.BUY_CASH, discount!!, stockSymbol = symbolInput)
     } else {
         null
     }
-    val sellCost = if (shares > BigDecimal.ZERO && sellPrice > BigDecimal.ZERO) {
-        costCalculator(shares, sellPrice, TradeType.SELL_CASH, discount, stockSymbol = symbolInput)
+    val sellCost = if (sharesValid && sellValid && discountValid) {
+        costCalculator(shares!!, sellPrice!!, TradeType.SELL_CASH, discount!!, stockSymbol = symbolInput)
     } else {
         null
     }
@@ -691,6 +698,8 @@ fun ProfitCalculatorScreen(
                         label = { Text("券商折數") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        isError = !discountValid,
+                        supportingText = if (!discountValid) { { Text("折數須介於 0.01 ～ 1.00") } } else null,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -699,7 +708,9 @@ fun ProfitCalculatorScreen(
                     onValueChange = { sharesInput = it },
                     label = { Text("股數") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    isError = !sharesValid,
+                    supportingText = if (!sharesValid) { { Text("股數須為正整數") } } else null,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(
@@ -712,6 +723,7 @@ fun ProfitCalculatorScreen(
                         label = { Text("買進價") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        isError = !buyValid,
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedTextField(
@@ -720,6 +732,7 @@ fun ProfitCalculatorScreen(
                         label = { Text("賣出價") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        isError = !sellValid,
                         modifier = Modifier.weight(1f),
                     )
                 }

@@ -18,20 +18,28 @@ class DailyClosingSyncWorker @AssistedInject constructor(
     @Assisted appContext: Context,
     @Assisted workerParams: WorkerParameters,
     private val closingSyncService: TwseClosingSyncService,
+    private val workScheduler: WorkScheduler,
 ) : CoroutineWorker(appContext, workerParams) {
 
-    override suspend fun doWork(): Result = runSuspendCatching {
-        closingSyncService.syncClosingPricesAndWriteSnapshots()
-    }.fold(
-        onSuccess = { Result.success() },
-        onFailure = { error ->
-            if (error is QuoteSyncFailedException && runAttemptCount < 3) {
-                Result.retry()
-            } else if (runAttemptCount < 3) {
-                Result.retry()
-            } else {
-                Result.failure()
-            }
-        },
-    )
+    override suspend fun doWork(): Result {
+        val valuationDate = WorkScheduler.resolveValuationTradingDate()
+        val result = runSuspendCatching {
+            closingSyncService.syncClosingPricesAndWriteSnapshots(valuationDate)
+        }.fold(
+            onSuccess = { Result.success() },
+            onFailure = { error ->
+                if (error is QuoteSyncFailedException && runAttemptCount < 3) {
+                    Result.retry()
+                } else if (runAttemptCount < 3) {
+                    Result.retry()
+                } else {
+                    Result.failure()
+                }
+            },
+        )
+        if (result != Result.retry()) {
+            workScheduler.scheduleClosingSyncAt1430()
+        }
+        return result
+    }
 }

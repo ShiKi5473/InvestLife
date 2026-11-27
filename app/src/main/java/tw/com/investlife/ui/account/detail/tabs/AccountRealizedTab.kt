@@ -349,6 +349,7 @@ fun AddSellTradeBottomSheet(
         note: String,
         selectedLots: List<LotAllocation>?,
         onSuccess: () -> Unit,
+        onComplete: () -> Unit,
     ) -> Unit,
 ) {
     val sellTypes = remember {
@@ -427,6 +428,7 @@ fun AddSellTradeBottomSheet(
         mutableStateOf(holding?.latestPrice?.stripTrailingZeros()?.toPlainString().orEmpty())
     }
     var noteInput by remember { mutableStateOf("") }
+    var isSubmitting by remember { mutableStateOf(false) }
 
     val selectedLotMap = remember(selectedSymbol, manualLotSelectionEnabled, selectedType) {
         mutableStateMapOf<Long, Boolean>()
@@ -442,7 +444,28 @@ fun AddSellTradeBottomSheet(
     } else {
         sharesInput.trim().replace(",", "").let { runCatching { BigDecimal(it) }.getOrNull() }
     }
+    val sharesValid = parsedShares != null &&
+        parsedShares > BigDecimal.ZERO &&
+        parsedShares <= effectiveAvailableShares &&
+        parsedShares.stripTrailingZeros().scale() <= 0
+    val sharesError = if (!manualLotSelectionEnabled && sharesInput.isNotBlank()) {
+        when {
+            parsedShares == null -> "請輸入有效數字"
+            parsedShares <= BigDecimal.ZERO || parsedShares.stripTrailingZeros().scale() > 0 ->
+                "股數須為正整數"
+            parsedShares > effectiveAvailableShares ->
+                "不可超過可沖股數上限 ${effectiveAvailableShares.stripTrailingZeros().toPlainString()}"
+            else -> null
+        }
+    } else {
+        null
+    }
     val parsedPrice = priceInput.trim().replace(",", "").let { runCatching { BigDecimal(it) }.getOrNull() }
+    val priceError = if (priceInput.isNotBlank() && (parsedPrice == null || parsedPrice <= BigDecimal.ZERO)) {
+        "成交單價須大於 0"
+    } else {
+        null
+    }
 
     val dayTradeEligibleShares = remember(
         effectiveLots,
@@ -632,7 +655,9 @@ fun AddSellTradeBottomSheet(
                     enabled = !manualLotSelectionEnabled,
                     label = { Text("賣出股數 (上限 ${effectiveAvailableShares.stripTrailingZeros().toPlainString()})") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    isError = sharesError != null,
+                    supportingText = sharesError?.let { err -> { Text(err) } },
                     modifier = Modifier.weight(1f),
                 )
                 OutlinedTextField(
@@ -641,6 +666,8 @@ fun AddSellTradeBottomSheet(
                     label = { Text("成交單價 *") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    isError = priceError != null,
+                    supportingText = priceError?.let { err -> { Text(err) } },
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -717,6 +744,8 @@ fun AddSellTradeBottomSheet(
                     val target = holding ?: return@Button
                     val shares = parsedShares ?: return@Button
                     val price = parsedPrice ?: return@Button
+                    if (isSubmitting) return@Button
+                    isSubmitting = true
                     val allocations = if (manualLotSelectionEnabled) {
                         effectiveLots
                             .filter { selectedLotMap[it.lot.id] == true }
@@ -733,13 +762,13 @@ fun AddSellTradeBottomSheet(
                         date,
                         noteInput,
                         allocations,
-                    ) {
-                        onDismissRequest()
-                    }
+                        { onDismissRequest() },
+                        { isSubmitting = false },
+                    )
                 },
-                enabled = holding != null &&
-                    parsedShares != null && parsedShares > BigDecimal.ZERO &&
-                    parsedShares <= effectiveAvailableShares &&
+                enabled = !isSubmitting &&
+                    holding != null &&
+                    sharesValid &&
                     parsedPrice != null && parsedPrice > BigDecimal.ZERO,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),

@@ -212,7 +212,7 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
             withdrawCap > BigDecimal.ZERO || pendingReplenish > BigDecimal.ZERO ->
                 WithdrawalHealthStatus.WARNING to
                     "已動用原始投資本金 NT$ ${pendingReplenish.toPlainString()}，建議優先回補本金以維持複利基礎。"
-            netWithdrawnProfit > BigDecimal.ZERO && totalWithdrawable == BigDecimal.ZERO ->
+            netWithdrawnProfit > BigDecimal.ZERO && totalWithdrawable.signum() == 0 ->
                 WithdrawalHealthStatus.CAUTION to
                     "已領盈餘已達可提領上限，後續提領將會侵蝕投資本金。"
             else ->
@@ -494,7 +494,7 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
                             matches.filter { !it.closeDate.isAfter(latestInBucket.key) }
                                 .fold(BigDecimal.ZERO) { acc, m -> acc.add(m.realizedPnl) },
                         )
-                    } else if (idx == buckets.lastIndex && (currentTotalMv > BigDecimal.ZERO || totalRealized != BigDecimal.ZERO)) {
+                    } else if (idx == buckets.lastIndex && (currentTotalMv > BigDecimal.ZERO || totalRealized.signum() != 0)) {
                         lastMv = currentTotalMv
                         lastPnl = currentTotalUnrealized.add(totalRealized)
                     }

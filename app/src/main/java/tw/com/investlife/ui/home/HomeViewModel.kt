@@ -4,12 +4,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import tw.com.investlife.domain.math.DatedCashFlow
 import tw.com.investlife.domain.math.XirrCalculator
@@ -53,18 +55,27 @@ class HomeViewModel @Inject constructor(
     private val actionErrorState = MutableStateFlow<String?>(null)
 
     private val baseDataFlow: Flow<HomeDataBundle> = combine(
-        accountRepository.observeAccounts(),
-        transactionRepository.observeRecent(5),
-        inventoryLotRepository.observeAllOpenLots(),
-        dividendRepository.observeAll(),
-        stockSplitRepository.observeAllSplits(),
-    ) { accounts, recentTxs, openLots, allDividends, allSplits ->
+        combine(
+            accountRepository.observeAccounts(),
+            cashFlowRepository.observeAll(),
+            transactionRepository.observeRecent(5),
+        ) { accounts, cashFlows, recentTxs ->
+            Triple(accounts, cashFlows, recentTxs)
+        },
+        combine(
+            inventoryLotRepository.observeAllOpenLots(),
+            dividendRepository.observeAll(),
+            stockSplitRepository.observeAllSplits(),
+        ) { openLots, allDividends, allSplits ->
+            Triple(openLots, allDividends, allSplits)
+        },
+    ) { left, right ->
         HomeDataBundle(
-            accounts = accounts,
-            recentTxs = recentTxs,
-            openLots = openLots,
-            allDividends = allDividends,
-            allSplits = allSplits,
+            accounts = left.first,
+            recentTxs = left.third,
+            openLots = right.first,
+            allDividends = right.second,
+            allSplits = right.third,
         )
     }
 
@@ -217,15 +228,16 @@ class HomeViewModel @Inject constructor(
             themeMode = prefs.themeMode,
             errorMessage = errorMsg,
         )
-    }.catch { e ->
-        if (e is CancellationException) throw e
-        emit(
-            HomeUiState(
-                isLoading = false,
-                errorMessage = e.message ?: "載入首頁資料時發生錯誤",
-            ),
-        )
-    }.stateIn(
+    }.flowOn(Dispatchers.Default)
+        .catch { e ->
+            if (e is CancellationException) throw e
+            emit(
+                HomeUiState(
+                    isLoading = false,
+                    errorMessage = e.message ?: "載入首頁資料時發生錯誤",
+                ),
+            )
+        }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = HomeUiState(),

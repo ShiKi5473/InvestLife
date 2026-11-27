@@ -109,6 +109,7 @@ fun AccountDetailScreen(
         note: String,
         selectedLotAllocations: List<LotAllocation>?,
         onSuccess: () -> Unit,
+        onComplete: () -> Unit,
     ) -> Unit,
     onUpdateQuotePrice: (String, String, BigDecimal, BigDecimal, BigDecimal) -> Unit,
     onCalculateDividendPreview: (BigDecimal, BigDecimal, BigDecimal, BigDecimal, BigDecimal?) -> DividendCalculationResult,
@@ -312,8 +313,8 @@ fun AccountDetailScreen(
                 stockDirectory = uiState.stockDirectory,
                 onDismissRequest = { showAddActionSheet = false },
                 onPreviewCost = onPreviewTradeCost,
-                onSubmitTrade = { symbol, name, type, shares, price, date, note, onSuccess ->
-                    onExecuteTrade(symbol, name, type, shares, price, date, note, null, onSuccess)
+                onSubmitTrade = { symbol, name, type, shares, price, date, note, onSuccess, onComplete ->
+                    onExecuteTrade(symbol, name, type, shares, price, date, note, null, onSuccess, onComplete)
                 },
             )
 

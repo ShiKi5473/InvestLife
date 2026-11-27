@@ -6,12 +6,15 @@ import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import tw.com.investlife.data.remote.TwseClosingSyncService
 import tw.com.investlife.domain.model.Account
@@ -126,30 +129,57 @@ class AccountDetailViewModel @Inject constructor(
         )
     }
 
+    private val baseStockDirectoryFlow: Flow<List<StockSuggestionUiModel>> = combine(
+        stockQuoteRepository.observeAllQuotes(),
+        transactionRepository.observeByAccount(accountId),
+        dividendRepository.observeByAccount(accountId),
+    ) { quotes, txs, dividends ->
+        val nameBySymbol = buildMap<String, String> {
+            txs.forEach { put(it.stockSymbol, it.stockName) }
+            dividends.forEach { if (it.stockName.isNotBlank()) putIfAbsent(it.stockSymbol, it.stockName) }
+            quotes.forEach { if (it.name.isNotBlank()) putIfAbsent(it.symbol, it.name) }
+        }
+        val recentSymbolSet = txs
+            .sortedWith(compareByDescending<Transaction> { it.date }.thenByDescending { it.id })
+            .distinctBy { it.stockSymbol }
+            .take(10)
+            .map { it.stockSymbol.uppercase() }
+            .toSet()
+        buildStockDirectory(
+            quotes = quotes,
+            ledgerNames = nameBySymbol,
+            holdingBySymbol = emptyMap(),
+            recentSymbolSet = recentSymbolSet,
+        )
+    }.distinctUntilChanged()
+
     val uiState: StateFlow<AccountDetailUiState> = combine(
         ledgerBundleFlow,
         marketBundleFlow,
+        baseStockDirectoryFlow,
         controlState,
         errorState,
-    ) { ledger, market, ctrl, err ->
-        buildUiState(ledger, market, ctrl, err)
-    }.catch { e ->
-        if (e is CancellationException) throw e
-        emit(
-            AccountDetailUiState(
-                isLoading = false,
-                errorMessage = e.message ?: "載入帳戶資料失敗",
-            ),
+    ) { ledger, market, baseDirectory, ctrl, err ->
+        buildUiState(ledger, market, baseDirectory, ctrl, err)
+    }.flowOn(Dispatchers.Default)
+        .catch { e ->
+            if (e is CancellationException) throw e
+            emit(
+                AccountDetailUiState(
+                    isLoading = false,
+                    errorMessage = e.message ?: "載入帳戶資料失敗",
+                ),
+            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = AccountDetailUiState(),
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = AccountDetailUiState(),
-    )
 
     private suspend fun buildUiState(
         ledger: AccountLedgerBundle,
         market: MarketAndConfigBundle,
+        baseDirectory: List<StockSuggestionUiModel>,
         ctrl: DetailControlState,
         err: String?,
     ): AccountDetailUiState {
@@ -575,14 +605,18 @@ class AccountDetailViewModel @Inject constructor(
             items = filteredDividends,
         )
 
-        val recentSymbolSet = recentTenStocks.map { it.symbol.uppercase() }.toSet()
         val holdingBySymbol = rawHoldings.associateBy { it.stockSymbol.uppercase() }
-        val stockDirectory = buildStockDirectory(
-            quotes = market.quotes,
-            ledgerNames = nameBySymbol,
-            holdingBySymbol = holdingBySymbol,
-            recentSymbolSet = recentSymbolSet,
-        )
+        val stockDirectory = baseDirectory.map { item ->
+            val holding = holdingBySymbol[item.symbol]
+            if (holding == null) {
+                item
+            } else {
+                item.copy(
+                    heldShares = holding.shares,
+                    averageCost = holding.averageCost,
+                )
+            }
+        }
 
         return AccountDetailUiState(
             isLoading = false,
@@ -727,40 +761,45 @@ class AccountDetailViewModel @Inject constructor(
         note: String = "",
         selectedLotAllocations: List<LotAllocation>? = null,
         onSuccess: () -> Unit = {},
+        onComplete: () -> Unit = {},
     ) {
         launchCatching("交易執行失敗") {
-            executeTradeUseCase(
-                ExecuteTradeRequest(
-                    accountId = accountId,
-                    stockSymbol = stockSymbol.trim().uppercase(),
-                    stockName = stockName.trim().ifBlank { stockSymbol.trim().uppercase() },
-                    tradeType = tradeType,
-                    shares = shares,
-                    price = price,
-                    date = date,
-                    note = note.trim(),
-                    selectedLotAllocations = selectedLotAllocations,
-                ),
-            )
-            // 若尚無該股報價快取，寫入成交價作為預設即時價基準
-            val symbol = stockSymbol.trim().uppercase()
-            if (stockQuoteRepository.getQuoteBySymbol(symbol) == null) {
-                stockQuoteRepository.upsertQuotes(
-                    listOf(
-                        StockQuote(
-                            symbol = symbol,
-                            name = stockName.trim().ifBlank { symbol },
-                            market = "TSE",
-                            lastPrice = price,
-                            previousClose = price,
-                            changeAmount = BigDecimal.ZERO,
-                            changePercent = BigDecimal.ZERO,
-                            updatedAtEpochMillis = System.currentTimeMillis(),
-                        ),
+            try {
+                executeTradeUseCase(
+                    ExecuteTradeRequest(
+                        accountId = accountId,
+                        stockSymbol = stockSymbol.trim().uppercase(),
+                        stockName = stockName.trim().ifBlank { stockSymbol.trim().uppercase() },
+                        tradeType = tradeType,
+                        shares = shares,
+                        price = price,
+                        date = date,
+                        note = note.trim(),
+                        selectedLotAllocations = selectedLotAllocations,
                     ),
                 )
+                // 若尚無該股報價快取，寫入成交價作為預設即時價基準，並保留上市／上櫃市場別
+                val symbol = stockSymbol.trim().uppercase()
+                if (stockQuoteRepository.getQuoteBySymbol(symbol) == null) {
+                    stockQuoteRepository.upsertQuotes(
+                        listOf(
+                            StockQuote(
+                                symbol = symbol,
+                                name = stockName.trim().ifBlank { symbol },
+                                market = resolveMarketCode(symbol),
+                                lastPrice = price,
+                                previousClose = price,
+                                changeAmount = BigDecimal.ZERO,
+                                changePercent = BigDecimal.ZERO,
+                                updatedAtEpochMillis = System.currentTimeMillis(),
+                            ),
+                        ),
+                    )
+                }
+                onSuccess()
+            } finally {
+                onComplete()
             }
-            onSuccess()
         }
     }
 
@@ -772,6 +811,7 @@ class AccountDetailViewModel @Inject constructor(
         dividendYieldPercent: BigDecimal,
     ) {
         launchCatching("更新報價失敗") {
+            val normalizedSymbol = symbol.trim().uppercase()
             val prevClose = newPrice.subtract(dailyChange)
             val changePercent = if (prevClose > BigDecimal.ZERO) {
                 dailyChange.multiply(FinancialConstants.HUNDRED)
@@ -782,9 +822,9 @@ class AccountDetailViewModel @Inject constructor(
             stockQuoteRepository.upsertQuotes(
                 listOf(
                     StockQuote(
-                        symbol = symbol,
+                        symbol = normalizedSymbol,
                         name = name,
-                        market = "TSE",
+                        market = resolveMarketCode(normalizedSymbol),
                         lastPrice = newPrice,
                         previousClose = prevClose,
                         changeAmount = dailyChange,
@@ -795,6 +835,15 @@ class AccountDetailViewModel @Inject constructor(
                 ),
             )
         }
+    }
+
+    private suspend fun resolveMarketCode(symbol: String): String {
+        val cachedMarket = stockQuoteRepository.getQuoteBySymbol(symbol)?.market?.takeIf { it.isNotBlank() }
+        if (cachedMarket != null) return cachedMarket
+        val seedMarket = TwStockCatalog.seeds.firstOrNull {
+            it.symbol.equals(symbol, ignoreCase = true)
+        }?.market?.takeIf { it.isNotBlank() }
+        return seedMarket ?: "TSE"
     }
 
     fun calculateDividendPreview(

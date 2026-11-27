@@ -19,6 +19,7 @@ import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.util.runSuspendCatching
+import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -90,7 +91,9 @@ class TwseClosingSyncService @Inject constructor(
         syncMarketQuotesDirectoryInternal().upsertedCount
     }
 
-    suspend fun syncClosingPricesAndWriteSnapshots(valuationDate: LocalDate = LocalDate.now()): Int {
+    suspend fun syncClosingPricesAndWriteSnapshots(
+        valuationDate: LocalDate = WorkScheduler.resolveValuationTradingDate(),
+    ): Int {
         val outcome = syncMutex.withLock {
             syncMarketQuotesDirectoryInternal()
         }
@@ -98,6 +101,18 @@ class TwseClosingSyncService @Inject constructor(
             throw QuoteSyncFailedException(
                 "收盤報價同步未完整成功 (TWSE=${outcome.twseOk}, TPEx=${outcome.tpexOk})，已略過快照寫入",
             )
+        }
+
+        val latestSnapshotDate = dailySnapshotRepository.observeAll()
+            .first()
+            .maxOfOrNull { it.date }
+        if (outcome.apiDataDate != null &&
+            latestSnapshotDate != null &&
+            outcome.apiDataDate == latestSnapshotDate &&
+            valuationDate.isAfter(outcome.apiDataDate)
+        ) {
+            // 國定假日休市時 API 仍回傳前交易日日期，避免重複寫入休市快照
+            return outcome.upsertedCount
         }
 
         val accounts = accountRepository.getAllAccounts()
