@@ -10,6 +10,7 @@ import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.PledgeRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TradeLotMatchRepository
 import tw.com.investlife.domain.repository.TransactionRepository
@@ -70,6 +71,7 @@ class ExecuteTradeUseCase @Inject constructor(
     private val userPreferencesRepository: UserPreferencesRepository,
     private val calculateTradeCostUseCase: CalculateTradeCostUseCase,
     private val applyStockSplitUseCase: ApplyStockSplitUseCase,
+    private val pledgeRepository: PledgeRepository = NoOpPledgeRepository,
 ) {
 
     suspend operator fun invoke(request: ExecuteTradeRequest): ExecuteTradeResult {
@@ -179,6 +181,50 @@ class ExecuteTradeUseCase @Inject constructor(
                     stockSymbol = request.stockSymbol,
                     upToDate = request.date,
                 )
+
+                // Part 2：檢查帳戶庫存擔保質押股數，未解除質押之庫存不可賣出
+                if (request.tradeType == TradeType.SELL_CASH ||
+                    request.tradeType == TradeType.SELL_MARGIN ||
+                    request.tradeType == TradeType.DAY_TRADE_SELL_FIRST
+                ) {
+                    val activeCollaterals = pledgeRepository.getActiveAccountCollateralsForSymbol(
+                        accountId = request.accountId,
+                        stockSymbol = request.stockSymbol.trim().uppercase(),
+                    )
+                    if (activeCollaterals.isNotEmpty()) {
+                        val pledgedShares = activeCollaterals
+                            .filter { c ->
+                                !c.pledgedDate.isAfter(request.date) &&
+                                    (c.releasedDate == null || c.releasedDate.isAfter(request.date))
+                            }
+                            .fold(BigDecimal.ZERO) { acc, c ->
+                                acc.add(
+                                    CalculatePledgeStatusUseCase.adjustSharesForSplits(
+                                        baseShares = c.shares,
+                                        startDate = c.pledgedDate,
+                                        asOfDate = request.date,
+                                        splits = splits,
+                                    ),
+                                )
+                            }
+                        if (pledgedShares > BigDecimal.ZERO) {
+                            val compatibleTotalShares = compatibleOpenLots.fold(BigDecimal.ZERO) { acc, lot ->
+                                val adjusted = applyStockSplitUseCase.adjustLot(
+                                    lot = lot,
+                                    splitsForSymbol = splits,
+                                    asOfDate = request.date,
+                                )
+                                acc.add(adjusted.adjustedRemainingShares)
+                            }
+                            val sellableShares = compatibleTotalShares.subtract(pledgedShares).max(BigDecimal.ZERO)
+                            if (request.shares > sellableShares) {
+                                throw InsufficientInventoryException(
+                                    "已質押 ${pledgedShares.stripTrailingZeros().toPlainString()} 股，請先解除質押",
+                                )
+                            }
+                        }
+                    }
+                }
 
                 val useManualSelection = prefs.manualLotSelectionEnabled &&
                     !request.selectedLotAllocations.isNullOrEmpty()

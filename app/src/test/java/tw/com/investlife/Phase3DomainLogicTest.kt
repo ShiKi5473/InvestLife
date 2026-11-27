@@ -8,6 +8,11 @@ import org.junit.Test
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.model.Dividend
+import tw.com.investlife.domain.model.PledgeCollateral
+import tw.com.investlife.domain.model.PledgeCollateralSource
+import tw.com.investlife.domain.model.PledgeLoan
+import tw.com.investlife.domain.model.PledgeLoanStatus
+import tw.com.investlife.domain.model.PledgeLoanType
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateDividendNhiUseCase
@@ -15,6 +20,7 @@ import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
 import tw.com.investlife.domain.usecase.CashFlowInputMode
 import tw.com.investlife.domain.usecase.ExecuteTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
+import tw.com.investlife.domain.usecase.InsufficientInventoryException
 import tw.com.investlife.domain.usecase.RecordCashFlowUseCase
 import tw.com.investlife.domain.usecase.RecordStockDividendUseCase
 import java.math.BigDecimal
@@ -334,5 +340,96 @@ class Phase3DomainLogicTest {
             recordStockDividend.save(savedDiv.copy(stockPerShare = BigDecimal("2")))
         }.exceptionOrNull()
         assertTrue(error is IllegalStateException && error.message!!.contains("配股已部分賣出"))
+    }
+
+    @Test
+    fun executeTrade_blocksSellingPledgedInventoryShares() = runTest {
+        val store = InMemoryLedgerStore()
+        val accountRepo = FakeAccountRepository(store)
+        val pledgeRepo = FakePledgeRepository(store)
+        val accountId = accountRepo.upsertAccount(
+            Account(
+                name = "質押限制測試戶",
+                initialCapital = BigDecimal("1000000"),
+                initialDate = LocalDate.of(2026, 1, 1),
+            ),
+        )
+        val executeTrade = ExecuteTradeUseCase(
+            transactionRunner = FakeDatabaseTransactionRunner(store),
+            accountRepository = accountRepo,
+            transactionRepository = FakeTransactionRepository(store),
+            inventoryLotRepository = FakeInventoryLotRepository(store),
+            tradeLotMatchRepository = FakeTradeLotMatchRepository(store),
+            stockSplitRepository = FakeStockSplitRepository(store),
+            userPreferencesRepository = FakeUserPreferencesRepository(),
+            calculateTradeCostUseCase = CalculateTradeCostUseCase(),
+            applyStockSplitUseCase = ApplyStockSplitUseCase(),
+            pledgeRepository = pledgeRepo,
+        )
+
+        executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.BUY_CASH,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("500"),
+                date = LocalDate.of(2026, 1, 5),
+            ),
+        )
+
+        val loanId = pledgeRepo.upsertLoan(
+            PledgeLoan(
+                accountId = accountId,
+                lender = "元大證金",
+                loanType = PledgeLoanType.BROKER_UNRESTRICTED,
+                annualRate = BigDecimal("0.02"),
+                startDate = LocalDate.of(2026, 1, 6),
+                status = PledgeLoanStatus.ACTIVE,
+            ),
+        )
+        pledgeRepo.upsertCollateral(
+            PledgeCollateral(
+                loanId = loanId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                shares = BigDecimal("600"),
+                source = PledgeCollateralSource.ACCOUNT_INVENTORY,
+                sourceAccountId = accountId,
+                pledgedDate = LocalDate.of(2026, 1, 6),
+            ),
+        )
+
+        // 1,000 股中已設質 600 股 -> 嘗試賣出 500 股須被擋下並提示「已質押」
+        val blocked = runCatching {
+            executeTrade(
+                ExecuteTradeRequest(
+                    accountId = accountId,
+                    stockSymbol = "2330",
+                    stockName = "台積電",
+                    tradeType = TradeType.SELL_CASH,
+                    shares = BigDecimal("500"),
+                    price = BigDecimal("550"),
+                    date = LocalDate.of(2026, 1, 10),
+                ),
+            )
+        }.exceptionOrNull()
+        assertTrue(blocked is InsufficientInventoryException)
+        assertTrue(blocked?.message?.contains("已質押") == true)
+
+        // 賣出未質押之 400 股應成功
+        val allowed = executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.SELL_CASH,
+                shares = BigDecimal("400"),
+                price = BigDecimal("550"),
+                date = LocalDate.of(2026, 1, 10),
+            ),
+        )
+        assertEquals(BigDecimal("400"), allowed.transaction.shares)
     }
 }

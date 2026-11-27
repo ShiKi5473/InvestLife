@@ -6,8 +6,11 @@ import tw.com.investlife.domain.model.AdjustedInventoryLot
 import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.InventoryLot
+import tw.com.investlife.domain.model.PledgeLoanEvent
+import tw.com.investlife.domain.model.PledgeRiskLevel
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeLotMatch
+import tw.com.investlife.domain.usecase.PledgeLoanStatusSummary
 import java.math.BigDecimal
 import java.time.LocalDate
 
@@ -16,6 +19,7 @@ enum class AccountDetailTab(val label: String) {
     INVENTORY("庫存損益"),
     REALIZED("實現損益"),
     DIVIDEND("股利發放"),
+    PLEDGE("質押借款"),
 }
 
 enum class DateRangeFilter(val label: String) {
@@ -101,6 +105,8 @@ data class FundsTabState(
     val cashBalance: BigDecimal = BigDecimal.ZERO,
     val investedCapital: BigDecimal = BigDecimal.ZERO,
     val withdrawableProfit: BigDecimal = BigDecimal.ZERO,
+    val pledgeLoanOutstanding: BigDecimal = BigDecimal.ZERO,
+    val marginLoanOutstanding: BigDecimal = BigDecimal.ZERO,
     val items: List<CashFlow> = emptyList(),
 )
 
@@ -122,6 +128,7 @@ data class InventoryHoldingUiModel(
     val customSortOrder: Int,
     val lots: List<AdjustedInventoryLot>,
     val isShortPosition: Boolean = false,
+    val pledgedShares: BigDecimal = BigDecimal.ZERO,
 )
 
 @Immutable
@@ -165,6 +172,7 @@ data class SellableHoldingOption(
     val rawLots: List<InventoryLot> = emptyList(),
     val splits: List<StockSplit> = emptyList(),
     val lotOriginTypeById: Map<Long, tw.com.investlife.domain.model.TradeType> = emptyMap(),
+    val pledgedShares: BigDecimal = BigDecimal.ZERO,
 )
 
 @Immutable
@@ -190,6 +198,24 @@ data class DividendTabState(
 )
 
 @Immutable
+data class PledgeLoanUiModel(
+    val summary: PledgeLoanStatusSummary,
+    val events: List<PledgeLoanEvent> = emptyList(),
+)
+
+@Immutable
+data class PledgeTabState(
+    val totalOutstandingPrincipal: BigDecimal = BigDecimal.ZERO,
+    val totalCollateralMarketValue: BigDecimal = BigDecimal.ZERO,
+    val overallMaintenanceRatioPercent: BigDecimal? = null,
+    val overallRiskLevel: PledgeRiskLevel = PledgeRiskLevel.SAFE,
+    val cumulativeInterestAndFees: BigDecimal = BigDecimal.ZERO,
+    val investedCapital: BigDecimal = BigDecimal.ZERO,
+    val marginLoanOutstanding: BigDecimal = BigDecimal.ZERO,
+    val loans: List<PledgeLoanUiModel> = emptyList(),
+)
+
+@Immutable
 data class AccountDetailUiState(
     val isLoading: Boolean = true,
     val account: Account? = null,
@@ -212,5 +238,6 @@ data class AccountDetailUiState(
     val inventoryTab: InventoryTabState = InventoryTabState(),
     val realizedTab: RealizedTabState = RealizedTabState(),
     val dividendTab: DividendTabState = DividendTabState(),
+    val pledgeTab: PledgeTabState = PledgeTabState(),
     val errorMessage: String? = null,
 )

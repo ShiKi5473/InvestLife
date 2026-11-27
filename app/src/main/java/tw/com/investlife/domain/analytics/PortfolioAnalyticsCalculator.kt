@@ -80,6 +80,8 @@ data class FundsAnalyticsReport(
     val healthAdvice: String,
     val activityLevel: CapitalActivityLevel,
     val activityDescription: String,
+    val totalNetAssetValue: BigDecimal = BigDecimal.ZERO,
+    val totalLiabilities: BigDecimal = BigDecimal.ZERO,
     val periodFlowSeries: List<AnalyticsSeriesPoint>,
     val cumulativeCapitalSeries: List<AnalyticsSeriesPoint>,
 )
@@ -189,8 +191,14 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
         val totalWithdrawable = accountMetricsList.fold(BigDecimal.ZERO) { acc, m ->
             acc.add(m.withdrawableProfit)
         }
+        val totalNetAssetValue = accountMetricsList.fold(BigDecimal.ZERO) { acc, m ->
+            acc.add(m.netAssetValue)
+        }
+        val totalLiabilities = accountMetricsList.fold(BigDecimal.ZERO) { acc, m ->
+            acc.add(m.totalLiabilities)
+        }
         val totalRealizedAndDiv = accountMetricsList.fold(BigDecimal.ZERO) { acc, m ->
-            acc.add(m.tradeRealizedPnl).add(m.receivedCashDividend)
+            acc.add(m.tradeRealizedPnl).add(m.receivedCashDividend).subtract(m.loanInterestPaid)
         }
         val pendingReplenish = withdrawCap
             .add(netWithdrawnProfit.subtract(totalRealizedAndDiv.max(BigDecimal.ZERO)).max(BigDecimal.ZERO))
@@ -291,6 +299,8 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
             healthAdvice = healthAdvice,
             activityLevel = activityLevel,
             activityDescription = activityDesc,
+            totalNetAssetValue = totalNetAssetValue,
+            totalLiabilities = totalLiabilities,
             periodFlowSeries = periodFlowSeries,
             cumulativeCapitalSeries = cumulativeSeries,
         )

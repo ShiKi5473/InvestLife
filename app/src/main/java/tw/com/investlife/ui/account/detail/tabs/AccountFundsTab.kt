@@ -1,5 +1,6 @@
 package tw.com.investlife.ui.account.detail.tabs
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -29,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -39,9 +41,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import tw.com.investlife.R
 import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.usecase.CashFlowInputMode
@@ -64,6 +68,7 @@ fun AccountFundsTab(
     state: FundsTabState,
     isPrivacyMode: Boolean,
     onDeleteCashFlow: (Long) -> Unit,
+    onOpenPledgeTab: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val spacing = InvestLifeTheme.spacing
@@ -147,6 +152,82 @@ fun AccountFundsTab(
                             isMasked = isPrivacyMode,
                             prefix = "NT$ ",
                         )
+                    }
+                }
+                HorizontalDivider(color = colors.cardBorder)
+                Surface(
+                    onClick = onOpenPledgeTab,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = colors.surfaceElevated,
+                    border = BorderStroke(1.dp, colors.cardBorder),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.pledge_funding_source_header),
+                                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                color = colors.textSecondary,
+                            )
+                            Text(
+                                text = stringResource(R.string.pledge_funds_source_tap_hint),
+                                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                color = colors.brandAccent,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "自有本金",
+                                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                    color = colors.textSecondary,
+                                )
+                                PrivacyMaskableText(
+                                    amount = state.investedCapital,
+                                    style = InvestLifeTheme.financialTypography.listValue,
+                                    isMasked = isPrivacyMode,
+                                    prefix = "NT$ ",
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.tab_pledge),
+                                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                    color = colors.textSecondary,
+                                )
+                                PrivacyMaskableText(
+                                    amount = state.pledgeLoanOutstanding,
+                                    style = InvestLifeTheme.financialTypography.listValue,
+                                    isMasked = isPrivacyMode,
+                                    prefix = "NT$ ",
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "融資借款",
+                                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                    color = colors.textSecondary,
+                                )
+                                PrivacyMaskableText(
+                                    amount = state.marginLoanOutstanding,
+                                    style = InvestLifeTheme.financialTypography.listValue,
+                                    isMasked = isPrivacyMode,
+                                    prefix = "NT$ ",
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -43,8 +43,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import tw.com.investlife.R
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.LotAllocation
@@ -416,8 +418,17 @@ fun AddSellTradeBottomSheet(
                 .filter { !it.lot.buyDate.isAfter(date) && it.adjustedRemainingShares > BigDecimal.ZERO }
         }
     }
-    val effectiveAvailableShares = remember(effectiveLots) {
+    val isLongPledgeRestricted = selectedType == TradeType.SELL_CASH || selectedType == TradeType.SELL_MARGIN
+    val pledgedShares = if (isLongPledgeRestricted) {
+        (holding?.pledgedShares ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
+    } else {
+        BigDecimal.ZERO
+    }
+    val rawAvailableShares = remember(effectiveLots) {
         effectiveLots.fold(BigDecimal.ZERO) { acc, lot -> acc.add(lot.adjustedRemainingShares) }
+    }
+    val effectiveAvailableShares = remember(rawAvailableShares, pledgedShares) {
+        rawAvailableShares.subtract(pledgedShares).max(BigDecimal.ZERO)
     }
 
     // M10：以股票代號（而非會隨報價異動的 holding 物件）作為 remember key，避免即時報價更新時清空使用者輸入
@@ -448,12 +459,12 @@ fun AddSellTradeBottomSheet(
         parsedShares > BigDecimal.ZERO &&
         parsedShares <= effectiveAvailableShares &&
         parsedShares.stripTrailingZeros().scale() <= 0
-    val sharesError = if (!manualLotSelectionEnabled && sharesInput.isNotBlank()) {
+    val sharesError = if (sharesInput.isNotBlank() || manualLotSelectionEnabled) {
         when {
-            parsedShares == null -> "請輸入有效數字"
-            parsedShares <= BigDecimal.ZERO || parsedShares.stripTrailingZeros().scale() > 0 ->
+            !manualLotSelectionEnabled && parsedShares == null -> "請輸入有效數字"
+            !manualLotSelectionEnabled && (parsedShares!! <= BigDecimal.ZERO || parsedShares.stripTrailingZeros().scale() > 0) ->
                 "股數須為正整數"
-            parsedShares > effectiveAvailableShares ->
+            parsedShares != null && parsedShares > effectiveAvailableShares ->
                 "不可超過可沖股數上限 ${effectiveAvailableShares.stripTrailingZeros().toPlainString()}"
             else -> null
         }
@@ -669,6 +680,17 @@ fun AddSellTradeBottomSheet(
                     isError = priceError != null,
                     supportingText = priceError?.let { err -> { Text(err) } },
                     modifier = Modifier.weight(1f),
+                )
+            }
+
+            if (pledgedShares.signum() > 0) {
+                Text(
+                    text = stringResource(
+                        R.string.sell_pledged_cap_notice,
+                        pledgedShares.stripTrailingZeros().toPlainString(),
+                    ),
+                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                    color = colors.loss,
                 )
             }
 

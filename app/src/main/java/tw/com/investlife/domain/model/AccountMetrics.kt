@@ -38,6 +38,12 @@ data class AccountMetrics(
     val marginLoanOutstanding: BigDecimal = BigDecimal.ZERO,
     /** 15. 融券擔保金與擔保價款應收餘額 */
     val shortCollateralReceivable: BigDecimal = BigDecimal.ZERO,
-    /** 16. 帳戶淨資產（帳戶現值 − 總負債） */
+    /** 16. 未償股票質押借款本金 */
+    val pledgeLoanOutstanding: BigDecimal = BigDecimal.ZERO,
+    /** 17. 總負債（質押借款未償＋融資借款未償） */
+    val totalLiabilities: BigDecimal = BigDecimal.ZERO,
+    /** 18. 累計借款利息與費用（含質押利息／手續費與已結算融資利息） */
+    val loanInterestPaid: BigDecimal = BigDecimal.ZERO,
+    /** 19. 帳戶淨資產（帳戶現值 − 總負債） */
     val netAssetValue: BigDecimal = accountPresentValue,
 )

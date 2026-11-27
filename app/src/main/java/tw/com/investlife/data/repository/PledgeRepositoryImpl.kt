@@ -65,6 +65,9 @@ class PledgeRepositoryImpl @Inject constructor(
     override fun observeEventsByLoan(loanId: Long): Flow<List<PledgeLoanEvent>> =
         dao.observeEventsByLoan(loanId).map { list -> list.map { it.toDomain() } }
 
+    override suspend fun getAllEvents(): List<PledgeLoanEvent> =
+        dao.getAllEvents().map { it.toDomain() }
+
     override suspend fun getEventsByAccountUpTo(
         accountId: Long,
         upToDate: LocalDate,

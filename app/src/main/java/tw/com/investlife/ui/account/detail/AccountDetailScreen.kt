@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Paid
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Search
@@ -60,6 +61,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.domain.model.Dividend
+import tw.com.investlife.domain.model.PledgeCollateral
+import tw.com.investlife.domain.model.PledgeCollateralSource
+import tw.com.investlife.domain.model.PledgeLoan
+import tw.com.investlife.domain.model.PledgeLoanEventType
+import tw.com.investlife.domain.model.PledgeLoanStatus
+import tw.com.investlife.domain.model.PledgeLoanType
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.usecase.CashFlowInputMode
 import tw.com.investlife.domain.usecase.CashFlowPreview
@@ -69,11 +76,13 @@ import tw.com.investlife.domain.usecase.TradeCostBreakdown
 import tw.com.investlife.ui.account.detail.tabs.AccountDividendTab
 import tw.com.investlife.ui.account.detail.tabs.AccountFundsTab
 import tw.com.investlife.ui.account.detail.tabs.AccountInventoryTab
+import tw.com.investlife.ui.account.detail.tabs.AccountPledgeTab
 import tw.com.investlife.ui.account.detail.tabs.AccountRealizedTab
 import tw.com.investlife.ui.account.detail.tabs.AddBuyTradeBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.AddCashFlowBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.AddSellTradeBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.DividendEditorBottomSheet
+import tw.com.investlife.ui.account.detail.tabs.PledgeLoanEditorBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.UpdateQuotePriceBottomSheet
 import tw.com.investlife.ui.components.AppBottomSheet
 import tw.com.investlife.ui.theme.InvestLifeTheme
@@ -116,6 +125,46 @@ fun AccountDetailScreen(
     onSaveDividend: (Dividend) -> Unit,
     onDeleteDividend: (Long) -> Unit,
     onClearError: () -> Unit,
+    onSavePledgeLoan: (
+        existingLoanId: Long?,
+        lender: String,
+        loanType: PledgeLoanType,
+        annualRatePercent: BigDecimal,
+        warningRatio: BigDecimal,
+        callRatio: BigDecimal,
+        startDate: LocalDate,
+        maturityDate: LocalDate?,
+        note: String,
+        initialCollateral: PledgeCollateral?,
+        initialDrawAmount: BigDecimal?,
+        initialDrawAffectsCash: Boolean,
+        onSuccess: () -> Unit,
+        onComplete: () -> Unit,
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onDeletePledgeLoan: (Long) -> Unit = {},
+    onSetPledgeLoanStatus: (PledgeLoan, PledgeLoanStatus) -> Unit = { _, _ -> },
+    onAddPledgeEvent: (
+        loanId: Long,
+        type: PledgeLoanEventType,
+        amount: BigDecimal,
+        date: LocalDate,
+        affectsAccountCash: Boolean,
+        note: String,
+        onSuccess: () -> Unit,
+        onComplete: () -> Unit,
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onDeletePledgeEvent: (Long) -> Unit = {},
+    onAddPledgeCollateral: (
+        loanId: Long,
+        stockSymbol: String,
+        stockName: String,
+        shares: BigDecimal,
+        source: PledgeCollateralSource,
+        pledgedDate: LocalDate,
+        onSuccess: () -> Unit,
+        onComplete: () -> Unit,
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onReleasePledgeCollateral: (PledgeCollateral) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -199,6 +248,7 @@ fun AccountDetailScreen(
                         AccountDetailTab.INVENTORY -> Icons.Rounded.Inventory2
                         AccountDetailTab.REALIZED -> Icons.Rounded.Paid
                         AccountDetailTab.DIVIDEND -> Icons.Rounded.Payments
+                        AccountDetailTab.PLEDGE -> Icons.Rounded.Lock
                     }
                     NavigationBarItem(
                         selected = uiState.selectedTab == tab,
@@ -229,11 +279,12 @@ fun AccountDetailScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            // 四大分頁共用頂部篩選與排序列
+            // 五大分頁共用頂部篩選與排序列
             SharedFilterToolbar(
                 dateRangeFilter = uiState.dateRangeFilter,
                 selectedStockCount = uiState.selectedStockSymbols.size,
-                showStockFilter = uiState.selectedTab != AccountDetailTab.FUNDS,
+                showStockFilter = uiState.selectedTab != AccountDetailTab.FUNDS &&
+                    uiState.selectedTab != AccountDetailTab.PLEDGE,
                 onSelectDateRange = onSelectDateRange,
                 onOpenStockSearch = { showStockSearchSheet = true },
                 onOpenSortSheet = { showSortSheet = true },
@@ -248,6 +299,7 @@ fun AccountDetailScreen(
                     state = uiState.fundsTab,
                     isPrivacyMode = uiState.isPrivacyMode,
                     onDeleteCashFlow = onDeleteCashFlow,
+                    onOpenPledgeTab = { onSelectTab(AccountDetailTab.PLEDGE) },
                     modifier = Modifier.weight(1f),
                 )
 
@@ -271,6 +323,21 @@ fun AccountDetailScreen(
                     isPrivacyMode = uiState.isPrivacyMode,
                     onEditDividend = { editingDividendTarget = it },
                     onDeleteDividend = onDeleteDividend,
+                    modifier = Modifier.weight(1f),
+                )
+
+                AccountDetailTab.PLEDGE -> AccountPledgeTab(
+                    state = uiState.pledgeTab,
+                    inventoryHoldings = uiState.inventoryTab.holdings,
+                    stockDirectory = uiState.stockDirectory,
+                    isPrivacyMode = uiState.isPrivacyMode,
+                    onSaveLoan = onSavePledgeLoan,
+                    onDeleteLoan = onDeletePledgeLoan,
+                    onSetLoanStatus = onSetPledgeLoanStatus,
+                    onAddEvent = onAddPledgeEvent,
+                    onDeleteEvent = onDeletePledgeEvent,
+                    onAddCollateral = onAddPledgeCollateral,
+                    onReleaseCollateral = onReleasePledgeCollateral,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -332,6 +399,31 @@ fun AccountDetailScreen(
                 onDismissRequest = { showAddActionSheet = false },
                 onCalculatePreview = onCalculateDividendPreview,
                 onSave = onSaveDividend,
+            )
+
+            AccountDetailTab.PLEDGE -> PledgeLoanEditorBottomSheet(
+                initialLoan = null,
+                inventoryHoldings = uiState.inventoryTab.holdings,
+                stockDirectory = uiState.stockDirectory,
+                onDismissRequest = { showAddActionSheet = false },
+                onSaveLoan = { lender, type, ratePct, warnRatio, callRatio, startDate, maturityDate, note, initCol, initDraw, affectsCash, onSuccess, onComplete ->
+                    onSavePledgeLoan(
+                        null,
+                        lender,
+                        type,
+                        ratePct,
+                        warnRatio,
+                        callRatio,
+                        startDate,
+                        maturityDate,
+                        note,
+                        initCol,
+                        initDraw,
+                        affectsCash,
+                        onSuccess,
+                        onComplete,
+                    )
+                },
             )
         }
     }
@@ -576,6 +668,14 @@ private fun ContextualSortBottomSheet(
                         },
                     )
                 }
+            }
+
+            AccountDetailTab.PLEDGE -> {
+                Text(
+                    text = "質押借款依狀態（借款中優先）與動用起始日自動排序。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = InvestLifeTheme.colors.textSecondary,
+                )
             }
         }
     }

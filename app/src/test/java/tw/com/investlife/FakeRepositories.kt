@@ -14,6 +14,7 @@ import tw.com.investlife.domain.model.PledgeCollateral
 import tw.com.investlife.domain.model.PledgeCollateralSource
 import tw.com.investlife.domain.model.PledgeLoan
 import tw.com.investlife.domain.model.PledgeLoanEvent
+import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.ThemeMode
 import tw.com.investlife.domain.model.TradeLotMatch
@@ -440,7 +441,8 @@ class FakePledgeRepository(private val store: InMemoryLedgerStore) : PledgeRepos
         accountId: Long,
         stockSymbol: String,
     ): List<PledgeCollateral> = store.pledgeCollaterals.values.filter {
-        it.source == PledgeCollateralSource.ACCOUNT_INVENTORY &&
+        store.pledgeLoans[it.loanId]?.status == PledgeLoanStatus.ACTIVE &&
+            it.source == PledgeCollateralSource.ACCOUNT_INVENTORY &&
             it.sourceAccountId == accountId &&
             it.stockSymbol == stockSymbol &&
             it.releasedDate == null
@@ -462,6 +464,9 @@ class FakePledgeRepository(private val store: InMemoryLedgerStore) : PledgeRepos
 
     override fun observeEventsByLoan(loanId: Long): Flow<List<PledgeLoanEvent>> =
         eventsFlow.map { list -> list.filter { it.loanId == loanId } }
+
+    override suspend fun getAllEvents(): List<PledgeLoanEvent> =
+        store.pledgeEvents.values.sortedBy { it.date }
 
     override suspend fun getEventsByAccountUpTo(
         accountId: Long,

@@ -22,6 +22,7 @@ import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.CashFlowRepository
 import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.PledgeRepository
 import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TransactionRepository
@@ -46,6 +47,7 @@ class HomeViewModel @Inject constructor(
     private val dividendRepository: DividendRepository,
     private val stockSplitRepository: StockSplitRepository,
     private val stockQuoteRepository: StockQuoteRepository,
+    private val pledgeRepository: PledgeRepository,
     private val userPreferencesRepository: UserPreferencesRepository,
     private val calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
     private val applyStockSplitUseCase: ApplyStockSplitUseCase,
@@ -66,7 +68,9 @@ class HomeViewModel @Inject constructor(
             inventoryLotRepository.observeAllOpenLots(),
             dividendRepository.observeAll(),
             stockSplitRepository.observeAllSplits(),
-        ) { openLots, allDividends, allSplits ->
+            pledgeRepository.observeAllLoans(),
+            pledgeRepository.observeAllEvents(),
+        ) { openLots, allDividends, allSplits, _, _ ->
             Triple(openLots, allDividends, allSplits)
         },
     ) { left, right ->
@@ -115,7 +119,10 @@ class HomeViewModel @Inject constructor(
 
         val includedCards = accountCards.filter { it.account.includeInSummary }
         val totalPresentValue = includedCards.fold(BigDecimal.ZERO) { acc, item ->
-            acc.add(item.metrics.accountPresentValue)
+            acc.add(item.metrics.netAssetValue)
+        }
+        val totalLiabilities = includedCards.fold(BigDecimal.ZERO) { acc, item ->
+            acc.add(item.metrics.totalLiabilities)
         }
         val totalInvestedCapital = includedCards.fold(BigDecimal.ZERO) { acc, item ->
             acc.add(item.metrics.investedCapital)
@@ -209,6 +216,7 @@ class HomeViewModel @Inject constructor(
                 includedAccountCount = includedCards.size,
                 totalPresentValue = totalPresentValue,
                 totalInvestedCapital = totalInvestedCapital,
+                totalLiabilities = totalLiabilities,
                 todayPnl = totalTodayPnl,
                 todayPnlPercent = todayPnlPercent,
                 totalPnl = totalPnl,

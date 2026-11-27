@@ -19,6 +19,7 @@ import tw.com.investlife.data.local.dao.CashFlowDao
 import tw.com.investlife.data.local.dao.DailySnapshotDao
 import tw.com.investlife.data.local.dao.DividendDao
 import tw.com.investlife.data.local.dao.InventoryLotDao
+import tw.com.investlife.data.local.dao.PledgeDao
 import tw.com.investlife.data.local.dao.StockSplitDao
 import tw.com.investlife.data.local.dao.TradeLotMatchDao
 import tw.com.investlife.data.local.dao.TransactionDao
@@ -27,6 +28,9 @@ import tw.com.investlife.data.local.entity.CashFlowEntity
 import tw.com.investlife.data.local.entity.DailySnapshotEntity
 import tw.com.investlife.data.local.entity.DividendEntity
 import tw.com.investlife.data.local.entity.InventoryLotEntity
+import tw.com.investlife.data.local.entity.PledgeCollateralEntity
+import tw.com.investlife.data.local.entity.PledgeLoanEntity
+import tw.com.investlife.data.local.entity.PledgeLoanEventEntity
 import tw.com.investlife.data.local.entity.StockSplitEntity
 import tw.com.investlife.data.local.entity.TradeLotMatchEntity
 import tw.com.investlife.data.local.entity.TransactionEntity
@@ -42,6 +46,11 @@ import tw.com.investlife.domain.model.AccountMetrics
 import tw.com.investlife.domain.model.AdjustedHoldingSummary
 import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.FeeRoundingMode
+import tw.com.investlife.domain.model.PledgeCollateralSource
+import tw.com.investlife.domain.model.PledgeLoanEventType
+import tw.com.investlife.domain.model.PledgeLoanStatus
+import tw.com.investlife.domain.model.PledgeLoanType
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
@@ -61,6 +70,10 @@ class Phase4BackupAndAnalyticsTest {
         val dividendDao = FakeDividendDao()
         val splitDao = FakeStockSplitDao()
         val snapshotDao = FakeDailySnapshotDao()
+        val pledgeDao = FakePledgeDao()
+        val prefsRepo = FakeUserPreferencesRepository()
+        prefsRepo.setAdjustCostWithDividendInventory(true)
+        prefsRepo.setFeeRoundingMode(FeeRoundingMode.HALF_UP)
 
         val manager = BackupManager(
             transactionRunner = object : DatabaseTransactionRunner {
@@ -74,6 +87,8 @@ class Phase4BackupAndAnalyticsTest {
             dividendDao = dividendDao,
             stockSplitDao = splitDao,
             dailySnapshotDao = snapshotDao,
+            pledgeDao = pledgeDao,
+            userPreferencesRepository = prefsRepo,
         )
 
         val defaultName = manager.defaultBackupFileName(LocalDateTime.of(2026, 11, 26, 15, 30))
@@ -106,9 +121,51 @@ class Phase4BackupAndAnalyticsTest {
                 ),
             ),
         )
+        pledgeDao.insertAllLoans(
+            listOf(
+                PledgeLoanEntity(
+                    id = 20L,
+                    accountId = 1L,
+                    lender = "元大證金",
+                    loanType = PledgeLoanType.BROKER_UNRESTRICTED,
+                    annualRate = BigDecimal("0.0225"),
+                    warningRatio = BigDecimal("150"),
+                    callRatio = BigDecimal("130"),
+                    startDate = LocalDate.of(2026, 3, 1),
+                    status = PledgeLoanStatus.ACTIVE,
+                ),
+            ),
+        )
+        pledgeDao.insertAllCollaterals(
+            listOf(
+                PledgeCollateralEntity(
+                    id = 30L,
+                    loanId = 20L,
+                    stockSymbol = "2330",
+                    stockName = "台積電",
+                    shares = BigDecimal("500"),
+                    source = PledgeCollateralSource.ACCOUNT_INVENTORY,
+                    sourceAccountId = 1L,
+                    pledgedDate = LocalDate.of(2026, 3, 1),
+                ),
+            ),
+        )
+        pledgeDao.insertAllEvents(
+            listOf(
+                PledgeLoanEventEntity(
+                    id = 40L,
+                    loanId = 20L,
+                    type = PledgeLoanEventType.DRAW,
+                    amount = BigDecimal("250000"),
+                    date = LocalDate.of(2026, 3, 1),
+                    affectsAccountCash = true,
+                ),
+            ),
+        )
 
         val json = manager.exportBackupJson(LocalDateTime.of(2026, 11, 26, 15, 30))
         val validated = manager.validateBackupJson(json).getOrThrow()
+        assertEquals(2, validated.schemaVersion)
         assertEquals(1, validated.accountCount)
         assertEquals(1, validated.transactionCount)
 
@@ -116,15 +173,72 @@ class Phase4BackupAndAnalyticsTest {
         manager.wipeAllAccountData()
         assertTrue(accountDao.getAll().isEmpty())
         assertTrue(txDao.getAll().isEmpty())
+        assertTrue(pledgeDao.getAllLoans().isEmpty())
+        prefsRepo.setAdjustCostWithDividendInventory(false)
+        prefsRepo.setFeeRoundingMode(FeeRoundingMode.FLOOR)
 
         manager.restoreValidatedBackup(validated)
         assertEquals(1, accountDao.getAll().size)
         assertEquals(BigDecimal("1234567.89"), accountDao.getAll().first().initialCapital)
         assertEquals(BigDecimal("950.5"), txDao.getAll().first().price)
+        assertEquals(1, pledgeDao.getAllLoans().size)
+        assertEquals(1, pledgeDao.getAllCollaterals().size)
+        assertEquals(1, pledgeDao.getAllEvents().size)
+        assertTrue(prefsRepo.getSnapshot().adjustCostWithDividendInventory)
+        assertEquals(FeeRoundingMode.HALF_UP, prefsRepo.getSnapshot().feeRoundingMode)
 
         // Schema 版本錯誤應拒絕還原
-        val invalidSchemaJson = json.replace("\"schemaVersion\": 1", "\"schemaVersion\": 99")
+        val invalidSchemaJson = json.replace("\"schemaVersion\": 2", "\"schemaVersion\": 99")
         assertTrue(manager.validateBackupJson(invalidSchemaJson).isFailure)
+
+        // v1 舊備份格式向下相容（無質押資料與 preferences）
+        val v1Json = """
+            {
+              "schemaVersion": 1,
+              "exportedAt": "2026-10-01T10:00",
+              "accounts": [{
+                "id": 1, "name": "舊帳戶", "initialCapital": "100000", "initialDate": "2026-01-01",
+                "feeDiscount": "0.6", "minFeeRegular": "20", "minFeeOddLot": "1",
+                "marginRate": "0.06", "shortRate": "0.002", "shortFeeRate": "0.0008",
+                "includeInSummary": true, "sortOrder": 0
+              }]
+            }
+        """.trimIndent()
+        val validatedV1 = manager.validateBackupJson(v1Json).getOrThrow()
+        assertEquals(1, validatedV1.schemaVersion)
+
+        // 重複 ID、負數金額、斷裂參照皆須拒絕還原
+        val duplicateIdJson = """
+            {
+              "schemaVersion": 2,
+              "exportedAt": "2026-11-26T15:30",
+              "accounts": [
+                {"id": 1, "name": "A", "initialCapital": "1000", "initialDate": "2026-01-01", "feeDiscount": "0.6", "minFeeRegular": "20", "minFeeOddLot": "1", "marginRate": "0.06", "shortRate": "0.002", "shortFeeRate": "0.0008", "includeInSummary": true, "sortOrder": 0},
+                {"id": 1, "name": "B", "initialCapital": "1000", "initialDate": "2026-01-01", "feeDiscount": "0.6", "minFeeRegular": "20", "minFeeOddLot": "1", "marginRate": "0.06", "shortRate": "0.002", "shortFeeRate": "0.0008", "includeInSummary": true, "sortOrder": 1}
+              ]
+            }
+        """.trimIndent()
+        assertTrue(manager.validateBackupJson(duplicateIdJson).isFailure)
+
+        val nonPositiveCashFlowJson = """
+            {
+              "schemaVersion": 2,
+              "exportedAt": "2026-11-26T15:30",
+              "accounts": [{"id": 1, "name": "A", "initialCapital": "1000", "initialDate": "2026-01-01", "feeDiscount": "0.6", "minFeeRegular": "20", "minFeeOddLot": "1", "marginRate": "0.06", "shortRate": "0.002", "shortFeeRate": "0.0008", "includeInSummary": true, "sortOrder": 0}],
+              "cashFlows": [{"id": 1, "accountId": 1, "type": "ADD_CAPITAL", "amount": "0", "date": "2026-01-02"}]
+            }
+        """.trimIndent()
+        assertTrue(manager.validateBackupJson(nonPositiveCashFlowJson).isFailure)
+
+        val brokenPledgeRefJson = """
+            {
+              "schemaVersion": 2,
+              "exportedAt": "2026-11-26T15:30",
+              "accounts": [{"id": 1, "name": "A", "initialCapital": "1000", "initialDate": "2026-01-01", "feeDiscount": "0.6", "minFeeRegular": "20", "minFeeOddLot": "1", "marginRate": "0.06", "shortRate": "0.002", "shortFeeRate": "0.0008", "includeInSummary": true, "sortOrder": 0}],
+              "pledgeLoanEvents": [{"id": 1, "loanId": 999, "type": "DRAW", "amount": "5000", "date": "2026-01-02"}]
+            }
+        """.trimIndent()
+        assertTrue(manager.validateBackupJson(brokenPledgeRefJson).isFailure)
     }
 
     @Test
@@ -393,4 +507,52 @@ private class FakeDailySnapshotDao : DailySnapshotDao {
     override suspend fun upsert(snapshot: DailySnapshotEntity) { items.add(snapshot) }
     override suspend fun insertAll(snapshots: List<DailySnapshotEntity>) { items.addAll(snapshots) }
     override suspend fun deleteAll() { items.clear() }
+}
+
+private class FakePledgeDao : PledgeDao {
+    private val loans = mutableListOf<PledgeLoanEntity>()
+    private val collaterals = mutableListOf<PledgeCollateralEntity>()
+    private val events = mutableListOf<PledgeLoanEventEntity>()
+
+    override fun observeAllLoans(): Flow<List<PledgeLoanEntity>> = MutableStateFlow(loans.toList())
+    override fun observeLoansByAccount(accountId: Long): Flow<List<PledgeLoanEntity>> =
+        MutableStateFlow(loans.filter { it.accountId == accountId })
+    override suspend fun getAllLoans(): List<PledgeLoanEntity> = loans.toList()
+    override suspend fun getLoansByAccount(accountId: Long): List<PledgeLoanEntity> =
+        loans.filter { it.accountId == accountId }
+    override suspend fun getLoanById(id: Long): PledgeLoanEntity? = loans.firstOrNull { it.id == id }
+    override suspend fun upsertLoan(loan: PledgeLoanEntity): Long { loans.add(loan); return loan.id }
+    override suspend fun insertAllLoans(loans: List<PledgeLoanEntity>) { this.loans.addAll(loans) }
+    override suspend fun deleteLoanById(id: Long) { loans.removeAll { it.id == id } }
+    override suspend fun deleteAllLoans() { loans.clear() }
+
+    override fun observeAllCollaterals(): Flow<List<PledgeCollateralEntity>> = MutableStateFlow(collaterals.toList())
+    override fun observeCollateralsByLoan(loanId: Long): Flow<List<PledgeCollateralEntity>> =
+        MutableStateFlow(collaterals.filter { it.loanId == loanId })
+    override suspend fun getAllCollaterals(): List<PledgeCollateralEntity> = collaterals.toList()
+    override suspend fun getActiveAccountCollateralsForSymbol(
+        accountId: Long,
+        stockSymbol: String,
+    ): List<PledgeCollateralEntity> = collaterals.filter {
+        it.source == PledgeCollateralSource.ACCOUNT_INVENTORY &&
+            it.sourceAccountId == accountId &&
+            it.stockSymbol == stockSymbol &&
+            it.releasedDate == null
+    }
+    override suspend fun upsertCollateral(collateral: PledgeCollateralEntity): Long {
+        collaterals.add(collateral); return collateral.id
+    }
+    override suspend fun insertAllCollaterals(items: List<PledgeCollateralEntity>) { collaterals.addAll(items) }
+    override suspend fun deleteCollateralById(id: Long) { collaterals.removeAll { it.id == id } }
+    override suspend fun deleteAllCollaterals() { collaterals.clear() }
+
+    override fun observeAllEvents(): Flow<List<PledgeLoanEventEntity>> = MutableStateFlow(events.toList())
+    override fun observeEventsByLoan(loanId: Long): Flow<List<PledgeLoanEventEntity>> =
+        MutableStateFlow(events.filter { it.loanId == loanId })
+    override suspend fun getAllEvents(): List<PledgeLoanEventEntity> = events.toList()
+    override suspend fun getEventsByAccountUpTo(accountId: Long, upToDate: LocalDate): List<PledgeLoanEventEntity> = emptyList()
+    override suspend fun insertEvent(event: PledgeLoanEventEntity): Long { events.add(event); return event.id }
+    override suspend fun insertAllEvents(events: List<PledgeLoanEventEntity>) { this.events.addAll(events) }
+    override suspend fun deleteEventById(id: Long) { events.removeAll { it.id == id } }
+    override suspend fun deleteAllEvents() { events.clear() }
 }

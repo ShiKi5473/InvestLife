@@ -14,7 +14,13 @@ sealed interface AppDestination {
     data class AccountEditor(val accountId: Long = -1L) : AppDestination
 
     @Serializable
-    data class AccountDetail(val accountId: Long) : AppDestination
+    data class AccountDetail(
+        val accountId: Long,
+        val initialTab: String? = null,
+    ) : AppDestination
+
+    @Serializable
+    data object PledgeOverview : AppDestination
 
     @Serializable
     data object InvestmentAnalysis : AppDestination

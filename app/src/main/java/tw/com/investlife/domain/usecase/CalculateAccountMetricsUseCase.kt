@@ -5,11 +5,13 @@ import tw.com.investlife.domain.math.XirrCalculator
 import tw.com.investlife.domain.model.AccountMetrics
 import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.model.FinancialConstants
+import tw.com.investlife.domain.model.PledgeLoanEventType
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.CashFlowRepository
 import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.PledgeRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
@@ -35,6 +37,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
     private val applyStockSplitUseCase: ApplyStockSplitUseCase,
     private val calculateTradeCostUseCase: CalculateTradeCostUseCase,
     private val allocateDividendUseCase: AllocateDividendUseCase = AllocateDividendUseCase(applyStockSplitUseCase),
+    private val pledgeRepository: PledgeRepository = NoOpPledgeRepository,
 ) {
 
     suspend operator fun invoke(
@@ -77,6 +80,8 @@ class CalculateAccountMetricsUseCase @Inject constructor(
         val openLots = inventoryLotRepository.getOpenLotsByAccount(accountId, valuationDate)
         val dividends = dividendRepository.getByAccountUpToPayDate(accountId, valuationDate)
         val splits = stockSplitRepository.getAllSplitsUpTo(valuationDate)
+        val pledgeLoans = pledgeRepository.getLoansByAccount(accountId)
+        val pledgeEvents = pledgeRepository.getEventsByAccountUpTo(accountId, valuationDate)
 
         // 1. 資金異動匯總
         var addCapitalSum = BigDecimal.ZERO
@@ -104,9 +109,10 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             acc.add(d.netCash)
         }
 
-        // 3. 交易現金流與純交易已實現損益
+        // 3. 交易現金流、純交易已實現損益與質押借款現金流／成本
         var netTradeCashImpact = BigDecimal.ZERO
         var pureTradeRealizedPnl = BigDecimal.ZERO
+        var marginInterestPaid = BigDecimal.ZERO
         val txById = transactions.associateBy { it.id }
 
         for (tx in transactions) {
@@ -114,7 +120,37 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             if (tx.realizedPnl != null) {
                 pureTradeRealizedPnl = pureTradeRealizedPnl.add(tx.realizedPnl)
             }
+            if (tx.tradeType == TradeType.SELL_MARGIN) {
+                marginInterestPaid = marginInterestPaid.add(tx.interest)
+            }
         }
+
+        var pledgeCashImpact = BigDecimal.ZERO
+        var pledgeInterestAndFees = BigDecimal.ZERO
+        val pledgeEventsByLoan = pledgeEvents.groupBy { it.loanId }
+        for (event in pledgeEvents) {
+            when (event.type) {
+                PledgeLoanEventType.DRAW -> {
+                    if (event.affectsAccountCash) pledgeCashImpact = pledgeCashImpact.add(event.amount)
+                }
+                PledgeLoanEventType.REPAY -> {
+                    if (event.affectsAccountCash) pledgeCashImpact = pledgeCashImpact.subtract(event.amount)
+                }
+                PledgeLoanEventType.INTEREST, PledgeLoanEventType.FEE -> {
+                    if (event.affectsAccountCash) pledgeCashImpact = pledgeCashImpact.subtract(event.amount)
+                    pledgeInterestAndFees = pledgeInterestAndFees.add(event.amount)
+                }
+            }
+        }
+        val pledgeLoanOutstanding = pledgeLoans.fold(BigDecimal.ZERO) { acc, loan ->
+            val eventsForLoan = pledgeEventsByLoan[loan.id].orEmpty()
+            val draws = eventsForLoan.filter { it.type == PledgeLoanEventType.DRAW }
+                .fold(BigDecimal.ZERO) { sum, e -> sum.add(e.amount) }
+            val repays = eventsForLoan.filter { it.type == PledgeLoanEventType.REPAY }
+                .fold(BigDecimal.ZERO) { sum, e -> sum.add(e.amount) }
+            acc.add(draws.subtract(repays).max(BigDecimal.ZERO))
+        }
+        val loanInterestPaid = pledgeInterestAndFees.add(marginInterestPaid)
 
         val cashBalance = account.initialCapital
             .add(addCapitalSum)
@@ -122,6 +158,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             .subtract(withdrawCapitalSum)
             .subtract(withdrawProfitSum)
             .add(netTradeCashImpact)
+            .add(pledgeCashImpact)
             .add(receivedCashDividend)
 
         // 4. 動態分割還原後之股票市值與未實現損益（M3 依持有比例分配股利；M5a 共用多空拆分）
@@ -244,7 +281,8 @@ class CalculateAccountMetricsUseCase @Inject constructor(
         val accountPresentValue = cashBalance
             .add(stockMarketValue)
             .add(shortCollateralReceivable)
-        val netAssetValue = accountPresentValue.subtract(marginLoanOutstanding)
+        val totalLiabilities = pledgeLoanOutstanding.add(marginLoanOutstanding)
+        val netAssetValue = accountPresentValue.subtract(totalLiabilities)
 
         val totalSoldDividendPortion = dividendAllocation.soldPortionBySymbol.values
             .fold(BigDecimal.ZERO) { acc, v -> acc.add(v) }
@@ -256,6 +294,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
 
         val withdrawableProfit = pureTradeRealizedPnl
             .add(receivedCashDividend)
+            .subtract(pledgeInterestAndFees)
             .subtract(withdrawnProfit)
             .max(BigDecimal.ZERO)
 
@@ -301,6 +340,9 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             stockCostBasis = stockCostBasis,
             marginLoanOutstanding = marginLoanOutstanding,
             shortCollateralReceivable = shortCollateralReceivable,
+            pledgeLoanOutstanding = pledgeLoanOutstanding,
+            totalLiabilities = totalLiabilities,
+            loanInterestPaid = loanInterestPaid,
             netAssetValue = netAssetValue,
         )
     }

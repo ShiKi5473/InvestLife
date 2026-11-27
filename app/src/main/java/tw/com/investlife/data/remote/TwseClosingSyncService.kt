@@ -19,6 +19,7 @@ import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.util.runSuspendCatching
+import tw.com.investlife.worker.PledgeRiskNotifier
 import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -69,6 +70,7 @@ class TwseClosingSyncService @Inject constructor(
     private val dailySnapshotRepository: DailySnapshotRepository,
     private val applyStockSplitUseCase: ApplyStockSplitUseCase,
     private val calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
+    private val pledgeRiskNotifier: PledgeRiskNotifier,
 ) {
     private val syncMutex = Mutex()
 
@@ -141,6 +143,7 @@ class TwseClosingSyncService @Inject constructor(
             )
         }
 
+        pledgeRiskNotifier.checkAndNotify(valuationDate)
         return outcome.upsertedCount
     }
 

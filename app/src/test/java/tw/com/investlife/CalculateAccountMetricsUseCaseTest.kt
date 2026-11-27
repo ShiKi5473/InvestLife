@@ -8,6 +8,13 @@ import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.model.Dividend
+import tw.com.investlife.domain.model.PledgeCollateral
+import tw.com.investlife.domain.model.PledgeCollateralSource
+import tw.com.investlife.domain.model.PledgeLoan
+import tw.com.investlife.domain.model.PledgeLoanEvent
+import tw.com.investlife.domain.model.PledgeLoanEventType
+import tw.com.investlife.domain.model.PledgeLoanStatus
+import tw.com.investlife.domain.model.PledgeLoanType
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
@@ -27,6 +34,7 @@ class CalculateAccountMetricsUseCaseTest {
     private lateinit var dividendRepo: FakeDividendRepository
     private lateinit var splitRepo: FakeStockSplitRepository
     private lateinit var prefsRepo: FakeUserPreferencesRepository
+    private lateinit var pledgeRepo: FakePledgeRepository
     private lateinit var executeTrade: ExecuteTradeUseCase
     private lateinit var calculateMetrics: CalculateAccountMetricsUseCase
 
@@ -42,6 +50,7 @@ class CalculateAccountMetricsUseCaseTest {
         dividendRepo = FakeDividendRepository(store)
         splitRepo = FakeStockSplitRepository(store)
         prefsRepo = FakeUserPreferencesRepository()
+        pledgeRepo = FakePledgeRepository(store)
 
         val costUseCase = CalculateTradeCostUseCase()
         val splitUseCase = ApplyStockSplitUseCase()
@@ -56,6 +65,7 @@ class CalculateAccountMetricsUseCaseTest {
             userPreferencesRepository = prefsRepo,
             calculateTradeCostUseCase = costUseCase,
             applyStockSplitUseCase = splitUseCase,
+            pledgeRepository = pledgeRepo,
         )
 
         calculateMetrics = CalculateAccountMetricsUseCase(
@@ -68,6 +78,7 @@ class CalculateAccountMetricsUseCaseTest {
             userPreferencesRepository = prefsRepo,
             applyStockSplitUseCase = splitUseCase,
             calculateTradeCostUseCase = costUseCase,
+            pledgeRepository = pledgeRepo,
         )
 
         accountId = accountRepo.upsertAccount(
@@ -364,5 +375,71 @@ class CalculateAccountMetricsUseCaseTest {
             borrowFee = BigDecimal.ZERO,
         )
         assertEquals(BigDecimal("99661"), legacyShortOpen.signedCashFlow)
+    }
+
+    @Test
+    fun pledgeLoan_drawLeavesNetAssetAndReturnUnchanged_whileInterestReducesBoth() = runTest {
+        val beforeMetrics = calculateMetrics(
+            accountId = accountId,
+            currentPrices = emptyMap(),
+            valuationDate = LocalDate.of(2026, 2, 1),
+        )
+        assertEquals(BigDecimal("1000000"), beforeMetrics.investedCapital)
+        assertEquals(BigDecimal("1000000"), beforeMetrics.cashBalance)
+        assertEquals(BigDecimal("1000000"), beforeMetrics.netAssetValue)
+        assertEquals(BigDecimal("0.00"), beforeMetrics.totalReturnRatePercent)
+
+        val loanId = pledgeRepo.upsertLoan(
+            PledgeLoan(
+                accountId = accountId,
+                lender = "元大證金",
+                loanType = PledgeLoanType.BROKER_UNRESTRICTED,
+                annualRate = BigDecimal("0.02"),
+                startDate = LocalDate.of(2026, 2, 2),
+                status = PledgeLoanStatus.ACTIVE,
+            ),
+        )
+        pledgeRepo.insertEvent(
+            PledgeLoanEvent(
+                loanId = loanId,
+                type = PledgeLoanEventType.DRAW,
+                amount = BigDecimal("1000000"),
+                date = LocalDate.of(2026, 2, 2),
+                affectsAccountCash = true,
+            ),
+        )
+
+        // 撥款 100 萬：本金不變、現金 +100 萬、未償借款 100 萬，淨資產與報酬率皆維持不變
+        val afterDraw = calculateMetrics(
+            accountId = accountId,
+            currentPrices = emptyMap(),
+            valuationDate = LocalDate.of(2026, 2, 10),
+        )
+        assertEquals(BigDecimal("1000000"), afterDraw.investedCapital)
+        assertEquals(BigDecimal("2000000"), afterDraw.cashBalance)
+        assertEquals(BigDecimal("1000000"), afterDraw.pledgeLoanOutstanding)
+        assertEquals(BigDecimal("2000000"), afterDraw.accountPresentValue)
+        assertEquals(BigDecimal("1000000"), afterDraw.netAssetValue)
+        assertEquals(BigDecimal("0.00"), afterDraw.totalReturnRatePercent)
+
+        // 付息 1 萬：現金 -1 萬、淨資產降至 99 萬、報酬率降至 -1.00%
+        pledgeRepo.insertEvent(
+            PledgeLoanEvent(
+                loanId = loanId,
+                type = PledgeLoanEventType.INTEREST,
+                amount = BigDecimal("10000"),
+                date = LocalDate.of(2026, 3, 1),
+                affectsAccountCash = true,
+            ),
+        )
+        val afterInterest = calculateMetrics(
+            accountId = accountId,
+            currentPrices = emptyMap(),
+            valuationDate = LocalDate.of(2026, 3, 2),
+        )
+        assertEquals(BigDecimal("1990000"), afterInterest.cashBalance)
+        assertEquals(BigDecimal("990000"), afterInterest.netAssetValue)
+        assertEquals(BigDecimal("10000"), afterInterest.loanInterestPaid)
+        assertEquals(BigDecimal("-1.00"), afterInterest.totalReturnRatePercent)
     }
 }

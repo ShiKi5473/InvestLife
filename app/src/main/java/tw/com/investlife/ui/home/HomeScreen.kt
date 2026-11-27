@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Payments
@@ -65,9 +66,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import tw.com.investlife.R
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.ThemeMode
 import tw.com.investlife.domain.model.TradeType
@@ -92,6 +95,7 @@ fun HomeScreen(
     onDeleteAccount: (Long) -> Unit,
     onToggleIncludeInSummary: (Account) -> Unit,
     onOpenAccountDetail: (Long) -> Unit,
+    onOpenPledgeOverview: () -> Unit = {},
     onOpenAnalysis: () -> Unit,
     onOpenProfitCalculator: () -> Unit,
     onOpenStockSplitManage: () -> Unit,
@@ -144,6 +148,16 @@ fun HomeScreen(
                 }
                 HorizontalDivider(color = colors.cardBorder)
                 Spacer(modifier = Modifier.height(8.dp))
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.pledge_drawer_item)) },
+                    selected = false,
+                    icon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onOpenPledgeOverview()
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
                 NavigationDrawerItem(
                     label = { Text("投資分析") },
                     selected = false,
@@ -493,7 +507,7 @@ private fun HomeHeroSummaryCard(summary: HomeSummaryUiModel) {
                 verticalArrangement = Arrangement.spacedBy(spacing.microSpacing),
             ) {
                 Text(
-                    text = "總現值",
+                    text = stringResource(R.string.home_total_net_asset_value),
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                     color = colors.textSecondary,
                 )
@@ -502,6 +516,24 @@ private fun HomeHeroSummaryCard(summary: HomeSummaryUiModel) {
                     style = InvestLifeTheme.financialTypography.primaryAsset,
                     prefix = "NT$ ",
                 )
+                if (summary.totalLiabilities.signum() > 0) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.home_outstanding_liabilities),
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.textSecondary,
+                        )
+                        PrivacyMaskableText(
+                            amount = summary.totalLiabilities,
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.textSecondary,
+                            prefix = "NT$ ",
+                        )
+                    }
+                }
             }
             Column(
                 horizontalAlignment = Alignment.End,
@@ -677,16 +709,35 @@ private fun BrokerAccountSummaryCard(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "帳戶現值",
+                        text = stringResource(R.string.home_net_asset_value),
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                         color = colors.textSecondary,
                     )
                     PrivacyMaskableText(
-                        amount = m.accountPresentValue,
+                        amount = m.netAssetValue,
                         style = InvestLifeTheme.financialTypography.primaryAsset,
                         isMasked = isPrivacyMode,
                         prefix = "NT$ ",
                     )
+                    if (m.totalLiabilities.signum() > 0) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.home_outstanding_liabilities),
+                                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                color = colors.textSecondary,
+                            )
+                            PrivacyMaskableText(
+                                amount = m.totalLiabilities,
+                                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                color = colors.textSecondary,
+                                isMasked = isPrivacyMode,
+                                prefix = "NT$ ",
+                            )
+                        }
+                    }
                 }
                 Column(
                     horizontalAlignment = Alignment.End,

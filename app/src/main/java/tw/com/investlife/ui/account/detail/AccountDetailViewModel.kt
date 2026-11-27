@@ -24,6 +24,14 @@ import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.InventoryLot
+import tw.com.investlife.domain.model.PledgeCollateral
+import tw.com.investlife.domain.model.PledgeCollateralSource
+import tw.com.investlife.domain.model.PledgeLoan
+import tw.com.investlife.domain.model.PledgeLoanEvent
+import tw.com.investlife.domain.model.PledgeLoanEventType
+import tw.com.investlife.domain.model.PledgeLoanStatus
+import tw.com.investlife.domain.model.PledgeLoanType
+import tw.com.investlife.domain.model.PledgeRiskLevel
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeLotMatch
@@ -32,8 +40,10 @@ import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.model.TwStockCatalog
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.CashFlowRepository
+import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.PledgeRepository
 import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TradeLotMatchRepository
@@ -43,6 +53,7 @@ import tw.com.investlife.domain.usecase.AllocateDividendUseCase
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.domain.usecase.CalculateDividendNhiUseCase
+import tw.com.investlife.domain.usecase.CalculatePledgeStatusUseCase
 import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
 import tw.com.investlife.domain.usecase.CashFlowInputMode
 import tw.com.investlife.domain.usecase.CashFlowPreview
@@ -73,6 +84,8 @@ class AccountDetailViewModel @Inject constructor(
     private val stockSplitRepository: StockSplitRepository,
     private val stockQuoteRepository: StockQuoteRepository,
     private val userPreferencesRepository: UserPreferencesRepository,
+    private val pledgeRepository: PledgeRepository,
+    private val transactionRunner: DatabaseTransactionRunner,
     private val calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
     private val calculateTradeCostUseCase: CalculateTradeCostUseCase,
     private val applyStockSplitUseCase: ApplyStockSplitUseCase,
@@ -81,6 +94,7 @@ class AccountDetailViewModel @Inject constructor(
     private val recordCashFlowUseCase: RecordCashFlowUseCase,
     private val recordStockDividendUseCase: RecordStockDividendUseCase,
     private val calculateDividendNhiUseCase: CalculateDividendNhiUseCase,
+    private val calculatePledgeStatusUseCase: CalculatePledgeStatusUseCase,
     private val twseClosingSyncService: TwseClosingSyncService,
 ) : ViewModel() {
 
@@ -90,9 +104,16 @@ class AccountDetailViewModel @Inject constructor(
         }
     }
 
-    private val accountId: Long = savedStateHandle.toRoute<AppDestination.AccountDetail>().accountId
+    private val detailRoute = savedStateHandle.toRoute<AppDestination.AccountDetail>()
+    private val accountId: Long = detailRoute.accountId
 
-    private val controlState = MutableStateFlow(DetailControlState())
+    private val controlState = MutableStateFlow(
+        DetailControlState(
+            selectedTab = detailRoute.initialTab?.let { tabName ->
+                AccountDetailTab.entries.firstOrNull { it.name.equals(tabName, ignoreCase = true) }
+            } ?: AccountDetailTab.INVENTORY,
+        ),
+    )
     private val errorState = MutableStateFlow<String?>(null)
 
     private val accountFlow: Flow<Account?> = accountRepository.observeAccounts().combine(
@@ -153,14 +174,31 @@ class AccountDetailViewModel @Inject constructor(
         )
     }.distinctUntilChanged()
 
+    private val pledgeBundleFlow: Flow<AccountPledgeBundle> = combine(
+        pledgeRepository.observeLoansByAccount(accountId),
+        pledgeRepository.observeAllCollaterals(),
+        pledgeRepository.observeAllEvents(),
+    ) { loans, collaterals, events ->
+        AccountPledgeBundle(
+            loans = loans,
+            collaterals = collaterals,
+            events = events,
+        )
+    }
+
+    private val controlBundleFlow: Flow<Pair<DetailControlState, String?>> = combine(
+        controlState,
+        errorState,
+    ) { ctrl, err -> ctrl to err }
+
     val uiState: StateFlow<AccountDetailUiState> = combine(
         ledgerBundleFlow,
         marketBundleFlow,
+        pledgeBundleFlow,
         baseStockDirectoryFlow,
-        controlState,
-        errorState,
-    ) { ledger, market, baseDirectory, ctrl, err ->
-        buildUiState(ledger, market, baseDirectory, ctrl, err)
+        controlBundleFlow,
+    ) { ledger, market, pledgeBundle, baseDirectory, (ctrl, err) ->
+        buildUiState(ledger, market, pledgeBundle, baseDirectory, ctrl, err)
     }.flowOn(Dispatchers.Default)
         .catch { e ->
             if (e is CancellationException) throw e
@@ -179,6 +217,7 @@ class AccountDetailViewModel @Inject constructor(
     private suspend fun buildUiState(
         ledger: AccountLedgerBundle,
         market: MarketAndConfigBundle,
+        pledgeBundle: AccountPledgeBundle,
         baseDirectory: List<StockSuggestionUiModel>,
         ctrl: DetailControlState,
         err: String?,
@@ -245,8 +284,40 @@ class AccountDetailViewModel @Inject constructor(
             cashBalance = metrics.cashBalance,
             investedCapital = metrics.investedCapital,
             withdrawableProfit = metrics.withdrawableProfit,
+            pledgeLoanOutstanding = metrics.pledgeLoanOutstanding,
+            marginLoanOutstanding = metrics.marginLoanOutstanding,
             items = filteredCashFlows,
         )
+
+        val activeLoanIds = pledgeBundle.loans
+            .asSequence()
+            .filter { it.status == PledgeLoanStatus.ACTIVE }
+            .map { it.id }
+            .toSet()
+        val splitsBySymbolUpper = market.splits.groupBy { it.stockSymbol.trim().uppercase() }
+        val pledgedSharesBySymbol = pledgeBundle.collaterals
+            .asSequence()
+            .filter { col ->
+                col.loanId in activeLoanIds &&
+                    col.source == PledgeCollateralSource.ACCOUNT_INVENTORY &&
+                    (col.sourceAccountId == null || col.sourceAccountId == account.id) &&
+                    !col.pledgedDate.isAfter(today) &&
+                    (col.releasedDate == null || col.releasedDate.isAfter(today))
+            }
+            .groupBy { it.stockSymbol.trim().uppercase() }
+            .mapValues { (sym, cols) ->
+                val symSplits = splitsBySymbolUpper[sym].orEmpty()
+                cols.fold(BigDecimal.ZERO) { acc, col ->
+                    acc.add(
+                        CalculatePledgeStatusUseCase.adjustSharesForSplits(
+                            baseShares = col.shares,
+                            startDate = col.pledgedDate,
+                            asOfDate = today,
+                            splits = symSplits,
+                        ),
+                    )
+                }
+            }
 
         // 分頁 B：庫存損益（M3 股利比例分配；M5a 多空批次共同拆分）
         val paidDividends = market.dividends.filter { !it.payDate.isAfter(today) }
@@ -332,6 +403,7 @@ class AccountDetailViewModel @Inject constructor(
                 customSortOrder = minSortOrder,
                 lots = summary.lots,
                 isShortPosition = false,
+                pledgedShares = pledgedSharesBySymbol[summary.stockSymbol.trim().uppercase()] ?: BigDecimal.ZERO,
             )
         }
 
@@ -556,6 +628,7 @@ class AccountDetailViewModel @Inject constructor(
                     lotOriginTypeById = openLotsBySymbol[first.stockSymbol]
                         .orEmpty()
                         .associate { lot -> lot.id to lotOriginTypeById.getValue(lot.id) },
+                    pledgedShares = pledgedSharesBySymbol[first.stockSymbol.trim().uppercase()] ?: BigDecimal.ZERO,
                 )
             }
             .sortedByDescending { it.latestTradeDate }
@@ -618,6 +691,70 @@ class AccountDetailViewModel @Inject constructor(
             }
         }
 
+        val collateralsByLoanId = pledgeBundle.collaterals.groupBy { it.loanId }
+        val eventsByLoanId = pledgeBundle.events.groupBy { it.loanId }
+        val upperQuoteMap = market.quotes.associateBy { it.symbol.trim().uppercase() }
+        val pledgeLoanUiModels = pledgeBundle.loans
+            .sortedWith(
+                compareBy<PledgeLoan> { it.status != PledgeLoanStatus.ACTIVE }
+                    .thenByDescending { it.startDate }
+                    .thenByDescending { it.id },
+            )
+            .map { loan ->
+                val loanCols = collateralsByLoanId[loan.id].orEmpty()
+                val loanEvents = eventsByLoanId[loan.id].orEmpty()
+                    .sortedWith(compareByDescending<PledgeLoanEvent> { it.date }.thenByDescending { it.id })
+                val summary = calculatePledgeStatusUseCase(
+                    loan = loan,
+                    collaterals = loanCols,
+                    events = loanEvents,
+                    quotesBySymbol = upperQuoteMap,
+                    allSplits = market.splits,
+                    asOfDate = today,
+                )
+                PledgeLoanUiModel(summary = summary, events = loanEvents)
+            }
+        val activeSummaries = pledgeLoanUiModels
+            .asSequence()
+            .map { it.summary }
+            .filter { it.loan.status == PledgeLoanStatus.ACTIVE }
+            .toList()
+        val pledgeTotalOutstanding = activeSummaries.fold(BigDecimal.ZERO) { acc, s ->
+            acc.add(s.outstandingPrincipal)
+        }
+        val pledgeTotalCollateralMv = activeSummaries.fold(BigDecimal.ZERO) { acc, s ->
+            acc.add(s.collateralMarketValue)
+        }
+        val pledgeOverallRatio = when {
+            pledgeTotalOutstanding.signum() <= 0 -> null
+            pledgeTotalCollateralMv.signum() > 0 -> pledgeTotalCollateralMv
+                .multiply(FinancialConstants.HUNDRED)
+                .divide(pledgeTotalOutstanding, 2, RoundingMode.HALF_UP)
+            activeSummaries.all { it.missingQuoteSymbols.isEmpty() } ->
+                BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+            else -> null
+        }
+        val pledgeWorstRisk = activeSummaries.fold(PledgeRiskLevel.SAFE) { acc, s ->
+            when {
+                acc == PledgeRiskLevel.CALL || s.riskLevel == PledgeRiskLevel.CALL -> PledgeRiskLevel.CALL
+                acc == PledgeRiskLevel.WARNING || s.riskLevel == PledgeRiskLevel.WARNING -> PledgeRiskLevel.WARNING
+                else -> PledgeRiskLevel.SAFE
+            }
+        }
+        val pledgeCumulativeCosts = pledgeLoanUiModels.fold(BigDecimal.ZERO) { acc, item ->
+            acc.add(item.summary.cumulativeInterestAndFees)
+        }
+        val pledgeTab = PledgeTabState(
+            totalOutstandingPrincipal = pledgeTotalOutstanding,
+            totalCollateralMarketValue = pledgeTotalCollateralMv,
+            overallMaintenanceRatioPercent = pledgeOverallRatio,
+            overallRiskLevel = pledgeWorstRisk,
+            cumulativeInterestAndFees = pledgeCumulativeCosts,
+            investedCapital = metrics.investedCapital,
+            marginLoanOutstanding = metrics.marginLoanOutstanding,
+            loans = pledgeLoanUiModels,
+        )
+
         return AccountDetailUiState(
             isLoading = false,
             account = account,
@@ -639,6 +776,7 @@ class AccountDetailViewModel @Inject constructor(
             inventoryTab = inventoryTab,
             realizedTab = realizedTab,
             dividendTab = dividendTab,
+            pledgeTab = pledgeTab,
             errorMessage = err,
         )
     }
@@ -872,6 +1010,237 @@ class AccountDetailViewModel @Inject constructor(
         }
     }
 
+    fun savePledgeLoan(
+        existingLoanId: Long?,
+        lender: String,
+        loanType: PledgeLoanType,
+        annualRatePercent: BigDecimal,
+        warningRatio: BigDecimal,
+        callRatio: BigDecimal,
+        startDate: LocalDate,
+        maturityDate: LocalDate?,
+        note: String,
+        initialCollateral: PledgeCollateral?,
+        initialDrawAmount: BigDecimal?,
+        initialDrawAffectsCash: Boolean,
+        onSuccess: () -> Unit = {},
+        onComplete: () -> Unit = {},
+    ) {
+        launchCatching("儲存質押借款失敗") {
+            try {
+                val trimmedLender = lender.trim()
+                require(trimmedLender.isNotEmpty()) { "請輸入貸方機構名稱" }
+                require(annualRatePercent >= BigDecimal.ZERO) { "年利率不可為負數" }
+                require(warningRatio > BigDecimal.ZERO && callRatio > BigDecimal.ZERO && callRatio < warningRatio) {
+                    "警戒維持率須大於追繳維持率，且皆須大於 0"
+                }
+                if (initialDrawAmount != null) {
+                    require(initialDrawAmount > BigDecimal.ZERO) { "初始撥款金額須大於 0" }
+                }
+
+                val existing = existingLoanId?.let { pledgeRepository.getLoanById(it) }
+                val annualRateDecimal = annualRatePercent.divide(FinancialConstants.HUNDRED, 6, RoundingMode.HALF_UP)
+
+                transactionRunner {
+                    if (initialCollateral != null && initialCollateral.source == PledgeCollateralSource.ACCOUNT_INVENTORY) {
+                        verifyInventoryCollateralCap(
+                            symbol = initialCollateral.stockSymbol,
+                            requestedShares = initialCollateral.shares,
+                            asOfDate = initialCollateral.pledgedDate,
+                        )
+                    }
+
+                    val loanId = pledgeRepository.upsertLoan(
+                        PledgeLoan(
+                            id = existing?.id ?: 0L,
+                            accountId = accountId,
+                            lender = trimmedLender,
+                            loanType = loanType,
+                            annualRate = annualRateDecimal,
+                            warningRatio = warningRatio,
+                            callRatio = callRatio,
+                            startDate = startDate,
+                            maturityDate = maturityDate,
+                            status = existing?.status ?: PledgeLoanStatus.ACTIVE,
+                            note = note.trim(),
+                        ),
+                    )
+                    if (existingLoanId == null && initialCollateral != null) {
+                        val normSymbol = initialCollateral.stockSymbol.trim().uppercase()
+                        pledgeRepository.upsertCollateral(
+                            initialCollateral.copy(
+                                loanId = loanId,
+                                stockSymbol = normSymbol,
+                                stockName = initialCollateral.stockName.trim().ifBlank { normSymbol },
+                                sourceAccountId = if (initialCollateral.source == PledgeCollateralSource.ACCOUNT_INVENTORY) {
+                                    accountId
+                                } else {
+                                    null
+                                },
+                            ),
+                        )
+                    }
+                    if (existingLoanId == null && initialDrawAmount != null && initialDrawAmount.signum() > 0) {
+                        pledgeRepository.insertEvent(
+                            PledgeLoanEvent(
+                                loanId = loanId,
+                                type = PledgeLoanEventType.DRAW,
+                                amount = initialDrawAmount,
+                                date = startDate,
+                                note = trimmedLender,
+                                affectsAccountCash = initialDrawAffectsCash,
+                            ),
+                        )
+                    }
+                }
+                onSuccess()
+            } finally {
+                onComplete()
+            }
+        }
+    }
+
+    fun deletePledgeLoan(loanId: Long) {
+        launchCatching("刪除質押借款失敗") {
+            pledgeRepository.deleteLoanById(loanId)
+        }
+    }
+
+    fun setPledgeLoanStatus(loan: PledgeLoan, status: PledgeLoanStatus) {
+        launchCatching("更新借款狀態失敗") {
+            pledgeRepository.upsertLoan(loan.copy(status = status))
+        }
+    }
+
+    fun addPledgeLoanEvent(
+        loanId: Long,
+        type: PledgeLoanEventType,
+        amount: BigDecimal,
+        date: LocalDate,
+        affectsAccountCash: Boolean,
+        note: String,
+        onSuccess: () -> Unit = {},
+        onComplete: () -> Unit = {},
+    ) {
+        launchCatching("新增質押事件失敗") {
+            try {
+                require(amount > BigDecimal.ZERO) { "事件金額必須大於 0" }
+                if (type == PledgeLoanEventType.REPAY) {
+                    val loanEvents = pledgeRepository.getAllEvents().filter { it.loanId == loanId }
+                    val outstanding = loanEvents.fold(BigDecimal.ZERO) { acc, ev ->
+                        when (ev.type) {
+                            PledgeLoanEventType.DRAW -> acc.add(ev.amount)
+                            PledgeLoanEventType.REPAY -> acc.subtract(ev.amount)
+                            else -> acc
+                        }
+                    }.max(BigDecimal.ZERO)
+                    require(amount <= outstanding) {
+                        "還本金額不可超過未償本金 ${outstanding.toPlainString()}"
+                    }
+                }
+                pledgeRepository.insertEvent(
+                    PledgeLoanEvent(
+                        loanId = loanId,
+                        type = type,
+                        amount = amount,
+                        date = date,
+                        note = note.trim(),
+                        affectsAccountCash = affectsAccountCash,
+                    ),
+                )
+                onSuccess()
+            } finally {
+                onComplete()
+            }
+        }
+    }
+
+    fun deletePledgeLoanEvent(eventId: Long) {
+        launchCatching("刪除質押事件失敗") {
+            pledgeRepository.deleteEventById(eventId)
+        }
+    }
+
+    fun addPledgeCollateral(
+        loanId: Long,
+        stockSymbol: String,
+        stockName: String,
+        shares: BigDecimal,
+        source: PledgeCollateralSource,
+        pledgedDate: LocalDate,
+        onSuccess: () -> Unit = {},
+        onComplete: () -> Unit = {},
+    ) {
+        launchCatching("新增擔保品失敗") {
+            try {
+                val normSymbol = stockSymbol.trim().uppercase()
+                require(normSymbol.isNotEmpty()) { "請輸入股票代號" }
+                require(shares > BigDecimal.ZERO) { "設質股數必須大於 0" }
+                if (source == PledgeCollateralSource.ACCOUNT_INVENTORY) {
+                    verifyInventoryCollateralCap(normSymbol, shares, pledgedDate)
+                }
+                pledgeRepository.upsertCollateral(
+                    PledgeCollateral(
+                        loanId = loanId,
+                        stockSymbol = normSymbol,
+                        stockName = stockName.trim().ifBlank { normSymbol },
+                        shares = shares,
+                        source = source,
+                        sourceAccountId = if (source == PledgeCollateralSource.ACCOUNT_INVENTORY) accountId else null,
+                        pledgedDate = pledgedDate,
+                    ),
+                )
+                onSuccess()
+            } finally {
+                onComplete()
+            }
+        }
+    }
+
+    fun releasePledgeCollateral(collateral: PledgeCollateral, releasedDate: LocalDate = LocalDate.now()) {
+        launchCatching("解除質押失敗") {
+            val effectiveReleaseDate = if (releasedDate.isBefore(collateral.pledgedDate)) {
+                collateral.pledgedDate
+            } else {
+                releasedDate
+            }
+            pledgeRepository.upsertCollateral(collateral.copy(releasedDate = effectiveReleaseDate))
+        }
+    }
+
+    private suspend fun verifyInventoryCollateralCap(
+        symbol: String,
+        requestedShares: BigDecimal,
+        asOfDate: LocalDate,
+    ) {
+        val normSymbol = symbol.trim().uppercase()
+        val lots = inventoryLotRepository.getOpenLotsForSymbol(accountId, normSymbol)
+        val txsById = transactionRepository.getByIds(lots.map { it.buyTxId }.distinct()).associateBy { it.id }
+        val (longLots, _) = ApplyStockSplitUseCase.partitionLongShort(lots, txsById)
+        val splits = stockSplitRepository.getSplitsForSymbolUpTo(normSymbol, asOfDate)
+        val adjustedInventoryShares = longLots
+            .filter { !it.buyDate.isAfter(asOfDate) && it.remainingShares > BigDecimal.ZERO }
+            .fold(BigDecimal.ZERO) { acc, lot ->
+                acc.add(applyStockSplitUseCase.adjustLot(lot, splits, asOfDate).adjustedRemainingShares)
+            }
+        val activePledged = pledgeRepository.getActiveAccountCollateralsForSymbol(accountId, normSymbol)
+            .filter { !it.pledgedDate.isAfter(asOfDate) && (it.releasedDate == null || it.releasedDate.isAfter(asOfDate)) }
+            .fold(BigDecimal.ZERO) { acc, col ->
+                acc.add(
+                    CalculatePledgeStatusUseCase.adjustSharesForSplits(
+                        baseShares = col.shares,
+                        startDate = col.pledgedDate,
+                        asOfDate = asOfDate,
+                        splits = splits,
+                    ),
+                )
+            }
+        val available = adjustedInventoryShares.subtract(activePledged).max(BigDecimal.ZERO)
+        require(requestedShares <= available) {
+            "可用未質押庫存僅剩 ${available.stripTrailingZeros().toPlainString()} 股，無法設質 ${requestedShares.stripTrailingZeros().toPlainString()} 股"
+        }
+    }
+
     fun clearError() {
         errorState.value = null
     }
@@ -1015,5 +1384,11 @@ class AccountDetailViewModel @Inject constructor(
         val splits: List<StockSplit>,
         val quotes: List<StockQuote>,
         val prefs: AppPreferences,
+    )
+
+    private data class AccountPledgeBundle(
+        val loans: List<PledgeLoan>,
+        val collaterals: List<PledgeCollateral>,
+        val events: List<PledgeLoanEvent>,
     )
 }

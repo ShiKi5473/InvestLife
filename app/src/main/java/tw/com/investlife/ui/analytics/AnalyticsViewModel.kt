@@ -30,6 +30,7 @@ import tw.com.investlife.domain.repository.CashFlowRepository
 import tw.com.investlife.domain.repository.DailySnapshotRepository
 import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.PledgeRepository
 import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TradeLotMatchRepository
@@ -54,6 +55,7 @@ class AnalyticsViewModel @Inject constructor(
     dailySnapshotRepository: DailySnapshotRepository,
     stockQuoteRepository: StockQuoteRepository,
     userPreferencesRepository: UserPreferencesRepository,
+    pledgeRepository: PledgeRepository,
     private val calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
     private val applyStockSplitUseCase: ApplyStockSplitUseCase,
     private val allocateDividendUseCase: AllocateDividendUseCase,
@@ -82,11 +84,17 @@ class AnalyticsViewModel @Inject constructor(
         AnalyticsMarketBundle(dividends, splits, snapshots, quotes, prefs)
     }
 
+    private val pledgeTriggerFlow: Flow<Int> = combine(
+        pledgeRepository.observeAllLoans(),
+        pledgeRepository.observeAllEvents(),
+    ) { loans, events -> loans.size + events.size }
+
     val uiState: StateFlow<AnalyticsUiState> = combine(
         ledgerBundleFlow,
         marketBundleFlow,
+        pledgeTriggerFlow,
         controls,
-    ) { ledger, market, ctrl ->
+    ) { ledger, market, _, ctrl ->
         val today = LocalDate.now()
         val targetAccounts = if (ctrl.selectedAccountId != null) {
             ledger.accounts.filter { it.id == ctrl.selectedAccountId }

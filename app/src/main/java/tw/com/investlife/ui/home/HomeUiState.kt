@@ -13,6 +13,7 @@ data class HomeSummaryUiModel(
     val includedAccountCount: Int = 0,
     val totalPresentValue: BigDecimal = BigDecimal.ZERO,
     val totalInvestedCapital: BigDecimal = BigDecimal.ZERO,
+    val totalLiabilities: BigDecimal = BigDecimal.ZERO,
     val todayPnl: BigDecimal = BigDecimal.ZERO,
     val todayPnlPercent: BigDecimal = BigDecimal.ZERO,
     val totalPnl: BigDecimal = BigDecimal.ZERO,

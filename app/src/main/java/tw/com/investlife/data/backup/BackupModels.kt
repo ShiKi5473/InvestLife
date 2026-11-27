@@ -12,16 +12,25 @@ import tw.com.investlife.data.local.entity.CashFlowEntity
 import tw.com.investlife.data.local.entity.DailySnapshotEntity
 import tw.com.investlife.data.local.entity.DividendEntity
 import tw.com.investlife.data.local.entity.InventoryLotEntity
+import tw.com.investlife.data.local.entity.PledgeCollateralEntity
+import tw.com.investlife.data.local.entity.PledgeLoanEntity
+import tw.com.investlife.data.local.entity.PledgeLoanEventEntity
 import tw.com.investlife.data.local.entity.StockSplitEntity
 import tw.com.investlife.data.local.entity.TradeLotMatchEntity
 import tw.com.investlife.data.local.entity.TransactionEntity
 import tw.com.investlife.data.remote.serializer.BigDecimalSerializer
+import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.FeeRoundingMode
+import tw.com.investlife.domain.model.PledgeCollateralSource
+import tw.com.investlife.domain.model.PledgeLoanEventType
+import tw.com.investlife.domain.model.PledgeLoanStatus
+import tw.com.investlife.domain.model.PledgeLoanType
 import tw.com.investlife.domain.model.TradeType
 import java.math.BigDecimal
 import java.time.LocalDate
 
-const val CURRENT_BACKUP_SCHEMA_VERSION = 1
+const val CURRENT_BACKUP_SCHEMA_VERSION = 2
 
 object LocalDateIsoSerializer : KSerializer<LocalDate> {
     override val descriptor: SerialDescriptor =
@@ -47,6 +56,10 @@ data class BackupPayload(
     val dividends: List<DividendBackupDto> = emptyList(),
     val stockSplits: List<StockSplitBackupDto> = emptyList(),
     val dailySnapshots: List<DailySnapshotBackupDto> = emptyList(),
+    val pledgeLoans: List<PledgeLoanBackupDto> = emptyList(),
+    val pledgeCollaterals: List<PledgeCollateralBackupDto> = emptyList(),
+    val pledgeLoanEvents: List<PledgeLoanEventBackupDto> = emptyList(),
+    val preferences: PreferencesBackupDto? = null,
 )
 
 @Serializable
@@ -244,4 +257,90 @@ fun DailySnapshotEntity.toBackupDto() = DailySnapshotBackupDto(
 
 fun DailySnapshotBackupDto.toEntity() = DailySnapshotEntity(
     date, accountId, totalMarketValue, totalCost, cashBalance,
+)
+
+@Serializable
+data class PledgeLoanBackupDto(
+    val id: Long,
+    val accountId: Long,
+    val lender: String,
+    val loanType: PledgeLoanType,
+    @Serializable(with = BigDecimalSerializer::class) val annualRate: BigDecimal,
+    @Serializable(with = BigDecimalSerializer::class) val warningRatio: BigDecimal = BigDecimal("150"),
+    @Serializable(with = BigDecimalSerializer::class) val callRatio: BigDecimal = BigDecimal("130"),
+    @Serializable(with = LocalDateIsoSerializer::class) val startDate: LocalDate,
+    @Serializable(with = LocalDateIsoSerializer::class) val maturityDate: LocalDate? = null,
+    val status: PledgeLoanStatus = PledgeLoanStatus.ACTIVE,
+    val note: String = "",
+)
+
+@Serializable
+data class PledgeCollateralBackupDto(
+    val id: Long,
+    val loanId: Long,
+    val stockSymbol: String,
+    val stockName: String,
+    @Serializable(with = BigDecimalSerializer::class) val shares: BigDecimal,
+    val source: PledgeCollateralSource,
+    val sourceAccountId: Long? = null,
+    @Serializable(with = LocalDateIsoSerializer::class) val pledgedDate: LocalDate,
+    @Serializable(with = LocalDateIsoSerializer::class) val releasedDate: LocalDate? = null,
+)
+
+@Serializable
+data class PledgeLoanEventBackupDto(
+    val id: Long,
+    val loanId: Long,
+    val type: PledgeLoanEventType,
+    @Serializable(with = BigDecimalSerializer::class) val amount: BigDecimal,
+    @Serializable(with = LocalDateIsoSerializer::class) val date: LocalDate,
+    val note: String = "",
+    val affectsAccountCash: Boolean = true,
+)
+
+@Serializable
+data class PreferencesBackupDto(
+    val adjustCostWithDividendInventory: Boolean = false,
+    val adjustCostWithDividendRealized: Boolean = false,
+    val includeFeeDiscountInUnrealized: Boolean = false,
+    val feeRoundingMode: FeeRoundingMode = FeeRoundingMode.FLOOR,
+    val manualLotSelectionEnabled: Boolean = false,
+    val showHomeAnnualizedReturn: Boolean = true,
+)
+
+fun PledgeLoanEntity.toBackupDto() = PledgeLoanBackupDto(
+    id, accountId, lender, loanType, annualRate, warningRatio, callRatio,
+    startDate, maturityDate, status, note,
+)
+
+fun PledgeLoanBackupDto.toEntity() = PledgeLoanEntity(
+    id, accountId, lender, loanType, annualRate, warningRatio, callRatio,
+    startDate, maturityDate, status, note,
+)
+
+fun PledgeCollateralEntity.toBackupDto() = PledgeCollateralBackupDto(
+    id, loanId, stockSymbol, stockName, shares, source, sourceAccountId,
+    pledgedDate, releasedDate,
+)
+
+fun PledgeCollateralBackupDto.toEntity() = PledgeCollateralEntity(
+    id, loanId, stockSymbol, stockName, shares, source, sourceAccountId,
+    pledgedDate, releasedDate,
+)
+
+fun PledgeLoanEventEntity.toBackupDto() = PledgeLoanEventBackupDto(
+    id, loanId, type, amount, date, note, affectsAccountCash,
+)
+
+fun PledgeLoanEventBackupDto.toEntity() = PledgeLoanEventEntity(
+    id, loanId, type, amount, date, note, affectsAccountCash,
+)
+
+fun AppPreferences.toBackupDto() = PreferencesBackupDto(
+    adjustCostWithDividendInventory = adjustCostWithDividendInventory,
+    adjustCostWithDividendRealized = adjustCostWithDividendRealized,
+    includeFeeDiscountInUnrealized = includeFeeDiscountInUnrealized,
+    feeRoundingMode = feeRoundingMode,
+    manualLotSelectionEnabled = manualLotSelectionEnabled,
+    showHomeAnnualizedReturn = showHomeAnnualizedReturn,
 )

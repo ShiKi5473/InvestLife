@@ -9,6 +9,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import tw.com.investlife.ui.account.detail.AccountDetailScreen
+import tw.com.investlife.ui.account.detail.AccountDetailTab
 import tw.com.investlife.ui.account.detail.AccountDetailViewModel
 import tw.com.investlife.ui.account.editor.AccountEditorScreen
 import tw.com.investlife.ui.account.editor.AccountEditorViewModel
@@ -17,6 +18,8 @@ import tw.com.investlife.ui.analytics.AnalyticsViewModel
 import tw.com.investlife.ui.home.HomeScreen
 import tw.com.investlife.ui.home.HomeViewModel
 import tw.com.investlife.ui.navigation.AppDestination
+import tw.com.investlife.ui.pledge.PledgeOverviewScreen
+import tw.com.investlife.ui.pledge.PledgeOverviewViewModel
 import tw.com.investlife.ui.tools.ProfitCalculatorScreen
 import tw.com.investlife.ui.tools.SettingsScreen
 import tw.com.investlife.ui.tools.SettingsViewModel
@@ -55,6 +58,9 @@ fun MainAppShell(
                 onToggleIncludeInSummary = viewModel::toggleIncludeInSummary,
                 onOpenAccountDetail = { accountId ->
                     navController.navigate(AppDestination.AccountDetail(accountId = accountId))
+                },
+                onOpenPledgeOverview = {
+                    navController.navigate(AppDestination.PledgeOverview)
                 },
                 onOpenAnalysis = {
                     navController.navigate(AppDestination.InvestmentAnalysis)
@@ -124,6 +130,31 @@ fun MainAppShell(
                 onSaveDividend = viewModel::saveDividend,
                 onDeleteDividend = viewModel::deleteDividend,
                 onClearError = viewModel::clearError,
+                onSavePledgeLoan = viewModel::savePledgeLoan,
+                onDeletePledgeLoan = viewModel::deletePledgeLoan,
+                onSetPledgeLoanStatus = viewModel::setPledgeLoanStatus,
+                onAddPledgeEvent = viewModel::addPledgeLoanEvent,
+                onDeletePledgeEvent = viewModel::deletePledgeLoanEvent,
+                onAddPledgeCollateral = viewModel::addPledgeCollateral,
+                onReleasePledgeCollateral = viewModel::releasePledgeCollateral,
+            )
+        }
+
+        composable<AppDestination.PledgeOverview> {
+            val viewModel: PledgeOverviewViewModel = hiltViewModel()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+            PledgeOverviewScreen(
+                uiState = uiState,
+                onNavigateBack = { navController.popBackStack() },
+                onOpenAccountPledge = { accountId ->
+                    navController.navigate(
+                        AppDestination.AccountDetail(
+                            accountId = accountId,
+                            initialTab = AccountDetailTab.PLEDGE.name,
+                        ),
+                    )
+                },
             )
         }
 

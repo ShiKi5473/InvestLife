@@ -6,10 +6,13 @@ import tw.com.investlife.data.local.dao.CashFlowDao
 import tw.com.investlife.data.local.dao.DailySnapshotDao
 import tw.com.investlife.data.local.dao.DividendDao
 import tw.com.investlife.data.local.dao.InventoryLotDao
+import tw.com.investlife.data.local.dao.PledgeDao
 import tw.com.investlife.data.local.dao.StockSplitDao
 import tw.com.investlife.data.local.dao.TradeLotMatchDao
 import tw.com.investlife.data.local.dao.TransactionDao
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
+import tw.com.investlife.domain.repository.UserPreferencesRepository
+import java.math.BigDecimal
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
@@ -18,7 +21,7 @@ import javax.inject.Singleton
 /**
  * 本地 JSON 備份與還原管理器：
  * - 支援 SAF 預設檔名 `twstock_backup_yyyyMMdd_HHmm.json`
- * - 還原前先驗證 Schema 版本與外鍵完整性，再於單一資料庫 Transaction 中原子覆寫
+ * - 還原前先驗證 Schema 版本、主鍵唯一性、數值合法性與外鍵完整性，再於單一資料庫 Transaction 中原子覆寫
  */
 @Singleton
 class BackupManager @Inject constructor(
@@ -31,6 +34,8 @@ class BackupManager @Inject constructor(
     private val dividendDao: DividendDao,
     private val stockSplitDao: StockSplitDao,
     private val dailySnapshotDao: DailySnapshotDao,
+    private val pledgeDao: PledgeDao,
+    private val userPreferencesRepository: UserPreferencesRepository,
 ) {
     private val backupJson = Json {
         prettyPrint = true
@@ -45,6 +50,7 @@ class BackupManager @Inject constructor(
 
     suspend fun exportBackupJson(now: LocalDateTime = LocalDateTime.now()): String =
         transactionRunner {
+            val prefsSnapshot = userPreferencesRepository.getSnapshot()
             val payload = BackupPayload(
                 schemaVersion = CURRENT_BACKUP_SCHEMA_VERSION,
                 exportedAt = now.toString(),
@@ -56,6 +62,10 @@ class BackupManager @Inject constructor(
                 dividends = dividendDao.getAll().map { it.toBackupDto() },
                 stockSplits = stockSplitDao.getAll().map { it.toBackupDto() },
                 dailySnapshots = dailySnapshotDao.getAll().map { it.toBackupDto() },
+                pledgeLoans = pledgeDao.getAllLoans().map { it.toBackupDto() },
+                pledgeCollaterals = pledgeDao.getAllCollaterals().map { it.toBackupDto() },
+                pledgeLoanEvents = pledgeDao.getAllEvents().map { it.toBackupDto() },
+                preferences = prefsSnapshot.toBackupDto(),
             )
             backupJson.encodeToString(payload)
         }
@@ -65,11 +75,52 @@ class BackupManager @Inject constructor(
         val payload = backupJson.decodeFromString<BackupPayload>(rawJson)
 
         require(payload.schemaVersion in 1..CURRENT_BACKUP_SCHEMA_VERSION) {
-            "不支援的備份 Schema 版本 (${payload.schemaVersion})，目前僅支援 v$CURRENT_BACKUP_SCHEMA_VERSION"
+            "不支援的備份 Schema 版本 (${payload.schemaVersion})，目前僅支援 v1..v$CURRENT_BACKUP_SCHEMA_VERSION"
         }
 
         val accountIds = payload.accounts.map { it.id }.toSet()
         val txIds = payload.transactions.map { it.id }.toSet()
+        val lotIds = payload.inventoryLots.map { it.id }.toSet()
+        val loanIds = payload.pledgeLoans.map { it.id }.toSet()
+
+        require(accountIds.size == payload.accounts.size) { "備份檔案包含重複的帳戶 ID" }
+        require(payload.cashFlows.map { it.id }.distinct().size == payload.cashFlows.size) {
+            "備份檔案包含重複的資金紀錄 ID"
+        }
+        require(txIds.size == payload.transactions.size) { "備份檔案包含重複的交易紀錄 ID" }
+        require(lotIds.size == payload.inventoryLots.size) { "備份檔案包含重複的庫存批次 ID" }
+        require(payload.tradeLotMatches.map { it.id }.distinct().size == payload.tradeLotMatches.size) {
+            "備份檔案包含重複的沖銷明細 ID"
+        }
+        require(payload.dividends.map { it.id }.distinct().size == payload.dividends.size) {
+            "備份檔案包含重複的股利紀錄 ID"
+        }
+        require(payload.stockSplits.map { it.id }.distinct().size == payload.stockSplits.size) {
+            "備份檔案包含重複的分割紀錄 ID"
+        }
+        require(payload.dailySnapshots.map { it.date to it.accountId }.distinct().size == payload.dailySnapshots.size) {
+            "備份檔案包含重複的每日快照主鍵"
+        }
+        require(loanIds.size == payload.pledgeLoans.size) { "備份檔案包含重複的質押借款 ID" }
+        require(payload.pledgeCollaterals.map { it.id }.distinct().size == payload.pledgeCollaterals.size) {
+            "備份檔案包含重複的質押擔保品 ID"
+        }
+        require(payload.pledgeLoanEvents.map { it.id }.distinct().size == payload.pledgeLoanEvents.size) {
+            "備份檔案包含重複的質押事件 ID"
+        }
+
+        require(payload.cashFlows.all { it.amount > BigDecimal.ZERO }) {
+            "備份檔案資金紀錄包含小於或等於 0 的金額"
+        }
+        require(payload.transactions.all { it.shares > BigDecimal.ZERO && it.price >= BigDecimal.ZERO }) {
+            "備份檔案交易紀錄包含不合法的股數或價格"
+        }
+        require(payload.pledgeCollaterals.all { it.shares > BigDecimal.ZERO }) {
+            "備份檔案質押擔保品包含小於或等於 0 的股數"
+        }
+        require(payload.pledgeLoanEvents.all { it.amount > BigDecimal.ZERO }) {
+            "備份檔案質押事件包含小於或等於 0 的金額"
+        }
 
         require(payload.cashFlows.all { it.accountId in accountIds }) {
             "備份檔案資金紀錄包含無效的帳戶參照"
@@ -80,14 +131,38 @@ class BackupManager @Inject constructor(
         require(payload.inventoryLots.all { it.accountId in accountIds && it.buyTxId in txIds }) {
             "備份檔案庫存批次包含無效的參照"
         }
-        require(payload.tradeLotMatches.all { it.accountId in accountIds && it.closeTxId in txIds }) {
+        require(
+            payload.tradeLotMatches.all {
+                it.accountId in accountIds &&
+                    it.closeTxId in txIds &&
+                    it.openTxId in txIds &&
+                    it.lotId in lotIds
+            },
+        ) {
             "備份檔案沖銷明細包含無效的參照"
         }
-        require(payload.dividends.all { it.accountId in accountIds }) {
-            "備份檔案股利紀錄包含無效的帳戶參照"
+        require(
+            payload.dividends.all {
+                it.accountId in accountIds && (it.stockDividendTxId == null || it.stockDividendTxId in txIds)
+            },
+        ) {
+            "備份檔案股利紀錄包含無效的帳戶或配股交易參照"
         }
         require(payload.dailySnapshots.all { it.accountId in accountIds }) {
             "備份檔案每日快照包含無效的帳戶參照"
+        }
+        require(payload.pledgeLoans.all { it.accountId in accountIds }) {
+            "備份檔案質押借款包含無效的帳戶參照"
+        }
+        require(
+            payload.pledgeCollaterals.all {
+                it.loanId in loanIds && (it.sourceAccountId == null || it.sourceAccountId in accountIds)
+            },
+        ) {
+            "備份檔案質押擔保品包含無效的借款或來源帳戶參照"
+        }
+        require(payload.pledgeLoanEvents.all { it.loanId in loanIds }) {
+            "備份檔案質押事件包含無效的借款參照"
         }
 
         ValidatedBackup(
@@ -129,6 +204,23 @@ class BackupManager @Inject constructor(
             if (payload.dailySnapshots.isNotEmpty()) {
                 dailySnapshotDao.insertAll(payload.dailySnapshots.map { it.toEntity() })
             }
+            if (payload.pledgeLoans.isNotEmpty()) {
+                pledgeDao.insertAllLoans(payload.pledgeLoans.map { it.toEntity() })
+            }
+            if (payload.pledgeCollaterals.isNotEmpty()) {
+                pledgeDao.insertAllCollaterals(payload.pledgeCollaterals.map { it.toEntity() })
+            }
+            if (payload.pledgeLoanEvents.isNotEmpty()) {
+                pledgeDao.insertAllEvents(payload.pledgeLoanEvents.map { it.toEntity() })
+            }
+        }
+        payload.preferences?.let { prefs ->
+            userPreferencesRepository.setAdjustCostWithDividendInventory(prefs.adjustCostWithDividendInventory)
+            userPreferencesRepository.setAdjustCostWithDividendRealized(prefs.adjustCostWithDividendRealized)
+            userPreferencesRepository.setIncludeFeeDiscountInUnrealized(prefs.includeFeeDiscountInUnrealized)
+            userPreferencesRepository.setFeeRoundingMode(prefs.feeRoundingMode)
+            userPreferencesRepository.setManualLotSelectionEnabled(prefs.manualLotSelectionEnabled)
+            userPreferencesRepository.setShowHomeAnnualizedReturn(prefs.showHomeAnnualizedReturn)
         }
     }
 
@@ -139,6 +231,9 @@ class BackupManager @Inject constructor(
     }
 
     private suspend fun clearAllTablesInOrder() {
+        pledgeDao.deleteAllEvents()
+        pledgeDao.deleteAllCollaterals()
+        pledgeDao.deleteAllLoans()
         dailySnapshotDao.deleteAll()
         tradeLotMatchDao.deleteAll()
         inventoryLotDao.deleteAll()

@@ -50,7 +50,7 @@ interface PledgeDao {
     suspend fun getAllCollaterals(): List<PledgeCollateralEntity>
 
     @Query(
-        "SELECT * FROM pledge_collaterals WHERE source = 'ACCOUNT_INVENTORY' AND sourceAccountId = :accountId AND stockSymbol = :stockSymbol AND releasedDate IS NULL",
+        "SELECT c.* FROM pledge_collaterals c INNER JOIN pledge_loans l ON c.loanId = l.id WHERE l.status = 'ACTIVE' AND c.source = 'ACCOUNT_INVENTORY' AND c.sourceAccountId = :accountId AND c.stockSymbol = :stockSymbol AND c.releasedDate IS NULL",
     )
     suspend fun getActiveAccountCollateralsForSymbol(
         accountId: Long,
