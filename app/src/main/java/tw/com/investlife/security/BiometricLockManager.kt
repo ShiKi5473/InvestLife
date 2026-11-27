@@ -23,6 +23,7 @@ class BiometricLockManager(
     fun authenticate(
         onSuccess: () -> Unit,
         onError: (String) -> Unit,
+        onHint: (String) -> Unit = {},
     ) {
         if (!canAuthenticate()) {
             onSuccess()
@@ -43,7 +44,8 @@ class BiometricLockManager(
 
             override fun onAuthenticationFailed() {
                 super.onAuthenticationFailed()
-                onError("生物辨識驗證失敗，請再試一次")
+                // 單次辨識未通過並非終止事件，僅顯示提示讓使用者重試
+                onHint("生物辨識驗證失敗，請再試一次")
             }
         }
 

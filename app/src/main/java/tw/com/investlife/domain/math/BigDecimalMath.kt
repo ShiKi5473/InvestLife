@@ -91,6 +91,16 @@ object BigDecimalMath {
     }
 
     /**
+     * 安全計算指數 e^x；超出合理範圍 [EXP_OVERFLOW_BOUND] 時回傳 null，避免極端虧損試算拋出例外。
+     */
+    fun expOrNull(x: BigDecimal): BigDecimal? {
+        if (x.signum() == 0) return BigDecimal.ONE
+        if (x < EXP_UNDERFLOW_BOUND) return BigDecimal.ZERO
+        if (x > EXP_OVERFLOW_BOUND) return null
+        return exp(x)
+    }
+
+    /**
      * 計算實數次方 base^exponent（base > 0）。
      */
     fun pow(base: BigDecimal, exponent: BigDecimal): BigDecimal {
@@ -100,5 +110,17 @@ object BigDecimalMath {
         if (base.compareTo(BigDecimal.ONE) == 0) return BigDecimal.ONE
 
         return exp(exponent.multiply(ln(base), MATH_CONTEXT))
+    }
+
+    /**
+     * 安全計算實數次方 base^exponent；底數 <= 0 或指數溢位時回傳 null。
+     */
+    fun powOrNull(base: BigDecimal, exponent: BigDecimal): BigDecimal? {
+        if (exponent.signum() == 0) return BigDecimal.ONE
+        if (base.signum() == 0) return BigDecimal.ZERO
+        if (base.signum() <= 0) return null
+        if (base.compareTo(BigDecimal.ONE) == 0) return BigDecimal.ONE
+
+        return expOrNull(exponent.multiply(ln(base), MATH_CONTEXT))
     }
 }

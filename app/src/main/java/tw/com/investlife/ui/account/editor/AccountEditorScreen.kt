@@ -28,6 +28,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -67,12 +69,20 @@ fun AccountEditorScreen(
     onShortRateChange: (String) -> Unit,
     onShortFeeRateChange: (String) -> Unit,
     onSave: () -> Unit,
+    onClearError: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     LaunchedEffect(uiState.isSaved) {
         if (uiState.isSaved) {
             onNavigateBack()
         }
+    }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(uiState.errorMessage) {
+        val message = uiState.errorMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        onClearError()
     }
 
     var showDatePicker by remember { mutableStateOf(false) }
@@ -86,6 +96,7 @@ fun AccountEditorScreen(
             .imePadding(),
         containerColor = colors.background,
         contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 navigationIcon = {

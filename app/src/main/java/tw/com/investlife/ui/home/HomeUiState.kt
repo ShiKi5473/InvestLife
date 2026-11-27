@@ -59,4 +59,5 @@ data class HomeUiState(
     val recentTransactions: List<RecentTransactionUiModel> = emptyList(),
     val isPrivacyMode: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.DARK,
+    val errorMessage: String? = null,
 )

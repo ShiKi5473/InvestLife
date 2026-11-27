@@ -42,9 +42,10 @@ import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
 import tw.com.investlife.domain.model.ThemeMode
 import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.security.BiometricLockManager
@@ -69,7 +70,8 @@ class MainActivity : FragmentActivity() {
 
     private lateinit var biometricLockManager: BiometricLockManager
 
-    private var isLocked by mutableStateOf(false)
+    private var isLocked by mutableStateOf(true)
+    private var isAuthStateResolved by mutableStateOf(false)
     private var lockError by mutableStateOf<String?>(null)
     private var isInRecentsOrPaused by mutableStateOf(false)
     private var backgroundedAtElapsedMillis: Long? = null
@@ -80,16 +82,31 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         setRecentsScreenshotEnabled(true)
 
-        val initialPrefs = runBlocking { userPreferencesRepository.preferencesFlow.first() }
-
         biometricLockManager = BiometricLockManager(this)
-        if (savedInstanceState == null &&
-            initialPrefs.biometricLockEnabled &&
-            biometricLockManager.canAuthenticate()
-        ) {
-            isLocked = true
-            hasPerformedInitialAuth = true
-            requestUnlock()
+        if (savedInstanceState != null) {
+            isLocked = savedInstanceState.getBoolean(KEY_IS_LOCKED, true)
+            val savedBackgroundAt = savedInstanceState.getLong(KEY_BACKGROUNDED_AT_ELAPSED, -1L)
+            backgroundedAtElapsedMillis = if (savedBackgroundAt >= 0L) savedBackgroundAt else null
+            hasPerformedInitialAuth = savedInstanceState.getBoolean(KEY_HAS_PERFORMED_INITIAL_AUTH, false)
+        }
+
+        // fail-closed：於非同步讀取偏好設定完成前維持鎖定狀態，避免啟動或重建時閃現帳務內容
+        lifecycleScope.launch {
+            val prefs = userPreferencesRepository.preferencesFlow.first()
+            if (!prefs.biometricLockEnabled || !biometricLockManager.canAuthenticate()) {
+                isLocked = false
+                lockError = null
+                hasPerformedInitialAuth = true
+                isAuthStateResolved = true
+            } else if (savedInstanceState == null || isLocked) {
+                isLocked = true
+                hasPerformedInitialAuth = true
+                isAuthStateResolved = true
+                requestUnlock()
+            } else {
+                isLocked = false
+                isAuthStateResolved = true
+            }
         }
 
         setContent {
@@ -110,10 +127,10 @@ class MainActivity : FragmentActivity() {
                 darkTheme = uiState.themeMode == ThemeMode.DARK,
                 isPrivacyMode = uiState.isPrivacyMode,
             ) {
-                if (isLocked) {
+                if (!isAuthStateResolved || isLocked) {
                     BiometricGateOverlay(
                         errorMessage = lockError,
-                        onUnlockClick = { requestUnlock() },
+                        onUnlockClick = { if (isAuthStateResolved) requestUnlock() },
                     )
                 } else {
                     val showRecentsCover = isInRecentsOrPaused && uiState.preventRecentsScreenshot
@@ -156,27 +173,35 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_IS_LOCKED, isLocked)
+        outState.putLong(KEY_BACKGROUNDED_AT_ELAPSED, backgroundedAtElapsedMillis ?: -1L)
+        outState.putBoolean(KEY_HAS_PERFORMED_INITIAL_AUTH, hasPerformedInitialAuth)
+    }
+
     override fun onStart() {
         super.onStart()
-        val backgroundAt = backgroundedAtElapsedMillis ?: return
+        val backgroundAt = backgroundedAtElapsedMillis
         backgroundedAtElapsedMillis = null
 
-        val elapsed = SystemClock.elapsedRealtime() - backgroundAt
-        val prefs = runBlocking { userPreferencesRepository.preferencesFlow.first() }
-        if (prefs.biometricLockEnabled &&
-            elapsed >= BACKGROUND_RELOCK_TIMEOUT_MS &&
-            biometricLockManager.canAuthenticate()
-        ) {
-            isLocked = true
-            lockError = null
-            requestUnlock()
-        } else if (!hasPerformedInitialAuth &&
-            prefs.biometricLockEnabled &&
-            isLocked &&
-            biometricLockManager.canAuthenticate()
-        ) {
-            hasPerformedInitialAuth = true
-            requestUnlock()
+        lifecycleScope.launch {
+            val prefs = userPreferencesRepository.preferencesFlow.first()
+            if (!prefs.biometricLockEnabled || !biometricLockManager.canAuthenticate()) {
+                isLocked = false
+                lockError = null
+                isAuthStateResolved = true
+                return@launch
+            }
+            isAuthStateResolved = true
+            if (backgroundAt != null) {
+                val elapsed = SystemClock.elapsedRealtime() - backgroundAt
+                if (elapsed >= BACKGROUND_RELOCK_TIMEOUT_MS) {
+                    isLocked = true
+                    lockError = null
+                    requestUnlock()
+                }
+            }
         }
     }
 
@@ -189,11 +214,17 @@ class MainActivity : FragmentActivity() {
             onError = { message ->
                 lockError = message
             },
+            onHint = { message ->
+                lockError = message
+            },
         )
     }
 
     companion object {
         private const val BACKGROUND_RELOCK_TIMEOUT_MS = 30_000L
+        private const val KEY_IS_LOCKED = "key_is_locked"
+        private const val KEY_BACKGROUNDED_AT_ELAPSED = "key_backgrounded_at_elapsed"
+        private const val KEY_HAS_PERFORMED_INITIAL_AUTH = "key_has_performed_initial_auth"
     }
 }
 

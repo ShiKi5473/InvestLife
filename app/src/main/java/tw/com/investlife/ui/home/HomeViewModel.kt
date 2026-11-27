@@ -3,12 +3,14 @@ package tw.com.investlife.ui.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 import tw.com.investlife.domain.math.DatedCashFlow
 import tw.com.investlife.domain.math.XirrCalculator
 import tw.com.investlife.domain.model.Account
@@ -25,6 +27,7 @@ import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.domain.usecase.CalculateDividendNhiUseCase
+import tw.com.investlife.util.launchCatching
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -47,6 +50,8 @@ class HomeViewModel @Inject constructor(
     private val calculateDividendNhiUseCase: CalculateDividendNhiUseCase,
 ) : ViewModel() {
 
+    private val actionErrorState = MutableStateFlow<String?>(null)
+
     private val baseDataFlow: Flow<HomeDataBundle> = combine(
         accountRepository.observeAccounts(),
         transactionRepository.observeRecent(5),
@@ -67,17 +72,18 @@ class HomeViewModel @Inject constructor(
         baseDataFlow,
         stockQuoteRepository.observeAllQuotes(),
         userPreferencesRepository.preferencesFlow,
-    ) { bundle, quotes, prefs ->
+        actionErrorState,
+    ) { bundle, quotes, prefs, errorMsg ->
         val today = LocalDate.now()
         val quoteMap = quotes.associateBy { it.symbol }
         val currentPriceMap = quotes.associate { it.symbol to it.lastPrice }
 
-        val accountCards = bundle.accounts.map { account ->
-            val metrics = calculateAccountMetricsUseCase(
+        val accountCards = bundle.accounts.mapNotNull { account ->
+            val metrics = calculateAccountMetricsUseCase.invokeOrNull(
                 accountId = account.id,
                 currentPrices = currentPriceMap,
                 valuationDate = today,
-            )
+            ) ?: return@mapNotNull null
             val accountLots = bundle.openLots.filter { it.accountId == account.id }
             val adjustedHoldings = applyStockSplitUseCase.adjustHoldings(
                 lots = accountLots,
@@ -209,6 +215,15 @@ class HomeViewModel @Inject constructor(
             recentTransactions = recentUi,
             isPrivacyMode = prefs.privacyMaskEnabled,
             themeMode = prefs.themeMode,
+            errorMessage = errorMsg,
+        )
+    }.catch { e ->
+        if (e is CancellationException) throw e
+        emit(
+            HomeUiState(
+                isLoading = false,
+                errorMessage = e.message ?: "載入首頁資料時發生錯誤",
+            ),
         )
     }.stateIn(
         scope = viewModelScope,
@@ -217,26 +232,38 @@ class HomeViewModel @Inject constructor(
     )
 
     fun togglePrivacyMode() {
-        viewModelScope.launch {
+        launchCatching {
             userPreferencesRepository.togglePrivacyMask()
         }
     }
 
     fun toggleThemeMode() {
-        viewModelScope.launch {
+        launchCatching {
             userPreferencesRepository.toggleThemeMode()
         }
     }
 
     fun toggleIncludeInSummary(account: Account) {
-        viewModelScope.launch {
+        launchCatching {
             accountRepository.upsertAccount(account.copy(includeInSummary = !account.includeInSummary))
         }
     }
 
     fun deleteAccount(accountId: Long) {
-        viewModelScope.launch {
+        launchCatching {
             accountRepository.deleteAccountById(accountId)
+        }
+    }
+
+    fun clearErrorMessage() {
+        actionErrorState.value = null
+    }
+
+    private fun launchCatching(block: suspend () -> Unit) {
+        viewModelScope.launchCatching(
+            onError = { e -> actionErrorState.value = e.message ?: "操作失敗，請稍後再試" },
+        ) {
+            block()
         }
     }
 

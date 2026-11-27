@@ -29,4 +29,5 @@ data class AccountEditorUiState(
     val shortFeeRateError: String? = null,
     val canSave: Boolean = false,
     val isSaved: Boolean = false,
+    val errorMessage: String? = null,
 )

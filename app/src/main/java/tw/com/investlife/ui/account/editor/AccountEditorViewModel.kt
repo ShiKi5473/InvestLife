@@ -14,6 +14,7 @@ import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.ui.navigation.AppDestination
+import tw.com.investlife.util.launchCatching
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -41,7 +42,7 @@ class AccountEditorViewModel @Inject constructor(
 
     init {
         if (targetAccountId > 0L) {
-            viewModelScope.launch {
+            launchCatching("載入帳戶資料失敗") {
                 val account = accountRepository.getAccountById(targetAccountId)
                 if (account != null) {
                     existingSortOrder = account.sortOrder
@@ -92,7 +93,7 @@ class AccountEditorViewModel @Inject constructor(
             return
         }
 
-        viewModelScope.launch {
+        launchCatching("儲存帳戶失敗") {
             val account = Account(
                 id = if (current.isEditMode) current.accountId else 0L,
                 name = current.name.trim(),
@@ -113,6 +114,28 @@ class AccountEditorViewModel @Inject constructor(
             )
             accountRepository.upsertAccount(account)
             _uiState.update { it.copy(isSaved = true) }
+        }
+    }
+
+    fun clearErrorMessage() {
+        _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    private fun launchCatching(
+        fallbackMessage: String,
+        block: suspend () -> Unit,
+    ) {
+        viewModelScope.launchCatching(
+            onError = { e ->
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = e.message ?: fallbackMessage,
+                    )
+                }
+            },
+        ) {
+            block()
         }
     }
 

@@ -5,13 +5,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 import tw.com.investlife.data.remote.TwseClosingSyncService
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AppPreferences
@@ -49,6 +50,8 @@ import tw.com.investlife.domain.usecase.RecordCashFlowUseCase
 import tw.com.investlife.domain.usecase.StockSymbolClassifier
 import tw.com.investlife.domain.usecase.TradeCostBreakdown
 import tw.com.investlife.ui.navigation.AppDestination
+import tw.com.investlife.util.launchCatching
+import tw.com.investlife.util.runSuspendCatching
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -76,8 +79,8 @@ class AccountDetailViewModel @Inject constructor(
 ) : ViewModel() {
 
     init {
-        viewModelScope.launch {
-            runCatching { twseClosingSyncService.ensureMarketDirectoryPopulated() }
+        launchCatching {
+            twseClosingSyncService.ensureMarketDirectoryPopulated()
         }
     }
 
@@ -127,6 +130,14 @@ class AccountDetailViewModel @Inject constructor(
         errorState,
     ) { ledger, market, ctrl, err ->
         buildUiState(ledger, market, ctrl, err)
+    }.catch { e ->
+        if (e is CancellationException) throw e
+        emit(
+            AccountDetailUiState(
+                isLoading = false,
+                errorMessage = e.message ?: "載入帳戶資料失敗",
+            ),
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
@@ -529,11 +540,11 @@ class AccountDetailViewModel @Inject constructor(
     }
 
     fun togglePrivacyMode() {
-        viewModelScope.launch { userPreferencesRepository.togglePrivacyMask() }
+        launchCatching { userPreferencesRepository.togglePrivacyMask() }
     }
 
     fun togglePinInventorySummaryBar() {
-        viewModelScope.launch {
+        launchCatching {
             val current = uiState.value.inventoryTab.pinSummaryBar
             userPreferencesRepository.setPinInventorySummaryBar(!current)
         }
@@ -544,7 +555,7 @@ class AccountDetailViewModel @Inject constructor(
             holdingSortField = HoldingSortField.MANUAL,
             holdingSortDirection = SortDirection.ASC,
         )
-        viewModelScope.launch {
+        launchCatching {
             val orderMap = orderedSymbols.mapIndexed { index, symbol -> symbol to index }.toMap()
             inventoryLotRepository.updateSymbolSortOrders(accountId, orderMap)
         }
@@ -567,24 +578,20 @@ class AccountDetailViewModel @Inject constructor(
         date: LocalDate,
         note: String,
     ) {
-        viewModelScope.launch {
-            runCatching {
-                recordCashFlowUseCase(
-                    accountId = accountId,
-                    mode = mode,
-                    amount = amount,
-                    date = date,
-                    note = note,
-                    currentWithdrawableProfit = uiState.value.fundsTab.withdrawableProfit,
-                )
-            }.onFailure { e ->
-                errorState.value = e.message ?: "資金紀錄寫入失敗"
-            }
+        launchCatching("資金紀錄寫入失敗") {
+            recordCashFlowUseCase(
+                accountId = accountId,
+                mode = mode,
+                amount = amount,
+                date = date,
+                note = note,
+                currentWithdrawableProfit = uiState.value.fundsTab.withdrawableProfit,
+            )
         }
     }
 
     fun deleteCashFlow(id: Long) {
-        viewModelScope.launch { cashFlowRepository.deleteGroupOf(id) }
+        launchCatching("刪除資金紀錄失敗") { cashFlowRepository.deleteGroupOf(id) }
     }
 
     fun previewTradeCost(
@@ -616,44 +623,39 @@ class AccountDetailViewModel @Inject constructor(
         selectedLotAllocations: List<LotAllocation>? = null,
         onSuccess: () -> Unit = {},
     ) {
-        viewModelScope.launch {
-            runCatching {
-                executeTradeUseCase(
-                    ExecuteTradeRequest(
-                        accountId = accountId,
-                        stockSymbol = stockSymbol.trim().uppercase(),
-                        stockName = stockName.trim().ifBlank { stockSymbol.trim().uppercase() },
-                        tradeType = tradeType,
-                        shares = shares,
-                        price = price,
-                        date = date,
-                        note = note.trim(),
-                        selectedLotAllocations = selectedLotAllocations,
+        launchCatching("交易執行失敗") {
+            executeTradeUseCase(
+                ExecuteTradeRequest(
+                    accountId = accountId,
+                    stockSymbol = stockSymbol.trim().uppercase(),
+                    stockName = stockName.trim().ifBlank { stockSymbol.trim().uppercase() },
+                    tradeType = tradeType,
+                    shares = shares,
+                    price = price,
+                    date = date,
+                    note = note.trim(),
+                    selectedLotAllocations = selectedLotAllocations,
+                ),
+            )
+            // 若尚無該股報價快取，寫入成交價作為預設即時價基準
+            val symbol = stockSymbol.trim().uppercase()
+            if (stockQuoteRepository.getQuoteBySymbol(symbol) == null) {
+                stockQuoteRepository.upsertQuotes(
+                    listOf(
+                        StockQuote(
+                            symbol = symbol,
+                            name = stockName.trim().ifBlank { symbol },
+                            market = "TSE",
+                            lastPrice = price,
+                            previousClose = price,
+                            changeAmount = BigDecimal.ZERO,
+                            changePercent = BigDecimal.ZERO,
+                            updatedAtEpochMillis = System.currentTimeMillis(),
+                        ),
                     ),
                 )
-            }.onSuccess {
-                // 若尚無該股報價快取，寫入成交價作為預設即時價基準
-                val symbol = stockSymbol.trim().uppercase()
-                if (stockQuoteRepository.getQuoteBySymbol(symbol) == null) {
-                    stockQuoteRepository.upsertQuotes(
-                        listOf(
-                            StockQuote(
-                                symbol = symbol,
-                                name = stockName.trim().ifBlank { symbol },
-                                market = "TSE",
-                                lastPrice = price,
-                                previousClose = price,
-                                changeAmount = BigDecimal.ZERO,
-                                changePercent = BigDecimal.ZERO,
-                                updatedAtEpochMillis = System.currentTimeMillis(),
-                            ),
-                        ),
-                    )
-                }
-                onSuccess()
-            }.onFailure { e ->
-                errorState.value = e.message ?: "交易執行失敗"
             }
+            onSuccess()
         }
     }
 
@@ -664,7 +666,7 @@ class AccountDetailViewModel @Inject constructor(
         dailyChange: BigDecimal,
         dividendYieldPercent: BigDecimal,
     ) {
-        viewModelScope.launch {
+        launchCatching("更新報價失敗") {
             val prevClose = newPrice.subtract(dailyChange)
             val changePercent = if (prevClose > BigDecimal.ZERO) {
                 dailyChange.multiply(FinancialConstants.HUNDRED)
@@ -705,19 +707,30 @@ class AccountDetailViewModel @Inject constructor(
     )
 
     fun saveDividend(dividend: Dividend) {
-        viewModelScope.launch {
+        launchCatching("儲存股利紀錄失敗") {
             dividendRepository.upsert(dividend.copy(accountId = accountId))
         }
     }
 
     fun deleteDividend(id: Long) {
-        viewModelScope.launch {
+        launchCatching("刪除股利紀錄失敗") {
             dividendRepository.deleteById(id)
         }
     }
 
     fun clearError() {
         errorState.value = null
+    }
+
+    private fun launchCatching(
+        fallbackMessage: String = "操作失敗",
+        block: suspend () -> Unit,
+    ) {
+        viewModelScope.launchCatching(
+            onError = { e -> errorState.value = e.message ?: fallbackMessage },
+        ) {
+            block()
+        }
     }
 
     private fun List<InventoryHoldingUiModel>.sortHoldings(

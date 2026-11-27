@@ -79,4 +79,15 @@ class XirrCalculatorTest {
         )
         assertEquals(BigDecimal("0.00"), XirrCalculator.calculateXirrPercent(flows))
     }
+
+    @Test
+    fun xirr_eightYearHeavyLoss_doesNotOverflowAndReturnsNegativeRate() {
+        // 超過 7.6 年的大幅虧損現金流：確保二分法與牛頓法都不會因 exp(x) > 70 拋出例外
+        val flows = listOf(
+            DatedCashFlow(LocalDate.of(2017, 1, 1), BigDecimal("-1000000")),
+            DatedCashFlow(LocalDate.of(2025, 6, 1), BigDecimal("500")),
+        )
+        val xirrPercent = XirrCalculator.calculateXirrPercent(flows)
+        assertTrue("長期大幅虧損應回傳負年化報酬率，實際為 $xirrPercent", xirrPercent < BigDecimal.ZERO)
+    }
 }

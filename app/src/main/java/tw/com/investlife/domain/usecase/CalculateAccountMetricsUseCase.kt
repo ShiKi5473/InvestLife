@@ -43,6 +43,32 @@ class CalculateAccountMetricsUseCase @Inject constructor(
     ): AccountMetrics {
         val account = accountRepository.getAccountById(accountId)
             ?: throw IllegalArgumentException("找不到帳戶 ID=$accountId")
+        return calculateForAccount(
+            account = account,
+            currentPrices = currentPrices,
+            valuationDate = valuationDate,
+        )
+    }
+
+    suspend fun invokeOrNull(
+        accountId: Long,
+        currentPrices: Map<String, BigDecimal>,
+        valuationDate: LocalDate = LocalDate.now(),
+    ): AccountMetrics? {
+        val account = accountRepository.getAccountById(accountId) ?: return null
+        return calculateForAccount(
+            account = account,
+            currentPrices = currentPrices,
+            valuationDate = valuationDate,
+        )
+    }
+
+    private suspend fun calculateForAccount(
+        account: tw.com.investlife.domain.model.Account,
+        currentPrices: Map<String, BigDecimal>,
+        valuationDate: LocalDate,
+    ): AccountMetrics {
+        val accountId = account.id
 
         val prefs = userPreferencesRepository.getSnapshot()
         val cashFlows = cashFlowRepository.getByAccountUpTo(accountId, valuationDate)

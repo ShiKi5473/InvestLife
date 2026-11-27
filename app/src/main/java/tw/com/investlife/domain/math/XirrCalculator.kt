@@ -100,7 +100,7 @@ object XirrCalculator {
     ): BigDecimal? {
         var r = initialGuess.coerceInRange()
         for (i in 0 until MAX_NEWTON_ITERATIONS) {
-            val (npv, derivative) = evaluateNpvAndDerivative(flows, r)
+            val (npv, derivative) = evaluateNpvAndDerivative(flows, r) ?: return null
             if (npv.abs() <= NPV_TOLERANCE) return r
             if (derivative.abs() <= DERIVATIVE_EPSILON) return null
 
@@ -108,7 +108,7 @@ object XirrCalculator {
             if (nextR <= MIN_RATE || nextR > MAX_RATE) return null
 
             if (nextR.subtract(r, MC).abs() <= STEP_TOLERANCE) {
-                val (checkNpv, _) = evaluateNpvAndDerivative(flows, nextR)
+                val (checkNpv, _) = evaluateNpvAndDerivative(flows, nextR) ?: return null
                 return if (checkNpv.abs() <= BigDecimal("1e-4")) nextR else null
             }
             r = nextR
@@ -117,7 +117,9 @@ object XirrCalculator {
     }
 
     internal fun solveByBisection(flows: List<NormalizedCashFlow>): BigDecimal? {
-        val evaluated = CANDIDATE_GRID.map { r -> r to evaluateNpv(flows, r) }
+        val evaluated = CANDIDATE_GRID.mapNotNull { r ->
+            evaluateNpv(flows, r)?.let { r to it }
+        }
 
         evaluated.firstOrNull { (_, npv) -> npv.abs() <= NPV_TOLERANCE }?.let { (r, _) ->
             return r
@@ -142,6 +144,14 @@ object XirrCalculator {
         for (i in 0 until MAX_BISECTION_ITERATIONS) {
             val mid = low.add(high, MC).divide(two, MC)
             val midNpv = evaluateNpv(flows, mid)
+            if (midNpv == null) {
+                if (low < BigDecimal.ZERO) {
+                    low = mid
+                } else {
+                    high = mid
+                }
+                continue
+            }
 
             if (midNpv.abs() <= NPV_TOLERANCE || high.subtract(low, MC).abs() <= STEP_TOLERANCE) {
                 return mid
@@ -160,14 +170,15 @@ object XirrCalculator {
     private fun evaluateNpv(
         flows: List<NormalizedCashFlow>,
         rate: BigDecimal,
-    ): BigDecimal {
+    ): BigDecimal? {
         val base = BigDecimal.ONE.add(rate, MC)
+        if (base.signum() <= 0) return null
         var sum = BigDecimal.ZERO
         for (flow in flows) {
             if (flow.yearFraction.signum() == 0) {
                 sum = sum.add(flow.amount, MC)
             } else {
-                val discount = BigDecimalMath.pow(base, flow.yearFraction.negate())
+                val discount = BigDecimalMath.powOrNull(base, flow.yearFraction.negate()) ?: return null
                 sum = sum.add(flow.amount.multiply(discount, MC), MC)
             }
         }
@@ -177,8 +188,9 @@ object XirrCalculator {
     private fun evaluateNpvAndDerivative(
         flows: List<NormalizedCashFlow>,
         rate: BigDecimal,
-    ): Pair<BigDecimal, BigDecimal> {
+    ): Pair<BigDecimal, BigDecimal>? {
         val base = BigDecimal.ONE.add(rate, MC)
+        if (base.signum() <= 0) return null
         var npv = BigDecimal.ZERO
         var derivative = BigDecimal.ZERO
 
@@ -186,7 +198,7 @@ object XirrCalculator {
             if (flow.yearFraction.signum() == 0) {
                 npv = npv.add(flow.amount, MC)
             } else {
-                val discount = BigDecimalMath.pow(base, flow.yearFraction.negate())
+                val discount = BigDecimalMath.powOrNull(base, flow.yearFraction.negate()) ?: return null
                 val pv = flow.amount.multiply(discount, MC)
                 npv = npv.add(pv, MC)
 

@@ -68,6 +68,7 @@ fun MainAppShell(
                 onOpenSettings = {
                     navController.navigate(AppDestination.Settings)
                 },
+                onClearError = viewModel::clearErrorMessage,
             )
         }
 
@@ -90,6 +91,7 @@ fun MainAppShell(
                 onShortRateChange = viewModel::onShortRateChange,
                 onShortFeeRateChange = viewModel::onShortFeeRateChange,
                 onSave = viewModel::saveAccount,
+                onClearError = viewModel::clearErrorMessage,
             )
         }
 

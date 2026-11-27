@@ -70,11 +70,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -95,6 +97,8 @@ import tw.com.investlife.ui.components.AppBottomSheet
 import tw.com.investlife.ui.components.FinancialText
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.theme.InvestLifeTheme
+import tw.com.investlife.util.launchCatching
+import tw.com.investlife.util.runSuspendCatching
 import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -174,7 +178,7 @@ class SettingsViewModel @Inject constructor(
 
     fun exportBackupToUri(contentResolver: android.content.ContentResolver, uri: Uri) {
         viewModelScope.launch {
-            runCatching {
+            runSuspendCatching {
                 val json = withContext(Dispatchers.IO) { backupManager.exportBackupJson() }
                 withContext(Dispatchers.IO) {
                     contentResolver.openOutputStream(uri)?.use { stream ->
@@ -191,7 +195,7 @@ class SettingsViewModel @Inject constructor(
 
     fun prepareRestoreFromUri(contentResolver: android.content.ContentResolver, uri: Uri) {
         viewModelScope.launch {
-            runCatching {
+            runSuspendCatching {
                 val rawJson = withContext(Dispatchers.IO) {
                     contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
                         it.readText()
@@ -210,7 +214,7 @@ class SettingsViewModel @Inject constructor(
         val validated = _pendingRestoreBackup.value ?: return
         _pendingRestoreBackup.value = null
         viewModelScope.launch {
-            runCatching {
+            runSuspendCatching {
                 withContext(Dispatchers.IO) { backupManager.restoreValidatedBackup(validated) }
             }.onSuccess {
                 _statusMessage.value =
@@ -227,7 +231,7 @@ class SettingsViewModel @Inject constructor(
 
     fun wipeAllAccountData() {
         viewModelScope.launch {
-            runCatching {
+            runSuspendCatching {
                 withContext(Dispatchers.IO) { backupManager.wipeAllAccountData() }
             }.onSuccess {
                 _statusMessage.value = "已清空所有帳戶與帳務資料"
@@ -770,6 +774,9 @@ class StockSplitManageViewModel @Inject constructor(
             latestCloseDateBySymbol = latestCloseMap,
             statusMessage = message,
         )
+    }.catch { e ->
+        if (e is CancellationException) throw e
+        emit(StockSplitManageUiState(statusMessage = e.message ?: "載入分割資料失敗"))
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
@@ -799,7 +806,7 @@ class StockSplitManageViewModel @Inject constructor(
             return
         }
 
-        viewModelScope.launch {
+        launchCatching {
             splitRepository.upsert(
                 StockSplit(
                     stockSymbol = normSymbol,
@@ -819,7 +826,7 @@ class StockSplitManageViewModel @Inject constructor(
     }
 
     fun deleteSplit(id: Long) {
-        viewModelScope.launch {
+        launchCatching {
             splitRepository.deleteById(id)
             statusMessage.value = "已刪除分割／反分割紀錄"
         }
@@ -827,6 +834,14 @@ class StockSplitManageViewModel @Inject constructor(
 
     fun clearStatusMessage() {
         statusMessage.value = null
+    }
+
+    private fun launchCatching(block: suspend () -> Unit) {
+        viewModelScope.launchCatching(
+            onError = { e -> statusMessage.value = e.message ?: "操作失敗" },
+        ) {
+            block()
+        }
     }
 }
 
