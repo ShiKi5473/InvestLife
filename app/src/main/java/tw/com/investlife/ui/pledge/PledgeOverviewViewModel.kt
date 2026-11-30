@@ -6,13 +6,18 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.PledgeRiskLevel
@@ -23,6 +28,7 @@ import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.domain.usecase.CalculatePledgeStatusUseCase
 import tw.com.investlife.domain.usecase.PledgeLoanStatusSummary
+import tw.com.investlife.util.runSuspendCatching
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -49,9 +55,11 @@ data class PledgeOverviewUiState(
     val overallRiskLevel: PledgeRiskLevel = PledgeRiskLevel.SAFE,
     val alertSummaries: List<Pair<String, PledgeLoanStatusSummary>> = emptyList(),
     val accountGroups: List<AccountPledgeGroupUiModel> = emptyList(),
+    val hasLoadError: Boolean = false,
     val errorMessage: String? = null,
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class PledgeOverviewViewModel @Inject constructor(
     accountRepository: AccountRepository,
@@ -61,6 +69,12 @@ class PledgeOverviewViewModel @Inject constructor(
     userPreferencesRepository: UserPreferencesRepository,
     private val calculatePledgeStatusUseCase: CalculatePledgeStatusUseCase,
 ) : ViewModel() {
+
+    private val retryTrigger = MutableStateFlow(0)
+
+    fun retry() {
+        retryTrigger.update { it + 1 }
+    }
 
     private val pledgeDataFlow = combine(
         accountRepository.observeAccounts(),
@@ -79,93 +93,102 @@ class PledgeOverviewViewModel @Inject constructor(
         MarketDataBundle(quotes, splits, prefs.privacyMaskEnabled)
     }
 
-    val uiState: StateFlow<PledgeOverviewUiState> = combine(
-        pledgeDataFlow,
-        marketDataFlow,
-    ) { data, market ->
-        val today = LocalDate.now()
-        val quotesBySymbol = market.quotes.associateBy { it.symbol.trim().uppercase() }
-        val colsByLoan = data.collaterals.groupBy { it.loanId }
-        val eventsByLoan = data.events.groupBy { it.loanId }
-        val accountMap = data.accounts.associateBy { it.id }
+    val uiState: StateFlow<PledgeOverviewUiState> = retryTrigger.flatMapLatest {
+        combine(
+            pledgeDataFlow,
+            marketDataFlow,
+        ) { data, market ->
+            runSuspendCatching {
+                val today = LocalDate.now()
+                val quotesBySymbol = market.quotes.associateBy { it.symbol.trim().uppercase() }
+                val colsByLoan = data.collaterals.groupBy { it.loanId }
+                val eventsByLoan = data.events.groupBy { it.loanId }
+                val accountMap = data.accounts.associateBy { it.id }
 
-        val summariesByAccount = data.loans
-            .groupBy { it.accountId }
-            .mapNotNull { (accId, loans) ->
-                val accountName = accountMap[accId]?.name ?: return@mapNotNull null
-                val summaries = loans
-                    .sortedWith(
-                        compareBy<tw.com.investlife.domain.model.PledgeLoan> { it.status != PledgeLoanStatus.ACTIVE }
-                            .thenByDescending { it.startDate }
-                            .thenByDescending { it.id },
-                    )
-                    .map { loan ->
-                        calculatePledgeStatusUseCase(
-                            loan = loan,
-                            collaterals = colsByLoan[loan.id].orEmpty(),
-                            events = eventsByLoan[loan.id].orEmpty(),
-                            quotesBySymbol = quotesBySymbol,
-                            allSplits = market.splits,
-                            asOfDate = today,
+                val summariesByAccount = data.loans
+                    .groupBy { it.accountId }
+                    .mapNotNull { (accId, loans) ->
+                        val accountName = accountMap[accId]?.name ?: return@mapNotNull null
+                        val summaries = loans
+                            .sortedWith(
+                                compareBy<tw.com.investlife.domain.model.PledgeLoan> { it.status != PledgeLoanStatus.ACTIVE }
+                                    .thenByDescending { it.startDate }
+                                    .thenByDescending { it.id },
+                            )
+                            .map { loan ->
+                                calculatePledgeStatusUseCase(
+                                    loan = loan,
+                                    collaterals = colsByLoan[loan.id].orEmpty(),
+                                    events = eventsByLoan[loan.id].orEmpty(),
+                                    quotesBySymbol = quotesBySymbol,
+                                    allSplits = market.splits,
+                                    asOfDate = today,
+                                )
+                            }
+                        val active = summaries.filter { it.loan.status == PledgeLoanStatus.ACTIVE }
+                        val outstanding = active.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.outstandingPrincipal) }
+                        val mv = active.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.collateralMarketValue) }
+                        val ratio = computeOverallRatio(outstanding, mv, active)
+                        val risk = active.fold(PledgeRiskLevel.SAFE) { acc, s -> worstRisk(acc, s.riskLevel) }
+                        AccountPledgeGroupUiModel(
+                            accountId = accId,
+                            accountName = accountName,
+                            totalOutstandingPrincipal = outstanding,
+                            totalCollateralMarketValue = mv,
+                            maintenanceRatioPercent = ratio,
+                            riskLevel = risk,
+                            loanSummaries = summaries,
                         )
                     }
-                val active = summaries.filter { it.loan.status == PledgeLoanStatus.ACTIVE }
-                val outstanding = active.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.outstandingPrincipal) }
-                val mv = active.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.collateralMarketValue) }
-                val ratio = computeOverallRatio(outstanding, mv, active)
-                val risk = active.fold(PledgeRiskLevel.SAFE) { acc, s -> worstRisk(acc, s.riskLevel) }
-                AccountPledgeGroupUiModel(
-                    accountId = accId,
-                    accountName = accountName,
-                    totalOutstandingPrincipal = outstanding,
-                    totalCollateralMarketValue = mv,
-                    maintenanceRatioPercent = ratio,
-                    riskLevel = risk,
-                    loanSummaries = summaries,
-                )
-            }
 
-        val allActive = summariesByAccount.flatMap { grp ->
-            grp.loanSummaries
-                .filter { it.loan.status == PledgeLoanStatus.ACTIVE }
-                .map { grp.accountName to it }
-        }
+                val allActive = summariesByAccount.flatMap { grp ->
+                    grp.loanSummaries
+                        .filter { it.loan.status == PledgeLoanStatus.ACTIVE }
+                        .map { grp.accountName to it }
+                }
 
-        val totalOutstanding = allActive.fold(BigDecimal.ZERO) { acc, (_, s) -> acc.add(s.outstandingPrincipal) }
-        val totalCollateralMv = allActive.fold(BigDecimal.ZERO) { acc, (_, s) -> acc.add(s.collateralMarketValue) }
-        val weightedRatio = computeOverallRatio(totalOutstanding, totalCollateralMv, allActive.map { it.second })
-        val overallRisk = allActive.fold(PledgeRiskLevel.SAFE) { acc, (_, s) -> worstRisk(acc, s.riskLevel) }
+                val totalOutstanding = allActive.fold(BigDecimal.ZERO) { acc, (_, s) -> acc.add(s.outstandingPrincipal) }
+                val totalCollateralMv = allActive.fold(BigDecimal.ZERO) { acc, (_, s) -> acc.add(s.collateralMarketValue) }
+                val weightedRatio = computeOverallRatio(totalOutstanding, totalCollateralMv, allActive.map { it.second })
+                val overallRisk = allActive.fold(PledgeRiskLevel.SAFE) { acc, (_, s) -> worstRisk(acc, s.riskLevel) }
 
-        val alertSummaries = allActive.filter { (_, s) ->
-            s.riskLevel != PledgeRiskLevel.SAFE ||
-                (s.daysToMaturity != null && s.daysToMaturity in 0L..7L)
-        }
+                val alertSummaries = allActive.filter { (_, s) -> isAlertSummary(s) }
 
-        PledgeOverviewUiState(
-            isLoading = false,
-            isPrivacyMode = market.privacyMaskEnabled,
-            totalOutstandingPrincipal = totalOutstanding,
-            totalCollateralMarketValue = totalCollateralMv,
-            weightedMaintenanceRatioPercent = weightedRatio,
-            overallRiskLevel = overallRisk,
-            alertSummaries = alertSummaries,
-            accountGroups = summariesByAccount,
-        )
-    }.flowOn(Dispatchers.Default)
-        .catch { e ->
-            if (e is CancellationException) throw e
-            emit(
                 PledgeOverviewUiState(
                     isLoading = false,
+                    isPrivacyMode = market.privacyMaskEnabled,
+                    totalOutstandingPrincipal = totalOutstanding,
+                    totalCollateralMarketValue = totalCollateralMv,
+                    weightedMaintenanceRatioPercent = weightedRatio,
+                    overallRiskLevel = overallRisk,
+                    alertSummaries = alertSummaries,
+                    accountGroups = summariesByAccount,
+                )
+            }.getOrElse {
+                PledgeOverviewUiState(
+                    isLoading = false,
+                    hasLoadError = true,
                     errorMessage = "無法載入股票質借資料，請稍後再試。",
-                ),
-            )
+                )
+            }
         }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000L),
-            initialValue = PledgeOverviewUiState(),
-        )
+            .flowOn(Dispatchers.Default)
+            .onStart { emit(PledgeOverviewUiState(isLoading = true)) }
+            .catch { e ->
+                if (e is CancellationException) throw e
+                emit(
+                    PledgeOverviewUiState(
+                        isLoading = false,
+                        hasLoadError = true,
+                        errorMessage = "無法載入股票質借資料，請稍後再試。",
+                    ),
+                )
+            }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = PledgeOverviewUiState(),
+    )
 
     private fun computeOverallRatio(
         outstanding: BigDecimal,
@@ -198,4 +221,10 @@ class PledgeOverviewViewModel @Inject constructor(
         val splits: List<tw.com.investlife.domain.model.StockSplit>,
         val privacyMaskEnabled: Boolean,
     )
+
+    companion object {
+        internal fun isAlertSummary(summary: PledgeLoanStatusSummary): Boolean =
+            summary.riskLevel != PledgeRiskLevel.SAFE ||
+                (summary.daysToMaturity != null && summary.daysToMaturity <= 7L)
+    }
 }

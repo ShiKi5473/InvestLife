@@ -21,13 +21,28 @@ import java.time.LocalDate
 import javax.inject.Inject
 
 @HiltViewModel
-class AccountEditorViewModel @Inject constructor(
-    savedStateHandle: SavedStateHandle,
+class AccountEditorViewModel private constructor(
+    private val targetAccountId: Long,
     private val accountRepository: AccountRepository,
 ) : ViewModel() {
 
-    private val route = savedStateHandle.toRoute<AppDestination.AccountEditor>()
-    private val targetAccountId: Long = route.accountId
+    @Inject
+    constructor(
+        savedStateHandle: SavedStateHandle,
+        accountRepository: AccountRepository,
+    ) : this(
+        targetAccountId = savedStateHandle.toRoute<AppDestination.AccountEditor>().accountId,
+        accountRepository = accountRepository,
+    )
+
+    internal constructor(
+        accountIdForTest: Long,
+        accountRepository: AccountRepository,
+        isTest: Boolean = true,
+    ) : this(
+        targetAccountId = accountIdForTest,
+        accountRepository = accountRepository,
+    )
 
     private val _uiState = MutableStateFlow(
         AccountEditorUiState(
@@ -43,44 +58,68 @@ class AccountEditorViewModel @Inject constructor(
 
     init {
         if (targetAccountId > 0L) {
-            launchCatching("載入帳戶資料失敗") {
-                val account = accountRepository.getAccountById(targetAccountId)
-                if (account != null) {
-                    existingSortOrder = account.sortOrder
-                    _uiState.update { current ->
-                        val loaded = current.copy(
-                            isLoading = false,
-                            notFound = false,
-                            name = account.name,
-                            note = account.note,
-                            initialCapitalInput = account.initialCapital.stripTrailingZeros().toPlainString(),
-                            initialDate = account.initialDate,
-                            includeInSummary = account.includeInSummary,
-                            feeDiscountInput = account.feeDiscount.stripTrailingZeros().toPlainString(),
-                            minFeeRegularInput = account.minFeeRegular.stripTrailingZeros().toPlainString(),
-                            minFeeOddLotInput = account.minFeeOddLot.stripTrailingZeros().toPlainString(),
-                            marginRatePercentInput = account.marginRate.multiply(FinancialConstants.HUNDRED)
-                                .stripTrailingZeros().toPlainString(),
-                            shortRatePercentInput = account.shortRate.multiply(FinancialConstants.HUNDRED)
-                                .stripTrailingZeros().toPlainString(),
-                            shortFeeRatePercentInput = account.shortFeeRate.multiply(FinancialConstants.HUNDRED)
-                                .stripTrailingZeros().toPlainString(),
-                            marginLoanRatioPercentInput = account.marginLoanRatio.multiply(FinancialConstants.HUNDRED)
-                                .stripTrailingZeros().toPlainString(),
-                            shortDepositRatioPercentInput = account.shortDepositRatio.multiply(FinancialConstants.HUNDRED)
-                                .stripTrailingZeros().toPlainString(),
-                        )
-                        initialSnapshot = snapshotOf(loaded)
-                        validateState(loaded).copy(isDirty = false)
-                    }
-                } else {
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            notFound = true,
-                            errorMessage = "找不到指定的證券帳戶",
-                        )
-                    }
+            loadAccount()
+        }
+    }
+
+    fun retryLoad() {
+        if (targetAccountId > 0L) {
+            loadAccount()
+        }
+    }
+
+    private fun loadAccount() {
+        _uiState.update { it.copy(isLoading = true, loadFailed = false, notFound = false, canSave = false) }
+        viewModelScope.launchCatching(
+            onError = { e ->
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        loadFailed = true,
+                        canSave = false,
+                        errorMessage = e.message ?: "載入帳戶資料失敗",
+                    )
+                }
+            },
+        ) {
+            val account = accountRepository.getAccountById(targetAccountId)
+            if (account != null) {
+                existingSortOrder = account.sortOrder
+                _uiState.update { current ->
+                    val loaded = current.copy(
+                        isLoading = false,
+                        notFound = false,
+                        loadFailed = false,
+                        name = account.name,
+                        note = account.note,
+                        initialCapitalInput = account.initialCapital.stripTrailingZeros().toPlainString(),
+                        initialDate = account.initialDate,
+                        includeInSummary = account.includeInSummary,
+                        feeDiscountInput = account.feeDiscount.stripTrailingZeros().toPlainString(),
+                        minFeeRegularInput = account.minFeeRegular.stripTrailingZeros().toPlainString(),
+                        minFeeOddLotInput = account.minFeeOddLot.stripTrailingZeros().toPlainString(),
+                        marginRatePercentInput = account.marginRate.multiply(FinancialConstants.HUNDRED)
+                            .stripTrailingZeros().toPlainString(),
+                        shortRatePercentInput = account.shortRate.multiply(FinancialConstants.HUNDRED)
+                            .stripTrailingZeros().toPlainString(),
+                        shortFeeRatePercentInput = account.shortFeeRate.multiply(FinancialConstants.HUNDRED)
+                            .stripTrailingZeros().toPlainString(),
+                        marginLoanRatioPercentInput = account.marginLoanRatio.multiply(FinancialConstants.HUNDRED)
+                            .stripTrailingZeros().toPlainString(),
+                        shortDepositRatioPercentInput = account.shortDepositRatio.multiply(FinancialConstants.HUNDRED)
+                            .stripTrailingZeros().toPlainString(),
+                    )
+                    initialSnapshot = snapshotOf(loaded)
+                    validateState(loaded).copy(isDirty = false)
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        notFound = true,
+                        loadFailed = false,
+                        canSave = false,
+                    )
                 }
             }
         }
@@ -250,18 +289,21 @@ class AccountEditorViewModel @Inject constructor(
             else -> null
         }
 
-        val canSave = listOf(
-            nameError,
-            capitalError,
-            discountError,
-            minRegError,
-            minOddError,
-            marginError,
-            shortRateError,
-            shortFeeError,
-            marginLoanRatioError,
-            shortDepositRatioError,
-        ).all { it == null }
+        val canSave = !state.notFound &&
+            !state.loadFailed &&
+            !state.isLoading &&
+            listOf(
+                nameError,
+                capitalError,
+                discountError,
+                minRegError,
+                minOddError,
+                marginError,
+                shortRateError,
+                shortFeeError,
+                marginLoanRatioError,
+                shortDepositRatioError,
+            ).all { it == null }
 
         return state.copy(
             nameError = nameError,

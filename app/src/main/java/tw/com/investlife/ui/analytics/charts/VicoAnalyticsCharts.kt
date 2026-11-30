@@ -137,6 +137,7 @@ private fun computeBottomAxisSpacing(count: Int): Int = when {
 fun PeriodFundsColumnChart(
     points: List<AnalyticsSeriesPoint>,
     isPrivacyMode: Boolean,
+    selectionKey: Any? = Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = InvestLifeTheme.colors
@@ -150,7 +151,7 @@ fun PeriodFundsColumnChart(
     }
 
     val modelProducer = remember { CartesianChartModelProducer() }
-    var highlightedIndex by remember(points) { mutableStateOf<Int?>(null) }
+    var highlightedIndex by remember(selectionKey) { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(points) {
         modelProducer.runTransaction {
@@ -304,6 +305,7 @@ fun AnalyticsAreaLineChart(
     primaryTitle: String,
     secondaryTitle: String?,
     isPrivacyMode: Boolean,
+    selectionKey: Any? = Unit,
     primaryColor: Color = InvestLifeTheme.colors.brandAccent,
     secondaryColor: Color = InvestLifeTheme.colors.profit,
     modifier: Modifier = Modifier,
@@ -319,9 +321,9 @@ fun AnalyticsAreaLineChart(
     }
 
     val modelProducer = remember { CartesianChartModelProducer() }
-    var highlightedIndex by remember(points) { mutableStateOf<Int?>(null) }
+    var highlightedIndex by remember(selectionKey) { mutableStateOf<Int?>(null) }
     val showSecondary = secondaryTitle != null && points.any { it.secondaryValue.signum() != 0 }
-    var showSecondarySeries by remember(points, showSecondary) { mutableStateOf(false) }
+    var showSecondarySeries by remember(selectionKey) { mutableStateOf(false) }
     val plottingSecondary = showSecondary && showSecondarySeries
 
     LaunchedEffect(points, plottingSecondary) {

@@ -94,11 +94,20 @@ class PledgeRiskNotifier @Inject constructor(
                 }
 
                 val days = summary.daysToMaturity
-                if (days != null && days in 0L..7L) {
+                if (days != null && days <= 7L) {
+                    val overdueDays = -days
                     postNotification(
                         notificationId = BASE_MATURITY_NOTIFICATION_ID + loan.id.toInt(),
-                        title = "質押借款即將到期：$accountName · ${loan.lender}",
-                        body = "將於 ${loan.maturityDate}（剩餘 $days 天）到期，未償本金 NT$ ${summary.outstandingPrincipal.toPlainString()}。",
+                        title = if (days < 0L) {
+                            "質押借款已逾期：$accountName · ${loan.lender}"
+                        } else {
+                            "質押借款即將到期：$accountName · ${loan.lender}"
+                        },
+                        body = if (days < 0L) {
+                            "已於 ${loan.maturityDate} 到期（已逾期 $overdueDays 天），未償本金 NT$ ${summary.outstandingPrincipal.toPlainString()}。"
+                        } else {
+                            "將於 ${loan.maturityDate}（剩餘 $days 天）到期，未償本金 NT$ ${summary.outstandingPrincipal.toPlainString()}。"
+                        },
                     )
                 }
             }

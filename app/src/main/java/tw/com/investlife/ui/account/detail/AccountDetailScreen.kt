@@ -131,6 +131,7 @@ fun AccountDetailScreen(
     onSaveDividend: (Dividend) -> Unit,
     onDeleteDividend: (Long) -> Unit,
     onRefreshQuotes: () -> Unit = {},
+    onPullToRefreshQuotes: () -> Unit = onRefreshQuotes,
     onClearError: () -> Unit,
     onSavePledgeLoan: (
         existingLoanId: Long?,
@@ -389,7 +390,9 @@ fun AccountDetailScreen(
                         onPersistManualOrder = onPersistManualOrder,
                         onEditStockQuote = { editingQuoteTarget = it },
                         isManualSort = uiState.holdingSortField == HoldingSortField.MANUAL,
-                        onRefreshQuotes = onRefreshQuotes,
+                        hasActiveFilter = uiState.selectedStockSymbols.isNotEmpty() ||
+                            uiState.dateRangeFilter != DateRangeFilter.ALL,
+                        onRefreshQuotes = onPullToRefreshQuotes,
                         onQuickBuy = { quickBuyTarget = it },
                         onQuickSell = { quickSellTarget = it },
                         onQuickDividend = { quickDividendTarget = it },
@@ -412,7 +415,7 @@ fun AccountDetailScreen(
 
                     AccountDetailTab.PLEDGE -> AccountPledgeTab(
                         state = uiState.pledgeTab,
-                        inventoryHoldings = uiState.inventoryTab.holdings,
+                        pledgeableHoldings = uiState.pledgeableHoldings,
                         stockDirectory = uiState.stockDirectory,
                         isPrivacyMode = uiState.isPrivacyMode,
                         onSaveLoan = onSavePledgeLoan,
@@ -488,7 +491,7 @@ fun AccountDetailScreen(
 
             AccountDetailTab.PLEDGE -> PledgeLoanEditorBottomSheet(
                 initialLoan = null,
-                inventoryHoldings = uiState.inventoryTab.holdings,
+                pledgeableHoldings = uiState.pledgeableHoldings,
                 stockDirectory = uiState.stockDirectory,
                 onDismissRequest = { showAddActionSheet = false },
                 onSaveLoan = { lender, type, ratePct, warnRatio, callRatio, startDate, maturityDate, note, initCol, initDraw, affectsCash, onSuccess, onComplete ->
@@ -540,11 +543,15 @@ fun AccountDetailScreen(
     }
 
     quickBuyTarget?.let { target ->
+        val sellable = uiState.realizedTab.sellableHoldings.firstOrNull {
+            it.stockSymbol.equals(target.stockSymbol, ignoreCase = true)
+        }
         AddBuyTradeBottomSheet(
             recentTenStocks = uiState.recentTenStocks,
             stockDirectory = uiState.stockDirectory,
             initialSymbol = target.stockSymbol,
             initialName = target.stockName,
+            initialTradeType = resolveInitialAddTradeType(sellable, target.isShortPosition),
             onDismissRequest = { quickBuyTarget = null },
             onPreviewCost = onPreviewTradeCost,
             onSubmitTrade = { symbol, name, type, shares, price, date, note, onSuccess, onComplete ->
@@ -554,11 +561,14 @@ fun AccountDetailScreen(
     }
 
     quickSellTarget?.let { target ->
+        val sellable = uiState.realizedTab.sellableHoldings.firstOrNull {
+            it.stockSymbol.equals(target.stockSymbol, ignoreCase = true)
+        }
         AddSellTradeBottomSheet(
             sellableHoldings = uiState.realizedTab.sellableHoldings,
             manualLotSelectionEnabled = uiState.manualLotSelectionEnabled,
             initialSymbol = target.stockSymbol,
-            initialTradeType = if (target.isShortPosition) TradeType.BUY_SHORT else TradeType.SELL_CASH,
+            initialTradeType = resolveInitialCloseTradeType(sellable, target.isShortPosition),
             onDismissRequest = { quickSellTarget = null },
             onPreviewCost = onPreviewTradeCost,
             onSubmitSell = onExecuteTrade,

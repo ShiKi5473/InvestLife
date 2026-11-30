@@ -52,6 +52,7 @@ fun PledgeOverviewScreen(
     uiState: PledgeOverviewUiState,
     onNavigateBack: () -> Unit,
     onOpenAccountPledge: (Long) -> Unit,
+    onRetry: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = InvestLifeTheme.colors
@@ -103,11 +104,17 @@ fun PledgeOverviewScreen(
                     }
                 }
 
-                uiState.errorMessage != null -> {
+                uiState.hasLoadError || uiState.errorMessage != null -> {
                     item(key = "overview_error", contentType = "ErrorState") {
                         ErrorStateCard(
                             title = stringResource(R.string.common_error_title),
-                            message = uiState.errorMessage,
+                            message = if (uiState.hasLoadError) {
+                                stringResource(R.string.pledge_load_error)
+                            } else {
+                                uiState.errorMessage.orEmpty()
+                            },
+                            actionLabel = stringResource(R.string.common_retry),
+                            onAction = onRetry,
                         )
                     }
                 }
@@ -189,11 +196,17 @@ fun PledgeOverviewScreen(
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = colors.textPrimary,
                                             )
+                                            val maturityText = summary.daysToMaturity?.let { days ->
+                                                val dateStr = loan.maturityDate?.format(dateFormatter).orEmpty()
+                                                when {
+                                                    days < 0L -> stringResource(R.string.pledge_overdue_subtitle_format, -days, dateStr)
+                                                    days <= 7L -> stringResource(R.string.pledge_maturing_days_format, days, dateStr)
+                                                    else -> null
+                                                }
+                                            }
                                             val detail = buildList {
                                                 summary.maintenanceRatioPercent?.let { add("維持率 ${it.toPlainString()}%") }
-                                                summary.daysToMaturity?.takeIf { it in 0L..7L }?.let {
-                                                    add("剩 $it 天到期 (${loan.maturityDate?.format(dateFormatter)})")
-                                                }
+                                                maturityText?.let { add(it) }
                                                 if (summary.missingQuoteSymbols.isNotEmpty()) {
                                                     add(
                                                         stringResource(
@@ -211,19 +224,25 @@ fun PledgeOverviewScreen(
                                                 )
                                             }
                                         }
+                                        val days = summary.daysToMaturity
+                                        val isOverdue = days != null && days < 0L
+                                        val isMaturingSoon = days != null && days in 0L..7L
                                         ProfitLossBadge(
-                                            text = if (summary.daysToMaturity != null && summary.daysToMaturity in 0L..7L &&
-                                                summary.riskLevel == tw.com.investlife.domain.model.PledgeRiskLevel.SAFE
-                                            ) {
-                                                stringResource(R.string.pledge_maturing_soon_badge)
-                                            } else {
-                                                summary.maintenanceRatioPercent?.let { "${it.toPlainString()}%" }
+                                            text = when {
+                                                summary.riskLevel != tw.com.investlife.domain.model.PledgeRiskLevel.SAFE ->
+                                                    summary.maintenanceRatioPercent?.let { "${it.toPlainString()}%" }
+                                                        ?: stringResource(R.string.pledge_ratio_placeholder)
+                                                isOverdue -> stringResource(R.string.pledge_overdue_badge)
+                                                isMaturingSoon -> stringResource(R.string.pledge_maturing_soon_badge)
+                                                else -> summary.maintenanceRatioPercent?.let { "${it.toPlainString()}%" }
                                                     ?: stringResource(R.string.pledge_ratio_placeholder)
                                             },
-                                            tone = if (summary.riskLevel == tw.com.investlife.domain.model.PledgeRiskLevel.SAFE) {
-                                                BadgeTone.WARNING
-                                            } else {
-                                                summary.riskLevel.toBadgeTone()
+                                            tone = when {
+                                                summary.riskLevel != tw.com.investlife.domain.model.PledgeRiskLevel.SAFE ->
+                                                    summary.riskLevel.toBadgeTone()
+                                                isOverdue -> BadgeTone.DANGER
+                                                isMaturingSoon -> BadgeTone.WARNING
+                                                else -> summary.riskLevel.toBadgeTone()
                                             },
                                             isMasked = false,
                                         )

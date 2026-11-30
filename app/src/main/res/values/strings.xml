@@ -53,6 +53,9 @@
     <string name="pledge_add_collateral">新增擔保品</string>
     <string name="pledge_affects_cash_label">同步增減帳戶現金餘額</string>
     <string name="pledge_maturing_soon_badge">7 天內到期</string>
+    <string name="pledge_overdue_badge">已逾期</string>
+    <string name="pledge_overdue_subtitle_format">已逾期 %1$d 天（%2$s）</string>
+    <string name="pledge_maturing_days_format">剩 %1$d 天到期（%2$s）</string>
     <string name="pledge_overview_summary_title">全帳戶質押風險總覽</string>
     <string name="pledge_overview_empty">目前所有證券帳戶皆無股票質押借款。</string>
     <string name="pledge_weighted_ratio">加權維持率</string>
@@ -97,6 +100,7 @@
     <string name="common_clear">清除</string>
     <string name="common_back">返回</string>
     <string name="common_confirm_delete">確認刪除</string>
+    <string name="common_retry">重試</string>
     <string name="common_show_amount">顯示金額</string>
     <string name="common_hide_amount">隱藏金額</string>
 
@@ -267,6 +271,8 @@
     <string name="inventory_lots_header">持有批次明細 (%d 筆)</string>
     <string name="inventory_expand_lots">展開批次與操作</string>
     <string name="inventory_collapse_lots">收合批次與操作</string>
+    <string name="inventory_manual_sort_disabled_by_filter">篩選啟用中，已暫停手動拖曳排序</string>
+    <string name="realized_initial_symbol_unavailable">%1$s 目前無符合「%2$s」的可沖銷批次，請切換交易類型或選擇其他標的。</string>
 
     <!-- Phase 3 分析頁與圖表 -->
     <string name="analytics_funds_no_data">暫無期間資金資料</string>

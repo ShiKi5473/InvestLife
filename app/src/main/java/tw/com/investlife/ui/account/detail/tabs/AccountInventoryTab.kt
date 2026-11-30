@@ -101,6 +101,7 @@ fun AccountInventoryTab(
     onEditStockQuote: (InventoryHoldingUiModel) -> Unit,
     modifier: Modifier = Modifier,
     isManualSort: Boolean = true,
+    hasActiveFilter: Boolean = false,
     onRefreshQuotes: () -> Unit = {},
     onQuickBuy: (InventoryHoldingUiModel) -> Unit = {},
     onQuickSell: (InventoryHoldingUiModel) -> Unit = {},
@@ -131,10 +132,11 @@ fun AccountInventoryTab(
         }
 
         PullToRefreshBox(
-            isRefreshing = state.isRefreshingQuotes,
+            isRefreshing = state.isUserRefreshing,
             onRefresh = onRefreshQuotes,
             modifier = Modifier.weight(1f),
         ) {
+            val dragEnabled = isManualSort && !hasActiveFilter
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
@@ -149,6 +151,16 @@ fun AccountInventoryTab(
                             state = state,
                             isPrivacyMode = isPrivacyMode,
                             onTogglePin = onTogglePinSummaryBar,
+                        )
+                    }
+                }
+
+                if (isManualSort && hasActiveFilter) {
+                    item(key = "manual_sort_filter_notice", contentType = "Notice") {
+                        Text(
+                            text = stringResource(R.string.inventory_manual_sort_disabled_by_filter),
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.textSecondary,
                         )
                     }
                 }
@@ -172,7 +184,7 @@ fun AccountInventoryTab(
                         val isDragging = draggingSymbol == holding.stockSymbol
                         val isExpanded = holding.stockSymbol in expandedSymbols
 
-                        val dragModifier = if (isManualSort) {
+                        val dragModifier = if (dragEnabled) {
                             Modifier
                                 .zIndex(if (isDragging) 1f else 0f)
                                 .graphicsLayer {
@@ -221,6 +233,7 @@ fun AccountInventoryTab(
                                         onDragCancel = {
                                             draggingSymbol = null
                                             dragOffsetY = 0f
+                                            localOrderedHoldings = state.holdings
                                         },
                                     )
                                 }
@@ -233,7 +246,7 @@ fun AccountInventoryTab(
                             isPrivacyMode = isPrivacyMode,
                             isDragging = isDragging,
                             isExpanded = isExpanded,
-                            showDragHandle = isManualSort,
+                            showDragHandle = dragEnabled,
                             onToggleExpand = {
                                 expandedSymbols = if (isExpanded) {
                                     expandedSymbols - holding.stockSymbol
@@ -668,7 +681,10 @@ private fun InventoryHoldingCard(
                                         text = if (isPrivacyMode) {
                                             "•••• 股 · 成本 ••••"
                                         } else {
-                                            "${adjLot.adjustedRemainingShares.formatFinancial()} 股 · 成本 ${adjLot.adjustedUnitCost.formatFinancial(scale = 2)}"
+                                            val sharesText = adjLot.adjustedRemainingShares.formatFinancial(
+                                                scale = adjLot.adjustedRemainingShares.stripTrailingZeros().scale().coerceAtLeast(0),
+                                            )
+                                            "$sharesText 股 · 成本 ${adjLot.adjustedUnitCost.formatFinancial(scale = 2)}"
                                         },
                                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                                         color = colors.textSecondary,
@@ -1368,7 +1384,9 @@ private fun MatchedStockDetailCard(
                 val displayText = if (InvestLifeTheme.isPrivacyMode) {
                     "目前庫存 •••• 股 ｜ 均價 ••••"
                 } else {
-                    val sharesText = item.heldShares.formatFinancial()
+                    val sharesText = item.heldShares.formatFinancial(
+                        scale = item.heldShares.stripTrailingZeros().scale().coerceAtLeast(0),
+                    )
                     val avgText = item.averageCost.formatFinancial(scale = 2)
                     "目前庫存 $sharesText 股 ｜ 均價 $avgText"
                 }

@@ -81,6 +81,7 @@ fun AccountEditorScreen(
     onMarginLoanRatioChange: (String) -> Unit = {},
     onShortDepositRatioChange: (String) -> Unit = {},
     onSave: () -> Unit,
+    onRetryLoad: () -> Unit = {},
     onClearError: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -144,7 +145,7 @@ fun AccountEditorScreen(
             )
         },
         bottomBar = {
-            if (!uiState.notFound && !uiState.isLoading) {
+            if (!uiState.notFound && !uiState.loadFailed && !uiState.isLoading) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -185,7 +186,7 @@ fun AccountEditorScreen(
             ) {
                 LoadingStateCard()
             }
-        } else if (uiState.notFound) {
+        } else if (uiState.notFound || uiState.loadFailed) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -193,10 +194,16 @@ fun AccountEditorScreen(
                     .padding(horizontal = spacing.screenHorizontal, vertical = spacing.elementSpacing),
             ) {
                 ErrorStateCard(
-                    title = stringResource(R.string.editor_account_not_found_title),
-                    message = stringResource(R.string.editor_account_not_found_msg),
-                    actionLabel = stringResource(R.string.common_back),
-                    onAction = onNavigateBack,
+                    title = stringResource(
+                        if (uiState.loadFailed) R.string.common_error_title else R.string.editor_account_not_found_title,
+                    ),
+                    message = if (uiState.loadFailed) {
+                        uiState.errorMessage ?: stringResource(R.string.common_error_title)
+                    } else {
+                        stringResource(R.string.editor_account_not_found_msg)
+                    },
+                    actionLabel = stringResource(if (uiState.loadFailed) R.string.common_retry else R.string.common_back),
+                    onAction = if (uiState.loadFailed) onRetryLoad else onNavigateBack,
                 )
             }
         } else {

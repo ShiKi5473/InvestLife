@@ -381,23 +381,39 @@ fun AddSellTradeBottomSheet(
 
     var selectedSymbol by remember {
         mutableStateOf(
-            initialSymbol
-                ?.let { sym -> typeFilteredHoldings.firstOrNull { it.stockSymbol.equals(sym, ignoreCase = true) }?.stockSymbol }
-                ?: typeFilteredHoldings.firstOrNull()?.stockSymbol,
+            if (initialSymbol != null) {
+                typeFilteredHoldings
+                    .firstOrNull { it.stockSymbol.equals(initialSymbol, ignoreCase = true) }
+                    ?.stockSymbol
+            } else {
+                typeFilteredHoldings.firstOrNull()?.stockSymbol
+            },
         )
     }
-    LaunchedEffect(typeFilteredHoldings) {
+    LaunchedEffect(typeFilteredHoldings, initialSymbol) {
         if (selectedSymbol == null || typeFilteredHoldings.none { it.stockSymbol == selectedSymbol }) {
-            selectedSymbol = typeFilteredHoldings.firstOrNull()?.stockSymbol
+            selectedSymbol = if (initialSymbol != null) {
+                typeFilteredHoldings
+                    .firstOrNull { it.stockSymbol.equals(initialSymbol, ignoreCase = true) }
+                    ?.stockSymbol
+            } else {
+                typeFilteredHoldings.firstOrNull()?.stockSymbol
+            }
         }
     }
     var date by remember { mutableStateOf(LocalDate.now()) }
     var showDatePicker by remember { mutableStateOf(false) }
 
     val splitAdjuster = remember { ApplyStockSplitUseCase() }
-    val holding = remember(typeFilteredHoldings, selectedSymbol) {
-        typeFilteredHoldings.firstOrNull { it.stockSymbol == selectedSymbol }
-            ?: typeFilteredHoldings.firstOrNull()
+    val holding = remember(typeFilteredHoldings, selectedSymbol, initialSymbol) {
+        if (initialSymbol != null) {
+            selectedSymbol?.let { sym ->
+                typeFilteredHoldings.firstOrNull { it.stockSymbol == sym }
+            }
+        } else {
+            typeFilteredHoldings.firstOrNull { it.stockSymbol == selectedSymbol }
+                ?: typeFilteredHoldings.firstOrNull()
+        }
     }
     val effectiveLots = remember(holding, date, eligibleOriginTypes) {
         if (holding == null) {
@@ -581,6 +597,14 @@ fun AddSellTradeBottomSheet(
                 color = colors.textSecondary,
             )
         } else {
+            if (initialSymbol != null && selectedSymbol == null) {
+                val typeLabel = sellTypes.firstOrNull { it.first == selectedType }?.second ?: selectedType.name
+                Text(
+                    text = stringResource(R.string.realized_initial_symbol_unavailable, initialSymbol, typeLabel),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.warning,
+                )
+            }
             Text(
                 text = "選擇可沖銷標的（依最近交易排序）",
                 style = InvestLifeTheme.financialTypography.secondaryLabel,

@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -83,6 +84,7 @@ fun MainAppShell(
                     navController.navigate(AppDestination.Settings)
                 },
                 onRefreshQuotes = viewModel::refreshQuotesNow,
+                onPullToRefreshQuotes = viewModel::refreshQuotesFromPull,
                 onClearError = viewModel::clearErrorMessage,
             )
         }
@@ -93,7 +95,7 @@ fun MainAppShell(
 
             AccountEditorScreen(
                 uiState = uiState,
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = dropUnlessResumed { navController.popBackStack() },
                 onNameChange = viewModel::onNameChange,
                 onNoteChange = viewModel::onNoteChange,
                 onInitialCapitalChange = viewModel::onInitialCapitalChange,
@@ -108,6 +110,7 @@ fun MainAppShell(
                 onMarginLoanRatioChange = viewModel::onMarginLoanRatioChange,
                 onShortDepositRatioChange = viewModel::onShortDepositRatioChange,
                 onSave = viewModel::saveAccount,
+                onRetryLoad = viewModel::retryLoad,
                 onClearError = viewModel::clearErrorMessage,
             )
         }
@@ -118,7 +121,7 @@ fun MainAppShell(
 
             AccountDetailScreen(
                 uiState = uiState,
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = dropUnlessResumed { navController.popBackStack() },
                 onSelectTab = viewModel::selectTab,
                 onSelectDateRange = viewModel::selectDateRange,
                 onUpdateSelectedStocks = viewModel::updateSelectedStocks,
@@ -139,6 +142,7 @@ fun MainAppShell(
                 onSaveDividend = viewModel::saveDividend,
                 onDeleteDividend = viewModel::deleteDividend,
                 onRefreshQuotes = viewModel::refreshQuotesNow,
+                onPullToRefreshQuotes = viewModel::refreshQuotesFromPull,
                 onClearError = viewModel::clearError,
                 onSavePledgeLoan = viewModel::savePledgeLoan,
                 onDeletePledgeLoan = viewModel::deletePledgeLoan,
@@ -156,7 +160,7 @@ fun MainAppShell(
 
             PledgeOverviewScreen(
                 uiState = uiState,
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = dropUnlessResumed { navController.popBackStack() },
                 onOpenAccountPledge = { accountId ->
                     navController.navigate(
                         AppDestination.AccountDetail(
@@ -165,6 +169,7 @@ fun MainAppShell(
                         ),
                     )
                 },
+                onRetry = viewModel::retry,
             )
         }
 
@@ -174,7 +179,7 @@ fun MainAppShell(
 
             AnalyticsScreen(
                 uiState = uiState,
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = dropUnlessResumed { navController.popBackStack() },
                 onSelectMode = viewModel::setMode,
                 onSelectAccount = viewModel::selectAccount,
                 onSelectFundsPeriod = viewModel::setFundsPeriod,
@@ -182,12 +187,13 @@ fun MainAppShell(
                 onSelectTrendScope = viewModel::setTrendScope,
                 onSelectTrendSymbol = viewModel::setSelectedTrendSymbol,
                 onSelectDonutDimension = viewModel::setDonutDimension,
+                onRetry = viewModel::retry,
             )
         }
 
         composable<AppDestination.ProfitCalculator> {
             ProfitCalculatorScreen(
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = dropUnlessResumed { navController.popBackStack() },
             )
         }
 
@@ -200,7 +206,7 @@ fun MainAppShell(
                 onAddSplit = viewModel::addSplit,
                 onDeleteSplit = viewModel::deleteSplit,
                 onDismissMessage = viewModel::clearStatusMessage,
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = dropUnlessResumed { navController.popBackStack() },
             )
         }
 
@@ -215,7 +221,7 @@ fun MainAppShell(
                 pendingRestoreBackup = pendingRestore,
                 statusMessage = statusMessage,
                 viewModel = viewModel,
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = dropUnlessResumed { navController.popBackStack() },
             )
         }
     }

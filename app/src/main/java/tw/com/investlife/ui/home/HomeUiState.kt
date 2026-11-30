@@ -61,6 +61,7 @@ data class HomeUiState(
     val isPrivacyMode: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.DARK,
     val isRefreshingQuotes: Boolean = false,
+    val isUserRefreshing: Boolean = false,
     val lastQuoteUpdatedMillis: Long? = null,
     val isIntradayQuote: Boolean = false,
     val errorMessage: String? = null,

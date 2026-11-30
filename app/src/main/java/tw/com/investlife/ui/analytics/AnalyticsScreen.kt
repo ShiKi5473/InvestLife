@@ -100,6 +100,7 @@ fun AnalyticsScreen(
     onSelectTrendScope: (HoldingTrendScope) -> Unit,
     onSelectTrendSymbol: (String) -> Unit,
     onSelectDonutDimension: (DonutDimension) -> Unit,
+    onRetry: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = InvestLifeTheme.colors
@@ -246,11 +247,17 @@ fun AnalyticsScreen(
                     item(key = "analytics_loading", contentType = "LoadingState") {
                         LoadingStateCard()
                     }
-                } else if (uiState.errorMessage != null) {
+                } else if (uiState.hasLoadError || uiState.errorMessage != null) {
                     item(key = "analytics_error", contentType = "ErrorState") {
                         ErrorStateCard(
                             title = stringResource(R.string.common_error_title),
-                            message = uiState.errorMessage,
+                            message = if (uiState.hasLoadError) {
+                                stringResource(R.string.analytics_load_error)
+                            } else {
+                                uiState.errorMessage.orEmpty()
+                            },
+                            actionLabel = stringResource(R.string.common_retry),
+                            onAction = onRetry,
                         )
                     }
                 } else if (uiState.accounts.isEmpty() ||
@@ -283,6 +290,7 @@ fun AnalyticsScreen(
                                 PeriodFundsColumnChart(
                                     points = report.periodFlowSeries,
                                     isPrivacyMode = uiState.isPrivacyMode,
+                                    selectionKey = uiState.selectedAccountId to uiState.fundsPeriod,
                                 )
                             }
                         }
@@ -293,6 +301,7 @@ fun AnalyticsScreen(
                                     primaryTitle = stringResource(R.string.analytics_funds_cumulative_label),
                                     secondaryTitle = null,
                                     isPrivacyMode = uiState.isPrivacyMode,
+                                    selectionKey = uiState.selectedAccountId to uiState.fundsPeriod,
                                 )
                             }
                         }
@@ -348,6 +357,12 @@ fun AnalyticsScreen(
                                     primaryTitle = stringResource(R.string.analytics_trend_metric_mv),
                                     secondaryTitle = stringResource(R.string.analytics_trend_metric_pnl),
                                     isPrivacyMode = uiState.isPrivacyMode,
+                                    selectionKey = listOf(
+                                        uiState.selectedAccountId,
+                                        uiState.trendPeriod,
+                                        uiState.trendScope,
+                                        uiState.selectedTrendSymbol,
+                                    ),
                                 )
                             }
                         }
@@ -367,6 +382,7 @@ fun AnalyticsScreen(
                                     totalAmount = report.donutTotal,
                                     dimensionLabel = uiState.donutDimension.label,
                                     isPrivacyMode = uiState.isPrivacyMode,
+                                    selectionKey = uiState.selectedAccountId,
                                 )
                             }
                         }

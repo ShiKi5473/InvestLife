@@ -34,6 +34,7 @@ data class AccountEditorUiState(
     val canSave: Boolean = false,
     val isDirty: Boolean = false,
     val notFound: Boolean = false,
+    val loadFailed: Boolean = false,
     val isSaving: Boolean = false,
     val isSaved: Boolean = false,
     val errorMessage: String? = null,

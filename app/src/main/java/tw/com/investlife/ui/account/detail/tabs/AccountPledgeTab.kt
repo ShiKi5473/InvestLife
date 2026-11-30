@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -57,9 +58,9 @@ import tw.com.investlife.domain.model.PledgeLoanEventType
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.PledgeLoanType
 import tw.com.investlife.domain.model.PledgeRiskLevel
-import tw.com.investlife.ui.account.detail.InventoryHoldingUiModel
 import tw.com.investlife.ui.account.detail.PledgeLoanUiModel
 import tw.com.investlife.ui.account.detail.PledgeTabState
+import tw.com.investlife.ui.account.detail.PledgeableHoldingOption
 import tw.com.investlife.ui.account.detail.StockSuggestionUiModel
 import tw.com.investlife.ui.components.AppBottomSheet
 import tw.com.investlife.ui.components.BadgeTone
@@ -79,7 +80,7 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun AccountPledgeTab(
     state: PledgeTabState,
-    inventoryHoldings: List<InventoryHoldingUiModel>,
+    pledgeableHoldings: List<PledgeableHoldingOption>,
     stockDirectory: List<StockSuggestionUiModel>,
     isPrivacyMode: Boolean,
     onSaveLoan: (
@@ -347,13 +348,13 @@ fun AccountPledgeTab(
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (loan.status == PledgeLoanStatus.ACTIVE &&
-                                    summary.daysToMaturity != null &&
-                                    summary.daysToMaturity in 0L..7L
-                                ) {
+                                val days = summary.daysToMaturity
+                                if (loan.status == PledgeLoanStatus.ACTIVE && days != null && days <= 7L) {
                                     ProfitLossBadge(
-                                        text = stringResource(R.string.pledge_maturing_soon_badge),
-                                        tone = BadgeTone.WARNING,
+                                        text = stringResource(
+                                            if (days < 0L) R.string.pledge_overdue_badge else R.string.pledge_maturing_soon_badge,
+                                        ),
+                                        tone = if (days < 0L) BadgeTone.DANGER else BadgeTone.WARNING,
                                         isMasked = false,
                                     )
                                 }
@@ -442,7 +443,7 @@ fun AccountPledgeTab(
     if (selectedLoanModel != null) {
         PledgeLoanDetailBottomSheet(
             model = selectedLoanModel,
-            inventoryHoldings = inventoryHoldings,
+            pledgeableHoldings = pledgeableHoldings,
             stockDirectory = stockDirectory,
             isPrivacyMode = isPrivacyMode,
             onDismissRequest = { selectedLoanId = null },
@@ -469,7 +470,7 @@ fun AccountPledgeTab(
         val target = editingLoan!!
         PledgeLoanEditorBottomSheet(
             initialLoan = target,
-            inventoryHoldings = inventoryHoldings,
+            pledgeableHoldings = pledgeableHoldings,
             stockDirectory = stockDirectory,
             onDismissRequest = { editingLoan = null },
             onSaveLoan = { lender, type, ratePct, warnRatio, callRatio, startDate, maturityDate, note, initCol, initDraw, affectsCash, onSuccess, onComplete ->
@@ -498,7 +499,7 @@ fun AccountPledgeTab(
 @Composable
 private fun PledgeLoanDetailBottomSheet(
     model: PledgeLoanUiModel,
-    inventoryHoldings: List<InventoryHoldingUiModel>,
+    pledgeableHoldings: List<PledgeableHoldingOption>,
     stockDirectory: List<StockSuggestionUiModel>,
     isPrivacyMode: Boolean,
     onDismissRequest: () -> Unit,
@@ -533,8 +534,8 @@ private fun PledgeLoanDetailBottomSheet(
     // 新增擔保品表單狀態
     var colSource by remember { mutableStateOf(PledgeCollateralSource.ACCOUNT_INVENTORY) }
     var colQuery by remember { mutableStateOf("") }
-    var colSymbol by remember { mutableStateOf(inventoryHoldings.firstOrNull()?.stockSymbol.orEmpty()) }
-    var colName by remember { mutableStateOf(inventoryHoldings.firstOrNull()?.stockName.orEmpty()) }
+    var colSymbol by remember { mutableStateOf(pledgeableHoldings.firstOrNull()?.stockSymbol.orEmpty()) }
+    var colName by remember { mutableStateOf(pledgeableHoldings.firstOrNull()?.stockName.orEmpty()) }
     var colSharesInput by remember { mutableStateOf("") }
     var colDate by remember { mutableStateOf(LocalDate.now()) }
     var showColDatePicker by remember { mutableStateOf(false) }
@@ -718,7 +719,7 @@ private fun PledgeLoanDetailBottomSheet(
                     onSourceChange = { src ->
                         colSource = src
                         if (src == PledgeCollateralSource.ACCOUNT_INVENTORY) {
-                            val first = inventoryHoldings.firstOrNull { !it.isShortPosition }
+                            val first = pledgeableHoldings.firstOrNull()
                             colSymbol = first?.stockSymbol.orEmpty()
                             colName = first?.stockName.orEmpty()
                         } else {
@@ -726,7 +727,7 @@ private fun PledgeLoanDetailBottomSheet(
                             colName = ""
                         }
                     },
-                    inventoryHoldings = inventoryHoldings,
+                    pledgeableHoldings = pledgeableHoldings,
                     stockDirectory = stockDirectory,
                     query = colQuery,
                     onQueryChange = { colQuery = it },
@@ -744,8 +745,13 @@ private fun PledgeLoanDetailBottomSheet(
                 )
 
                 val parsedShares = parsePositiveIntShares(colSharesInput)
+                val selectedOption = pledgeableHoldings.firstOrNull {
+                    it.stockSymbol.equals(colSymbol, ignoreCase = true)
+                }
+                val sharesWithinCap = colSource != PledgeCollateralSource.ACCOUNT_INVENTORY ||
+                    (selectedOption != null && parsedShares != null && parsedShares <= selectedOption.pledgeableShares)
                 val symbolValid = colSymbol.trim().isNotEmpty()
-                val formValid = symbolValid && parsedShares != null
+                val formValid = symbolValid && parsedShares != null && sharesWithinCap
 
                 Button(
                     onClick = {
@@ -954,10 +960,13 @@ private fun PledgeLoanDetailBottomSheet(
     }
 
     collateralPendingRelease?.let { target ->
+        val displayShares = summary.collateralValuations
+            .firstOrNull { it.collateral.id == target.id }
+            ?.adjustedShares ?: target.shares
         val sharesDisplay = if (isPrivacyMode) {
             "••••"
         } else {
-            target.shares.stripTrailingZeros().toPlainString()
+            displayShares.stripTrailingZeros().toPlainString()
         }
         AlertDialog(
             onDismissRequest = { collateralPendingRelease = null },
@@ -1053,7 +1062,7 @@ private fun PledgeLoanDetailBottomSheet(
 @Composable
 fun PledgeLoanEditorBottomSheet(
     initialLoan: PledgeLoan?,
-    inventoryHoldings: List<InventoryHoldingUiModel>,
+    pledgeableHoldings: List<PledgeableHoldingOption>,
     stockDirectory: List<StockSuggestionUiModel>,
     onDismissRequest: () -> Unit,
     onSaveLoan: (
@@ -1100,10 +1109,10 @@ fun PledgeLoanEditorBottomSheet(
     var colSource by remember { mutableStateOf(PledgeCollateralSource.ACCOUNT_INVENTORY) }
     var colQuery by remember { mutableStateOf("") }
     var colSymbol by remember {
-        mutableStateOf(inventoryHoldings.firstOrNull { !it.isShortPosition }?.stockSymbol.orEmpty())
+        mutableStateOf(pledgeableHoldings.firstOrNull()?.stockSymbol.orEmpty())
     }
     var colName by remember {
-        mutableStateOf(inventoryHoldings.firstOrNull { !it.isShortPosition }?.stockName.orEmpty())
+        mutableStateOf(pledgeableHoldings.firstOrNull()?.stockName.orEmpty())
     }
     var colSharesInput by remember { mutableStateOf("") }
     var initialDrawInput by remember { mutableStateOf("") }
@@ -1118,7 +1127,13 @@ fun PledgeLoanEditorBottomSheet(
     val parsedCall = parsePositiveDecimal(callRatioInput)
     val ratioRelationValid = parsedWarning != null && parsedCall != null && parsedCall < parsedWarning
     val parsedInitColShares = if (colSharesInput.isBlank()) null else parsePositiveIntShares(colSharesInput)
-    val colSharesError = colSharesInput.isNotBlank() && parsedInitColShares == null
+    val selectedInitHolding = pledgeableHoldings.firstOrNull {
+        it.stockSymbol.equals(colSymbol, ignoreCase = true)
+    }
+    val colSharesWithinCap = colSharesInput.isBlank() ||
+        colSource != PledgeCollateralSource.ACCOUNT_INVENTORY ||
+        (selectedInitHolding != null && parsedInitColShares != null && parsedInitColShares <= selectedInitHolding.pledgeableShares)
+    val colSharesError = colSharesInput.isNotBlank() && (parsedInitColShares == null || !colSharesWithinCap)
     val parsedInitDraw = if (initialDrawInput.isBlank()) null else parsePositiveDecimal(initialDrawInput)
     val initDrawError = initialDrawInput.isNotBlank() && parsedInitDraw == null
 
@@ -1234,7 +1249,7 @@ fun PledgeLoanEditorBottomSheet(
                 onSourceChange = { src ->
                     colSource = src
                     if (src == PledgeCollateralSource.ACCOUNT_INVENTORY) {
-                        val first = inventoryHoldings.firstOrNull { !it.isShortPosition }
+                        val first = pledgeableHoldings.firstOrNull()
                         colSymbol = first?.stockSymbol.orEmpty()
                         colName = first?.stockName.orEmpty()
                     } else {
@@ -1242,7 +1257,7 @@ fun PledgeLoanEditorBottomSheet(
                         colName = ""
                     }
                 },
-                inventoryHoldings = inventoryHoldings,
+                pledgeableHoldings = pledgeableHoldings,
                 stockDirectory = stockDirectory,
                 query = colQuery,
                 onQueryChange = { colQuery = it },
@@ -1363,7 +1378,7 @@ fun PledgeLoanEditorBottomSheet(
 private fun CollateralSelectorFields(
     source: PledgeCollateralSource,
     onSourceChange: (PledgeCollateralSource) -> Unit,
-    inventoryHoldings: List<InventoryHoldingUiModel>,
+    pledgeableHoldings: List<PledgeableHoldingOption>,
     stockDirectory: List<StockSuggestionUiModel>,
     query: String,
     onQueryChange: (String) -> Unit,
@@ -1378,17 +1393,16 @@ private fun CollateralSelectorFields(
     showDateButton: Boolean = true,
 ) {
     val colors = InvestLifeTheme.colors
-    val longHoldings = remember(inventoryHoldings) { inventoryHoldings.filter { !it.isShortPosition } }
 
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        item {
+        item(key = "pledge_source_inventory") {
             FilterChip(
                 selected = source == PledgeCollateralSource.ACCOUNT_INVENTORY,
                 onClick = { onSourceChange(PledgeCollateralSource.ACCOUNT_INVENTORY) },
                 label = { Text(stringResource(R.string.pledge_collateral_source_inventory)) },
             )
         }
-        item {
+        item(key = "pledge_source_external") {
             FilterChip(
                 selected = source == PledgeCollateralSource.EXTERNAL,
                 onClick = { onSourceChange(PledgeCollateralSource.EXTERNAL) },
@@ -1398,7 +1412,7 @@ private fun CollateralSelectorFields(
     }
 
     if (source == PledgeCollateralSource.ACCOUNT_INVENTORY) {
-        if (longHoldings.isEmpty()) {
+        if (pledgeableHoldings.isEmpty()) {
             Text(
                 text = stringResource(R.string.pledge_no_inventory_collateral),
                 style = MaterialTheme.typography.bodySmall,
@@ -1406,8 +1420,11 @@ private fun CollateralSelectorFields(
             )
         } else {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(longHoldings, key = { it.stockSymbol }) { h ->
-                    val available = h.shares.subtract(h.pledgedShares).max(BigDecimal.ZERO)
+                itemsIndexed(
+                    items = pledgeableHoldings,
+                    key = { index, h -> "pledge_holding_${h.stockSymbol}_$index" },
+                ) { _, h ->
+                    val available = h.pledgeableShares
                     FilterChip(
                         selected = selectedSymbol.equals(h.stockSymbol, ignoreCase = true),
                         onClick = { onSelectStock(h.stockSymbol, h.stockName) },
@@ -1442,7 +1459,7 @@ private fun CollateralSelectorFields(
         }
         if (suggestions.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(suggestions, key = { it.symbol }) { sug ->
+                items(suggestions, key = { "pledge_sug_${it.symbol}" }) { sug ->
                     FilterChip(
                         selected = selectedSymbol.equals(sug.symbol, ignoreCase = true),
                         onClick = {
@@ -1463,8 +1480,8 @@ private fun CollateralSelectorFields(
         )
     }
 
-    val selectedHolding = longHoldings.firstOrNull { it.stockSymbol.equals(selectedSymbol, ignoreCase = true) }
-    val maxPledgeable = selectedHolding?.let { it.shares.subtract(it.pledgedShares).max(BigDecimal.ZERO) }
+    val selectedHolding = pledgeableHoldings.firstOrNull { it.stockSymbol.equals(selectedSymbol, ignoreCase = true) }
+    val maxPledgeable = selectedHolding?.pledgeableShares
     val parsedShares = parsePositiveIntShares(sharesInput)
     val sharesError = sharesInput.isNotBlank() && (
         parsedShares == null ||

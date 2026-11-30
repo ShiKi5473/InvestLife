@@ -99,12 +99,6 @@ class AccountDetailViewModel @Inject constructor(
     private val twseClosingSyncService: TwseClosingSyncService,
 ) : ViewModel() {
 
-    init {
-        launchCatching {
-            twseClosingSyncService.refreshQuotesSmartly(force = false)
-        }
-    }
-
     private val detailRoute = savedStateHandle.toRoute<AppDestination.AccountDetail>()
     private val accountId: Long = detailRoute.accountId
 
@@ -116,6 +110,13 @@ class AccountDetailViewModel @Inject constructor(
         ),
     )
     private val errorState = MutableStateFlow<String?>(null)
+    private val isUserRefreshingState = MutableStateFlow(false)
+
+    init {
+        launchCatching {
+            twseClosingSyncService.refreshQuotesSmartly(force = false)
+        }
+    }
 
     private val accountFlow: Flow<Account?> = accountRepository.observeAccounts().combine(
         MutableStateFlow(accountId),
@@ -189,10 +190,11 @@ class AccountDetailViewModel @Inject constructor(
         )
     }
 
-    private val controlBundleFlow: Flow<Pair<DetailControlState, String?>> = combine(
+    private val controlBundleFlow: Flow<Triple<DetailControlState, String?, Boolean>> = combine(
         controlState,
         errorState,
-    ) { ctrl, err -> ctrl to err }
+        isUserRefreshingState,
+    ) { ctrl, err, userRefreshing -> Triple(ctrl, err, userRefreshing) }
 
     val uiState: StateFlow<AccountDetailUiState> = combine(
         ledgerBundleFlow,
@@ -200,8 +202,8 @@ class AccountDetailViewModel @Inject constructor(
         pledgeBundleFlow,
         baseStockDirectoryFlow,
         controlBundleFlow,
-    ) { ledger, market, pledgeBundle, baseDirectory, (ctrl, err) ->
-        buildUiState(ledger, market, pledgeBundle, baseDirectory, ctrl, err)
+    ) { ledger, market, pledgeBundle, baseDirectory, (ctrl, err, isUserRefreshing) ->
+        buildUiState(ledger, market, pledgeBundle, baseDirectory, ctrl, err, isUserRefreshing)
     }.flowOn(Dispatchers.Default)
         .catch { e ->
             if (e is CancellationException) throw e
@@ -224,6 +226,7 @@ class AccountDetailViewModel @Inject constructor(
         baseDirectory: List<StockSuggestionUiModel>,
         ctrl: DetailControlState,
         err: String?,
+        isUserRefreshing: Boolean,
     ): AccountDetailUiState {
         val account = ledger.account ?: return AccountDetailUiState(
             isLoading = false,
@@ -513,6 +516,7 @@ class AccountDetailViewModel @Inject constructor(
             holdings = filteredHoldings,
             shortHoldings = filteredShortHoldings,
             isRefreshingQuotes = market.quoteRefresh.isRefreshing,
+            isUserRefreshing = isUserRefreshing,
             lastQuoteUpdatedMillis = market.quoteRefresh.lastUpdatedEpochMillis
                 ?: market.quotes.maxOfOrNull { it.updatedAtEpochMillis }?.takeIf { it > 0L },
             isIntradayQuote = market.quoteRefresh.isIntradaySource,
@@ -762,6 +766,29 @@ class AccountDetailViewModel @Inject constructor(
             loans = pledgeLoanUiModels,
         )
 
+        val spotCashLots = openLongLots.filter { lot ->
+            txById[lot.buyTxId]?.tradeType in TradeType.SPOT_CASH_ORIGIN_TYPES
+        }
+        val spotCashSummaries = applyStockSplitUseCase.adjustHoldings(
+            lots = spotCashLots,
+            allSplits = market.splits,
+            asOfDate = today,
+            adjustCostWithDividendInventory = false,
+        )
+        val pledgeableHoldings = spotCashSummaries
+            .map { summary ->
+                val pledged = pledgedSharesBySymbol[summary.stockSymbol] ?: BigDecimal.ZERO
+                val available = summary.totalShares.subtract(pledged).max(BigDecimal.ZERO)
+                PledgeableHoldingOption(
+                    stockSymbol = summary.stockSymbol,
+                    stockName = nameBySymbol[summary.stockSymbol].orEmpty(),
+                    spotShares = summary.totalShares,
+                    pledgedShares = pledged,
+                    pledgeableShares = available,
+                )
+            }
+            .sortedBy { it.stockSymbol }
+
         return AccountDetailUiState(
             isLoading = false,
             account = account,
@@ -784,6 +811,8 @@ class AccountDetailViewModel @Inject constructor(
             realizedTab = realizedTab,
             dividendTab = dividendTab,
             pledgeTab = pledgeTab,
+            unfilteredLongHoldings = rawHoldings,
+            pledgeableHoldings = pledgeableHoldings,
             isRefreshingQuotes = market.quoteRefresh.isRefreshing,
             errorMessage = err,
         )
@@ -1259,6 +1288,17 @@ class AccountDetailViewModel @Inject constructor(
     fun refreshQuotesNow() {
         launchCatching("更新股價失敗") {
             twseClosingSyncService.refreshQuotesSmartly(force = true)
+        }
+    }
+
+    fun refreshQuotesFromPull() {
+        launchCatching("更新股價失敗") {
+            isUserRefreshingState.value = true
+            try {
+                twseClosingSyncService.refreshQuotesSmartly(force = true)
+            } finally {
+                isUserRefreshingState.value = false
+            }
         }
     }
 

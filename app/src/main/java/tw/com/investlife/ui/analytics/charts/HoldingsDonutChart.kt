@@ -62,6 +62,7 @@ fun HoldingsDonutChart(
     totalAmount: BigDecimal,
     dimensionLabel: String,
     isPrivacyMode: Boolean,
+    selectionKey: Any? = Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = InvestLifeTheme.colors
@@ -98,8 +99,9 @@ fun HoldingsDonutChart(
         }
     }
 
-    var selectedSymbol by remember(displaySlices, dimensionLabel) { mutableStateOf<String?>(null) }
+    var selectedSymbol by remember(selectionKey, dimensionLabel) { mutableStateOf<String?>(null) }
     val selectedSlice = displaySlices.firstOrNull { it.symbol == selectedSymbol }
+    val activeSelectedSymbol = selectedSlice?.symbol
     val othersLabel = stringResource(R.string.analytics_donut_others)
 
     // 繪製與點擊命中測試共用正規化後的 360° 扇形角度
@@ -133,7 +135,7 @@ fun HoldingsDonutChart(
             contentAlignment = Alignment.Center,
         ) {
             val animScales = displaySlices.map { slice ->
-                val isSelected = slice.symbol == selectedSymbol
+                val isSelected = slice.symbol == activeSelectedSymbol
                 val animated by animateFloatAsState(
                     targetValue = if (isSelected) 1.0f else 0.0f,
                     animationSpec = spring(
@@ -170,7 +172,7 @@ fun HoldingsDonutChart(
                                     }
                                     acc += sweep
                                 }
-                                selectedSymbol = if (hitSymbol == selectedSymbol) null else hitSymbol
+                                selectedSymbol = if (hitSymbol == activeSelectedSymbol) null else hitSymbol
                             } else {
                                 selectedSymbol = null
                             }
@@ -195,7 +197,7 @@ fun HoldingsDonutChart(
                     val sweep = normalizedSweeps[index]
                     val color = palette[slice.colorIndex % palette.size]
                     val zoomProgress = animScales[index]
-                    val dimmedAlpha = if (selectedSymbol == null || slice.symbol == selectedSymbol) {
+                    val dimmedAlpha = if (activeSelectedSymbol == null || slice.symbol == activeSelectedSymbol) {
                         1f
                     } else {
                         0.35f
@@ -262,7 +264,7 @@ fun HoldingsDonutChart(
         ) {
             displaySlices.forEach { slice ->
                 val dotColor = palette[slice.colorIndex % palette.size]
-                val isSelected = slice.symbol == selectedSymbol
+                val isSelected = slice.symbol == activeSelectedSymbol
                 val legendTitle = if (slice.symbol == OTHER_SLICE_SYMBOL) {
                     "$othersLabel (${slice.name})"
                 } else {

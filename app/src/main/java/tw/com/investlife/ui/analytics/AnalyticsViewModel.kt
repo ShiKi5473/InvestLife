@@ -5,14 +5,18 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import tw.com.investlife.domain.analytics.AnalyticsPeriod
 import tw.com.investlife.domain.analytics.DonutDimension
 import tw.com.investlife.domain.analytics.HoldingTrendScope
@@ -41,6 +45,7 @@ import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.domain.usecase.AllocateDividendUseCase
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
+import tw.com.investlife.util.runSuspendCatching
 import java.math.BigDecimal
 import java.time.LocalDate
 import javax.inject.Inject
@@ -91,100 +96,119 @@ class AnalyticsViewModel @Inject constructor(
         pledgeRepository.observeAllEvents(),
     ) { loans, events -> loans.size + events.size }
 
-    val uiState: StateFlow<AnalyticsUiState> = combine(
-        ledgerBundleFlow,
-        marketBundleFlow,
-        pledgeTriggerFlow,
-        controls,
-    ) { ledger, market, _, ctrl ->
-        val today = LocalDate.now()
-        val targetAccounts = if (ctrl.selectedAccountId != null) {
-            ledger.accounts.filter { it.id == ctrl.selectedAccountId }
-        } else {
-            ledger.accounts.filter { it.includeInSummary }
-        }
-        val targetIds = targetAccounts.map { it.id }.toSet()
+    private val retryTrigger = MutableStateFlow(0)
 
-        val quoteMap = market.quotes.associateBy { it.symbol }
-        val priceMap = market.quotes.associate { it.symbol to it.lastPrice }
+    fun retry() {
+        retryTrigger.update { it + 1 }
+    }
 
-        val metricsList = targetAccounts.map { account ->
-            calculateAccountMetricsUseCase(
-                accountId = account.id,
-                currentPrices = priceMap,
-                valuationDate = today,
-            )
-        }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val uiState: StateFlow<AnalyticsUiState> = retryTrigger.flatMapLatest {
+        combine(
+            ledgerBundleFlow,
+            marketBundleFlow,
+            pledgeTriggerFlow,
+            controls,
+        ) { ledger, market, _, ctrl ->
+            runSuspendCatching {
+                val today = LocalDate.now()
+                val targetAccounts = if (ctrl.selectedAccountId != null) {
+                    ledger.accounts.filter { it.id == ctrl.selectedAccountId }
+                } else {
+                    ledger.accounts.filter { it.includeInSummary }
+                }
+                val targetIds = targetAccounts.map { it.id }.toSet()
 
-        val filteredCashFlows = ledger.cashFlows.filter { it.accountId in targetIds }
-        val filteredTxs = ledger.transactions.filter { it.accountId in targetIds }
-        val filteredLots = ledger.openLots.filter { it.accountId in targetIds }
-        val filteredMatches = ledger.matches.filter { it.accountId in targetIds }
-        val filteredDividends = market.dividends.filter { it.accountId in targetIds && !it.payDate.isAfter(today) }
-        val filteredSnapshots = market.snapshots.filter { it.accountId in targetIds }
+                val quoteMap = market.quotes.associateBy { it.symbol.trim().uppercase() }
+                val priceMap = market.quotes.associate { it.symbol.trim().uppercase() to it.lastPrice }
 
-        val fundsReport = analyticsCalculator.computeFundsAnalytics(
-            accounts = targetAccounts,
-            cashFlows = filteredCashFlows,
-            accountMetricsList = metricsList,
-            period = ctrl.fundsPeriod,
-            today = today,
-        )
+                val metricsList = targetAccounts.map { account ->
+                    calculateAccountMetricsUseCase(
+                        accountId = account.id,
+                        currentPrices = priceMap,
+                        valuationDate = today,
+                    )
+                }
 
-        val filteredTxById = filteredTxs.associateBy { it.id }
-        val (longFilteredLots, _) = ApplyStockSplitUseCase.partitionLongShort(filteredLots, filteredTxById)
-        val divAllocation = allocateDividendUseCase(
-            dividends = filteredDividends,
-            longOpenLots = longFilteredLots,
-            allSplits = market.splits,
-        )
+                val filteredCashFlows = ledger.cashFlows.filter { it.accountId in targetIds }
+                val filteredTxs = ledger.transactions.filter { it.accountId in targetIds }
+                val filteredLots = ledger.openLots.filter { it.accountId in targetIds }
+                val filteredMatches = ledger.matches.filter { it.accountId in targetIds }
+                val filteredDividends = market.dividends.filter { it.accountId in targetIds && !it.payDate.isAfter(today) }
+                val filteredSnapshots = market.snapshots.filter { it.accountId in targetIds }
 
-        val adjustedHoldings = applyStockSplitUseCase.adjustHoldings(
-            lots = longFilteredLots,
-            allSplits = market.splits,
-            asOfDate = today,
-            receivedDividendsBySymbol = divAllocation.inventoryPortionBySymbol,
-            adjustCostWithDividendInventory = market.prefs.adjustCostWithDividendInventory,
-        )
+                val fundsReport = analyticsCalculator.computeFundsAnalytics(
+                    accounts = targetAccounts,
+                    cashFlows = filteredCashFlows,
+                    accountMetricsList = metricsList,
+                    period = ctrl.fundsPeriod,
+                    today = today,
+                )
 
-        val holdingsReport = analyticsCalculator.computeHoldingsAnalytics(
-            holdings = adjustedHoldings,
-            transactions = filteredTxs,
-            matches = filteredMatches,
-            snapshots = filteredSnapshots,
-            quotes = quoteMap,
-            trendScope = ctrl.trendScope,
-            selectedTrendSymbol = ctrl.selectedTrendSymbol,
-            trendPeriod = ctrl.trendPeriod,
-            donutDimension = ctrl.donutDimension,
-            today = today,
-        )
+                val filteredTxById = filteredTxs.associateBy { it.id }
+                val (longFilteredLots, _) = ApplyStockSplitUseCase.partitionLongShort(filteredLots, filteredTxById)
+                val divAllocation = allocateDividendUseCase(
+                    dividends = filteredDividends,
+                    longOpenLots = longFilteredLots,
+                    allSplits = market.splits,
+                )
 
-        AnalyticsUiState(
-            isLoading = false,
-            mode = ctrl.mode,
-            selectedAccountId = ctrl.selectedAccountId,
-            accounts = ledger.accounts,
-            fundsPeriod = ctrl.fundsPeriod,
-            trendPeriod = ctrl.trendPeriod,
-            trendScope = ctrl.trendScope,
-            selectedTrendSymbol = ctrl.selectedTrendSymbol,
-            donutDimension = ctrl.donutDimension,
-            isPrivacyMode = market.prefs.privacyMaskEnabled,
-            fundsReport = fundsReport,
-            holdingsReport = holdingsReport,
-        )
-    }.flowOn(Dispatchers.Default)
-        .catch { e ->
-            if (e is CancellationException) throw e
-            emit(
+                val adjustedHoldings = applyStockSplitUseCase.adjustHoldings(
+                    lots = longFilteredLots,
+                    allSplits = market.splits,
+                    asOfDate = today,
+                    receivedDividendsBySymbol = divAllocation.inventoryPortionBySymbol,
+                    adjustCostWithDividendInventory = market.prefs.adjustCostWithDividendInventory,
+                )
+
+                val holdingsReport = analyticsCalculator.computeHoldingsAnalytics(
+                    holdings = adjustedHoldings,
+                    transactions = filteredTxs,
+                    matches = filteredMatches,
+                    snapshots = filteredSnapshots,
+                    quotes = quoteMap,
+                    trendScope = ctrl.trendScope,
+                    selectedTrendSymbol = ctrl.selectedTrendSymbol,
+                    trendPeriod = ctrl.trendPeriod,
+                    donutDimension = ctrl.donutDimension,
+                    today = today,
+                )
+
                 AnalyticsUiState(
                     isLoading = false,
+                    mode = ctrl.mode,
+                    selectedAccountId = ctrl.selectedAccountId,
+                    accounts = ledger.accounts,
+                    fundsPeriod = ctrl.fundsPeriod,
+                    trendPeriod = ctrl.trendPeriod,
+                    trendScope = ctrl.trendScope,
+                    selectedTrendSymbol = ctrl.selectedTrendSymbol,
+                    donutDimension = ctrl.donutDimension,
+                    isPrivacyMode = market.prefs.privacyMaskEnabled,
+                    fundsReport = fundsReport,
+                    holdingsReport = holdingsReport,
+                )
+            }.getOrElse {
+                AnalyticsUiState(
+                    isLoading = false,
+                    hasLoadError = true,
                     errorMessage = "無法載入投資分析資料，請稍後再試。",
-                ),
-            )
+                )
+            }
         }
-        .stateIn(
+            .flowOn(Dispatchers.Default)
+            .onStart { emit(AnalyticsUiState(isLoading = true)) }
+            .catch { e ->
+                if (e is CancellationException) throw e
+                emit(
+                    AnalyticsUiState(
+                        isLoading = false,
+                        hasLoadError = true,
+                        errorMessage = "無法載入投資分析資料，請稍後再試。",
+                    ),
+                )
+            }
+    }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = AnalyticsUiState(),

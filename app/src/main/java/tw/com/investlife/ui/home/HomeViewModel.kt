@@ -61,6 +61,7 @@ class HomeViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val actionErrorState = MutableStateFlow<String?>(null)
+    private val isUserRefreshingState = MutableStateFlow(false)
 
     private val baseDataFlow: Flow<HomeDataBundle> = combine(
         combine(
@@ -94,8 +95,8 @@ class HomeViewModel @Inject constructor(
         stockQuoteRepository.observeAllQuotes(),
         userPreferencesRepository.preferencesFlow,
         twseClosingSyncService.refreshState,
-        actionErrorState,
-    ) { bundle, quotes, prefs, quoteRefresh, errorMsg ->
+        combine(actionErrorState, isUserRefreshingState) { err, userRefreshing -> err to userRefreshing },
+    ) { bundle, quotes, prefs, quoteRefresh, (errorMsg, isUserRefreshing) ->
         val today = LocalDate.now()
         val quoteMap = quotes.associateBy { it.symbol.trim().uppercase() }
         val currentPriceMap = quotes.associate { it.symbol.trim().uppercase() to it.lastPrice }
@@ -247,6 +248,7 @@ class HomeViewModel @Inject constructor(
             isPrivacyMode = prefs.privacyMaskEnabled,
             themeMode = prefs.themeMode,
             isRefreshingQuotes = quoteRefresh.isRefreshing,
+            isUserRefreshing = isUserRefreshing,
             lastQuoteUpdatedMillis = quoteRefresh.lastUpdatedEpochMillis
                 ?: quotes.maxOfOrNull { it.updatedAtEpochMillis }?.takeIf { it > 0L },
             isIntradayQuote = quoteRefresh.isIntradaySource,
@@ -298,6 +300,17 @@ class HomeViewModel @Inject constructor(
     fun refreshQuotesNow() {
         launchCatching {
             twseClosingSyncService.refreshQuotesSmartly(force = true)
+        }
+    }
+
+    fun refreshQuotesFromPull() {
+        launchCatching {
+            isUserRefreshingState.value = true
+            try {
+                twseClosingSyncService.refreshQuotesSmartly(force = true)
+            } finally {
+                isUserRefreshingState.value = false
+            }
         }
     }
 

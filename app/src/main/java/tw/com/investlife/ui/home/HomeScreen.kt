@@ -114,6 +114,7 @@ fun HomeScreen(
     onOpenStockSplitManage: () -> Unit,
     onOpenSettings: () -> Unit,
     onRefreshQuotes: () -> Unit = {},
+    onPullToRefreshQuotes: () -> Unit = onRefreshQuotes,
     onClearError: () -> Unit = {},
     onOpenAccountDetailWithTab: (Long, AccountDetailTab) -> Unit = { accountId, _ -> onOpenAccountDetail(accountId) },
     modifier: Modifier = Modifier,
@@ -316,8 +317,8 @@ fun HomeScreen(
             },
         ) { innerPadding ->
             PullToRefreshBox(
-                isRefreshing = uiState.isRefreshingQuotes,
-                onRefresh = onRefreshQuotes,
+                isRefreshing = uiState.isUserRefreshing,
+                onRefresh = onPullToRefreshQuotes,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),

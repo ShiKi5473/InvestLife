@@ -145,8 +145,18 @@ data class InventoryTabState(
     val holdings: List<InventoryHoldingUiModel> = emptyList(),
     val shortHoldings: List<InventoryHoldingUiModel> = emptyList(),
     val isRefreshingQuotes: Boolean = false,
+    val isUserRefreshing: Boolean = false,
     val lastQuoteUpdatedMillis: Long? = null,
     val isIntradayQuote: Boolean = false,
+)
+
+@Immutable
+data class PledgeableHoldingOption(
+    val stockSymbol: String,
+    val stockName: String,
+    val spotShares: BigDecimal,
+    val pledgedShares: BigDecimal,
+    val pledgeableShares: BigDecimal,
 )
 
 @Immutable
@@ -244,6 +254,61 @@ data class AccountDetailUiState(
     val realizedTab: RealizedTabState = RealizedTabState(),
     val dividendTab: DividendTabState = DividendTabState(),
     val pledgeTab: PledgeTabState = PledgeTabState(),
+    val unfilteredLongHoldings: List<InventoryHoldingUiModel> = emptyList(),
+    val pledgeableHoldings: List<PledgeableHoldingOption> = emptyList(),
     val isRefreshingQuotes: Boolean = false,
     val errorMessage: String? = null,
 )
+
+fun resolveInitialCloseTradeType(
+    holding: SellableHoldingOption?,
+    isShortPosition: Boolean,
+): tw.com.investlife.domain.model.TradeType {
+    val origins = holding?.lotOriginTypeById?.values.orEmpty()
+    return if (isShortPosition) {
+        when {
+            origins.any {
+                it == tw.com.investlife.domain.model.TradeType.SELL_SHORT ||
+                    it == tw.com.investlife.domain.model.TradeType.DAY_TRADE_SHORT_SELL
+            } -> tw.com.investlife.domain.model.TradeType.BUY_SHORT
+            origins.any { it == tw.com.investlife.domain.model.TradeType.DAY_TRADE_SELL_FIRST } ->
+                tw.com.investlife.domain.model.TradeType.DAY_TRADE_BUY_FIRST
+            else -> tw.com.investlife.domain.model.TradeType.BUY_SHORT
+        }
+    } else {
+        when {
+            origins.any { it in tw.com.investlife.domain.model.TradeType.SPOT_CASH_ORIGIN_TYPES } ->
+                tw.com.investlife.domain.model.TradeType.SELL_CASH
+            origins.any {
+                it == tw.com.investlife.domain.model.TradeType.BUY_MARGIN ||
+                    it == tw.com.investlife.domain.model.TradeType.DAY_TRADE_MARGIN_BUY
+            } -> tw.com.investlife.domain.model.TradeType.SELL_MARGIN
+            else -> tw.com.investlife.domain.model.TradeType.SELL_CASH
+        }
+    }
+}
+
+fun resolveInitialAddTradeType(
+    holding: SellableHoldingOption?,
+    isShortPosition: Boolean,
+): tw.com.investlife.domain.model.TradeType {
+    val origins = holding?.lotOriginTypeById?.values.orEmpty()
+    return if (isShortPosition) {
+        if (origins.isNotEmpty() && origins.all { it == tw.com.investlife.domain.model.TradeType.DAY_TRADE_SELL_FIRST }) {
+            tw.com.investlife.domain.model.TradeType.DAY_TRADE_SELL_FIRST
+        } else {
+            tw.com.investlife.domain.model.TradeType.SELL_SHORT
+        }
+    } else {
+        val hasSpot = origins.any { it in tw.com.investlife.domain.model.TradeType.SPOT_CASH_ORIGIN_TYPES }
+        val hasMargin = origins.any {
+            it == tw.com.investlife.domain.model.TradeType.BUY_MARGIN ||
+                it == tw.com.investlife.domain.model.TradeType.DAY_TRADE_MARGIN_BUY
+        }
+        if (!hasSpot && hasMargin) {
+            tw.com.investlife.domain.model.TradeType.BUY_MARGIN
+        } else {
+            tw.com.investlife.domain.model.TradeType.BUY_CASH
+        }
+    }
+}
