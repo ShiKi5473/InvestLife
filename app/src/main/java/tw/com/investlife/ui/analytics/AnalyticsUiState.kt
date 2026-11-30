@@ -1,6 +1,8 @@
 package tw.com.investlife.ui.analytics
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
+import tw.com.investlife.R
 import tw.com.investlife.domain.analytics.AnalyticsPeriod
 import tw.com.investlife.domain.analytics.DonutDimension
 import tw.com.investlife.domain.analytics.FundsAnalyticsReport
@@ -8,9 +10,9 @@ import tw.com.investlife.domain.analytics.HoldingTrendScope
 import tw.com.investlife.domain.analytics.HoldingsAnalyticsReport
 import tw.com.investlife.domain.model.Account
 
-enum class AnalyticsMode(val label: String) {
-    FUNDS("帳戶資金分析"),
-    HOLDINGS("庫存損益分析"),
+enum class AnalyticsMode(@param:StringRes val labelRes: Int) {
+    FUNDS(R.string.analytics_mode_funds),
+    HOLDINGS(R.string.analytics_mode_holdings),
 }
 
 @Immutable

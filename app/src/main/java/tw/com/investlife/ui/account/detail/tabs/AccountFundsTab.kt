@@ -86,7 +86,7 @@ fun AccountFundsTab(
     ) {
         item(key = "funds_summary", contentType = "FundsSummary") {
             MetricCard(
-                title = "帳戶資金概況",
+                title = stringResource(R.string.funds_summary_title),
                 featured = true,
             ) {
                 Row(
@@ -95,7 +95,7 @@ fun AccountFundsTab(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "總存入",
+                            text = stringResource(R.string.funds_total_deposited),
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
@@ -108,7 +108,7 @@ fun AccountFundsTab(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "總提領",
+                            text = stringResource(R.string.funds_total_withdrawn),
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
@@ -128,7 +128,7 @@ fun AccountFundsTab(
                 ) {
                     Column {
                         Text(
-                            text = "帳戶現金餘額",
+                            text = stringResource(R.string.funds_cash_balance),
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
@@ -141,7 +141,7 @@ fun AccountFundsTab(
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
-                            text = "可提領盈餘",
+                            text = stringResource(R.string.funds_withdrawable_profit),
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
@@ -190,7 +190,7 @@ fun AccountFundsTab(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "自有本金",
+                                    text = stringResource(R.string.pledge_own_capital),
                                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                                     color = colors.textSecondary,
                                 )
@@ -216,7 +216,7 @@ fun AccountFundsTab(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "融資借款",
+                                    text = stringResource(R.string.pledge_margin_loan),
                                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                                     color = colors.textSecondary,
                                 )
@@ -235,9 +235,9 @@ fun AccountFundsTab(
 
         if (state.items.isEmpty()) {
             item(key = "funds_empty", contentType = "EmptyState") {
-                MetricCard(title = "尚無資金進出明細") {
+                MetricCard(title = stringResource(R.string.funds_empty_title)) {
                     Text(
-                        text = "點擊右下角「+」新增本金存入、回補提領或盈餘／本金提領紀錄。",
+                        text = stringResource(R.string.funds_empty_desc),
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.textSecondary,
                     )
@@ -308,7 +308,7 @@ fun AccountFundsTab(
         } ?: 1
         AlertDialog(
             onDismissRequest = { cashFlowPendingDelete = null },
-            title = { Text("確認刪除資金紀錄") },
+            title = { Text(stringResource(R.string.funds_delete_confirm_title)) },
             text = {
                 val baseMsg = "確定刪除 ${target.date.format(dateFormatter)} 的${target.type.toDisplayLabel()}（NT$ ${target.amount.toPlainString()}）？"
                 val message = if (groupCount > 1) {
@@ -325,11 +325,11 @@ fun AccountFundsTab(
                         cashFlowPendingDelete = null
                     },
                 ) {
-                    Text("確認刪除", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.common_confirm_delete), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { cashFlowPendingDelete = null }) { Text("取消") }
+                TextButton(onClick = { cashFlowPendingDelete = null }) { Text(stringResource(R.string.common_cancel)) }
             },
         )
     }

@@ -241,7 +241,7 @@ fun AccountPledgeTab(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "自有本金",
+                            text = stringResource(R.string.pledge_own_capital),
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
@@ -267,7 +267,7 @@ fun AccountPledgeTab(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "融資借款",
+                            text = stringResource(R.string.pledge_margin_loan),
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
@@ -546,7 +546,7 @@ private fun PledgeLoanDetailBottomSheet(
                 modifier = Modifier.weight(1f),
             ) {
                 Icon(Icons.Rounded.Edit, contentDescription = null)
-                Text(" 編輯")
+                Text(" ${stringResource(R.string.pledge_edit_action)}")
             }
             OutlinedButton(
                 onClick = {
@@ -789,7 +789,7 @@ private fun PledgeLoanDetailBottomSheet(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     isError = eventAmountInput.isNotBlank() && parsedAmt == null,
                     supportingText = if (eventAmountInput.isNotBlank() && parsedAmt == null) {
-                        { Text("請輸入大於 0 的數字") }
+                        { Text(stringResource(R.string.pledge_error_positive_number)) }
                     } else {
                         null
                     },
@@ -879,8 +879,13 @@ private fun PledgeLoanDetailBottomSheet(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.textPrimary,
                             )
+                            val cashLinkedLabel = if (ev.affectsAccountCash) {
+                                stringResource(R.string.pledge_affects_cash_yes)
+                            } else {
+                                stringResource(R.string.pledge_affects_cash_no)
+                            }
                             val meta = buildList {
-                                add(if (ev.affectsAccountCash) "連動帳戶現金" else "不連動帳戶現金")
+                                add(cashLinkedLabel)
                                 if (ev.note.isNotBlank()) add(ev.note)
                             }.joinToString(" · ")
                             Text(
@@ -899,7 +904,7 @@ private fun PledgeLoanDetailBottomSheet(
                             IconButton(onClick = { onDeleteEvent(ev.id) }) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "刪除事件",
+                                    contentDescription = stringResource(R.string.pledge_delete_event_desc),
                                     tint = colors.textSecondary,
                                 )
                             }
@@ -928,7 +933,7 @@ private fun PledgeLoanDetailBottomSheet(
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("取消")
+                    Text(stringResource(R.string.common_cancel))
                 }
             },
         )
@@ -1044,7 +1049,7 @@ fun PledgeLoanEditorBottomSheet(
         } else {
             stringResource(R.string.pledge_add_loan)
         },
-        subtitle = "追蹤質押維持率、擔保品與資金利息成本",
+        subtitle = stringResource(R.string.pledge_editor_subtitle),
     ) {
         OutlinedTextField(
             value = lender,
@@ -1125,7 +1130,7 @@ fun PledgeLoanEditorBottomSheet(
             }
             if (maturityDate != null) {
                 TextButton(onClick = { maturityDate = null }) {
-                    Text("清除")
+                    Text(stringResource(R.string.common_clear))
                 }
             }
         }
@@ -1133,7 +1138,7 @@ fun PledgeLoanEditorBottomSheet(
         if (!isEdit) {
             HorizontalDivider(color = colors.cardBorder)
             Text(
-                text = "初始擔保品（選填）",
+                text = stringResource(R.string.pledge_initial_collateral_optional),
                 style = MaterialTheme.typography.titleSmall,
                 color = colors.textPrimary,
             )
@@ -1308,7 +1313,7 @@ private fun CollateralSelectorFields(
     if (source == PledgeCollateralSource.ACCOUNT_INVENTORY) {
         if (longHoldings.isEmpty()) {
             Text(
-                text = "目前帳戶無可供設質的多方現股／融資庫存。",
+                text = stringResource(R.string.pledge_no_inventory_collateral),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textSecondary,
             )
@@ -1392,7 +1397,7 @@ private fun CollateralSelectorFields(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             isError = sharesError,
             supportingText = if (sharesError) {
-                { Text("股數須為正整數且不可超過可質押上限") }
+                { Text(stringResource(R.string.pledge_collateral_shares_error)) }
             } else {
                 null
             },
@@ -1431,12 +1436,12 @@ private fun UtcDatePickerDialog(
                     onConfirm(picked)
                 },
             ) {
-                Text("確定")
+                Text(stringResource(R.string.common_confirm))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消")
+                Text(stringResource(R.string.common_cancel))
             }
         },
     ) {

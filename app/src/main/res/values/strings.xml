@@ -75,4 +75,149 @@
     <string name="inventory_pledged_badge">已質押 %s 股</string>
     <string name="sell_pledged_cap_notice">已質押 %s 股不可賣出</string>
     <string name="pledge_leverage_summary">自有本金 %1$s · 質押 %2$s · 融資 %3$s</string>
+    <string name="pledge_own_capital">自有本金</string>
+    <string name="pledge_margin_loan">融資借款</string>
+    <string name="pledge_edit_action">編輯</string>
+    <string name="pledge_affects_cash_yes">連動帳戶現金</string>
+    <string name="pledge_affects_cash_no">不連動帳戶現金</string>
+    <string name="pledge_delete_event_desc">刪除事件</string>
+    <string name="pledge_sort_hint">質押借款依狀態（借款中優先）與動用起始日自動排序。</string>
+    <string name="pledge_error_positive_number">請輸入大於 0 的數字</string>
+    <string name="pledge_collateral_shares_error">股數須為正整數且不可超過可質押上限</string>
+    <string name="pledge_initial_collateral_optional">初始擔保品（選填）</string>
+    <string name="pledge_no_inventory_collateral">目前帳戶無可供設質的多方現股／融資庫存。</string>
+    <string name="pledge_editor_subtitle">追蹤質押維持率、擔保品與資金利息成本</string>
+    <string name="pledge_overview_outstanding_prefix">未償 NT$ </string>
+    <string name="pledge_overview_collateral_prefix">擔保 NT$ </string>
+
+    <!-- 共用與導覽列 -->
+    <string name="common_confirm">確定</string>
+    <string name="common_cancel">取消</string>
+    <string name="common_clear">清除</string>
+    <string name="common_back">返回</string>
+    <string name="common_confirm_delete">確認刪除</string>
+    <string name="common_show_amount">顯示金額</string>
+    <string name="common_hide_amount">隱藏金額</string>
+
+    <!-- 帳戶明細頁與篩選／排序 Enum (L7) -->
+    <string name="tab_funds">帳戶資金</string>
+    <string name="tab_inventory">庫存損益</string>
+    <string name="tab_realized">實現損益</string>
+    <string name="tab_dividend">股利發放</string>
+    <string name="filter_all">全部</string>
+    <string name="filter_this_month">本月</string>
+    <string name="filter_three_months">近三月</string>
+    <string name="filter_six_months">近半年</string>
+    <string name="filter_ytd">今年以來</string>
+    <string name="filter_one_year">近一年</string>
+    <string name="sort_dir_desc">由大到小</string>
+    <string name="sort_dir_asc">由小到大</string>
+    <string name="sort_holding_manual">手動排序（長按拖曳）</string>
+    <string name="sort_holding_symbol">股票代號</string>
+    <string name="sort_holding_name">股票名稱</string>
+    <string name="sort_holding_price">即時股價</string>
+    <string name="sort_holding_daily_amount">當日漲跌金額</string>
+    <string name="sort_holding_daily_percent">當日漲跌幅 (%)</string>
+    <string name="sort_holding_today_pnl">今日損益</string>
+    <string name="sort_holding_market_value">持有市值</string>
+    <string name="sort_holding_total_cost">持有總成本</string>
+    <string name="sort_holding_shares">庫存股數</string>
+    <string name="sort_holding_avg_cost">平均成本</string>
+    <string name="sort_holding_unrealized">未實現損益</string>
+    <string name="sort_holding_return_rate">報酬率 (%)</string>
+    <string name="sort_holding_yield">現金殖利率 (%)</string>
+    <string name="sort_cashflow_date_desc">日期新到舊</string>
+    <string name="sort_cashflow_date_asc">日期舊到新</string>
+    <string name="sort_cashflow_amount_desc">金額大到小</string>
+    <string name="sort_cashflow_amount_asc">金額小到大</string>
+    <string name="sort_realized_pnl_desc">實現損益高到低</string>
+    <string name="sort_realized_pnl_asc">實現損益低到高</string>
+    <string name="sort_realized_return_desc">報酬率高到低</string>
+    <string name="sort_realized_cost_desc">持有成本高到低</string>
+    <string name="sort_realized_latest_desc">最近沖銷日</string>
+    <string name="sort_dividend_pay_desc">發放日新到舊</string>
+    <string name="sort_dividend_pay_asc">發放日舊到新</string>
+    <string name="sort_dividend_cash_desc">實領金額高到低</string>
+    <string name="sort_dividend_symbol_asc">股票代號</string>
+
+    <string name="detail_default_title">帳戶明細</string>
+    <string name="detail_add_record">新增紀錄</string>
+    <string name="detail_sort">排序</string>
+    <string name="detail_stock_multi_selected">個股 (%d)</string>
+    <string name="detail_stock_multi">多選個股</string>
+    <string name="detail_search_sheet_title">股票多選搜尋</string>
+    <string name="detail_clear_all">清除全選</string>
+    <string name="detail_search_hint">搜尋代號或名稱</string>
+    <string name="detail_apply_filter"> 套用篩選 (%d)</string>
+    <string name="detail_sort_title_format">%s排序方式</string>
+
+    <!-- 資金與股利分頁 -->
+    <string name="funds_summary_title">帳戶資金概況</string>
+    <string name="funds_total_deposited">總存入</string>
+    <string name="funds_total_withdrawn">總提領</string>
+    <string name="funds_cash_balance">帳戶現金餘額</string>
+    <string name="funds_withdrawable_profit">可提領盈餘</string>
+    <string name="funds_empty_title">尚無資金進出明細</string>
+    <string name="funds_empty_desc">點擊右下角「+」新增本金存入、回補提領或盈餘／本金提領紀錄。</string>
+    <string name="funds_delete_confirm_title">確認刪除資金紀錄</string>
+    <string name="dividend_summary_title">股利發放總計</string>
+    <string name="dividend_net_cash">實收現金股利</string>
+    <string name="dividend_stock_shares">實收股票股利</string>
+    <string name="dividend_empty_title">尚無股利發放紀錄</string>
+    <string name="dividend_empty_desc">點擊右下角「+」新增除權息股利紀錄，單筆達 NT$ 20,000 將自動帶入 2.11% 二代健保試算。</string>
+
+    <!-- 首頁、鎖屏與側邊選單 -->
+    <string name="home_open_drawer">開啟功能選單</string>
+    <string name="home_title">台股資產總覽</string>
+    <string name="home_toggle_theme">切換深淺主題</string>
+    <string name="home_add_account">新增證券帳戶</string>
+    <string name="home_drawer_analysis">投資分析</string>
+    <string name="home_drawer_calculator">損益試算機</string>
+    <string name="home_drawer_split">股票分割管理</string>
+    <string name="home_drawer_settings">系統設定</string>
+    <string name="home_quick_analysis_title">投資分析</string>
+    <string name="home_quick_analysis_subtitle">資產配置與報酬趨勢</string>
+    <string name="home_quick_analysis_hint">點擊查看彙總圖表</string>
+    <string name="home_quick_dividend_title">本月預估股利 (%s)</string>
+    <string name="home_accounts_section">證券帳戶 (%d)</string>
+    <string name="home_add_account_btn">新增帳戶</string>
+    <string name="home_empty_accounts_title">尚無證券帳戶</string>
+    <string name="home_empty_accounts_desc">點擊此卡片或右下角「+」建立您的第一個台股證券帳戶，支援自訂券商折數與低消。</string>
+    <string name="home_recent_tx_header">最近交易（近 5 筆）</string>
+    <string name="home_empty_tx_title">尚無交易紀錄</string>
+    <string name="home_empty_tx_desc">進入任一帳戶即可快速新增買進、賣出與股利發放紀錄。</string>
+
+    <string name="main_brand_logo_desc">InvestLife 品牌標誌</string>
+    <string name="main_biometric_icon_desc">生物辨識鎖定</string>
+    <string name="main_locked_title">InvestLife 已鎖定</string>
+    <string name="main_locked_subtitle">為保護資產隱私，請透過指紋或裝置密碼解鎖</string>
+    <string name="main_unlock_button">立即驗證解鎖</string>
+    <string name="main_recents_hidden_label">多工預覽已隱藏 · 資產隱私保護中</string>
+
+    <!-- 投資分析頁 -->
+    <string name="analytics_mode_funds">帳戶資金分析</string>
+    <string name="analytics_mode_holdings">庫存損益分析</string>
+    <string name="analytics_title">視覺化投資分析</string>
+    <string name="analytics_all_accounts">全部彙總帳戶</string>
+    <string name="analytics_funds_insight_title">資金洞察與健康診斷</string>
+    <string name="analytics_total_net_asset">彙總淨資產</string>
+    <string name="analytics_outstanding_liabilities">未償借款</string>
+    <string name="analytics_net_inflow">淨流入／淨提領</string>
+    <string name="analytics_deposited_withdrawn">總存入 / 總提領</string>
+    <string name="analytics_funds_bar_title">期間資金淨流動長條圖</string>
+    <string name="analytics_funds_line_title">累積淨投入資金趨勢</string>
+    <string name="analytics_holdings_insight_title">持股洞察與集中度分析</string>
+    <string name="analytics_holdings_trend_title">期間績效與市值趨勢 (DailySnapshot)</string>
+    <string name="analytics_holdings_donut_title">持股占比分布（點擊扇形高亮）</string>
+
+    <!-- 帳戶編輯與系統工具 -->
+    <string name="editor_title_edit">編輯證券帳戶</string>
+    <string name="editor_title_add">新增證券帳戶</string>
+    <string name="editor_save_edit">儲存帳戶變更</string>
+    <string name="editor_save_add">建立證券帳戶</string>
+    <string name="editor_section_basic">基本設定</string>
+    <string name="editor_section_rates">券商費率與融資券設定</string>
+    <string name="settings_title">系統與帳務設定</string>
+    <string name="calculator_title">台股損益試算機</string>
+    <string name="splits_title">股票分割與反分割管理</string>
 </resources>

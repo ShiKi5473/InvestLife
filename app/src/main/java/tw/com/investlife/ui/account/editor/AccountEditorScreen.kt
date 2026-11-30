@@ -44,8 +44,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import tw.com.investlife.R
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.time.Instant
@@ -105,14 +107,14 @@ fun AccountEditorScreen(
                     IconButton(onClick = onNavigateBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "返回",
+                            contentDescription = stringResource(R.string.common_back),
                             tint = colors.textPrimary,
                         )
                     }
                 },
                 title = {
                     Text(
-                        text = if (uiState.isEditMode) "編輯證券帳戶" else "新增證券帳戶",
+                        text = stringResource(if (uiState.isEditMode) R.string.editor_title_edit else R.string.editor_title_add),
                         style = MaterialTheme.typography.titleLarge,
                         color = colors.textPrimary,
                     )
@@ -135,7 +137,7 @@ fun AccountEditorScreen(
                     shape = RoundedCornerShape(14.dp),
                 ) {
                     Text(
-                        text = if (uiState.isEditMode) "儲存帳戶變更" else "建立證券帳戶",
+                        text = stringResource(if (uiState.isEditMode) R.string.editor_save_edit else R.string.editor_save_add),
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
@@ -151,7 +153,7 @@ fun AccountEditorScreen(
             verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
         ) {
             // 第一段：基本設定
-            MetricCard(title = "基本設定") {
+            MetricCard(title = stringResource(R.string.editor_section_basic)) {
                 OutlinedTextField(
                     value = uiState.name,
                     onValueChange = onNameChange,
@@ -218,7 +220,7 @@ fun AccountEditorScreen(
             }
 
             // 第二段：券商費率設定
-            MetricCard(title = "券商費率與融資券設定") {
+            MetricCard(title = stringResource(R.string.editor_section_rates)) {
                 OutlinedTextField(
                     value = uiState.feeDiscountInput,
                     onValueChange = onFeeDiscountChange,
@@ -344,12 +346,12 @@ fun AccountEditorScreen(
                         showDatePicker = false
                     },
                 ) {
-                    Text("確定")
+                    Text(stringResource(R.string.common_confirm))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDatePicker = false }) {
-                    Text("取消")
+                    Text(stringResource(R.string.common_cancel))
                 }
             },
         ) {

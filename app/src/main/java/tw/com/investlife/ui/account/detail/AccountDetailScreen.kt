@@ -58,8 +58,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import tw.com.investlife.R
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.PledgeCollateral
 import tw.com.investlife.domain.model.PledgeCollateralSource
@@ -197,14 +199,14 @@ fun AccountDetailScreen(
                     IconButton(onClick = onNavigateBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "返回",
+                            contentDescription = stringResource(R.string.common_back),
                             tint = colors.textPrimary,
                         )
                     }
                 },
                 title = {
                     Text(
-                        text = uiState.account?.name ?: "帳戶明細",
+                        text = uiState.account?.name ?: stringResource(R.string.detail_default_title),
                         style = MaterialTheme.typography.titleLarge,
                         color = colors.textPrimary,
                         maxLines = 1,
@@ -220,7 +222,9 @@ fun AccountDetailScreen(
                             } else {
                                 Icons.Rounded.Visibility
                             },
-                            contentDescription = if (uiState.isPrivacyMode) "顯示金額" else "隱藏金額",
+                            contentDescription = stringResource(
+                                if (uiState.isPrivacyMode) R.string.common_show_amount else R.string.common_hide_amount,
+                            ),
                             tint = colors.textSecondary,
                         )
                     }
@@ -236,7 +240,7 @@ fun AccountDetailScreen(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
-                    contentDescription = "新增紀錄",
+                    contentDescription = stringResource(R.string.detail_add_record),
                 )
             }
         },
@@ -250,13 +254,14 @@ fun AccountDetailScreen(
                         AccountDetailTab.DIVIDEND -> Icons.Rounded.Payments
                         AccountDetailTab.PLEDGE -> Icons.Rounded.Lock
                     }
+                    val tabLabel = stringResource(tab.labelRes)
                     NavigationBarItem(
                         selected = uiState.selectedTab == tab,
                         onClick = { onSelectTab(tab) },
-                        icon = { Icon(icon, contentDescription = tab.label) },
+                        icon = { Icon(icon, contentDescription = tabLabel) },
                         label = {
                             Text(
-                                text = tab.label,
+                                text = tabLabel,
                                 style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -478,7 +483,7 @@ private fun SharedFilterToolbar(
                 leadingIcon = {
                     Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = null)
                 },
-                label = { Text("排序") },
+                label = { Text(stringResource(R.string.detail_sort)) },
             )
         }
         if (showStockFilter) {
@@ -490,7 +495,13 @@ private fun SharedFilterToolbar(
                         Icon(Icons.Rounded.Search, contentDescription = null)
                     },
                     label = {
-                        Text(if (selectedStockCount > 0) "個股 ($selectedStockCount)" else "多選個股")
+                        Text(
+                            if (selectedStockCount > 0) {
+                                stringResource(R.string.detail_stock_multi_selected, selectedStockCount)
+                            } else {
+                                stringResource(R.string.detail_stock_multi)
+                            },
+                        )
                     },
                 )
             }
@@ -499,7 +510,7 @@ private fun SharedFilterToolbar(
             FilterChip(
                 selected = dateRangeFilter == range,
                 onClick = { onSelectDateRange(range) },
-                label = { Text(range.label) },
+                label = { Text(stringResource(range.labelRes)) },
             )
         }
     }
@@ -526,17 +537,17 @@ private fun MultiStockSearchBottomSheet(
 
     AppBottomSheet(
         onDismissRequest = onDismissRequest,
-        title = "股票多選搜尋",
+        title = stringResource(R.string.detail_search_sheet_title),
         headerAction = {
             TextButton(onClick = { selection = emptySet() }) {
-                Text("清除全選")
+                Text(stringResource(R.string.detail_clear_all))
             }
         },
     ) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            label = { Text("搜尋代號或名稱") },
+            label = { Text(stringResource(R.string.detail_search_hint)) },
             singleLine = true,
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
             modifier = Modifier.fillMaxWidth(),
@@ -578,7 +589,7 @@ private fun MultiStockSearchBottomSheet(
             shape = RoundedCornerShape(12.dp),
         ) {
             Icon(Icons.Rounded.Check, contentDescription = null)
-            Text(" 套用篩選 (${selection.size})")
+            Text(stringResource(R.string.detail_apply_filter, selection.size))
         }
     }
 }
@@ -595,13 +606,13 @@ private fun ContextualSortBottomSheet(
 ) {
     AppBottomSheet(
         onDismissRequest = onDismissRequest,
-        title = "${uiState.selectedTab.label}排序方式",
+        title = stringResource(R.string.detail_sort_title_format, stringResource(uiState.selectedTab.labelRes)),
     ) {
         when (uiState.selectedTab) {
             AccountDetailTab.FUNDS -> {
                 CashFlowSortOption.entries.forEach { option ->
                     SortOptionRow(
-                        label = option.label,
+                        label = stringResource(option.labelRes),
                         selected = uiState.cashFlowSort == option,
                         onClick = {
                             onUpdateCashFlowSort(option)
@@ -620,7 +631,7 @@ private fun ContextualSortBottomSheet(
                         FilterChip(
                             selected = uiState.holdingSortDirection == dir,
                             onClick = { onUpdateHoldingSort(uiState.holdingSortField, dir) },
-                            label = { Text(dir.label) },
+                            label = { Text(stringResource(dir.labelRes)) },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -633,7 +644,7 @@ private fun ContextualSortBottomSheet(
                 ) {
                     items(HoldingSortField.entries, key = { it.name }) { field ->
                         SortOptionRow(
-                            label = field.label,
+                            label = stringResource(field.labelRes),
                             selected = uiState.holdingSortField == field,
                             onClick = {
                                 onUpdateHoldingSort(field, uiState.holdingSortDirection)
@@ -647,7 +658,7 @@ private fun ContextualSortBottomSheet(
             AccountDetailTab.REALIZED -> {
                 RealizedSortOption.entries.forEach { option ->
                     SortOptionRow(
-                        label = option.label,
+                        label = stringResource(option.labelRes),
                         selected = uiState.realizedSort == option,
                         onClick = {
                             onUpdateRealizedSort(option)
@@ -660,7 +671,7 @@ private fun ContextualSortBottomSheet(
             AccountDetailTab.DIVIDEND -> {
                 DividendSortOption.entries.forEach { option ->
                     SortOptionRow(
-                        label = option.label,
+                        label = stringResource(option.labelRes),
                         selected = uiState.dividendSort == option,
                         onClick = {
                             onUpdateDividendSort(option)
@@ -672,7 +683,7 @@ private fun ContextualSortBottomSheet(
 
             AccountDetailTab.PLEDGE -> {
                 Text(
-                    text = "質押借款依狀態（借款中優先）與動用起始日自動排序。",
+                    text = stringResource(R.string.pledge_sort_hint),
                     style = MaterialTheme.typography.bodyMedium,
                     color = InvestLifeTheme.colors.textSecondary,
                 )

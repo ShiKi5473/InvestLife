@@ -1,6 +1,8 @@
 package tw.com.investlife.ui.account.detail
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
+import tw.com.investlife.R
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AdjustedInventoryLot
 import tw.com.investlife.domain.model.CashFlow
@@ -14,68 +16,68 @@ import tw.com.investlife.domain.usecase.PledgeLoanStatusSummary
 import java.math.BigDecimal
 import java.time.LocalDate
 
-enum class AccountDetailTab(val label: String) {
-    FUNDS("帳戶資金"),
-    INVENTORY("庫存損益"),
-    REALIZED("實現損益"),
-    DIVIDEND("股利發放"),
-    PLEDGE("質押借款"),
+enum class AccountDetailTab(@param:StringRes val labelRes: Int) {
+    FUNDS(R.string.tab_funds),
+    INVENTORY(R.string.tab_inventory),
+    REALIZED(R.string.tab_realized),
+    DIVIDEND(R.string.tab_dividend),
+    PLEDGE(R.string.tab_pledge),
 }
 
-enum class DateRangeFilter(val label: String) {
-    ALL("全部"),
-    THIS_MONTH("本月"),
-    THREE_MONTHS("近三月"),
-    SIX_MONTHS("近半年"),
-    YTD("今年以來"),
-    ONE_YEAR("近一年"),
+enum class DateRangeFilter(@param:StringRes val labelRes: Int) {
+    ALL(R.string.filter_all),
+    THIS_MONTH(R.string.filter_this_month),
+    THREE_MONTHS(R.string.filter_three_months),
+    SIX_MONTHS(R.string.filter_six_months),
+    YTD(R.string.filter_ytd),
+    ONE_YEAR(R.string.filter_one_year),
 }
 
-enum class SortDirection(val label: String) {
-    DESC("由大到小"),
-    ASC("由小到大"),
+enum class SortDirection(@param:StringRes val labelRes: Int) {
+    DESC(R.string.sort_dir_desc),
+    ASC(R.string.sort_dir_asc),
 }
 
 /**
  * 庫存損益頁 14 種排序條件
  */
-enum class HoldingSortField(val label: String) {
-    MANUAL("手動排序（長按拖曳）"),
-    STOCK_SYMBOL("股票代號"),
-    STOCK_NAME("股票名稱"),
-    CURRENT_PRICE("即時股價"),
-    DAILY_CHANGE_AMOUNT("當日漲跌金額"),
-    DAILY_CHANGE_PERCENT("當日漲跌幅 (%)"),
-    TODAY_PNL("今日損益"),
-    MARKET_VALUE("持有市值"),
-    TOTAL_COST("持有總成本"),
-    SHARES("庫存股數"),
-    AVERAGE_COST("平均成本"),
-    UNREALIZED_PNL("未實現損益"),
-    RETURN_RATE("報酬率 (%)"),
-    DIVIDEND_YIELD("現金殖利率 (%)"),
+enum class HoldingSortField(@param:StringRes val labelRes: Int) {
+    MANUAL(R.string.sort_holding_manual),
+    STOCK_SYMBOL(R.string.sort_holding_symbol),
+    STOCK_NAME(R.string.sort_holding_name),
+    CURRENT_PRICE(R.string.sort_holding_price),
+    DAILY_CHANGE_AMOUNT(R.string.sort_holding_daily_amount),
+    DAILY_CHANGE_PERCENT(R.string.sort_holding_daily_percent),
+    TODAY_PNL(R.string.sort_holding_today_pnl),
+    MARKET_VALUE(R.string.sort_holding_market_value),
+    TOTAL_COST(R.string.sort_holding_total_cost),
+    SHARES(R.string.sort_holding_shares),
+    AVERAGE_COST(R.string.sort_holding_avg_cost),
+    UNREALIZED_PNL(R.string.sort_holding_unrealized),
+    RETURN_RATE(R.string.sort_holding_return_rate),
+    DIVIDEND_YIELD(R.string.sort_holding_yield),
 }
 
-enum class CashFlowSortOption(val label: String) {
-    DATE_DESC("日期新到舊"),
-    DATE_ASC("日期舊到新"),
-    AMOUNT_DESC("金額大到小"),
-    AMOUNT_ASC("金額小到大"),
+enum class CashFlowSortOption(@param:StringRes val labelRes: Int) {
+    DATE_DESC(R.string.sort_cashflow_date_desc),
+    DATE_ASC(R.string.sort_cashflow_date_asc),
+    AMOUNT_DESC(R.string.sort_cashflow_amount_desc),
+    AMOUNT_ASC(R.string.sort_cashflow_amount_asc),
 }
 
-enum class RealizedSortOption(val label: String) {
-    PNL_DESC("實現損益高到低"),
-    PNL_ASC("實現損益低到高"),
-    RETURN_DESC("報酬率高到低"),
-    COST_DESC("持有成本高到低"),
-    LATEST_DESC("最近沖銷日"),
+enum class RealizedSortOption(@param:StringRes val labelRes: Int) {
+    PNL_DESC(R.string.sort_realized_pnl_desc),
+    PNL_ASC(R.string.sort_realized_pnl_asc),
+    RETURN_DESC(R.string.sort_realized_return_desc),
+    COST_DESC(R.string.sort_realized_cost_desc),
+    LATEST_DESC(R.string.sort_realized_latest_desc),
 }
 
-enum class DividendSortOption(val label: String) {
-    PAY_DATE_DESC("發放日新到舊"),
-    PAY_DATE_ASC("發放日舊到新"),
-    NET_CASH_DESC("實領金額高到低"),
-    STOCK_SYMBOL_ASC("股票代號"),
+enum class DividendSortOption(@param:StringRes val labelRes: Int) {
+    PAY_DATE_DESC(R.string.sort_dividend_pay_desc),
+    PAY_DATE_ASC(R.string.sort_dividend_pay_asc),
+    NET_CASH_DESC(R.string.sort_dividend_cash_desc),
+    STOCK_SYMBOL_ASC(R.string.sort_dividend_symbol_asc),
 }
 
 @Immutable

@@ -18,7 +18,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class AutoImportStartupRunner @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val backupManager: BackupManager,
     private val userPreferencesRepository: UserPreferencesRepository,
     private val workScheduler: WorkScheduler,

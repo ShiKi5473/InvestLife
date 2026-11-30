@@ -66,7 +66,7 @@ fun PledgeOverviewScreen(
                     IconButton(onClick = onNavigateBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "返回",
+                            contentDescription = stringResource(R.string.common_back),
                             tint = colors.textPrimary,
                         )
                     }
@@ -249,13 +249,13 @@ fun PledgeOverviewScreen(
                                     amount = grp.totalOutstandingPrincipal,
                                     style = InvestLifeTheme.financialTypography.cardMetric,
                                     isMasked = uiState.isPrivacyMode,
-                                    prefix = "未償 NT$ ",
+                                    prefix = stringResource(R.string.pledge_overview_outstanding_prefix),
                                 )
                                 PrivacyMaskableText(
                                     amount = grp.totalCollateralMarketValue,
                                     style = InvestLifeTheme.financialTypography.listValue,
                                     isMasked = uiState.isPrivacyMode,
-                                    prefix = "擔保 NT$ ",
+                                    prefix = stringResource(R.string.pledge_overview_collateral_prefix),
                                 )
                             }
                             HorizontalDivider(color = colors.cardBorder)

@@ -36,8 +36,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import tw.com.investlife.R
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.usecase.DividendCalculationResult
 import tw.com.investlife.ui.account.detail.DividendTabState
@@ -76,7 +78,7 @@ fun AccountDividendTab(
     ) {
         item(key = "dividend_summary", contentType = "DividendSummary") {
             MetricCard(
-                title = "股利發放總計",
+                title = stringResource(R.string.dividend_summary_title),
                 featured = true,
             ) {
                 Row(
@@ -86,7 +88,7 @@ fun AccountDividendTab(
                 ) {
                     Column {
                         Text(
-                            text = "實收現金股利",
+                            text = stringResource(R.string.dividend_net_cash),
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
@@ -100,7 +102,7 @@ fun AccountDividendTab(
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
-                            text = "實收股票股利",
+                            text = stringResource(R.string.dividend_stock_shares),
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
@@ -118,9 +120,9 @@ fun AccountDividendTab(
 
         if (state.items.isEmpty()) {
             item(key = "dividend_empty", contentType = "EmptyState") {
-                MetricCard(title = "尚無股利發放紀錄") {
+                MetricCard(title = stringResource(R.string.dividend_empty_title)) {
                     Text(
-                        text = "點擊右下角「+」新增除權息股利紀錄，單筆達 NT$ 20,000 將自動帶入 2.11% 二代健保試算。",
+                        text = stringResource(R.string.dividend_empty_desc),
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.textSecondary,
                     )

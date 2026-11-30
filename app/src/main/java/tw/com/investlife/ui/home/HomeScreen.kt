@@ -159,7 +159,7 @@ fun HomeScreen(
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
                 NavigationDrawerItem(
-                    label = { Text("投資分析") },
+                    label = { Text(stringResource(R.string.home_drawer_analysis)) },
                     selected = false,
                     icon = { Icon(Icons.AutoMirrored.Rounded.TrendingUp, contentDescription = null) },
                     onClick = {
@@ -169,7 +169,7 @@ fun HomeScreen(
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
                 NavigationDrawerItem(
-                    label = { Text("損益試算機") },
+                    label = { Text(stringResource(R.string.home_drawer_calculator)) },
                     selected = false,
                     icon = { Icon(Icons.Rounded.Calculate, contentDescription = null) },
                     onClick = {
@@ -179,7 +179,7 @@ fun HomeScreen(
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
                 NavigationDrawerItem(
-                    label = { Text("股票分割管理") },
+                    label = { Text(stringResource(R.string.home_drawer_split)) },
                     selected = false,
                     icon = { Icon(Icons.AutoMirrored.Rounded.CallSplit, contentDescription = null) },
                     onClick = {
@@ -189,7 +189,7 @@ fun HomeScreen(
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
                 NavigationDrawerItem(
-                    label = { Text("系統設定") },
+                    label = { Text(stringResource(R.string.home_drawer_settings)) },
                     selected = false,
                     icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
                     onClick = {
@@ -214,7 +214,7 @@ fun HomeScreen(
                         IconButton(onClick = { scope.launch { drawerState.open() } }) {
                             Icon(
                                 imageVector = Icons.Rounded.Menu,
-                                contentDescription = "開啟功能選單",
+                                contentDescription = stringResource(R.string.home_open_drawer),
                                 tint = colors.textPrimary,
                             )
                         }
@@ -229,7 +229,7 @@ fun HomeScreen(
                                 contentDescription = null,
                             )
                             Text(
-                                text = "台股資產總覽",
+                                text = stringResource(R.string.home_title),
                                 style = MaterialTheme.typography.titleLarge,
                                 color = colors.textPrimary,
                                 maxLines = 1,
@@ -248,7 +248,9 @@ fun HomeScreen(
                                 } else {
                                     Icons.Rounded.Visibility
                                 },
-                                contentDescription = if (uiState.isPrivacyMode) "顯示金額" else "隱藏金額",
+                                contentDescription = stringResource(
+                                    if (uiState.isPrivacyMode) R.string.common_show_amount else R.string.common_hide_amount,
+                                ),
                                 tint = colors.textSecondary,
                             )
                         }
@@ -259,7 +261,7 @@ fun HomeScreen(
                                 } else {
                                     Icons.Rounded.DarkMode
                                 },
-                                contentDescription = "切換深淺主題",
+                                contentDescription = stringResource(R.string.home_toggle_theme),
                                 tint = colors.textSecondary,
                             )
                         }
@@ -275,7 +277,7 @@ fun HomeScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
-                        contentDescription = "新增證券帳戶",
+                        contentDescription = stringResource(R.string.home_add_account),
                     )
                 }
             },
@@ -300,7 +302,7 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
                     ) {
                         MetricCard(
-                            title = "投資分析",
+                            title = stringResource(R.string.home_quick_analysis_title),
                             modifier = Modifier.weight(1f),
                             onClick = onOpenAnalysis,
                             headerTrailing = {
@@ -312,21 +314,21 @@ fun HomeScreen(
                             },
                         ) {
                             Text(
-                                text = "資產配置與報酬趨勢",
+                                text = stringResource(R.string.home_quick_analysis_subtitle),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.textPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "點擊查看彙總圖表",
+                                text = stringResource(R.string.home_quick_analysis_hint),
                                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                                 color = colors.textSecondary,
                             )
                         }
 
                         MetricCard(
-                            title = "本月預估股利 (${uiState.monthlyDividend.yearMonthLabel})",
+                            title = stringResource(R.string.home_quick_dividend_title, uiState.monthlyDividend.yearMonthLabel),
                             modifier = Modifier.weight(1f),
                             headerTrailing = {
                                 Icon(
@@ -370,12 +372,12 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "證券帳戶 (${uiState.accounts.size})",
+                            text = stringResource(R.string.home_accounts_section, uiState.accounts.size),
                             style = MaterialTheme.typography.titleMedium,
                             color = colors.textPrimary,
                         )
                         TextButton(onClick = onAddAccount) {
-                            Text("新增帳戶")
+                            Text(stringResource(R.string.home_add_account_btn))
                         }
                     }
                 }
@@ -383,7 +385,7 @@ fun HomeScreen(
                 if (uiState.accounts.isEmpty() && !uiState.isLoading) {
                     item(key = "accounts_empty", contentType = "EmptyState") {
                         MetricCard(
-                            title = "尚無證券帳戶",
+                            title = stringResource(R.string.home_empty_accounts_title),
                             onClick = onAddAccount,
                             headerTrailing = {
                                 Icon(
@@ -394,7 +396,7 @@ fun HomeScreen(
                             },
                         ) {
                             Text(
-                                text = "點擊此卡片或右下角「+」建立您的第一個台股證券帳戶，支援自訂券商折數與低消。",
+                                text = stringResource(R.string.home_empty_accounts_desc),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.textSecondary,
                             )
@@ -419,7 +421,7 @@ fun HomeScreen(
 
                 item(key = "recent_transactions_header", contentType = "SectionHeader") {
                     Text(
-                        text = "最近交易（近 5 筆）",
+                        text = stringResource(R.string.home_recent_tx_header),
                         style = MaterialTheme.typography.titleMedium,
                         color = colors.textPrimary,
                         modifier = Modifier.padding(top = spacing.microSpacing),
@@ -428,9 +430,9 @@ fun HomeScreen(
 
                 if (uiState.recentTransactions.isEmpty()) {
                     item(key = "recent_transactions_empty", contentType = "EmptyState") {
-                        MetricCard(title = "尚無交易紀錄") {
+                        MetricCard(title = stringResource(R.string.home_empty_tx_title)) {
                             Text(
-                                text = "進入任一帳戶即可快速新增買進、賣出與股利發放紀錄。",
+                                text = stringResource(R.string.home_empty_tx_desc),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.textSecondary,
                             )
@@ -468,12 +470,12 @@ fun HomeScreen(
                         pendingDeleteAccount = null
                     },
                 ) {
-                    Text("確認刪除", color = colors.profit)
+                    Text(stringResource(R.string.common_confirm_delete), color = colors.profit)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeleteAccount = null }) {
-                    Text("取消")
+                    Text(stringResource(R.string.common_cancel))
                 }
             },
         )

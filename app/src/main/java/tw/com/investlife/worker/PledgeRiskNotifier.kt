@@ -28,7 +28,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class PledgeRiskNotifier @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val accountRepository: AccountRepository,
     private val pledgeRepository: PledgeRepository,
     private val stockQuoteRepository: StockQuoteRepository,

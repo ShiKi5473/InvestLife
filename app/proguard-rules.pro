@@ -1,21 +1,48 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# InvestLife Release R8 / ProGuard 規則
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# 保留除錯堆疊來源檔名與行號，並保留泛型與註解供 Room / Serialization / Hilt 使用
+-keepattributes SourceFile,LineNumberTable
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# kotlinx.serialization（JSON 備份與 TWSE/TPEx API DTO）
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
+}
+-keepclasseswithmembers class kotlinx.serialization.json.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class tw.com.investlife.**$$serializer { *; }
+-keepclassmembers class tw.com.investlife.** {
+    *** Companion;
+}
+-keepclasseswithmembers class tw.com.investlife.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-if @kotlinx.serialization.Serializable class **
+-keepclassmembers class <1> {
+    static <1>$Companion Companion;
+}
+-keepclassmembers class * implements kotlinx.serialization.internal.GeneratedSerializer {
+    *;
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# 保留專案網路 DTO、備份 DTO、安全導覽路由與序列化／Room 儲存用 Enum 名稱
+-keep class tw.com.investlife.data.backup.** { *; }
+-keep class tw.com.investlife.data.remote.** { *; }
+-keep class tw.com.investlife.ui.navigation.** { *; }
+-keepclassmembers enum tw.com.investlife.domain.model.** { *; }
+-keepclassmembers enum tw.com.investlife.domain.analytics.** { *; }
+
+# Ktor Client（OkHttp Engine）與 ServiceLoader 實作
+-keep class io.ktor.** { *; }
+-keep class * implements io.ktor.client.HttpClientEngineContainer { *; }
+-keep class * implements io.ktor.client.plugins.HttpClientPlugin { *; }
+-dontwarn org.slf4j.**
+-dontwarn java.lang.instrument.**
+-dontwarn java.lang.management.**
+-dontwarn sun.misc.**
+-dontwarn kotlinx.coroutines.debug.**
+-dontwarn okhttp3.internal.platform.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**

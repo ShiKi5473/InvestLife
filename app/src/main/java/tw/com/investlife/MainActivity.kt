@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
@@ -248,21 +249,21 @@ private fun BiometricGateOverlay(
         ) {
             BrandLogoBadge(
                 size = 84.dp,
-                contentDescription = "InvestLife 品牌標誌",
+                contentDescription = stringResource(R.string.main_brand_logo_desc),
             )
             Icon(
                 imageVector = Icons.Rounded.Fingerprint,
-                contentDescription = "生物辨識鎖定",
+                contentDescription = stringResource(R.string.main_biometric_icon_desc),
                 tint = colors.brandAccent,
                 modifier = Modifier.size(40.dp),
             )
             Text(
-                text = "InvestLife 已鎖定",
+                text = stringResource(R.string.main_locked_title),
                 style = MaterialTheme.typography.headlineSmall,
                 color = colors.textPrimary,
             )
             Text(
-                text = errorMessage ?: "為保護資產隱私，請透過指紋或裝置密碼解鎖",
+                text = errorMessage ?: stringResource(R.string.main_locked_subtitle),
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (errorMessage != null) colors.profit else colors.textSecondary,
                 textAlign = TextAlign.Center,
@@ -271,7 +272,7 @@ private fun BiometricGateOverlay(
                 onClick = onUnlockClick,
                 shape = RoundedCornerShape(14.dp),
             ) {
-                Text("立即驗證解鎖")
+                Text(stringResource(R.string.main_unlock_button))
             }
         }
     }
@@ -320,7 +321,7 @@ private fun RecentsPrivacyOverlay(
             ) {
                 BrandLogoBadge(
                     size = 72.dp,
-                    contentDescription = "InvestLife 品牌標誌",
+                    contentDescription = stringResource(R.string.main_brand_logo_desc),
                 )
                 Text(
                     text = "InvestLife",
@@ -338,7 +339,7 @@ private fun RecentsPrivacyOverlay(
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = "多工預覽已隱藏 · 資產隱私保護中",
+                        text = stringResource(R.string.main_recents_hidden_label),
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.textSecondary,
                         textAlign = TextAlign.Center,

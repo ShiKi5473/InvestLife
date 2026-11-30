@@ -46,8 +46,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import tw.com.investlife.R
 import tw.com.investlife.domain.analytics.AnalyticsPeriod
 import tw.com.investlife.domain.analytics.CapitalActivityLevel
 import tw.com.investlife.domain.analytics.DonutDimension
@@ -86,11 +88,12 @@ fun AnalyticsScreen(
     var modeDropdownOpen by remember { mutableStateOf(false) }
     var accountDropdownOpen by remember { mutableStateOf(false) }
 
-    val selectedAccountName = remember(uiState.selectedAccountId, uiState.accounts) {
+    val allAccountsLabel = stringResource(R.string.analytics_all_accounts)
+    val selectedAccountName = remember(uiState.selectedAccountId, uiState.accounts, allAccountsLabel) {
         if (uiState.selectedAccountId == null) {
-            "全部彙總帳戶"
+            allAccountsLabel
         } else {
-            uiState.accounts.firstOrNull { it.id == uiState.selectedAccountId }?.name ?: "全部彙總帳戶"
+            uiState.accounts.firstOrNull { it.id == uiState.selectedAccountId }?.name ?: allAccountsLabel
         }
     }
 
@@ -104,14 +107,14 @@ fun AnalyticsScreen(
                     IconButton(onClick = onNavigateBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "返回",
+                            contentDescription = stringResource(R.string.common_back),
                             tint = colors.textPrimary,
                         )
                     }
                 },
                 title = {
                     Text(
-                        text = "視覺化投資分析",
+                        text = stringResource(R.string.analytics_title),
                         style = MaterialTheme.typography.titleLarge,
                         color = colors.textPrimary,
                     )
@@ -139,7 +142,7 @@ fun AnalyticsScreen(
                         shape = RoundedCornerShape(12.dp),
                     ) {
                         Text(
-                            text = uiState.mode.label,
+                            text = stringResource(uiState.mode.labelRes),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
@@ -152,7 +155,7 @@ fun AnalyticsScreen(
                     ) {
                         AnalyticsMode.entries.forEach { mode ->
                             DropdownMenuItem(
-                                text = { Text(mode.label) },
+                                text = { Text(stringResource(mode.labelRes)) },
                                 onClick = {
                                     modeDropdownOpen = false
                                     onSelectMode(mode)
@@ -181,7 +184,7 @@ fun AnalyticsScreen(
                         onDismissRequest = { accountDropdownOpen = false },
                     ) {
                         DropdownMenuItem(
-                            text = { Text("全部彙總帳戶") },
+                            text = { Text(allAccountsLabel) },
                             onClick = {
                                 accountDropdownOpen = false
                                 onSelectAccount(null)
@@ -219,7 +222,7 @@ fun AnalyticsScreen(
                         }
                         item(key = "funds_period_bar_chart", contentType = "FundsBarChart") {
                             MetricCard(
-                                title = "期間資金淨流動長條圖",
+                                title = stringResource(R.string.analytics_funds_bar_title),
                                 headerTrailing = {
                                     PeriodSegmentedSelector(
                                         selected = uiState.fundsPeriod,
@@ -234,7 +237,7 @@ fun AnalyticsScreen(
                             }
                         }
                         item(key = "funds_cumulative_line_chart", contentType = "FundsAreaChart") {
-                            MetricCard(title = "累積淨投入資金趨勢") {
+                            MetricCard(title = stringResource(R.string.analytics_funds_line_title)) {
                                 AnalyticsAreaLineChart(
                                     points = report.cumulativeCapitalSeries,
                                     primaryTitle = "累積資金",
@@ -255,7 +258,7 @@ fun AnalyticsScreen(
                         }
                         item(key = "holdings_trend_chart", contentType = "HoldingsTrendChart") {
                             MetricCard(
-                                title = "期間績效與市值趨勢 (DailySnapshot)",
+                                title = stringResource(R.string.analytics_holdings_trend_title),
                                 headerTrailing = {
                                     PeriodSegmentedSelector(
                                         selected = uiState.trendPeriod,
@@ -296,7 +299,7 @@ fun AnalyticsScreen(
                             }
                         }
                         item(key = "holdings_donut_chart", contentType = "HoldingsDonutChart") {
-                            MetricCard(title = "持股占比分布（點擊扇形高亮）") {
+                            MetricCard(title = stringResource(R.string.analytics_holdings_donut_title)) {
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(DonutDimension.entries, key = { it.name }) { dim ->
                                         FilterChip(
@@ -363,7 +366,7 @@ private fun FundsInsightCard(
     }
 
     MetricCard(
-        title = "資金洞察與健康診斷",
+        title = stringResource(R.string.analytics_funds_insight_title),
         featured = true,
         headerTrailing = {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -375,10 +378,46 @@ private fun FundsInsightCard(
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Column {
                 Text(
-                    text = "淨流入／淨提領",
+                    text = stringResource(R.string.analytics_total_net_asset),
+                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                    color = colors.textSecondary,
+                )
+                PrivacyMaskableText(
+                    amount = report.totalNetAssetValue,
+                    style = InvestLifeTheme.financialTypography.cardMetric,
+                    isMasked = isPrivacyMode,
+                    prefix = "NT$ ",
+                )
+            }
+            if (report.totalLiabilities.signum() > 0) {
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = stringResource(R.string.analytics_outstanding_liabilities),
+                        style = InvestLifeTheme.financialTypography.secondaryLabel,
+                        color = colors.textSecondary,
+                    )
+                    PrivacyMaskableText(
+                        amount = report.totalLiabilities,
+                        style = InvestLifeTheme.financialTypography.listValue,
+                        color = colors.warning,
+                        isMasked = isPrivacyMode,
+                        prefix = "NT$ ",
+                    )
+                }
+            }
+        }
+        HorizontalDivider(color = colors.cardBorder)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column {
+                Text(
+                    text = stringResource(R.string.analytics_net_inflow),
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                     color = colors.textSecondary,
                 )
@@ -393,7 +432,7 @@ private fun FundsInsightCard(
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = "總存入 / 總提領",
+                    text = stringResource(R.string.analytics_deposited_withdrawn),
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                     color = colors.textSecondary,
                 )
@@ -524,7 +563,7 @@ private fun HoldingsInsightCard(
     val colors = InvestLifeTheme.colors
 
     MetricCard(
-        title = "持股洞察與集中度分析",
+        title = stringResource(R.string.analytics_holdings_insight_title),
         featured = true,
     ) {
         // 1. 商品類別占比條（個股 / ETF / 債券）
