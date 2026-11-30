@@ -10,6 +10,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import tw.com.investlife.data.backup.AutoImportStartupRunner
 import tw.com.investlife.data.remote.TwseClosingSyncService
+import tw.com.investlife.util.runSuspendCatching
 import tw.com.investlife.worker.WorkScheduler
 import javax.inject.Inject
 
@@ -45,7 +46,7 @@ class InvestLifeApplication : Application(), Configuration.Provider {
         super.onCreate()
         applicationScope.launch {
             autoImportStartupRunner.importPendingExternalBackupIfPresent()
-            runCatching { twseClosingSyncService.ensureMarketDirectoryPopulated() }
+            runSuspendCatching { twseClosingSyncService.refreshQuotesSmartly(force = false) }
         }
         workScheduler.scheduleDailyTasks()
     }

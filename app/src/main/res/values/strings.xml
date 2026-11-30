@@ -220,4 +220,12 @@
     <string name="settings_title">系統與帳務設定</string>
     <string name="calculator_title">台股損益試算機</string>
     <string name="splits_title">股票分割與反分割管理</string>
+
+    <!-- 股價自動更新 -->
+    <string name="quote_refresh_action">立即更新股價</string>
+    <string name="quote_refreshing">股價更新中…</string>
+    <string name="quote_updated_intraday">即時報價 %s</string>
+    <string name="quote_updated_closing">收盤報價 %s</string>
+    <string name="settings_auto_refresh_quotes_title">自動更新股價</string>
+    <string name="settings_auto_refresh_quotes_subtitle">開啟 App 自動同步最新報價，盤中停留畫面時每 60 秒自動刷新持股即時價</string>
 </resources>

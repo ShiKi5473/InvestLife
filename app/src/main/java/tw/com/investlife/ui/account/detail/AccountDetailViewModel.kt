@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import tw.com.investlife.data.remote.QuoteRefreshState
 import tw.com.investlife.data.remote.TwseClosingSyncService
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AppPreferences
@@ -100,7 +101,7 @@ class AccountDetailViewModel @Inject constructor(
 
     init {
         launchCatching {
-            twseClosingSyncService.ensureMarketDirectoryPopulated()
+            twseClosingSyncService.refreshQuotesSmartly(force = false)
         }
     }
 
@@ -141,12 +142,14 @@ class AccountDetailViewModel @Inject constructor(
         stockSplitRepository.observeAllSplits(),
         stockQuoteRepository.observeAllQuotes(),
         userPreferencesRepository.preferencesFlow,
-    ) { dividends, splits, quotes, prefs ->
+        twseClosingSyncService.refreshState,
+    ) { dividends, splits, quotes, prefs, quoteRefresh ->
         MarketAndConfigBundle(
             dividends = dividends,
             splits = splits,
             quotes = quotes,
             prefs = prefs,
+            quoteRefresh = quoteRefresh,
         )
     }
 
@@ -509,6 +512,10 @@ class AccountDetailViewModel @Inject constructor(
             totalCost = invCostTotal,
             holdings = filteredHoldings,
             shortHoldings = filteredShortHoldings,
+            isRefreshingQuotes = market.quoteRefresh.isRefreshing,
+            lastQuoteUpdatedMillis = market.quoteRefresh.lastUpdatedEpochMillis
+                ?: market.quotes.maxOfOrNull { it.updatedAtEpochMillis }?.takeIf { it > 0L },
+            isIntradayQuote = market.quoteRefresh.isIntradaySource,
         )
 
         // 分頁 C：實現損益（M3 股利依發放日篩選並避免與庫存重複扣減）
@@ -777,6 +784,7 @@ class AccountDetailViewModel @Inject constructor(
             realizedTab = realizedTab,
             dividendTab = dividendTab,
             pledgeTab = pledgeTab,
+            isRefreshingQuotes = market.quoteRefresh.isRefreshing,
             errorMessage = err,
         )
     }
@@ -1245,6 +1253,12 @@ class AccountDetailViewModel @Inject constructor(
         errorState.value = null
     }
 
+    fun refreshQuotesNow() {
+        launchCatching("更新股價失敗") {
+            twseClosingSyncService.refreshQuotesSmartly(force = true)
+        }
+    }
+
     private fun launchCatching(
         fallbackMessage: String = "操作失敗",
         block: suspend () -> Unit,
@@ -1384,6 +1398,7 @@ class AccountDetailViewModel @Inject constructor(
         val splits: List<StockSplit>,
         val quotes: List<StockQuote>,
         val prefs: AppPreferences,
+        val quoteRefresh: QuoteRefreshState,
     )
 
     private data class AccountPledgeBundle(

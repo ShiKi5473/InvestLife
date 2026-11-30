@@ -176,6 +176,10 @@ class SettingsViewModel @Inject constructor(
         prefsRepo.setBiometricLockEnabled(v)
     }
 
+    fun setAutoRefreshQuotes(v: Boolean) = viewModelScope.launch {
+        prefsRepo.setAutoRefreshQuotesEnabled(v)
+    }
+
     fun defaultBackupFileName(): String = backupManager.defaultBackupFileName()
 
     fun exportBackupToUri(contentResolver: android.content.ContentResolver, uri: Uri) {
@@ -428,6 +432,12 @@ fun SettingsScreen(
 
             item(key = "hyperos_background_sync") {
                 MetricCard(title = "背景排程與 HyperOS 執行權限檢查") {
+                    SettingSwitchRow(
+                        title = stringResource(R.string.settings_auto_refresh_quotes_title),
+                        subtitle = stringResource(R.string.settings_auto_refresh_quotes_subtitle),
+                        checked = prefs.autoRefreshQuotesEnabled,
+                        onCheckedChange = viewModel::setAutoRefreshQuotes,
+                    )
                     Text(
                         text = "系統已排程每日 08:30 檢查除權息與發放日通知、每日 14:30 同步 TWSE/TPEx 收盤價並寫入資產快照。若於小米 HyperOS 上發現排程延遲，請至系統詳細資訊頁開啟「自啟動」並將省電策略設為「無限制」。",
                         style = MaterialTheme.typography.bodyMedium,

@@ -26,6 +26,7 @@ interface UserPreferencesRepository {
     suspend fun setThemeMode(themeMode: ThemeMode)
     suspend fun toggleThemeMode()
     suspend fun setBiometricLockEnabled(enabled: Boolean)
+    suspend fun setAutoRefreshQuotesEnabled(enabled: Boolean) {}
     suspend fun getLastAutoImportedModifiedMillis(): Long = 0L
     suspend fun setLastAutoImportedModifiedMillis(millis: Long) {}
 }

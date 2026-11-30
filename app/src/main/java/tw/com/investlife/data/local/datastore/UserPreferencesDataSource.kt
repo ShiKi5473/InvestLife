@@ -39,6 +39,7 @@ class UserPreferencesDataSource @Inject constructor(
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val BIOMETRIC_LOCK_ENABLED = booleanPreferencesKey("biometric_lock_enabled")
+        val AUTO_REFRESH_QUOTES_ENABLED = booleanPreferencesKey("auto_refresh_quotes_enabled")
         val LAST_AUTO_IMPORTED_MODIFIED_MILLIS =
             longPreferencesKey("last_auto_imported_modified_millis")
     }
@@ -68,6 +69,7 @@ class UserPreferencesDataSource @Inject constructor(
             keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: false,
             themeMode = themeMode,
             biometricLockEnabled = prefs[Keys.BIOMETRIC_LOCK_ENABLED] ?: false,
+            autoRefreshQuotesEnabled = prefs[Keys.AUTO_REFRESH_QUOTES_ENABLED] ?: true,
         )
     }
 
@@ -138,6 +140,10 @@ class UserPreferencesDataSource @Inject constructor(
 
     suspend fun setBiometricLockEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.BIOMETRIC_LOCK_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoRefreshQuotesEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTO_REFRESH_QUOTES_ENABLED] = enabled }
     }
 
     suspend fun getLastAutoImportedModifiedMillis(): Long =

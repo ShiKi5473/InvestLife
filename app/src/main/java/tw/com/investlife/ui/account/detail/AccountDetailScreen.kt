@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -25,11 +26,13 @@ import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Paid
 import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -126,6 +129,7 @@ fun AccountDetailScreen(
     onCalculateDividendPreview: (BigDecimal, BigDecimal, BigDecimal, BigDecimal, BigDecimal?) -> DividendCalculationResult,
     onSaveDividend: (Dividend) -> Unit,
     onDeleteDividend: (Long) -> Unit,
+    onRefreshQuotes: () -> Unit = {},
     onClearError: () -> Unit,
     onSavePledgeLoan: (
         existingLoanId: Long?,
@@ -215,6 +219,24 @@ fun AccountDetailScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
                 actions = {
+                    IconButton(
+                        onClick = onRefreshQuotes,
+                        enabled = !uiState.isRefreshingQuotes,
+                    ) {
+                        if (uiState.isRefreshingQuotes) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.brandAccent,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = stringResource(R.string.quote_refresh_action),
+                                tint = colors.textSecondary,
+                            )
+                        }
+                    }
                     IconButton(onClick = onTogglePrivacy) {
                         Icon(
                             imageVector = if (uiState.isPrivacyMode) {

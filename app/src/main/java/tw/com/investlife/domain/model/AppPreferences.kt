@@ -19,4 +19,5 @@ data class AppPreferences(
     val keepScreenOn: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.DARK,
     val biometricLockEnabled: Boolean = false,
+    val autoRefreshQuotesEnabled: Boolean = true,
 )

@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import tw.com.investlife.data.remote.TwseClosingSyncService
 import tw.com.investlife.domain.math.DatedCashFlow
 import tw.com.investlife.domain.math.XirrCalculator
 import tw.com.investlife.domain.model.Account
@@ -52,6 +53,7 @@ class HomeViewModel @Inject constructor(
     private val calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
     private val applyStockSplitUseCase: ApplyStockSplitUseCase,
     private val calculateDividendNhiUseCase: CalculateDividendNhiUseCase,
+    private val twseClosingSyncService: TwseClosingSyncService,
 ) : ViewModel() {
 
     private val actionErrorState = MutableStateFlow<String?>(null)
@@ -87,8 +89,9 @@ class HomeViewModel @Inject constructor(
         baseDataFlow,
         stockQuoteRepository.observeAllQuotes(),
         userPreferencesRepository.preferencesFlow,
+        twseClosingSyncService.refreshState,
         actionErrorState,
-    ) { bundle, quotes, prefs, errorMsg ->
+    ) { bundle, quotes, prefs, quoteRefresh, errorMsg ->
         val today = LocalDate.now()
         val quoteMap = quotes.associateBy { it.symbol }
         val currentPriceMap = quotes.associate { it.symbol to it.lastPrice }
@@ -234,6 +237,10 @@ class HomeViewModel @Inject constructor(
             recentTransactions = recentUi,
             isPrivacyMode = prefs.privacyMaskEnabled,
             themeMode = prefs.themeMode,
+            isRefreshingQuotes = quoteRefresh.isRefreshing,
+            lastQuoteUpdatedMillis = quoteRefresh.lastUpdatedEpochMillis
+                ?: quotes.maxOfOrNull { it.updatedAtEpochMillis }?.takeIf { it > 0L },
+            isIntradayQuote = quoteRefresh.isIntradaySource,
             errorMessage = errorMsg,
         )
     }.flowOn(Dispatchers.Default)
@@ -277,6 +284,12 @@ class HomeViewModel @Inject constructor(
 
     fun clearErrorMessage() {
         actionErrorState.value = null
+    }
+
+    fun refreshQuotesNow() {
+        launchCatching {
+            twseClosingSyncService.refreshQuotesSmartly(force = true)
+        }
     }
 
     private fun launchCatching(block: suspend () -> Unit) {

@@ -57,6 +57,9 @@ class UserPreferencesRepositoryImpl @Inject constructor(
     override suspend fun setBiometricLockEnabled(enabled: Boolean) =
         dataSource.setBiometricLockEnabled(enabled)
 
+    override suspend fun setAutoRefreshQuotesEnabled(enabled: Boolean) =
+        dataSource.setAutoRefreshQuotesEnabled(enabled)
+
     override suspend fun getLastAutoImportedModifiedMillis(): Long =
         dataSource.getLastAutoImportedModifiedMillis()
 

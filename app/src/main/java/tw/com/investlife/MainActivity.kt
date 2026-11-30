@@ -42,10 +42,14 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import tw.com.investlife.domain.model.ThemeMode
 import tw.com.investlife.domain.repository.UserPreferencesRepository
@@ -134,6 +138,17 @@ class MainActivity : FragmentActivity() {
                         onUnlockClick = { if (isAuthStateResolved) requestUnlock() },
                     )
                 } else {
+                    val lifecycleOwner = LocalLifecycleOwner.current
+                    LaunchedEffect(lifecycleOwner, uiState.autoRefreshQuotesEnabled) {
+                        if (!uiState.autoRefreshQuotesEnabled) return@LaunchedEffect
+                        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                            viewModel.refreshQuotesSmartly()
+                            while (isActive) {
+                                delay(60_000L)
+                                viewModel.refreshQuotesSmartly()
+                            }
+                        }
+                    }
                     val showRecentsCover = isInRecentsOrPaused && uiState.preventRecentsScreenshot
                     Box(modifier = Modifier.fillMaxSize()) {
                         Box(

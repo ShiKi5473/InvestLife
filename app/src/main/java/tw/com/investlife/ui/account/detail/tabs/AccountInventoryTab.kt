@@ -72,6 +72,7 @@ import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
 import tw.com.investlife.ui.theme.InvestLifeTheme
+import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Instant
@@ -243,6 +244,7 @@ private fun InventorySummaryBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = InvestLifeTheme.colors
+    val timeFormatter = remember { DateTimeFormatter.ofPattern("MM/dd HH:mm") }
 
     MetricCard(
         title = "庫存損益摘要",
@@ -317,6 +319,24 @@ private fun InventorySummaryBar(
                     isMasked = isPrivacyMode,
                 )
             }
+        }
+        if (state.isRefreshingQuotes || state.lastQuoteUpdatedMillis != null) {
+            val statusText = if (state.isRefreshingQuotes) {
+                stringResource(R.string.quote_refreshing)
+            } else {
+                val formatted = Instant.ofEpochMilli(state.lastQuoteUpdatedMillis!!)
+                    .atZone(WorkScheduler.TAIPEI_ZONE)
+                    .format(timeFormatter)
+                stringResource(
+                    if (state.isIntradayQuote) R.string.quote_updated_intraday else R.string.quote_updated_closing,
+                    formatted,
+                )
+            }
+            Text(
+                text = statusText,
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.textMuted,
+            )
         }
     }
 }

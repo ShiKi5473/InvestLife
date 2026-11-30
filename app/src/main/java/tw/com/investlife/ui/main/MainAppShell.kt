@@ -74,6 +74,7 @@ fun MainAppShell(
                 onOpenSettings = {
                     navController.navigate(AppDestination.Settings)
                 },
+                onRefreshQuotes = viewModel::refreshQuotesNow,
                 onClearError = viewModel::clearErrorMessage,
             )
         }
@@ -129,6 +130,7 @@ fun MainAppShell(
                 onCalculateDividendPreview = viewModel::calculateDividendPreview,
                 onSaveDividend = viewModel::saveDividend,
                 onDeleteDividend = viewModel::deleteDividend,
+                onRefreshQuotes = viewModel::refreshQuotesNow,
                 onClearError = viewModel::clearError,
                 onSavePledgeLoan = viewModel::savePledgeLoan,
                 onDeletePledgeLoan = viewModel::deletePledgeLoan,

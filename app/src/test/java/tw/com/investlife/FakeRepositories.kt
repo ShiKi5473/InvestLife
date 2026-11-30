@@ -557,6 +557,10 @@ class FakeUserPreferencesRepository(
         state.value = state.value.copy(biometricLockEnabled = enabled)
     }
 
+    override suspend fun setAutoRefreshQuotesEnabled(enabled: Boolean) {
+        state.value = state.value.copy(autoRefreshQuotesEnabled = enabled)
+    }
+
     override suspend fun getLastAutoImportedModifiedMillis(): Long = lastAutoImportedModifiedMillis
 
     override suspend fun setLastAutoImportedModifiedMillis(millis: Long) {

@@ -144,6 +144,9 @@ data class InventoryTabState(
     val totalCost: BigDecimal = BigDecimal.ZERO,
     val holdings: List<InventoryHoldingUiModel> = emptyList(),
     val shortHoldings: List<InventoryHoldingUiModel> = emptyList(),
+    val isRefreshingQuotes: Boolean = false,
+    val lastQuoteUpdatedMillis: Long? = null,
+    val isIntradayQuote: Boolean = false,
 )
 
 @Immutable
@@ -241,5 +244,6 @@ data class AccountDetailUiState(
     val realizedTab: RealizedTabState = RealizedTabState(),
     val dividendTab: DividendTabState = DividendTabState(),
     val pledgeTab: PledgeTabState = PledgeTabState(),
+    val isRefreshingQuotes: Boolean = false,
     val errorMessage: String? = null,
 )

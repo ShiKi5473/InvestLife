@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -31,10 +32,12 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -81,7 +84,9 @@ import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
 import tw.com.investlife.ui.theme.InvestLifeTheme
+import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
+import java.time.Instant
 import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -100,6 +105,7 @@ fun HomeScreen(
     onOpenProfitCalculator: () -> Unit,
     onOpenStockSplitManage: () -> Unit,
     onOpenSettings: () -> Unit,
+    onRefreshQuotes: () -> Unit = {},
     onClearError: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -241,6 +247,24 @@ fun HomeScreen(
                         containerColor = colors.background,
                     ),
                     actions = {
+                        IconButton(
+                            onClick = onRefreshQuotes,
+                            enabled = !uiState.isRefreshingQuotes,
+                        ) {
+                            if (uiState.isRefreshingQuotes) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.brandAccent,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = stringResource(R.string.quote_refresh_action),
+                                    tint = colors.textSecondary,
+                                )
+                            }
+                        }
                         IconButton(onClick = onTogglePrivacy) {
                             Icon(
                                 imageVector = if (uiState.isPrivacyMode) {
@@ -293,7 +317,12 @@ fun HomeScreen(
                 verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
             ) {
                 item(key = "home_hero_summary", contentType = "HeroSummary") {
-                    HomeHeroSummaryCard(summary = uiState.summary)
+                    HomeHeroSummaryCard(
+                        summary = uiState.summary,
+                        isRefreshingQuotes = uiState.isRefreshingQuotes,
+                        lastQuoteUpdatedMillis = uiState.lastQuoteUpdatedMillis,
+                        isIntradayQuote = uiState.isIntradayQuote,
+                    )
                 }
 
                 item(key = "home_quick_cards", contentType = "QuickCards") {
@@ -483,9 +512,15 @@ fun HomeScreen(
 }
 
 @Composable
-private fun HomeHeroSummaryCard(summary: HomeSummaryUiModel) {
+private fun HomeHeroSummaryCard(
+    summary: HomeSummaryUiModel,
+    isRefreshingQuotes: Boolean = false,
+    lastQuoteUpdatedMillis: Long? = null,
+    isIntradayQuote: Boolean = false,
+) {
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
+    val timeFormatter = remember { DateTimeFormatter.ofPattern("MM/dd HH:mm") }
 
     MetricCard(
         title = "計入彙總帳戶 (${summary.includedAccountCount} 戶)",
@@ -602,6 +637,24 @@ private fun HomeHeroSummaryCard(summary: HomeSummaryUiModel) {
                 )
                 ProfitLossBadge(value = summary.totalReturnRatePercent)
             }
+        }
+        if (isRefreshingQuotes || lastQuoteUpdatedMillis != null) {
+            val statusText = if (isRefreshingQuotes) {
+                stringResource(R.string.quote_refreshing)
+            } else {
+                val formatted = Instant.ofEpochMilli(lastQuoteUpdatedMillis!!)
+                    .atZone(WorkScheduler.TAIPEI_ZONE)
+                    .format(timeFormatter)
+                stringResource(
+                    if (isIntradayQuote) R.string.quote_updated_intraday else R.string.quote_updated_closing,
+                    formatted,
+                )
+            }
+            Text(
+                text = statusText,
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.textMuted,
+            )
         }
     }
 }
