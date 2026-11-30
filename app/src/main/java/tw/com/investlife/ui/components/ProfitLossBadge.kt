@@ -9,15 +9,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import tw.com.investlife.R
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -97,13 +101,14 @@ fun ProfitLossBadge(
     isMasked: Boolean = InvestLifeTheme.isPrivacyMode,
 ) {
     val (foregroundColor, backgroundColor) = resolveBadgeColors(tone)
+    val hiddenLabel = stringResource(R.string.common_hidden)
 
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
             .background(backgroundColor)
             .clearAndSetSemantics {
-                contentDescription = if (isMasked) "已隱藏" else text
+                contentDescription = if (isMasked) hiddenLabel else text
             }
             .padding(horizontal = 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
@@ -116,9 +121,37 @@ fun ProfitLossBadge(
             label = "BadgePrivacyTransition",
         ) { masked ->
             FinancialText(
-                text = if (masked) "••••" else text,
+                text = if (masked) SHORT_PRIVACY_MASK else text,
                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                 color = if (masked) InvestLifeTheme.colors.textSecondary else foregroundColor,
+            )
+        }
+    }
+}
+
+@Preview(name = "Dark", showBackground = true)
+@Composable
+private fun ProfitLossBadgeDarkPreview() {
+    InvestLifeTheme(darkTheme = true) {
+        Surface(color = InvestLifeTheme.colors.cardBackground) {
+            ProfitLossBadge(
+                text = "+12.50%",
+                tone = BadgeTone.PROFIT,
+                isMasked = false,
+            )
+        }
+    }
+}
+
+@Preview(name = "Light", showBackground = true)
+@Composable
+private fun ProfitLossBadgeLightPreview() {
+    InvestLifeTheme(darkTheme = false) {
+        Surface(color = InvestLifeTheme.colors.cardBackground) {
+            ProfitLossBadge(
+                text = "-4.20%",
+                tone = BadgeTone.LOSS,
+                isMasked = false,
             )
         }
     }

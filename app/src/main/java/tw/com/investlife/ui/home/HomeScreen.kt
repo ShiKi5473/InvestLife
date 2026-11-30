@@ -88,6 +88,7 @@ import tw.com.investlife.ui.account.detail.AccountDetailTab
 import tw.com.investlife.ui.components.BadgeTone
 import tw.com.investlife.ui.components.BrandLogoBadge
 import tw.com.investlife.ui.components.FinancialText
+import tw.com.investlife.ui.components.SHORT_PRIVACY_MASK
 import tw.com.investlife.ui.components.LoadingStateCard
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
@@ -152,12 +153,12 @@ fun HomeScreen(
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "InvestLife 台股記帳",
+                            text = stringResource(R.string.app_name),
                             style = MaterialTheme.typography.titleLarge,
                             color = colors.textPrimary,
                         )
                         Text(
-                            text = "PRIVATE WEALTH · 精準帳務",
+                            text = stringResource(R.string.home_drawer_subtitle),
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.brandAccent,
                         )
@@ -412,19 +413,22 @@ fun HomeScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {
                                         Text(
-                                            text = "${uiState.monthlyDividend.recordCount} 筆",
+                                            text = stringResource(
+                                                R.string.home_dividend_records_format,
+                                                uiState.monthlyDividend.recordCount,
+                                            ),
                                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                                             color = colors.textSecondary,
                                         )
                                         PrivacyMaskableText(
                                             amount = uiState.monthlyDividend.estimatedStockSharesTotal,
                                             isMasked = uiState.isPrivacyMode,
-                                            maskText = "••••",
+                                            maskText = SHORT_PRIVACY_MASK,
                                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                                             color = colors.textSecondary,
                                             scale = 2,
-                                            prefix = "配股 ",
-                                            suffix = " 股",
+                                            prefix = stringResource(R.string.home_dividend_stock_prefix),
+                                            suffix = stringResource(R.string.common_shares_suffix),
                                         )
                                     }
                                 }
@@ -535,8 +539,8 @@ fun HomeScreen(
     pendingDeleteAccount?.let { target ->
         AlertDialog(
             onDismissRequest = { pendingDeleteAccount = null },
-            title = { Text("刪除帳戶「${target.name}」？") },
-            text = { Text("此操作將同步刪除該帳戶下所有交易、庫存、資金進出與股利紀錄，且無法復原。") },
+            title = { Text(stringResource(R.string.home_delete_account_title_format, target.name)) },
+            text = { Text(stringResource(R.string.home_delete_account_msg)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -569,7 +573,7 @@ private fun HomeHeroSummaryCard(
     val timeFormatter = remember { DateTimeFormatter.ofPattern("MM/dd HH:mm") }
 
     MetricCard(
-        title = "計入彙總帳戶 (${summary.includedAccountCount} 戶)",
+        title = stringResource(R.string.home_summary_card_title_format, summary.includedAccountCount),
         featured = true,
         headerTrailing = {
             if (summary.showAnnualizedReturn) {
@@ -636,7 +640,7 @@ private fun HomeHeroSummaryCard(
                 verticalArrangement = Arrangement.spacedBy(spacing.microSpacing),
             ) {
                 Text(
-                    text = "總投入本金",
+                    text = stringResource(R.string.home_total_invested_capital),
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                     color = colors.textSecondary,
                 )
@@ -660,7 +664,7 @@ private fun HomeHeroSummaryCard(
                 verticalArrangement = Arrangement.spacedBy(spacing.microSpacing),
             ) {
                 Text(
-                    text = "今日損益",
+                    text = stringResource(R.string.home_today_pnl),
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                     color = colors.textSecondary,
                 )
@@ -684,7 +688,7 @@ private fun HomeHeroSummaryCard(
                 verticalArrangement = Arrangement.spacedBy(spacing.microSpacing),
             ) {
                 Text(
-                    text = "帳戶總損益",
+                    text = stringResource(R.string.home_account_total_pnl),
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                     color = colors.textSecondary,
                 )
@@ -772,7 +776,9 @@ private fun BrokerAccountSummaryCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     ProfitLossBadge(
-                        text = if (model.account.includeInSummary) "已計入彙總" else "未計入",
+                        text = stringResource(
+                            if (model.account.includeInSummary) R.string.home_included_badge else R.string.home_excluded_badge,
+                        ),
                         tone = if (model.account.includeInSummary) BadgeTone.BRAND else BadgeTone.FLAT,
                     )
                 }
@@ -781,7 +787,7 @@ private fun BrokerAccountSummaryCard(
                     IconButton(onClick = { menuExpanded = true }) {
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "帳戶選項",
+                            contentDescription = stringResource(R.string.home_account_options_desc),
                             tint = colors.textSecondary,
                         )
                     }
@@ -791,7 +797,15 @@ private fun BrokerAccountSummaryCard(
                     ) {
                         DropdownMenuItem(
                             text = {
-                                Text(if (model.account.includeInSummary) "移出總覽彙總" else "計入總覽彙總")
+                                Text(
+                                    stringResource(
+                                        if (model.account.includeInSummary) {
+                                            R.string.home_menu_exclude_summary
+                                        } else {
+                                            R.string.home_menu_include_summary
+                                        },
+                                    ),
+                                )
                             },
                             onClick = {
                                 menuExpanded = false
@@ -799,14 +813,14 @@ private fun BrokerAccountSummaryCard(
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text("編輯帳戶") },
+                            text = { Text(stringResource(R.string.home_menu_edit_account)) },
                             onClick = {
                                 menuExpanded = false
                                 onEdit()
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text("刪除帳戶", color = colors.danger) },
+                            text = { Text(stringResource(R.string.home_menu_delete_account), color = colors.danger) },
                             onClick = {
                                 menuExpanded = false
                                 onRequestDelete()
@@ -867,7 +881,7 @@ private fun BrokerAccountSummaryCard(
                         style = InvestLifeTheme.financialTypography.cardMetric,
                         trendColoring = true,
                         isMasked = isPrivacyMode,
-                        prefix = "未實現 ",
+                        prefix = stringResource(R.string.home_unrealized_prefix),
                     )
                 }
             }
@@ -878,9 +892,9 @@ private fun BrokerAccountSummaryCard(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 MetricGridRow(
                     items = listOf(
-                        GridMetricItem("今日損益", model.todayPnl, trend = true),
-                        GridMetricItem("帳戶餘額", m.cashBalance, trend = false),
-                        GridMetricItem("股票市值", m.stockMarketValue, trend = false),
+                        GridMetricItem(stringResource(R.string.home_today_pnl), model.todayPnl, trend = true),
+                        GridMetricItem(stringResource(R.string.home_metric_cash_balance), m.cashBalance, trend = false),
+                        GridMetricItem(stringResource(R.string.home_metric_stock_mv), m.stockMarketValue, trend = false),
                     ),
                     isPrivacyMode = isPrivacyMode,
                 )
@@ -888,22 +902,22 @@ private fun BrokerAccountSummaryCard(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         MetricGridRow(
                             items = listOf(
-                                GridMetricItem("投資本金", m.investedCapital, trend = false),
+                                GridMetricItem(stringResource(R.string.home_metric_invested_capital), m.investedCapital, trend = false),
                                 GridMetricItem(
-                                    label = "年化 XIRR",
+                                    label = stringResource(R.string.home_metric_xirr),
                                     amount = m.annualizedReturnXirrPercent,
                                     trend = true,
                                     isPercent = true,
                                 ),
-                                GridMetricItem("已實現損益", m.realizedPnl, trend = true),
+                                GridMetricItem(stringResource(R.string.home_metric_realized_pnl), m.realizedPnl, trend = true),
                             ),
                             isPrivacyMode = isPrivacyMode,
                         )
                         MetricGridRow(
                             items = listOf(
-                                GridMetricItem("已發現金股息", m.receivedCashDividend, trend = false),
-                                GridMetricItem("可提領盈餘", m.withdrawableProfit, trend = false),
-                                GridMetricItem("已提領盈餘", m.withdrawnProfit, trend = false),
+                                GridMetricItem(stringResource(R.string.home_metric_received_cash_div), m.receivedCashDividend, trend = false),
+                                GridMetricItem(stringResource(R.string.home_metric_withdrawable_profit), m.withdrawableProfit, trend = false),
+                                GridMetricItem(stringResource(R.string.home_metric_withdrawn_profit), m.withdrawnProfit, trend = false),
                             ),
                             isPrivacyMode = isPrivacyMode,
                         )
@@ -1010,9 +1024,13 @@ private fun RecentTransactionRowCard(
                 )
                 FinancialText(
                     text = if (InvestLifeTheme.isPrivacyMode) {
-                        "••••"
+                        SHORT_PRIVACY_MASK
                     } else {
-                        "${tx.shares.stripTrailingZeros().toPlainString()} 股 @ ${tx.price.toPlainString()}"
+                        stringResource(
+                            R.string.home_recent_tx_detail_format,
+                            tx.shares.stripTrailingZeros().toPlainString(),
+                            tx.price.toPlainString(),
+                        )
                     },
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                     color = colors.textSecondary,
@@ -1027,16 +1045,17 @@ private fun RecentTransactionRowCard(
     }
 }
 
+@Composable
 fun TradeType.toDisplayLabel(): String = when (this) {
-    TradeType.BUY_CASH -> "現股買進"
-    TradeType.SELL_CASH -> "現股賣出"
-    TradeType.BUY_MARGIN -> "融資買進"
-    TradeType.SELL_MARGIN -> "融資賣出"
-    TradeType.SELL_SHORT -> "融券賣出"
-    TradeType.BUY_SHORT -> "融券買進"
-    TradeType.DAY_TRADE_SELL_FIRST -> "現沖先賣"
-    TradeType.DAY_TRADE_BUY_FIRST -> "現沖先買"
-    TradeType.DAY_TRADE_MARGIN_BUY -> "資沖買進"
-    TradeType.DAY_TRADE_SHORT_SELL -> "券沖賣出"
-    TradeType.STOCK_DIVIDEND -> "配股入帳"
+    TradeType.BUY_CASH -> stringResource(R.string.trade_type_buy_cash)
+    TradeType.SELL_CASH -> stringResource(R.string.trade_type_sell_cash)
+    TradeType.BUY_MARGIN -> stringResource(R.string.trade_type_buy_margin)
+    TradeType.SELL_MARGIN -> stringResource(R.string.trade_type_sell_margin)
+    TradeType.SELL_SHORT -> stringResource(R.string.trade_type_sell_short)
+    TradeType.BUY_SHORT -> stringResource(R.string.trade_type_buy_short)
+    TradeType.DAY_TRADE_SELL_FIRST -> stringResource(R.string.trade_type_day_trade_sell_first)
+    TradeType.DAY_TRADE_BUY_FIRST -> stringResource(R.string.trade_type_day_trade_buy_first)
+    TradeType.DAY_TRADE_MARGIN_BUY -> stringResource(R.string.trade_type_day_trade_margin_buy)
+    TradeType.DAY_TRADE_SHORT_SELL -> stringResource(R.string.trade_type_day_trade_short_sell)
+    TradeType.STOCK_DIVIDEND -> stringResource(R.string.trade_type_stock_dividend)
 }

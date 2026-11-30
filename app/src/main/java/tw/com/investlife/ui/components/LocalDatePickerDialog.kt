@@ -8,7 +8,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.tooling.preview.Preview
 import tw.com.investlife.R
+import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -47,5 +49,29 @@ fun LocalDatePickerDialog(
         },
     ) {
         DatePicker(state = state)
+    }
+}
+
+@Preview(name = "Dark", showBackground = true)
+@Composable
+private fun LocalDatePickerDialogDarkPreview() {
+    InvestLifeTheme(darkTheme = true) {
+        LocalDatePickerDialog(
+            initialDate = LocalDate.of(2026, 11, 30),
+            onDismiss = {},
+            onConfirm = {},
+        )
+    }
+}
+
+@Preview(name = "Light", showBackground = true)
+@Composable
+private fun LocalDatePickerDialogLightPreview() {
+    InvestLifeTheme(darkTheme = false) {
+        LocalDatePickerDialog(
+            initialDate = LocalDate.of(2026, 11, 30),
+            onDismiss = {},
+            onConfirm = {},
+        )
     }
 }

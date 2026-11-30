@@ -232,8 +232,8 @@ fun AccountEditorScreen(
                 OutlinedTextField(
                     value = uiState.name,
                     onValueChange = onNameChange,
-                    label = { Text("帳戶名稱 *") },
-                    placeholder = { Text("例如：元大主力戶") },
+                    label = { Text(stringResource(R.string.editor_name_label)) },
+                    placeholder = { Text(stringResource(R.string.editor_name_placeholder)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     isError = uiState.nameError != null,
@@ -244,8 +244,8 @@ fun AccountEditorScreen(
                 OutlinedTextField(
                     value = uiState.note,
                     onValueChange = onNoteChange,
-                    label = { Text("帳戶備註") },
-                    placeholder = { Text("交割銀行或用途說明") },
+                    label = { Text(stringResource(R.string.editor_note_label)) },
+                    placeholder = { Text(stringResource(R.string.editor_note_placeholder)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     modifier = Modifier.fillMaxWidth(),
@@ -254,7 +254,7 @@ fun AccountEditorScreen(
                 OutlinedTextField(
                     value = uiState.initialCapitalInput,
                     onValueChange = onInitialCapitalChange,
-                    label = { Text("初始投入本金（TWD）*") },
+                    label = { Text(stringResource(R.string.editor_initial_capital_label)) },
                     singleLine = true,
                     visualTransformation = amountTransformation,
                     keyboardOptions = KeyboardOptions(
@@ -273,12 +273,12 @@ fun AccountEditorScreen(
                 ) {
                     Icon(Icons.Rounded.CalendarMonth, contentDescription = null)
                     Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-                    Text("開戶／初始日期：${uiState.initialDate.format(dateFormatter)}")
+                    Text(stringResource(R.string.editor_initial_date_format, uiState.initialDate.format(dateFormatter)))
                 }
 
                 SettingSwitchRow(
-                    title = "計入首頁總覽彙總",
-                    subtitle = "關閉後仍可獨立查帳，但不納入首頁總現值統計",
+                    title = stringResource(R.string.editor_include_summary_title),
+                    subtitle = stringResource(R.string.editor_include_summary_subtitle),
                     checked = uiState.includeInSummary,
                     onCheckedChange = onIncludeInSummaryChange,
                 )
@@ -300,7 +300,7 @@ fun AccountEditorScreen(
                     OutlinedTextField(
                         value = uiState.minFeeRegularInput,
                         onValueChange = onMinFeeRegularChange,
-                        label = { Text("整股低消 (元)") },
+                        label = { Text(stringResource(R.string.editor_min_fee_regular_label)) },
                         singleLine = true,
                         visualTransformation = amountTransformation,
                         keyboardOptions = KeyboardOptions(
@@ -314,7 +314,7 @@ fun AccountEditorScreen(
                     OutlinedTextField(
                         value = uiState.minFeeOddLotInput,
                         onValueChange = onMinFeeOddLotChange,
-                        label = { Text("零股低消 (元)") },
+                        label = { Text(stringResource(R.string.editor_min_fee_odd_lot_label)) },
                         singleLine = true,
                         visualTransformation = amountTransformation,
                         keyboardOptions = KeyboardOptions(
@@ -361,7 +361,7 @@ fun AccountEditorScreen(
                             OutlinedTextField(
                                 value = uiState.marginRatePercentInput,
                                 onValueChange = onMarginRateChange,
-                                label = { Text("融資年利率 (%)") },
+                                label = { Text(stringResource(R.string.editor_margin_rate_label)) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Decimal,
@@ -374,7 +374,7 @@ fun AccountEditorScreen(
                             OutlinedTextField(
                                 value = uiState.shortRatePercentInput,
                                 onValueChange = onShortRateChange,
-                                label = { Text("融券保證金利率 (%)") },
+                                label = { Text(stringResource(R.string.editor_short_rate_label)) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Decimal,
@@ -389,7 +389,7 @@ fun AccountEditorScreen(
                         OutlinedTextField(
                             value = uiState.shortFeeRatePercentInput,
                             onValueChange = onShortFeeRateChange,
-                            label = { Text("融券借券費率 (%)") },
+                            label = { Text(stringResource(R.string.editor_short_fee_rate_label)) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(
                                 keyboardType = KeyboardType.Decimal,
@@ -407,7 +407,7 @@ fun AccountEditorScreen(
                             OutlinedTextField(
                                 value = uiState.marginLoanRatioPercentInput,
                                 onValueChange = onMarginLoanRatioChange,
-                                label = { Text("融資成數 (%)") },
+                                label = { Text(stringResource(R.string.editor_margin_loan_ratio_label)) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Decimal,
@@ -420,7 +420,7 @@ fun AccountEditorScreen(
                             OutlinedTextField(
                                 value = uiState.shortDepositRatioPercentInput,
                                 onValueChange = onShortDepositRatioChange,
-                                label = { Text("融券保證金成數 (%)") },
+                                label = { Text(stringResource(R.string.editor_short_deposit_ratio_label)) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Decimal,

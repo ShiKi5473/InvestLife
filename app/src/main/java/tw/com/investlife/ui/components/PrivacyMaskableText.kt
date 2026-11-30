@@ -7,19 +7,24 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import tw.com.investlife.R
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.math.BigDecimal
 import java.math.RoundingMode
 
-private const val DEFAULT_PRIVACY_MASK = "••••••"
+internal const val DEFAULT_PRIVACY_MASK = "••••••"
+internal const val SHORT_PRIVACY_MASK = "••••"
 
 /**
  * 支援全域隱私模式遮罩的金融數值元件（BigDecimal 版本）。
@@ -91,11 +96,12 @@ fun PrivacyMaskableText(
     maxLines: Int = 1,
     overflow: TextOverflow = TextOverflow.Ellipsis,
 ) {
+    val hiddenContentDescription = stringResource(R.string.common_amount_hidden)
     AnimatedContent(
         targetState = isMasked,
         modifier = modifier.semantics {
             if (isMasked) {
-                contentDescription = "金額已隱藏"
+                contentDescription = hiddenContentDescription
             }
         },
         transitionSpec = {
@@ -116,5 +122,33 @@ fun PrivacyMaskableText(
             maxLines = maxLines,
             overflow = overflow,
         )
+    }
+}
+
+@Preview(name = "Dark", showBackground = true)
+@Composable
+private fun PrivacyMaskableTextDarkPreview() {
+    InvestLifeTheme(darkTheme = true) {
+        Surface(color = InvestLifeTheme.colors.cardBackground) {
+            PrivacyMaskableText(
+                amount = BigDecimal("256000"),
+                isMasked = false,
+                prefix = "NT$ ",
+            )
+        }
+    }
+}
+
+@Preview(name = "Light", showBackground = true)
+@Composable
+private fun PrivacyMaskableTextLightPreview() {
+    InvestLifeTheme(darkTheme = false) {
+        Surface(color = InvestLifeTheme.colors.cardBackground) {
+            PrivacyMaskableText(
+                amount = BigDecimal("256000"),
+                isMasked = true,
+                prefix = "NT$ ",
+            )
+        }
     }
 }

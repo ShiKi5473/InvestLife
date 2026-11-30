@@ -60,6 +60,7 @@ import com.patrykandpatrick.vico.core.common.shape.CorneredShape
 import tw.com.investlife.R
 import tw.com.investlife.domain.analytics.AnalyticsSeriesPoint
 import tw.com.investlife.ui.components.BadgeTone
+import tw.com.investlife.ui.components.DEFAULT_PRIVACY_MASK
 import tw.com.investlife.ui.components.FinancialText
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
@@ -94,13 +95,17 @@ internal fun formatAnalyticsMarkerLabel(
     val activePoints = modelPoints ?: fallbackPoints
     val point = xIndex?.let { activePoints.getOrNull(it) } ?: return " "
     return if (isPrivacyMode) {
-        "${point.fullDateLabel} ••••••"
+        "${point.fullDateLabel} $DEFAULT_PRIVACY_MASK"
     } else {
         "${point.fullDateLabel}  $primaryLabel NT$ ${point.value.formatFinancial()}"
     }
 }
 
-internal fun formatCompactTwdAxisValue(value: Double): String {
+internal fun formatCompactTwdAxisValue(
+    value: Double,
+    yiSuffix: String,
+    wanSuffix: String,
+): String {
     if (value.isNaN() || value.isInfinite()) return "0"
     val absVal = abs(value)
     val sign = if (value < 0) "-" else ""
@@ -108,16 +113,16 @@ internal fun formatCompactTwdAxisValue(value: Double): String {
         absVal >= 100_000_000.0 -> {
             val yi = absVal / 100_000_000.0
             val bd = BigDecimal.valueOf(yi).setScale(1, RoundingMode.HALF_UP).stripTrailingZeros()
-            "$sign${bd.toPlainString()}億"
+            "$sign${bd.toPlainString()}$yiSuffix"
         }
         absVal >= 1_000_000.0 -> {
             val wan = round(absVal / 10_000.0).toLong()
-            "$sign${BigDecimal.valueOf(wan).formatFinancial()}萬"
+            "$sign${BigDecimal.valueOf(wan).formatFinancial()}$wanSuffix"
         }
         absVal >= 10_000.0 -> {
             val wan = absVal / 10_000.0
             val bd = BigDecimal.valueOf(wan).setScale(1, RoundingMode.HALF_UP).stripTrailingZeros()
-            "$sign${bd.toPlainString()}萬"
+            "$sign${bd.toPlainString()}$wanSuffix"
         }
         else -> BigDecimal.valueOf(round(value).toLong()).formatFinancial()
     }
@@ -174,9 +179,11 @@ fun PeriodFundsColumnChart(
             )
         }
     }
-    val startAxisFormatter = remember(isPrivacyMode) {
+    val yiSuffix = stringResource(R.string.chart_unit_yi)
+    val wanSuffix = stringResource(R.string.chart_unit_wan)
+    val startAxisFormatter = remember(isPrivacyMode, yiSuffix, wanSuffix) {
         CartesianValueFormatter { _, value, _ ->
-            if (isPrivacyMode) "••" else formatCompactTwdAxisValue(value)
+            if (isPrivacyMode) "••" else formatCompactTwdAxisValue(value, yiSuffix, wanSuffix)
         }
     }
 
@@ -208,15 +215,21 @@ fun PeriodFundsColumnChart(
     val activePoint = highlightedIndex?.let { points.getOrNull(it) } ?: points.last()
     val isUserSelected = highlightedIndex != null && points.getOrNull(highlightedIndex!!) != null
     val xSpacing = remember(points.size) { computeBottomAxisSpacing(points.size) }
-    val chartAccessibilitySummary = remember(points, isPrivacyMode, flowTitle) {
-        if (isPrivacyMode) {
-            "$flowTitle 圖表，共 ${points.size} 期，金額已隱藏"
-        } else {
-            val minVal = points.minOf { it.value }.formatFinancial(prefix = "NT$ ")
-            val maxVal = points.maxOf { it.value }.formatFinancial(prefix = "NT$ ")
-            val latest = points.last()
-            "$flowTitle 圖表，共 ${points.size} 期，範圍 $minVal 至 $maxVal，最新 ${latest.fullDateLabel} ${latest.value.formatFinancial(prefix = "NT$ ")}"
-        }
+    val flowMinVal = remember(points) { points.minOf { it.value }.formatFinancial(prefix = "NT$ ") }
+    val flowMaxVal = remember(points) { points.maxOf { it.value }.formatFinancial(prefix = "NT$ ") }
+    val flowLatest = points.last()
+    val chartAccessibilitySummary = if (isPrivacyMode) {
+        stringResource(R.string.chart_flow_a11y_masked_format, flowTitle, points.size)
+    } else {
+        stringResource(
+            R.string.chart_flow_a11y_format,
+            flowTitle,
+            points.size,
+            flowMinVal,
+            flowMaxVal,
+            flowLatest.fullDateLabel,
+            flowLatest.value.formatFinancial(prefix = "NT$ "),
+        )
     }
 
     Column(
@@ -350,9 +363,11 @@ fun AnalyticsAreaLineChart(
             )
         }
     }
-    val startAxisFormatter = remember(isPrivacyMode) {
+    val yiSuffix = stringResource(R.string.chart_unit_yi)
+    val wanSuffix = stringResource(R.string.chart_unit_wan)
+    val startAxisFormatter = remember(isPrivacyMode, yiSuffix, wanSuffix) {
         CartesianValueFormatter { _, value, _ ->
-            if (isPrivacyMode) "••" else formatCompactTwdAxisValue(value)
+            if (isPrivacyMode) "••" else formatCompactTwdAxisValue(value, yiSuffix, wanSuffix)
         }
     }
 
@@ -402,18 +417,27 @@ fun AnalyticsAreaLineChart(
     val activePoint = highlightedIndex?.let { points.getOrNull(it) } ?: points.last()
     val isUserSelected = highlightedIndex != null && points.getOrNull(highlightedIndex!!) != null
     val xSpacing = remember(points.size) { computeBottomAxisSpacing(points.size) }
-    val chartAccessibilitySummary = remember(points, isPrivacyMode, activeMetricLabel, plottingSecondary) {
-        if (isPrivacyMode) {
-            "$activeMetricLabel 趨勢圖，共 ${points.size} 筆，金額已隱藏"
-        } else {
-            val values = points.map { if (plottingSecondary) it.secondaryValue else it.value }
-            val minVal = values.min().formatFinancial(prefix = "NT$ ")
-            val maxVal = values.max().formatFinancial(prefix = "NT$ ")
-            val latest = points.last()
-            val latestVal = (if (plottingSecondary) latest.secondaryValue else latest.value)
-                .formatFinancial(prefix = "NT$ ")
-            "$activeMetricLabel 趨勢圖，共 ${points.size} 筆，範圍 $minVal 至 $maxVal，最新 ${latest.fullDateLabel} $latestVal"
-        }
+    val trendMinVal = remember(points, plottingSecondary) {
+        points.minOf { if (plottingSecondary) it.secondaryValue else it.value }.formatFinancial(prefix = "NT$ ")
+    }
+    val trendMaxVal = remember(points, plottingSecondary) {
+        points.maxOf { if (plottingSecondary) it.secondaryValue else it.value }.formatFinancial(prefix = "NT$ ")
+    }
+    val trendLatest = points.last()
+    val trendLatestVal = (if (plottingSecondary) trendLatest.secondaryValue else trendLatest.value)
+        .formatFinancial(prefix = "NT$ ")
+    val chartAccessibilitySummary = if (isPrivacyMode) {
+        stringResource(R.string.chart_trend_a11y_masked_format, activeMetricLabel, points.size)
+    } else {
+        stringResource(
+            R.string.chart_trend_a11y_format,
+            activeMetricLabel,
+            points.size,
+            trendMinVal,
+            trendMaxVal,
+            trendLatest.fullDateLabel,
+            trendLatestVal,
+        )
     }
 
     Column(
@@ -514,7 +538,7 @@ private fun rememberAnalyticsMarker(
                 val activePoints = context.model.extraStore.getOrNull(AnalyticsPointsExtraKey) ?: points
                 val point = xIndex?.let { activePoints.getOrNull(it) } ?: return@ValueFormatter " "
                 if (isPrivacyMode) {
-                    "${point.fullDateLabel} ••••••"
+                    "${point.fullDateLabel} $DEFAULT_PRIVACY_MASK"
                 } else {
                     "${point.fullDateLabel}  $primaryLabel NT$ ${point.secondaryValue.formatFinancial()}"
                 }

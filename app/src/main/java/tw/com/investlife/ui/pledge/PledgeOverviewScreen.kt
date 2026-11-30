@@ -200,7 +200,14 @@ fun PledgeOverviewScreen(
                                                     }
                                                 }
                                                 val detail = buildList {
-                                                    summary.maintenanceRatioPercent?.let { add("維持率 ${it.toPlainString()}%") }
+                                                    summary.maintenanceRatioPercent?.let {
+                                                        add(
+                                                            stringResource(
+                                                                R.string.pledge_maintenance_ratio_format,
+                                                                it.toPlainString(),
+                                                            ),
+                                                        )
+                                                    }
                                                     maturityText?.let { add(it) }
                                                     if (summary.missingQuoteSymbols.isNotEmpty()) {
                                                         add(

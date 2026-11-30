@@ -81,6 +81,7 @@ import tw.com.investlife.ui.components.LoadingStateCard
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
+import tw.com.investlife.ui.components.SHORT_PRIVACY_MASK
 import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.math.BigDecimal
@@ -425,7 +426,10 @@ private fun FundsInsightCard(
         featured = true,
         headerTrailing = {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ProfitLossBadge(text = "提領${report.healthStatus.label}", tone = healthTone)
+                ProfitLossBadge(
+                    text = stringResource(R.string.analytics_withdrawal_badge_format, report.healthStatus.label),
+                    tone = healthTone,
+                )
                 ProfitLossBadge(text = report.activityLevel.label, tone = activityTone)
             }
         },
@@ -493,7 +497,7 @@ private fun FundsInsightCard(
                 )
                 FinancialText(
                     text = if (isPrivacyMode) {
-                        "•••• / ••••"
+                        "$SHORT_PRIVACY_MASK / $SHORT_PRIVACY_MASK"
                     } else {
                         "${report.totalDeposited.formatFinancial()} / ${report.totalWithdrawn.formatFinancial()}"
                     },
@@ -521,7 +525,7 @@ private fun FundsInsightCard(
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.warning,
                             scale = 1,
-                            prefix = "提領獲利 ",
+                            prefix = stringResource(R.string.analytics_withdrawn_profit_prefix),
                             suffix = "%",
                         )
                         FinancialText(
@@ -529,7 +533,7 @@ private fun FundsInsightCard(
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.brandAccent,
                             scale = 1,
-                            prefix = "新投入本金 ",
+                            prefix = stringResource(R.string.analytics_new_capital_prefix),
                             suffix = "%",
                         )
                     }
@@ -565,7 +569,7 @@ private fun FundsInsightCard(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "已提領獲利",
+                            text = stringResource(R.string.analytics_withdrawn_profit_label),
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
@@ -578,7 +582,7 @@ private fun FundsInsightCard(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "已提領本金",
+                            text = stringResource(R.string.analytics_withdrawn_capital_label),
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
@@ -594,7 +598,7 @@ private fun FundsInsightCard(
                         horizontalAlignment = Alignment.End,
                     ) {
                         Text(
-                            text = "待回補金額",
+                            text = stringResource(R.string.analytics_pending_replenish_label),
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
@@ -614,7 +618,7 @@ private fun FundsInsightCard(
                     color = colors.textSecondary,
                 )
                 Text(
-                    text = "活躍度評級：${report.activityDescription}",
+                    text = stringResource(R.string.analytics_activity_rating_format, report.activityDescription),
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                     color = colors.textSecondary,
                 )
@@ -667,7 +671,7 @@ private fun HoldingsInsightCard(
     ) {
         // 1. 商品類別占比條（個股 / ETF / 債券）
         Text(
-            text = "商品類別占比（個股 / ETF / 債券）",
+            text = stringResource(R.string.analytics_category_breakdown_title),
             style = InvestLifeTheme.financialTypography.secondaryLabel,
             color = colors.textSecondary,
         )
@@ -731,9 +735,9 @@ private fun HoldingsInsightCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            ConcentrationMetric("最大單一持股", report.top1RatioPercent, Modifier.weight(1f))
-            ConcentrationMetric("前 3 大占比", report.top3RatioPercent, Modifier.weight(1f))
-            ConcentrationMetric("前 5 大占比", report.top5RatioPercent, Modifier.weight(1f))
+            ConcentrationMetric(stringResource(R.string.analytics_top1_label), report.top1RatioPercent, Modifier.weight(1f))
+            ConcentrationMetric(stringResource(R.string.analytics_top3_label), report.top3RatioPercent, Modifier.weight(1f))
+            ConcentrationMetric(stringResource(R.string.analytics_top5_label), report.top5RatioPercent, Modifier.weight(1f))
         }
         Text(
             text = report.concentrationRiskText,
@@ -745,7 +749,7 @@ private fun HoldingsInsightCard(
         if (report.industryDistribution.isNotEmpty()) {
             HorizontalDivider(color = colors.cardBorder)
             Text(
-                text = "個股產業分布（已自動排除 ETF／債券）",
+                text = stringResource(R.string.analytics_industry_breakdown_title),
                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                 color = colors.textSecondary,
             )
@@ -773,9 +777,9 @@ private fun HoldingsInsightCard(
         // 4. Top 3 排行榜
         if (report.topMarketValue.isNotEmpty()) {
             HorizontalDivider(color = colors.cardBorder)
-            TopThreeSection("市值 Top 3", report.topMarketValue, isPrivacyMode, trend = false)
-            TopThreeSection("未實現損益 Top 3", report.topUnrealizedPnl, isPrivacyMode, trend = true)
-            TopThreeSection("今日損益 Top 3", report.topTodayPnl, isPrivacyMode, trend = true)
+            TopThreeSection(stringResource(R.string.analytics_top3_mv_title), report.topMarketValue, isPrivacyMode, trend = false)
+            TopThreeSection(stringResource(R.string.analytics_top3_unrealized_title), report.topUnrealizedPnl, isPrivacyMode, trend = true)
+            TopThreeSection(stringResource(R.string.analytics_top3_today_title), report.topTodayPnl, isPrivacyMode, trend = true)
         }
     }
 }

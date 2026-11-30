@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.math.BigDecimal
@@ -214,5 +215,34 @@ private fun MetricCardContent(
             }
         }
         content()
+    }
+}
+
+@Preview(name = "Dark", showBackground = true)
+@Composable
+private fun MetricCardDarkPreview() {
+    InvestLifeTheme(darkTheme = true) {
+        MetricCard(
+            title = "Total Equity",
+            amount = BigDecimal("1580000"),
+            trendColoring = true,
+            featured = true,
+            isMasked = false,
+            subtitle = "Today +12,400",
+        )
+    }
+}
+
+@Preview(name = "Light", showBackground = true)
+@Composable
+private fun MetricCardLightPreview() {
+    InvestLifeTheme(darkTheme = false) {
+        MetricCard(
+            title = "Total Equity",
+            amount = BigDecimal("1580000"),
+            trendColoring = false,
+            isMasked = false,
+            subtitle = "Updated today",
+        )
     }
 }

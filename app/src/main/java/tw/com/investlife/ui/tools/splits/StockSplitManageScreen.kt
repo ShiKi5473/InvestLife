@@ -223,7 +223,7 @@ fun StockSplitManageScreen(
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 shape = RoundedCornerShape(16.dp),
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = "新增分割／反分割事件")
+                Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.splits_add_fab_desc))
             }
         },
     ) { innerPadding ->
@@ -241,9 +241,9 @@ fun StockSplitManageScreen(
         ) {
             if (uiState.splits.isEmpty()) {
                 item(key = "splits_empty") {
-                    MetricCard(title = "尚無股票分割／反分割紀錄") {
+                    MetricCard(title = stringResource(R.string.splits_empty_title)) {
                         Text(
-                            text = "支援正向分割（如 0050 一拆四：換發新股 4 / 原股數 1）與反分割／減資換股（如 2 併 1：換發新股 1 / 原股數 2）。系統依生效日動態還原歷史持股與均價。",
+                            text = stringResource(R.string.splits_empty_desc),
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.textSecondary,
                         )
@@ -252,15 +252,24 @@ fun StockSplitManageScreen(
             } else {
                 items(uiState.splits, key = { it.id }) { split ->
                     val isReverse = split.numerator < split.denominator
-                    val kindTag = if (isReverse) "反分割／減資" else "正向分割"
+                    val kindTag = stringResource(
+                        if (isReverse) R.string.splits_kind_reverse else R.string.splits_kind_forward,
+                    )
                     val nStr = split.numerator.stripTrailingZeros().toPlainString()
                     val dStr = split.denominator.stripTrailingZeros().toPlainString()
-                    val detailText = if (isReverse) {
-                        "換股比例：原 $dStr 股併為新 $nStr 股（畸零股捨去至整數股）"
-                    } else {
-                        "分割比例：原 $dStr 股拆為新 $nStr 股"
-                    }
-                    MetricCard(title = "${split.stockSymbol} · $kindTag · 生效日 ${split.effectiveDate.format(dateFormatter)}") {
+                    val detailText = stringResource(
+                        if (isReverse) R.string.splits_reverse_ratio_format else R.string.splits_forward_ratio_format,
+                        dStr,
+                        nStr,
+                    )
+                    MetricCard(
+                        title = stringResource(
+                            R.string.splits_card_title_format,
+                            split.stockSymbol,
+                            kindTag,
+                            split.effectiveDate.format(dateFormatter),
+                        ),
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -268,7 +277,7 @@ fun StockSplitManageScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 FinancialText(
-                                    text = "比例 $nStr : $dStr",
+                                    text = stringResource(R.string.splits_ratio_chip_format, nStr, dStr),
                                     style = InvestLifeTheme.financialTypography.cardMetric,
                                 )
                                 Text(
@@ -280,7 +289,7 @@ fun StockSplitManageScreen(
                             IconButton(onClick = { splitPendingDelete = split }) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteForever,
-                                    contentDescription = "刪除此分割紀錄",
+                                    contentDescription = stringResource(R.string.splits_delete_desc),
                                     tint = MaterialTheme.colorScheme.error,
                                 )
                             }
@@ -294,10 +303,16 @@ fun StockSplitManageScreen(
     splitPendingDelete?.let { target ->
         AlertDialog(
             onDismissRequest = { splitPendingDelete = null },
-            title = { Text("確認刪除分割紀錄") },
+            title = { Text(stringResource(R.string.splits_delete_dialog_title)) },
             text = {
                 Text(
-                    "確定刪除 ${target.stockSymbol}（生效日 ${target.effectiveDate.format(dateFormatter)}，比例 ${target.numerator.stripTrailingZeros().toPlainString()} : ${target.denominator.stripTrailingZeros().toPlainString()}）？刪除後未平倉持股股數與均價將立即依剩餘規則重算。",
+                    stringResource(
+                        R.string.splits_delete_dialog_msg_format,
+                        target.stockSymbol,
+                        target.effectiveDate.format(dateFormatter),
+                        target.numerator.stripTrailingZeros().toPlainString(),
+                        target.denominator.stripTrailingZeros().toPlainString(),
+                    ),
                 )
             },
             confirmButton = {
@@ -342,8 +357,8 @@ fun StockSplitManageScreen(
 
         AppBottomSheet(
             onDismissRequest = { showAddSheet = false },
-            title = "新增股票分割／反分割事件",
-            subtitle = "規則僅套用於「買進日 < 生效日」的持股批次",
+            title = stringResource(R.string.splits_sheet_title),
+            subtitle = stringResource(R.string.splits_sheet_subtitle),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -356,7 +371,7 @@ fun StockSplitManageScreen(
                         numerator = "4"
                         denominator = "1"
                     },
-                    label = { Text("正向分割（一拆多）") },
+                    label = { Text(stringResource(R.string.splits_mode_forward_chip)) },
                     modifier = Modifier.weight(1f),
                 )
                 FilterChip(
@@ -366,7 +381,7 @@ fun StockSplitManageScreen(
                         numerator = "1"
                         denominator = "2"
                     },
-                    label = { Text("反分割／減資（多併一）") },
+                    label = { Text(stringResource(R.string.splits_mode_reverse_chip)) },
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -379,7 +394,7 @@ fun StockSplitManageScreen(
                 OutlinedTextField(
                     value = symbol,
                     onValueChange = { symbol = it },
-                    label = { Text("股票代號 *") },
+                    label = { Text(stringResource(R.string.common_stock_symbol_required_label)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Characters,
@@ -404,7 +419,7 @@ fun StockSplitManageScreen(
                 OutlinedTextField(
                     value = numerator,
                     onValueChange = { numerator = it },
-                    label = { Text("換發新股數（分子）") },
+                    label = { Text(stringResource(R.string.splits_numerator_label)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal,
@@ -415,7 +430,7 @@ fun StockSplitManageScreen(
                 OutlinedTextField(
                     value = denominator,
                     onValueChange = { denominator = it },
-                    label = { Text("原持有股數（分母）") },
+                    label = { Text(stringResource(R.string.splits_denominator_label)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal,
@@ -448,14 +463,25 @@ fun StockSplitManageScreen(
                     .multiply(factor, FinancialConstants.DIVISION_CONTEXT)
                     .setScale(0, RoundingMode.FLOOR)
 
-                MetricCard(title = if (parsedN > parsedD) "試算預覽（正向分割）" else "試算預覽（反分割／減資）") {
+                MetricCard(
+                    title = stringResource(
+                        if (parsedN > parsedD) R.string.splits_preview_forward_title else R.string.splits_preview_reverse_title,
+                    ),
+                ) {
                     FinancialText(
-                        text = "1,000 股 @ 100 元（成本 NT$ 100,000）→ ${postSampleShares.toPlainString()} 股 @ ${postSamplePrice.stripTrailingZeros().toPlainString()} 元",
+                        text = stringResource(
+                            R.string.splits_preview_sample_format,
+                            postSampleShares.toPlainString(),
+                            postSamplePrice.stripTrailingZeros().toPlainString(),
+                        ),
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                     )
                     if (parsedN < parsedD) {
                         Text(
-                            text = "台股不足 1 股之畸零股將自動無條件捨去至整數股，例如 105 股 → ${oddLotPost.toPlainString()} 股，總持股成本基準不變。",
+                            text = stringResource(
+                                R.string.splits_preview_odd_lot_format,
+                                oddLotPost.toPlainString(),
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textSecondary,
                         )
@@ -463,7 +489,7 @@ fun StockSplitManageScreen(
                 }
             } else if (parsedN != null && parsedD != null && parsedN.compareTo(parsedD) == 0) {
                 Text(
-                    text = "分子與分母相等（1 : 1）不會改變股數與均價，請輸入實際分割或反分割比例。",
+                    text = stringResource(R.string.splits_preview_equal_ratio_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -471,13 +497,21 @@ fun StockSplitManageScreen(
 
             if (duplicateExists) {
                 Text(
-                    text = "$normSymbol 於 ${effectiveDate.format(dateFormatter)} 已有一筆事件，請先刪除舊紀錄再重新建立，避免重複累乘股數。",
+                    text = stringResource(
+                        R.string.splits_duplicate_warning_format,
+                        normSymbol,
+                        effectiveDate.format(dateFormatter),
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
             } else if (hasRetroactiveClose) {
                 Text(
-                    text = "提醒：$normSymbol 在 ${latestCloseDate?.format(dateFormatter)} 已有已結算賣出紀錄。新增此回溯事件只會還原「尚未平倉」的剩餘庫存，歷史已實現損益維持原交割金額。",
+                    text = stringResource(
+                        R.string.splits_closed_history_warning_format,
+                        normSymbol,
+                        latestCloseDate?.format(dateFormatter).orEmpty(),
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.brandAccent,
                 )
@@ -496,7 +530,7 @@ fun StockSplitManageScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
             ) {
-                Text("儲存分割／反分割事件")
+                Text(stringResource(R.string.splits_save_button))
             }
         }
 

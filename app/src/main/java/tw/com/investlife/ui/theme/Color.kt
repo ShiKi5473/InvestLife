@@ -18,7 +18,7 @@ val DarkHeroBorder = Color(0x52C8B07D)
 
 val DarkTextPrimary = Color(0xFFF5EFE6)
 val DarkTextSecondary = Color(0xFFA8A196)
-val DarkTextMuted = Color(0xFF726C62)
+val DarkTextMuted = Color(0xFF9A9488)
 
 // =============================================================================
 // 溫潤象牙白與古銅金淺色主題色票（對應品牌 Logo 左側礦物白柱體質感）
@@ -34,7 +34,7 @@ val LightHeroBorder = Color(0x4D8C6F39)
 
 val LightTextPrimary = Color(0xFF191816)
 val LightTextSecondary = Color(0xFF615B51)
-val LightTextMuted = Color(0xFF948C80)
+val LightTextMuted = Color(0xFF6D665B)
 
 // =============================================================================
 // 品牌強調色（香檳刷金 Champagne Brass & 古銅金 Antique Brass）& 警告色

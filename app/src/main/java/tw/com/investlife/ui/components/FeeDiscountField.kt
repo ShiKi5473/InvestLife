@@ -10,12 +10,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
 import tw.com.investlife.domain.model.FinancialConstants
@@ -114,6 +116,32 @@ fun FeeDiscountField(
                     },
                 )
             }
+        }
+    }
+}
+
+@Preview(name = "Dark", showBackground = true)
+@Composable
+private fun FeeDiscountFieldDarkPreview() {
+    InvestLifeTheme(darkTheme = true) {
+        Surface(color = InvestLifeTheme.colors.cardBackground) {
+            FeeDiscountField(
+                value = "0.28",
+                onValueChange = {},
+            )
+        }
+    }
+}
+
+@Preview(name = "Light", showBackground = true)
+@Composable
+private fun FeeDiscountFieldLightPreview() {
+    InvestLifeTheme(darkTheme = false) {
+        Surface(color = InvestLifeTheme.colors.cardBackground) {
+            FeeDiscountField(
+                value = "0.6",
+                onValueChange = {},
+            )
         }
     }
 }

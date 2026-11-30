@@ -1,5 +1,6 @@
 package tw.com.investlife.ui.components
 
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -7,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.ui.theme.TABULAR_NUMS_FEATURE
 import java.math.BigDecimal
@@ -122,4 +124,32 @@ fun FinancialText(
         softWrap = maxLines > 1,
         overflow = overflow,
     )
+}
+
+@Preview(name = "Dark", showBackground = true)
+@Composable
+private fun FinancialTextDarkPreview() {
+    InvestLifeTheme(darkTheme = true) {
+        Surface(color = InvestLifeTheme.colors.cardBackground) {
+            FinancialText(
+                amount = BigDecimal("125800"),
+                trendColoring = true,
+                prefix = "NT$ ",
+            )
+        }
+    }
+}
+
+@Preview(name = "Light", showBackground = true)
+@Composable
+private fun FinancialTextLightPreview() {
+    InvestLifeTheme(darkTheme = false) {
+        Surface(color = InvestLifeTheme.colors.cardBackground) {
+            FinancialText(
+                amount = BigDecimal("-32400"),
+                trendColoring = true,
+                prefix = "NT$ ",
+            )
+        }
+    }
 }

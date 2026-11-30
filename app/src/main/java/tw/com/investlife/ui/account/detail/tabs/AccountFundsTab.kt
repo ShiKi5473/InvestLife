@@ -58,6 +58,7 @@ import tw.com.investlife.ui.components.LocalDatePickerDialog
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
+import tw.com.investlife.ui.components.SHORT_PRIVACY_MASK
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.ThousandsSeparatorVisualTransformation
 import tw.com.investlife.util.toDecimalInputOrNull
@@ -266,7 +267,7 @@ fun AccountFundsTab(
                             IconButton(onClick = { cashFlowPendingDelete = cf }) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "刪除資金紀錄",
+                                    contentDescription = stringResource(R.string.funds_delete_desc),
                                     tint = colors.textMuted,
                                 )
                             }
@@ -279,7 +280,7 @@ fun AccountFundsTab(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = cf.note.ifBlank { "無備註" },
+                            text = cf.note.ifBlank { stringResource(R.string.funds_no_note) },
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.textSecondary,
                             maxLines = 1,
@@ -312,9 +313,14 @@ fun AccountFundsTab(
             onDismissRequest = { cashFlowPendingDelete = null },
             title = { Text(stringResource(R.string.funds_delete_confirm_title)) },
             text = {
-                val baseMsg = "確定刪除 ${target.date.format(dateFormatter)} 的${target.type.toDisplayLabel()}（NT$ ${target.amount.toPlainString()}）？"
+                val baseMsg = stringResource(
+                    R.string.funds_delete_msg_format,
+                    target.date.format(dateFormatter),
+                    target.type.toDisplayLabel(),
+                    target.amount.toPlainString(),
+                )
                 val message = if (groupCount > 1) {
-                    "$baseMsg\n此筆屬於「盈餘優先提領」拆筆紀錄，將一併刪除 $groupCount 筆同組紀錄。"
+                    baseMsg + stringResource(R.string.funds_delete_group_extra_format, groupCount)
                 } else {
                     baseMsg
                 }
@@ -354,12 +360,17 @@ fun AddCashFlowBottomSheet(
     val parsedAmount = amountInput.toDecimalInputOrNull()
     val noteCodePoints = noteInput.codePointCount(0, noteInput.length)
     val noteError = if (noteCodePoints > CashFlow.MAX_NOTE_LENGTH) {
-        "備註不可超過 ${CashFlow.MAX_NOTE_LENGTH} 字 ($noteCodePoints/${CashFlow.MAX_NOTE_LENGTH})"
+        stringResource(
+            R.string.funds_error_note_length,
+            CashFlow.MAX_NOTE_LENGTH,
+            noteCodePoints,
+            CashFlow.MAX_NOTE_LENGTH,
+        )
     } else {
         null
     }
     val amountError = if (amountInput.isNotBlank() && (parsedAmount == null || parsedAmount <= BigDecimal.ZERO)) {
-        "請輸入大於 0 的金額"
+        stringResource(R.string.funds_error_amount_positive)
     } else {
         null
     }
@@ -373,8 +384,8 @@ fun AddCashFlowBottomSheet(
 
     AppBottomSheet(
         onDismissRequest = onDismissRequest,
-        title = "新增帳戶資金紀錄",
-        subtitle = "輸入金額即時試算更新後的投資本金與可提領盈餘",
+        title = stringResource(R.string.funds_sheet_title),
+        subtitle = stringResource(R.string.funds_sheet_subtitle),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -386,7 +397,7 @@ fun AddCashFlowBottomSheet(
                     isDepositCategory = true
                     selectedMode = CashFlowInputMode.ADD_CAPITAL
                 },
-                label = { Text("存入資金") },
+                label = { Text(stringResource(R.string.funds_category_deposit)) },
                 modifier = Modifier.weight(1f),
             )
             FilterChip(
@@ -395,7 +406,7 @@ fun AddCashFlowBottomSheet(
                     isDepositCategory = false
                     selectedMode = CashFlowInputMode.WITHDRAW_PROFIT_FIRST
                 },
-                label = { Text("提領資金") },
+                label = { Text(stringResource(R.string.funds_category_withdraw)) },
                 modifier = Modifier.weight(1f),
             )
         }
@@ -403,20 +414,20 @@ fun AddCashFlowBottomSheet(
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val subModes = if (isDepositCategory) {
                 listOf(
-                    CashFlowInputMode.ADD_CAPITAL to "新增本金",
-                    CashFlowInputMode.REPLENISH to "回補提領",
+                    CashFlowInputMode.ADD_CAPITAL to R.string.funds_type_add_capital,
+                    CashFlowInputMode.REPLENISH to R.string.funds_type_replenish,
                 )
             } else {
                 listOf(
-                    CashFlowInputMode.WITHDRAW_PROFIT_FIRST to "盈餘優先",
-                    CashFlowInputMode.WITHDRAW_CAPITAL to "提領本金",
+                    CashFlowInputMode.WITHDRAW_PROFIT_FIRST to R.string.funds_type_withdraw_profit_first,
+                    CashFlowInputMode.WITHDRAW_CAPITAL to R.string.funds_type_withdraw_capital,
                 )
             }
-            items(subModes) { (mode, label) ->
+            items(subModes) { (mode, labelRes) ->
                 FilterChip(
                     selected = selectedMode == mode,
                     onClick = { selectedMode = mode },
-                    label = { Text(label) },
+                    label = { Text(stringResource(labelRes)) },
                 )
             }
         }
@@ -424,7 +435,7 @@ fun AddCashFlowBottomSheet(
         OutlinedTextField(
             value = amountInput,
             onValueChange = { amountInput = it },
-            label = { Text("金額（TWD）") },
+            label = { Text(stringResource(R.string.funds_amount_label)) },
             singleLine = true,
             visualTransformation = amountTransformation,
             keyboardOptions = KeyboardOptions(
@@ -439,7 +450,7 @@ fun AddCashFlowBottomSheet(
         OutlinedTextField(
             value = noteInput,
             onValueChange = { if (it.codePointCount(0, it.length) <= CashFlow.MAX_NOTE_LENGTH) noteInput = it },
-            label = { Text("備註（上限 10 字，$noteCodePoints/10）") },
+            label = { Text(stringResource(R.string.funds_note_label_format, noteCodePoints)) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(
@@ -459,18 +470,18 @@ fun AddCashFlowBottomSheet(
             shape = RoundedCornerShape(12.dp),
         ) {
             Icon(Icons.Rounded.CalendarMonth, contentDescription = null)
-            Text(" 異動日期：${date.format(dateFormatter)}")
+            Text(stringResource(R.string.funds_date_button_format, date.format(dateFormatter)))
         }
 
         // 即時試算預覽卡片
-        MetricCard(title = "異動後即時試算預覽") {
+        MetricCard(title = stringResource(R.string.funds_preview_card_title)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "更新後投資本金",
+                        text = stringResource(R.string.funds_preview_capital_label),
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                         color = colors.textSecondary,
                     )
@@ -485,7 +496,7 @@ fun AddCashFlowBottomSheet(
                     horizontalAlignment = Alignment.End,
                 ) {
                     Text(
-                        text = "更新後可提領盈餘",
+                        text = stringResource(R.string.funds_preview_withdrawable_label),
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                         color = colors.textSecondary,
                     )
@@ -501,12 +512,12 @@ fun AddCashFlowBottomSheet(
                 preview.capitalDeducted > BigDecimal.ZERO
             ) {
                 val deductedDisplay = if (InvestLifeTheme.isPrivacyMode) {
-                    "••••"
+                    SHORT_PRIVACY_MASK
                 } else {
                     "NT$ ${preview.capitalDeducted.toPlainString()}"
                 }
                 Text(
-                    text = "可提領盈餘不足部分將自動從本金扣除 $deductedDisplay",
+                    text = stringResource(R.string.funds_preview_capital_deducted_format, deductedDisplay),
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                     color = colors.warning,
                 )
@@ -523,7 +534,7 @@ fun AddCashFlowBottomSheet(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
         ) {
-            Text("儲存資金紀錄")
+            Text(stringResource(R.string.funds_save_button))
         }
     }
 
@@ -539,9 +550,10 @@ fun AddCashFlowBottomSheet(
     }
 }
 
+@Composable
 private fun CashFlowType.toDisplayLabel(): String = when (this) {
-    CashFlowType.ADD_CAPITAL -> "新增本金"
-    CashFlowType.REPLENISH -> "回補提領"
-    CashFlowType.WITHDRAW_PROFIT -> "提領盈餘"
-    CashFlowType.WITHDRAW_CAPITAL -> "提領本金"
+    CashFlowType.ADD_CAPITAL -> stringResource(R.string.funds_type_add_capital)
+    CashFlowType.REPLENISH -> stringResource(R.string.funds_type_replenish)
+    CashFlowType.WITHDRAW_PROFIT -> stringResource(R.string.funds_type_withdraw_profit)
+    CashFlowType.WITHDRAW_CAPITAL -> stringResource(R.string.funds_type_withdraw_capital)
 }

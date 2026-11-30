@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import tw.com.investlife.R
 import tw.com.investlife.ui.theme.InvestLifeTheme
 
@@ -54,4 +55,26 @@ fun InvestLifeTopAppBar(
         actions = actions,
         colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
     )
+}
+
+@Preview(name = "Dark", showBackground = true)
+@Composable
+private fun InvestLifeTopAppBarDarkPreview() {
+    InvestLifeTheme(darkTheme = true) {
+        InvestLifeTopAppBar(
+            title = "InvestLife",
+            onNavigateBack = {},
+        )
+    }
+}
+
+@Preview(name = "Light", showBackground = true)
+@Composable
+private fun InvestLifeTopAppBarLightPreview() {
+    InvestLifeTheme(darkTheme = false) {
+        InvestLifeTopAppBar(
+            title = "InvestLife",
+            onNavigateBack = {},
+        )
+    }
 }

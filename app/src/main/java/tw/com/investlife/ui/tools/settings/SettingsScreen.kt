@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -305,7 +304,6 @@ fun SettingsScreen(
 
     val activity = context as? Activity
     val shouldOpenNotificationSettings = hasRequestedNotificationPermission &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         activity != null &&
         !ActivityCompat.shouldShowRequestPermissionRationale(
             activity,
@@ -355,44 +353,44 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
         ) {
             item(key = "accounting_prefs") {
-                MetricCard(title = "帳務計算規則") {
+                MetricCard(title = stringResource(R.string.settings_card_accounting)) {
                     SettingSwitchRow(
-                        title = "庫存頁以現金股利降成本",
+                        title = stringResource(R.string.settings_adjust_div_inventory),
                         checked = prefs.adjustCostWithDividendInventory,
                         onCheckedChange = viewModel::setAdjustDividendInventory,
                     )
                     SettingSwitchRow(
-                        title = "實現頁含息計算總損益",
+                        title = stringResource(R.string.settings_adjust_div_realized),
                         checked = prefs.adjustCostWithDividendRealized,
                         onCheckedChange = viewModel::setAdjustDividendRealized,
                     )
                     SettingSwitchRow(
-                        title = "未實現損益計入手續費折扣",
+                        title = stringResource(R.string.settings_include_fee_unrealized),
                         checked = prefs.includeFeeDiscountInUnrealized,
                         onCheckedChange = viewModel::setIncludeFeeDiscountUnrealized,
                     )
                     SettingSwitchRow(
-                        title = "賣出時手動指定沖銷特定庫存",
-                        subtitle = "關閉則預設採用 FIFO 先進先出",
+                        title = stringResource(R.string.settings_manual_lot_title),
+                        subtitle = stringResource(R.string.settings_manual_lot_subtitle),
                         checked = prefs.manualLotSelectionEnabled,
                         onCheckedChange = viewModel::setManualLotSelection,
                     )
                     Text(
-                        text = "手續費進位模式",
+                        text = stringResource(R.string.settings_fee_rounding_label),
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                         color = colors.textSecondary,
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(FeeRoundingMode.entries) { mode ->
-                            val label = when (mode) {
-                                FeeRoundingMode.FLOOR -> "無條件捨去"
-                                FeeRoundingMode.HALF_UP -> "四捨五入"
-                                FeeRoundingMode.CEILING -> "無條件進位"
+                            val labelRes = when (mode) {
+                                FeeRoundingMode.FLOOR -> R.string.common_rounding_floor
+                                FeeRoundingMode.HALF_UP -> R.string.common_rounding_half_up
+                                FeeRoundingMode.CEILING -> R.string.common_rounding_ceiling
                             }
                             FilterChip(
                                 selected = prefs.feeRoundingMode == mode,
                                 onClick = { viewModel.setFeeRoundingMode(mode) },
-                                label = { Text(label) },
+                                label = { Text(stringResource(labelRes)) },
                             )
                         }
                     }
@@ -400,55 +398,55 @@ fun SettingsScreen(
             }
 
             item(key = "security_and_display_prefs") {
-                MetricCard(title = "隱私安全與顯示") {
+                MetricCard(title = stringResource(R.string.settings_card_security_display)) {
                     Text(
-                        text = "外觀主題",
+                        text = stringResource(R.string.settings_theme_mode_label),
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                         color = colors.textSecondary,
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(ThemeMode.entries) { mode ->
-                            val label = when (mode) {
-                                ThemeMode.DARK -> "深色"
-                                ThemeMode.LIGHT -> "淺色"
-                                ThemeMode.SYSTEM -> "跟隨系統"
+                            val labelRes = when (mode) {
+                                ThemeMode.DARK -> R.string.settings_theme_dark
+                                ThemeMode.LIGHT -> R.string.settings_theme_light
+                                ThemeMode.SYSTEM -> R.string.settings_theme_system
                             }
                             FilterChip(
                                 selected = prefs.themeMode == mode,
                                 onClick = { viewModel.setThemeMode(mode) },
-                                label = { Text(label) },
+                                label = { Text(stringResource(labelRes)) },
                             )
                         }
                     }
                     SettingSwitchRow(
-                        title = "首頁顯示年化報酬率 (XIRR)",
+                        title = stringResource(R.string.settings_show_home_xirr),
                         checked = prefs.showHomeAnnualizedReturn,
                         onCheckedChange = viewModel::setShowHomeAnnualized,
                     )
                     SettingSwitchRow(
-                        title = "庫存損益頁固定頂部摘要條",
+                        title = stringResource(R.string.settings_pin_inventory_bar),
                         checked = prefs.pinInventorySummaryBar,
                         onCheckedChange = viewModel::setPinInventorySummaryBar,
                     )
                     SettingSwitchRow(
-                        title = "全域隱私遮罩",
+                        title = stringResource(R.string.settings_global_privacy_mask),
                         checked = prefs.privacyMaskEnabled,
                         onCheckedChange = viewModel::setPrivacyMask,
                     )
                     SettingSwitchRow(
-                        title = "隱藏多工畫面預覽截圖",
-                        subtitle = "切換多工頁面時顯示毛玻璃隱私遮罩，防止洩漏資產金額",
+                        title = stringResource(R.string.settings_prevent_recents_title),
+                        subtitle = stringResource(R.string.settings_prevent_recents_subtitle),
                         checked = prefs.preventRecentsScreenshot,
                         onCheckedChange = viewModel::setPreventRecentsScreenshot,
                     )
                     SettingSwitchRow(
-                        title = "瀏覽時保持螢幕恆亮",
+                        title = stringResource(R.string.settings_keep_screen_on),
                         checked = prefs.keepScreenOn,
                         onCheckedChange = viewModel::setKeepScreenOn,
                     )
                     SettingSwitchRow(
-                        title = "生物辨識與裝置 PIN 鎖定",
-                        subtitle = "離開 App 超過 30 秒返回時自動重新上鎖",
+                        title = stringResource(R.string.settings_biometric_title),
+                        subtitle = stringResource(R.string.settings_biometric_subtitle),
                         checked = prefs.biometricLockEnabled,
                         onCheckedChange = viewModel::setBiometricLock,
                     )
@@ -456,7 +454,7 @@ fun SettingsScreen(
             }
 
             item(key = "background_sync_settings") {
-                MetricCard(title = "背景排程與系統省電權限") {
+                MetricCard(title = stringResource(R.string.settings_card_background_sync)) {
                     SettingSwitchRow(
                         title = stringResource(R.string.settings_auto_refresh_quotes_title),
                         subtitle = stringResource(R.string.settings_auto_refresh_quotes_subtitle),
@@ -464,7 +462,7 @@ fun SettingsScreen(
                         onCheckedChange = viewModel::setAutoRefreshQuotes,
                     )
                     Text(
-                        text = "系統已排程每日 08:30 檢查除權息與發放日通知、每日 14:30 同步 TWSE/TPEx 收盤價並寫入資產快照。若於部分廠商系統上發現排程延遲，請至應用程式資訊頁開啟「自啟動」並將電池用量設為「無限制」。",
+                        text = stringResource(R.string.settings_background_sync_desc),
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.textSecondary,
                     )
@@ -485,7 +483,7 @@ fun SettingsScreen(
                             shape = RoundedCornerShape(12.dp),
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null)
-                            Text(" 應用程式設定")
+                            Text(stringResource(R.string.settings_app_info_button))
                         }
                         OutlinedButton(
                             onClick = viewModel::triggerImmediateClosingSync,
@@ -493,14 +491,14 @@ fun SettingsScreen(
                             shape = RoundedCornerShape(12.dp),
                         ) {
                             Icon(Icons.Rounded.Sync, contentDescription = null)
-                            Text(" 立即寫入快照")
+                            Text(stringResource(R.string.settings_sync_now_button))
                         }
                     }
 
                     if (!hasNotificationPermission) {
                         Button(
                             onClick = {
-                                if (shouldOpenNotificationSettings || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                                if (shouldOpenNotificationSettings) {
                                     val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
                                         putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
                                     }
@@ -514,11 +512,13 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Rounded.NotificationsActive, contentDescription = null)
                             Text(
-                                if (shouldOpenNotificationSettings) {
-                                    " 前往系統開啟通知權限"
-                                } else {
-                                    " 允許發送股利與風險通知"
-                                },
+                                stringResource(
+                                    if (shouldOpenNotificationSettings) {
+                                        R.string.settings_open_notification_settings
+                                    } else {
+                                        R.string.settings_request_notification_permission
+                                    },
+                                ),
                             )
                         }
                     }
@@ -526,7 +526,7 @@ fun SettingsScreen(
             }
 
             item(key = "backup_and_restore") {
-                MetricCard(title = "本地備份與還原 (JSON)") {
+                MetricCard(title = stringResource(R.string.settings_card_backup)) {
                     if (isBusy) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
@@ -543,7 +543,7 @@ fun SettingsScreen(
                             shape = RoundedCornerShape(12.dp),
                         ) {
                             Icon(Icons.Rounded.Download, contentDescription = null)
-                            Text(" 匯出完整備份")
+                            Text(stringResource(R.string.settings_export_backup))
                         }
                         OutlinedButton(
                             onClick = {
@@ -554,7 +554,7 @@ fun SettingsScreen(
                             shape = RoundedCornerShape(12.dp),
                         ) {
                             Icon(Icons.Rounded.UploadFile, contentDescription = null)
-                            Text(" 從檔案還原")
+                            Text(stringResource(R.string.settings_import_backup))
                         }
                     }
 
@@ -566,7 +566,7 @@ fun SettingsScreen(
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.danger),
                     ) {
                         Icon(Icons.Rounded.DeleteForever, contentDescription = null)
-                        Text(" 一鍵清除所有帳戶資料")
+                        Text(stringResource(R.string.settings_wipe_all_button))
                     }
                 }
             }
@@ -576,13 +576,17 @@ fun SettingsScreen(
     pendingRestoreBackup?.let { validated ->
         AlertDialog(
             onDismissRequest = { if (!isBusy) viewModel.cancelRestoreBackup() },
-            title = { Text("確認從備份檔案還原？") },
+            title = { Text(stringResource(R.string.settings_restore_dialog_title)) },
             text = {
                 Text(
-                    "備份版本：Schema v${validated.schemaVersion}\n" +
-                        "匯出時間：${validated.exportedAt}\n" +
-                        "包含 ${validated.accountCount} 個帳戶、${validated.transactionCount} 筆交易與 ${validated.dividendCount} 筆股利。\n\n" +
-                        "確認後將覆寫現有資料庫內容（於單一交易內原子執行）。",
+                    stringResource(
+                        R.string.settings_restore_dialog_msg_format,
+                        validated.schemaVersion,
+                        validated.exportedAt,
+                        validated.accountCount,
+                        validated.transactionCount,
+                        validated.dividendCount,
+                    ),
                 )
             },
             confirmButton = {
@@ -594,7 +598,7 @@ fun SettingsScreen(
                         contentColor = MaterialTheme.colorScheme.onError,
                     ),
                 ) {
-                    Text("確認覆寫還原")
+                    Text(stringResource(R.string.settings_restore_confirm_button))
                 }
             },
             dismissButton = {
@@ -603,13 +607,13 @@ fun SettingsScreen(
                         onClick = { exportBackupLauncher.launch(viewModel.defaultBackupFileName()) },
                         enabled = !isBusy,
                     ) {
-                        Text("先備份")
+                        Text(stringResource(R.string.settings_restore_backup_first_button))
                     }
                     TextButton(
                         onClick = viewModel::cancelRestoreBackup,
                         enabled = !isBusy,
                     ) {
-                        Text("取消")
+                        Text(stringResource(R.string.common_cancel))
                     }
                 }
             },
@@ -622,14 +626,14 @@ fun SettingsScreen(
         val keyboardController = LocalSoftwareKeyboardController.current
         AlertDialog(
             onDismissRequest = { if (!isBusy) showWipeDialog = false },
-            title = { Text("危險操作：清除所有帳戶資料") },
+            title = { Text(stringResource(R.string.settings_wipe_dialog_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("此操作將永久清空所有帳戶、交易、庫存、資金與股利紀錄且無法復原。請輸入 DELETE 以確認：")
+                    Text(stringResource(R.string.settings_wipe_dialog_msg))
                     OutlinedTextField(
                         value = confirmText,
                         onValueChange = { confirmText = it },
-                        label = { Text("輸入 DELETE") },
+                        label = { Text(stringResource(R.string.settings_wipe_input_label)) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Characters,
@@ -658,12 +662,12 @@ fun SettingsScreen(
                         contentColor = MaterialTheme.colorScheme.onError,
                     ),
                 ) {
-                    Text("確認清除")
+                    Text(stringResource(R.string.settings_wipe_confirm_button))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showWipeDialog = false }) {
-                    Text("取消")
+                    Text(stringResource(R.string.common_cancel))
                 }
             },
         )

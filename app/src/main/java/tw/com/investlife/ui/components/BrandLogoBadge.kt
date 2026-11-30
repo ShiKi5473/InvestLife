@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
@@ -37,4 +38,20 @@ fun BrandLogoBadge(
                 shape = CircleShape,
             ),
     )
+}
+
+@Preview(name = "Dark", showBackground = true)
+@Composable
+private fun BrandLogoBadgeDarkPreview() {
+    InvestLifeTheme(darkTheme = true) {
+        BrandLogoBadge(size = 48.dp)
+    }
+}
+
+@Preview(name = "Light", showBackground = true)
+@Composable
+private fun BrandLogoBadgeLightPreview() {
+    InvestLifeTheme(darkTheme = false) {
+        BrandLogoBadge(size = 48.dp)
+    }
 }

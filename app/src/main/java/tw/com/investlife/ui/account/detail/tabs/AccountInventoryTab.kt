@@ -84,6 +84,7 @@ import tw.com.investlife.ui.components.LocalDatePickerDialog
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
+import tw.com.investlife.ui.components.SHORT_PRIVACY_MASK
 import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.toDecimalInputOrNull
@@ -170,9 +171,9 @@ fun AccountInventoryTab(
 
                 if (localOrderedHoldings.isEmpty()) {
                     item(key = "inventory_empty", contentType = "EmptyState") {
-                        MetricCard(title = "尚無持有庫存") {
+                        MetricCard(title = stringResource(R.string.inventory_empty_title)) {
                             Text(
-                                text = "點擊右下角「+ 新增買進」記錄買進、融資買進、融券賣出或當沖交易。",
+                                text = stringResource(R.string.inventory_empty_desc),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.textSecondary,
                             )
@@ -269,7 +270,7 @@ fun AccountInventoryTab(
                 if (state.shortHoldings.isNotEmpty()) {
                     item(key = "short_holdings_header", contentType = "SectionHeader") {
                         Text(
-                            text = "融券／先賣部位",
+                            text = stringResource(R.string.inventory_short_section_header),
                             style = MaterialTheme.typography.titleMedium,
                             color = colors.textPrimary,
                             modifier = Modifier.padding(top = 6.dp),
@@ -322,14 +323,16 @@ private fun InventorySummaryBar(
     val timeFormatter = remember { DateTimeFormatter.ofPattern("MM/dd HH:mm") }
 
     MetricCard(
-        title = "庫存損益摘要",
+        title = stringResource(R.string.inventory_summary_card_title),
         modifier = modifier,
         featured = true,
         headerTrailing = {
             IconButton(onClick = onTogglePin) {
                 Icon(
                     imageVector = Icons.Rounded.PushPin,
-                    contentDescription = if (state.pinSummaryBar) "取消固定摘要條" else "固定摘要條",
+                    contentDescription = stringResource(
+                        if (state.pinSummaryBar) R.string.inventory_unpin_summary_desc else R.string.inventory_pin_summary_desc,
+                    ),
                     tint = if (state.pinSummaryBar) colors.brandAccent else colors.textMuted,
                 )
             }
@@ -341,7 +344,7 @@ private fun InventorySummaryBar(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "今日損益",
+                    text = stringResource(R.string.inventory_today_pnl_label),
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                     color = colors.textSecondary,
                 )
@@ -358,7 +361,7 @@ private fun InventorySummaryBar(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "累積損益",
+                    text = stringResource(R.string.inventory_cumulative_pnl_label),
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                     color = colors.textSecondary,
                 )
@@ -378,7 +381,7 @@ private fun InventorySummaryBar(
                 horizontalAlignment = Alignment.End,
             ) {
                 Text(
-                    text = "市值／成本",
+                    text = stringResource(R.string.inventory_mv_cost_label),
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                     color = colors.textSecondary,
                 )
@@ -463,7 +466,7 @@ private fun InventoryHoldingCard(
                     if (showDragHandle) {
                         Icon(
                             imageVector = Icons.Rounded.DragIndicator,
-                            contentDescription = "長按拖曳排序",
+                            contentDescription = stringResource(R.string.inventory_drag_handle_desc),
                             tint = colors.textMuted,
                         )
                     }
@@ -483,7 +486,7 @@ private fun InventoryHoldingCard(
                                 amount = holding.currentPrice,
                                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                                 scale = 2,
-                                prefix = "現價 ",
+                                prefix = stringResource(R.string.inventory_current_price_prefix),
                             )
                             ProfitLossBadge(
                                 value = holding.dailyChangePercent,
@@ -491,14 +494,17 @@ private fun InventoryHoldingCard(
                             )
                             if (holding.isShortPosition) {
                                 ProfitLossBadge(
-                                    text = "空單負債",
+                                    text = stringResource(R.string.inventory_short_liability_badge),
                                     tone = BadgeTone.WARNING,
                                     isMasked = false,
                                 )
                             } else {
                                 if (holding.dividendYieldPercent > BigDecimal.ZERO) {
                                     ProfitLossBadge(
-                                        text = "殖利率 ${holding.dividendYieldPercent.toPlainString()}%",
+                                        text = stringResource(
+                                            R.string.inventory_yield_badge_format,
+                                            holding.dividendYieldPercent.toPlainString(),
+                                        ),
                                         tone = BadgeTone.BRAND,
                                         isMasked = isPrivacyMode,
                                     )
@@ -522,7 +528,7 @@ private fun InventoryHoldingCard(
                     IconButton(onClick = onEditQuote) {
                         Icon(
                             imageVector = Icons.Rounded.Edit,
-                            contentDescription = "更新即時報價",
+                            contentDescription = stringResource(R.string.inventory_edit_quote_desc),
                             tint = colors.textSecondary,
                         )
                     }
@@ -544,7 +550,7 @@ private fun InventoryHoldingCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "股數／均價",
+                        text = stringResource(R.string.inventory_shares_avg_cost_label),
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                         color = colors.textSecondary,
                     )
@@ -552,7 +558,7 @@ private fun InventoryHoldingCard(
                         amount = holding.shares,
                         style = InvestLifeTheme.financialTypography.listValue,
                         isMasked = isPrivacyMode,
-                        suffix = " 股",
+                        suffix = stringResource(R.string.common_shares_suffix),
                     )
                     PrivacyMaskableText(
                         amount = holding.averageCost,
@@ -560,13 +566,19 @@ private fun InventoryHoldingCard(
                         color = colors.textSecondary,
                         isMasked = isPrivacyMode,
                         scale = 2,
-                        prefix = "均價 ",
+                        prefix = stringResource(R.string.inventory_avg_cost_prefix),
                     )
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (holding.isShortPosition) "空單負債市值" else "持有市值",
+                        text = stringResource(
+                            if (holding.isShortPosition) {
+                                R.string.inventory_short_liability_mv_label
+                            } else {
+                                R.string.inventory_holding_mv_label
+                            },
+                        ),
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                         color = colors.textSecondary,
                     )
@@ -581,7 +593,7 @@ private fun InventoryHoldingCard(
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                         color = colors.textSecondary,
                         isMasked = isPrivacyMode,
-                        prefix = "成本 ",
+                        prefix = stringResource(R.string.inventory_cost_prefix),
                     )
                 }
 
@@ -590,7 +602,7 @@ private fun InventoryHoldingCard(
                     horizontalAlignment = Alignment.End,
                 ) {
                     Text(
-                        text = "未實現損益",
+                        text = stringResource(R.string.inventory_unrealized_pnl_label),
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                         color = colors.textSecondary,
                     )
@@ -682,12 +694,20 @@ private fun InventoryHoldingCard(
                                     )
                                     FinancialText(
                                         text = if (isPrivacyMode) {
-                                            "•••• 股 · 成本 ••••"
+                                            stringResource(
+                                                R.string.inventory_lot_line_format,
+                                                SHORT_PRIVACY_MASK,
+                                                SHORT_PRIVACY_MASK,
+                                            )
                                         } else {
                                             val sharesText = adjLot.adjustedRemainingShares.formatFinancial(
                                                 scale = adjLot.adjustedRemainingShares.stripTrailingZeros().scale().coerceAtLeast(0),
                                             )
-                                            "$sharesText 股 · 成本 ${adjLot.adjustedUnitCost.formatFinancial(scale = 2)}"
+                                            stringResource(
+                                                R.string.inventory_lot_line_format,
+                                                sharesText,
+                                                adjLot.adjustedUnitCost.formatFinancial(scale = 2),
+                                            )
                                         },
                                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                                         color = colors.textSecondary,
@@ -732,10 +752,10 @@ fun AddBuyTradeBottomSheet(
 ) {
     val buyTradeTypes = remember {
         listOf(
-            TradeType.BUY_CASH to "現買",
-            TradeType.BUY_MARGIN to "資買",
-            TradeType.SELL_SHORT to "券賣",
-            TradeType.DAY_TRADE_SELL_FIRST to "現沖賣",
+            TradeType.BUY_CASH to R.string.inventory_buy_type_cash_short,
+            TradeType.BUY_MARGIN to R.string.inventory_buy_type_margin_short,
+            TradeType.SELL_SHORT to R.string.inventory_buy_type_short_sell,
+            TradeType.DAY_TRADE_SELL_FIRST to R.string.inventory_buy_type_day_sell_first,
         )
     }
 
@@ -794,14 +814,14 @@ fun AddBuyTradeBottomSheet(
         parsedShares.stripTrailingZeros().scale() <= 0
     val sharesError = when {
         sharesInput.isBlank() -> null
-        parsedShares == null -> "請輸入有效數字"
+        parsedShares == null -> stringResource(R.string.common_invalid_number)
         parsedShares <= BigDecimal.ZERO || parsedShares.stripTrailingZeros().scale() > 0 ->
-            "股數須為正整數"
+            stringResource(R.string.common_shares_integer_error)
         else -> null
     }
     val parsedPrice = priceInput.toDecimalInputOrNull()
     val priceError = if (priceInput.isNotBlank() && (parsedPrice == null || parsedPrice <= BigDecimal.ZERO)) {
-        "成交價須大於 0"
+        stringResource(R.string.inventory_price_positive_error)
     } else {
         null
     }
@@ -818,15 +838,21 @@ fun AddBuyTradeBottomSheet(
 
     AppBottomSheet(
         onDismissRequest = onDismissRequest,
-        title = "新增買進／開倉交易",
-        subtitle = if (savedCount > 0) "已連續儲存 $savedCount 筆交易" else "支援部分代號搜尋、參考價代入與手續費即時試算",
+        title = stringResource(R.string.inventory_buy_sheet_title),
+        subtitle = if (savedCount > 0) {
+            stringResource(R.string.inventory_buy_sheet_continuous_subtitle_format, savedCount)
+        } else {
+            stringResource(R.string.inventory_buy_sheet_subtitle)
+        },
         headerAction = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = if (continuousMode) "連續記帳" else "單筆",
+                    text = stringResource(
+                        if (continuousMode) R.string.inventory_continuous_mode_on else R.string.inventory_continuous_mode_off,
+                    ),
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                     color = colors.textSecondary,
                 )
@@ -839,7 +865,7 @@ fun AddBuyTradeBottomSheet(
     ) {
         if (recentTenStocks.isNotEmpty()) {
             Text(
-                text = "最近常用股票",
+                text = stringResource(R.string.inventory_recent_stocks_label),
                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                 color = colors.textSecondary,
             )
@@ -866,11 +892,11 @@ fun AddBuyTradeBottomSheet(
         }
 
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(buyTradeTypes) { (type, label) ->
+            items(buyTradeTypes) { (type, labelRes) ->
                 FilterChip(
                     selected = selectedType == type,
                     onClick = { selectedType = type },
-                    label = { Text(label) },
+                    label = { Text(stringResource(labelRes)) },
                 )
             }
         }
@@ -885,8 +911,8 @@ fun AddBuyTradeBottomSheet(
                     symbolInput = it
                     suggestionsDismissedForQuery = null
                 },
-                label = { Text("股票代號 *") },
-                placeholder = { Text("如 233 / 685") },
+                label = { Text(stringResource(R.string.common_stock_symbol_required_label)) },
+                placeholder = { Text(stringResource(R.string.inventory_symbol_placeholder)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.Characters,
@@ -905,7 +931,10 @@ fun AddBuyTradeBottomSheet(
                                 }
                             },
                         ) {
-                            Icon(Icons.Rounded.Close, contentDescription = "清除股票代號")
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.inventory_clear_symbol_desc),
+                            )
                         }
                     }
                 } else {
@@ -919,7 +948,7 @@ fun AddBuyTradeBottomSheet(
                     nameInput = it
                     suggestionsDismissedForQuery = null
                 },
-                label = { Text("股票名稱") },
+                label = { Text(stringResource(R.string.common_stock_name_label)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 modifier = Modifier.weight(1f),
@@ -969,7 +998,7 @@ fun AddBuyTradeBottomSheet(
             OutlinedTextField(
                 value = sharesInput,
                 onValueChange = { sharesInput = it },
-                label = { Text("股數 *") },
+                label = { Text(stringResource(R.string.inventory_shares_required_label)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Number,
@@ -985,7 +1014,7 @@ fun AddBuyTradeBottomSheet(
                     priceInput = it
                     priceAutoFilled = it.isBlank()
                 },
-                label = { Text("成交價 *") },
+                label = { Text(stringResource(R.string.inventory_trade_price_required_label)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Decimal,
@@ -1013,7 +1042,7 @@ fun AddBuyTradeBottomSheet(
             OutlinedTextField(
                 value = noteInput,
                 onValueChange = { noteInput = it },
-                label = { Text("備註") },
+                label = { Text(stringResource(R.string.common_note_label)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(
@@ -1028,14 +1057,14 @@ fun AddBuyTradeBottomSheet(
 
         if (preview != null) {
             val isMasked = InvestLifeTheme.isPrivacyMode
-            MetricCard(title = "交割試算") {
+            MetricCard(title = stringResource(R.string.inventory_settlement_card_title)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column {
                         Text(
-                            text = "手續費 / 證交稅",
+                            text = stringResource(R.string.inventory_fee_tax_label),
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
@@ -1046,17 +1075,33 @@ fun AddBuyTradeBottomSheet(
                         )
                         if (selectedType == TradeType.BUY_MARGIN && preview.leverageAmount > BigDecimal.ZERO) {
                             PrivacyMaskableText(
-                                text = "融資 ${preview.leverageAmount.formatFinancial()} · 自備款 ${preview.signedCashFlow.abs().formatFinancial()}",
+                                text = stringResource(
+                                    R.string.inventory_margin_breakdown_format,
+                                    preview.leverageAmount.formatFinancial(),
+                                    preview.signedCashFlow.abs().formatFinancial(),
+                                ),
                                 isMasked = isMasked,
-                                maskText = "融資 •••• · 自備款 ••••",
+                                maskText = stringResource(
+                                    R.string.inventory_margin_breakdown_format,
+                                    SHORT_PRIVACY_MASK,
+                                    SHORT_PRIVACY_MASK,
+                                ),
                                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                                 color = colors.textSecondary,
                             )
                         } else if (selectedType == TradeType.SELL_SHORT && preview.leverageAmount > BigDecimal.ZERO) {
                             PrivacyMaskableText(
-                                text = "保證金 ${preview.leverageAmount.formatFinancial()} · 借券費 ${preview.borrowFee.formatFinancial()}",
+                                text = stringResource(
+                                    R.string.inventory_short_breakdown_format,
+                                    preview.leverageAmount.formatFinancial(),
+                                    preview.borrowFee.formatFinancial(),
+                                ),
                                 isMasked = isMasked,
-                                maskText = "保證金 •••• · 借券費 ••••",
+                                maskText = stringResource(
+                                    R.string.inventory_short_breakdown_format,
+                                    SHORT_PRIVACY_MASK,
+                                    SHORT_PRIVACY_MASK,
+                                ),
                                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                                 color = colors.textSecondary,
                             )
@@ -1064,11 +1109,17 @@ fun AddBuyTradeBottomSheet(
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
-                            text = when (selectedType) {
-                                TradeType.BUY_MARGIN -> "自備交割現金"
-                                TradeType.SELL_SHORT -> "需扣保證金＋借券費"
-                                else -> if (selectedType.isBuySide) "應付交割股款" else "預估應收股款"
-                            },
+                            text = stringResource(
+                                when (selectedType) {
+                                    TradeType.BUY_MARGIN -> R.string.inventory_margin_cash_required_label
+                                    TradeType.SELL_SHORT -> R.string.inventory_short_cash_required_label
+                                    else -> if (selectedType.isBuySide) {
+                                        R.string.inventory_payable_settlement_label
+                                    } else {
+                                        R.string.inventory_receivable_settlement_label
+                                    }
+                                },
+                            ),
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
@@ -1127,7 +1178,11 @@ fun AddBuyTradeBottomSheet(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
         ) {
-            Text(if (continuousMode) "儲存並繼續下一筆" else "確認記錄交易")
+            Text(
+                stringResource(
+                    if (continuousMode) R.string.inventory_submit_and_continue else R.string.inventory_submit_single,
+                ),
+            )
         }
     }
 
@@ -1156,7 +1211,7 @@ fun UpdateQuotePriceBottomSheet(
 
     val parsedPrice = priceInput.toDecimalInputOrNull()
     val priceError = if (priceInput.isBlank() || parsedPrice == null || parsedPrice <= BigDecimal.ZERO) {
-        "請輸入大於 0 的有效股價"
+        stringResource(R.string.inventory_quote_price_positive_error)
     } else {
         null
     }
@@ -1164,7 +1219,7 @@ fun UpdateQuotePriceBottomSheet(
     val changeTrimmed = changeInput.trim()
     val parsedChange = if (changeTrimmed.isEmpty()) BigDecimal.ZERO else changeInput.toDecimalInputOrNull()
     val changeError = if (changeTrimmed.isNotEmpty() && parsedChange == null) {
-        "請輸入有效數字"
+        stringResource(R.string.common_invalid_number)
     } else {
         null
     }
@@ -1172,7 +1227,7 @@ fun UpdateQuotePriceBottomSheet(
     val yieldTrimmed = yieldInput.trim()
     val parsedYield = if (yieldTrimmed.isEmpty()) BigDecimal.ZERO else yieldInput.toDecimalInputOrNull()
     val yieldError = if (yieldTrimmed.isNotEmpty() && (parsedYield == null || parsedYield < BigDecimal.ZERO)) {
-        "殖利率不可小於 0"
+        stringResource(R.string.inventory_quote_yield_error)
     } else {
         null
     }
@@ -1182,13 +1237,13 @@ fun UpdateQuotePriceBottomSheet(
 
     AppBottomSheet(
         onDismissRequest = onDismissRequest,
-        title = "更新即時報價",
+        title = stringResource(R.string.inventory_quote_sheet_title),
         subtitle = "${holding.stockSymbol} ${holding.stockName}",
     ) {
         OutlinedTextField(
             value = priceInput,
             onValueChange = { priceInput = it },
-            label = { Text("最新股價（TWD）") },
+            label = { Text(stringResource(R.string.inventory_quote_price_label)) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Decimal,
@@ -1205,7 +1260,7 @@ fun UpdateQuotePriceBottomSheet(
             OutlinedTextField(
                 value = changeInput,
                 onValueChange = { changeInput = it },
-                label = { Text("當日漲跌 (元)") },
+                label = { Text(stringResource(R.string.inventory_quote_daily_change_label)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Decimal,
@@ -1234,7 +1289,7 @@ fun UpdateQuotePriceBottomSheet(
             OutlinedTextField(
                 value = yieldInput,
                 onValueChange = { yieldInput = it },
-                label = { Text("現金殖利率 (%)") },
+                label = { Text(stringResource(R.string.inventory_quote_yield_label)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Decimal,
@@ -1263,7 +1318,7 @@ fun UpdateQuotePriceBottomSheet(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
         ) {
-            Text("更新報價並重算損益")
+            Text(stringResource(R.string.inventory_quote_submit_button))
         }
     }
 }
@@ -1298,9 +1353,18 @@ private fun StockSuggestionRow(
                 )
                 val metaParts = buildList {
                     if (item.marketLabel.isNotEmpty()) add(item.marketLabel)
-                    add(if (item.isEtf) "ETF" else "個股")
+                    add(
+                        stringResource(
+                            if (item.isEtf) R.string.inventory_suggestion_type_etf else R.string.inventory_suggestion_type_stock,
+                        ),
+                    )
                     if (item.heldShares > BigDecimal.ZERO) {
-                        add("庫存 ${item.heldShares.stripTrailingZeros().toPlainString()} 股")
+                        add(
+                            stringResource(
+                                R.string.inventory_suggestion_held_format,
+                                item.heldShares.stripTrailingZeros().toPlainString(),
+                            ),
+                        )
                     }
                 }
                 Text(
@@ -1365,12 +1429,15 @@ private fun MatchedStockDetailCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                val taxLabel = stringResource(
+                    if (item.isEtf) R.string.inventory_tax_badge_etf else R.string.inventory_tax_badge_stock,
+                )
                 val badgeText = buildString {
                     if (item.marketLabel.isNotEmpty()) {
                         append(item.marketLabel)
                         append(" · ")
                     }
-                    append(if (item.isEtf) "ETF 證交稅 0.1%" else "現股證交稅 0.3%")
+                    append(taxLabel)
                 }
                 ProfitLossBadge(
                     text = badgeText,
@@ -1393,7 +1460,7 @@ private fun MatchedStockDetailCard(
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textPrimary,
                             scale = 2,
-                            prefix = "參考收盤價 NT$ ",
+                            prefix = stringResource(R.string.inventory_ref_price_prefix),
                         )
                         ProfitLossBadge(
                             value = item.changePercent,
@@ -1405,7 +1472,7 @@ private fun MatchedStockDetailCard(
                             onClick = { onFillReferencePrice(item.lastPrice) },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         ) {
-                            Text("帶入參考價")
+                            Text(stringResource(R.string.inventory_fill_ref_price_button))
                         }
                     }
                 }
@@ -1413,13 +1480,17 @@ private fun MatchedStockDetailCard(
 
             if (item.heldShares > BigDecimal.ZERO) {
                 val displayText = if (InvestLifeTheme.isPrivacyMode) {
-                    "目前庫存 •••• 股 ｜ 均價 ••••"
+                    stringResource(
+                        R.string.inventory_matched_held_format,
+                        SHORT_PRIVACY_MASK,
+                        SHORT_PRIVACY_MASK,
+                    )
                 } else {
                     val sharesText = item.heldShares.formatFinancial(
                         scale = item.heldShares.stripTrailingZeros().scale().coerceAtLeast(0),
                     )
                     val avgText = item.averageCost.formatFinancial(scale = 2)
-                    "目前庫存 $sharesText 股 ｜ 均價 $avgText"
+                    stringResource(R.string.inventory_matched_held_format, sharesText, avgText)
                 }
                 Text(
                     text = displayText,

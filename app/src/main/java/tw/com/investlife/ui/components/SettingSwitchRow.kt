@@ -7,12 +7,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.ui.theme.InvestLifeTheme
 
@@ -62,5 +64,35 @@ fun SettingSwitchRow(
             checked = checked,
             onCheckedChange = null,
         )
+    }
+}
+
+@Preview(name = "Dark", showBackground = true)
+@Composable
+private fun SettingSwitchRowDarkPreview() {
+    InvestLifeTheme(darkTheme = true) {
+        Surface(color = InvestLifeTheme.colors.cardBackground) {
+            SettingSwitchRow(
+                title = "Summary Inclusion",
+                subtitle = "Include this account in home totals",
+                checked = true,
+                onCheckedChange = {},
+            )
+        }
+    }
+}
+
+@Preview(name = "Light", showBackground = true)
+@Composable
+private fun SettingSwitchRowLightPreview() {
+    InvestLifeTheme(darkTheme = false) {
+        Surface(color = InvestLifeTheme.colors.cardBackground) {
+            SettingSwitchRow(
+                title = "Summary Inclusion",
+                subtitle = "Include this account in home totals",
+                checked = false,
+                onCheckedChange = {},
+            )
+        }
     }
 }

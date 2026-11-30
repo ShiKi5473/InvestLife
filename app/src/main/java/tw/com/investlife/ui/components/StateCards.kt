@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
 import tw.com.investlife.ui.theme.InvestLifeTheme
@@ -202,6 +203,48 @@ fun ErrorStateCard(
                     Text(text = actionLabel)
                 }
             }
+        }
+    }
+}
+
+@Preview(name = "Dark", showBackground = true)
+@Composable
+private fun StateCardsDarkPreview() {
+    InvestLifeTheme(darkTheme = true) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            LoadingStateCard()
+            EmptyStateCard(
+                title = "Empty Title",
+                description = "Empty description",
+                icon = Icons.Rounded.ErrorOutline,
+                actionLabel = "Add",
+                onAction = {},
+            )
+            ErrorStateCard(
+                title = "Error Title",
+                message = "Error description",
+                actionLabel = "Retry",
+                onAction = {},
+            )
+        }
+    }
+}
+
+@Preview(name = "Light", showBackground = true)
+@Composable
+private fun StateCardsLightPreview() {
+    InvestLifeTheme(darkTheme = false) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            LoadingStateCard()
+            EmptyStateCard(
+                title = "Empty Title",
+                description = "Empty description",
+                icon = Icons.Rounded.ErrorOutline,
+            )
+            ErrorStateCard(
+                title = "Error Title",
+                message = "Error description",
+            )
         }
     }
 }

@@ -113,17 +113,23 @@ fun HoldingsDonutChart(
         raw.map { it / total * 360f }
     }
 
-    val canvasSemantics = remember(displaySlices, dimensionLabel, isPrivacyMode, othersLabel) {
-        if (isPrivacyMode) {
-            "$dimensionLabel 圓餅圖，共 ${displaySlices.size} 項，金額已隱藏"
-        } else {
-            val summary = displaySlices.joinToString("，") { slice ->
-                val title = if (slice.symbol == OTHER_SLICE_SYMBOL) othersLabel else "${slice.symbol} ${slice.name}".trim()
-                "$title ${slice.ratioPercent.formatFinancial(scale = 1)}%"
-            }
-            "$dimensionLabel 圓餅圖：$summary"
+    val maskedCanvasSummary = stringResource(
+        R.string.chart_donut_a11y_masked_format,
+        dimensionLabel,
+        displaySlices.size,
+    )
+    val summaryText = remember(displaySlices, othersLabel) {
+        displaySlices.joinToString("，") { slice ->
+            val title = if (slice.symbol == OTHER_SLICE_SYMBOL) othersLabel else "${slice.symbol} ${slice.name}".trim()
+            "$title ${slice.ratioPercent.formatFinancial(scale = 1)}%"
         }
     }
+    val unmaskedCanvasSummary = stringResource(
+        R.string.chart_donut_a11y_format,
+        dimensionLabel,
+        summaryText,
+    )
+    val canvasSemantics = if (isPrivacyMode) maskedCanvasSummary else unmaskedCanvasSummary
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -273,14 +279,14 @@ fun HoldingsDonutChart(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(
                             if (isSelected) colors.brandAccentContainer else Color.Transparent,
                         )
                         .selectable(
                             selected = isSelected,
-                            role = Role.Button,
+                            role = Role.RadioButton,
                             onClick = {
                                 selectedSymbol = if (isSelected) null else slice.symbol
                             },

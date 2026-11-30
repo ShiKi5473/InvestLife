@@ -59,7 +59,11 @@ fun ProfitCalculatorScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val scrollState = rememberScrollState()
 
-    val discountErrorText = if (!uiState.discountValid) "折數須介於 0.01 ～ 1.00" else null
+    val discountErrorText = if (!uiState.discountValid) {
+        stringResource(R.string.calculator_discount_error)
+    } else {
+        null
+    }
 
     Scaffold(
         modifier = modifier
@@ -82,10 +86,10 @@ fun ProfitCalculatorScreen(
                 .padding(horizontal = spacing.screenHorizontal, vertical = spacing.elementSpacing),
             verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
         ) {
-            MetricCard(title = "輸入成交條件") {
+            MetricCard(title = stringResource(R.string.calculator_input_card_title)) {
                 if (uiState.accounts.isNotEmpty()) {
                     Text(
-                        text = "手續費條件來源",
+                        text = stringResource(R.string.calculator_fee_source_label),
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                         color = colors.textSecondary,
                     )
@@ -94,7 +98,7 @@ fun ProfitCalculatorScreen(
                             FilterChip(
                                 selected = uiState.selectedAccountId == null,
                                 onClick = { onSelectAccount(null) },
-                                label = { Text("自訂") },
+                                label = { Text(stringResource(R.string.calculator_custom_source)) },
                             )
                         }
                         items(uiState.accounts, key = { it.id }) { account ->
@@ -110,7 +114,7 @@ fun ProfitCalculatorScreen(
                 OutlinedTextField(
                     value = uiState.symbolInput,
                     onValueChange = onSymbolChange,
-                    label = { Text("代號 (00開頭為ETF)") },
+                    label = { Text(stringResource(R.string.calculator_symbol_label)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Characters,
@@ -123,12 +127,19 @@ fun ProfitCalculatorScreen(
                 val selectedAccount = uiState.selectedAccount
                 if (selectedAccount != null) {
                     val roundingLabel = when (uiState.feeRoundingMode) {
-                        FeeRoundingMode.FLOOR -> "無條件捨去"
-                        FeeRoundingMode.HALF_UP -> "四捨五入"
-                        FeeRoundingMode.CEILING -> "無條件進位"
+                        FeeRoundingMode.FLOOR -> stringResource(R.string.common_rounding_floor)
+                        FeeRoundingMode.HALF_UP -> stringResource(R.string.common_rounding_half_up)
+                        FeeRoundingMode.CEILING -> stringResource(R.string.common_rounding_ceiling)
                     }
                     Text(
-                        text = "套用「${selectedAccount.name}」：手續費折數 ${selectedAccount.feeDiscount.stripTrailingZeros().toPlainString()} · 低消整股 ${selectedAccount.minFeeRegular.toPlainString()} / 零股 ${selectedAccount.minFeeOddLot.toPlainString()} 元（$roundingLabel）",
+                        text = stringResource(
+                            R.string.calculator_account_applied_format,
+                            selectedAccount.name,
+                            selectedAccount.feeDiscount.stripTrailingZeros().toPlainString(),
+                            selectedAccount.minFeeRegular.toPlainString(),
+                            selectedAccount.minFeeOddLot.toPlainString(),
+                            roundingLabel,
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary,
                     )
@@ -136,7 +147,7 @@ fun ProfitCalculatorScreen(
                     FeeDiscountField(
                         value = uiState.discountInput,
                         onValueChange = onDiscountChange,
-                        label = "券商折數",
+                        label = stringResource(R.string.calculator_discount_label),
                         errorText = discountErrorText,
                         imeAction = ImeAction.Next,
                     )
@@ -145,7 +156,7 @@ fun ProfitCalculatorScreen(
                 OutlinedTextField(
                     value = uiState.sharesInput,
                     onValueChange = onSharesChange,
-                    label = { Text("股數") },
+                    label = { Text(stringResource(R.string.calculator_shares_label)) },
                     singleLine = true,
                     visualTransformation = ThousandsSeparatorVisualTransformation(),
                     keyboardOptions = KeyboardOptions(
@@ -154,7 +165,7 @@ fun ProfitCalculatorScreen(
                     ),
                     isError = !uiState.sharesValid,
                     supportingText = if (!uiState.sharesValid) {
-                        { Text("股數須為正整數") }
+                        { Text(stringResource(R.string.calculator_shares_error)) }
                     } else {
                         null
                     },
@@ -168,7 +179,7 @@ fun ProfitCalculatorScreen(
                     OutlinedTextField(
                         value = uiState.buyPriceInput,
                         onValueChange = onBuyPriceChange,
-                        label = { Text("買進價") },
+                        label = { Text(stringResource(R.string.calculator_buy_price_label)) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Decimal,
@@ -180,7 +191,7 @@ fun ProfitCalculatorScreen(
                     OutlinedTextField(
                         value = uiState.sellPriceInput,
                         onValueChange = onSellPriceChange,
-                        label = { Text("賣出價") },
+                        label = { Text(stringResource(R.string.calculator_sell_price_label)) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Decimal,
@@ -198,12 +209,12 @@ fun ProfitCalculatorScreen(
                 }
             }
 
-            MetricCard(title = "試算結果") {
+            MetricCard(title = stringResource(R.string.calculator_result_card_title)) {
                 FinancialText(
                     amount = uiState.netPnl,
                     style = InvestLifeTheme.financialTypography.primaryAsset,
                     trendColoring = true,
-                    prefix = "預估淨損益 NT$ ",
+                    prefix = stringResource(R.string.calculator_net_pnl_prefix),
                 )
                 HorizontalDivider(color = colors.cardBorder)
                 Row(
@@ -213,7 +224,7 @@ fun ProfitCalculatorScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "報酬率",
+                            text = stringResource(R.string.calculator_return_rate_label),
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
@@ -238,12 +249,14 @@ fun ProfitCalculatorScreen(
                         horizontalAlignment = Alignment.End,
                     ) {
                         Text(
-                            text = "損益兩平價（含台股升降單位）",
+                            text = stringResource(R.string.calculator_breakeven_label),
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
                         Text(
-                            text = uiState.breakevenPrice?.let { "${it.toPlainString()} 元" } ?: "—",
+                            text = uiState.breakevenPrice?.let {
+                                stringResource(R.string.calculator_price_unit_format, it.toPlainString())
+                            } ?: "—",
                             style = InvestLifeTheme.financialTypography.cardMetric,
                             color = colors.textPrimary,
                         )
@@ -253,7 +266,12 @@ fun ProfitCalculatorScreen(
                     val buyCost = uiState.buyCost
                     val sellCost = uiState.sellCost
                     FinancialText(
-                        text = "買進手續費 ${buyCost.fee.toPlainString()} · 賣出手續費 ${sellCost.fee.toPlainString()} · 證交稅 ${sellCost.tax.toPlainString()}",
+                        text = stringResource(
+                            R.string.calculator_fee_tax_breakdown_format,
+                            buyCost.fee.toPlainString(),
+                            sellCost.fee.toPlainString(),
+                            sellCost.tax.toPlainString(),
+                        ),
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                         color = colors.textSecondary,
                     )
@@ -261,7 +279,10 @@ fun ProfitCalculatorScreen(
                 if (uiState.buyCost != null) {
                     val totalCost = uiState.buyCost.netAmount.setScale(0)
                     FinancialText(
-                        text = "買進總投入成本 NT$ ${totalCost.toPlainString()}",
+                        text = stringResource(
+                            R.string.calculator_total_cost_format,
+                            totalCost.toPlainString(),
+                        ),
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                         color = colors.textSecondary,
                     )

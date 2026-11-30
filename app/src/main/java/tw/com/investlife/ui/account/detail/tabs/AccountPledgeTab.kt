@@ -65,11 +65,13 @@ import tw.com.investlife.ui.account.detail.PledgeableHoldingOption
 import tw.com.investlife.ui.account.detail.StockSuggestionUiModel
 import tw.com.investlife.ui.components.AppBottomSheet
 import tw.com.investlife.ui.components.BadgeTone
+import tw.com.investlife.ui.components.DEFAULT_PRIVACY_MASK
 import tw.com.investlife.ui.components.FinancialText
 import tw.com.investlife.ui.components.LocalDatePickerDialog
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
+import tw.com.investlife.ui.components.SHORT_PRIVACY_MASK
 import tw.com.investlife.ui.components.SettingSwitchRow
 import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
@@ -412,11 +414,16 @@ fun AccountPledgeTab(
 
                         if (summary.collateralValuations.isNotEmpty()) {
                             val noQuoteLabel = stringResource(R.string.pledge_no_quote)
-                            val collateralText = summary.collateralValuations.joinToString("、") { v ->
+                            val collateralText = summary.collateralValuations.map { v ->
                                 val quoteNote = if (!v.hasQuote) "($noQuoteLabel)" else ""
-                                val sharesStr = if (isPrivacyMode) "••••" else v.adjustedShares.stripTrailingZeros().toPlainString()
-                                "${v.collateral.stockSymbol} ${sharesStr}股$quoteNote"
-                            }
+                                val sharesStr = if (isPrivacyMode) SHORT_PRIVACY_MASK else v.adjustedShares.stripTrailingZeros().toPlainString()
+                                stringResource(
+                                    R.string.pledge_collateral_summary_item_format,
+                                    v.collateral.stockSymbol,
+                                    sharesStr,
+                                    quoteNote,
+                                )
+                            }.joinToString("、")
                             Text(
                                 text = collateralText,
                                 style = InvestLifeTheme.financialTypography.secondaryLabel,
@@ -692,13 +699,22 @@ private fun PledgeLoanDetailBottomSheet(
                             val displayShares = valuation?.adjustedShares ?: col.shares
                             FinancialText(
                                 text = if (isPrivacyMode) {
-                                    "•••• 股"
+                                    stringResource(R.string.pledge_collateral_shares_format, SHORT_PRIVACY_MASK)
                                 } else {
-                                    "${displayShares.stripTrailingZeros().toPlainString()} 股" +
+                                    stringResource(
+                                        R.string.pledge_collateral_shares_format,
+                                        displayShares.stripTrailingZeros().toPlainString(),
+                                    ) +
                                         when {
-                                            isReleased -> " · 解除日 ${col.releasedDate?.format(dateFormatter)}"
+                                            isReleased -> stringResource(
+                                                R.string.pledge_collateral_released_date_format,
+                                                col.releasedDate?.format(dateFormatter).orEmpty(),
+                                            )
                                             valuation != null && !valuation.hasQuote -> " · ${stringResource(R.string.pledge_no_quote)}"
-                                            valuation != null -> " · 市值 NT$ ${valuation.marketValue.toPlainString()}"
+                                            valuation != null -> stringResource(
+                                                R.string.pledge_collateral_market_value_format,
+                                                valuation.marketValue.toPlainString(),
+                                            )
                                             else -> ""
                                         }
                                 },
@@ -971,7 +987,7 @@ private fun PledgeLoanDetailBottomSheet(
             .firstOrNull { it.collateral.id == target.id }
             ?.adjustedShares ?: target.shares
         val sharesDisplay = if (isPrivacyMode) {
-            "••••"
+            SHORT_PRIVACY_MASK
         } else {
             displayShares.stripTrailingZeros().toPlainString()
         }
@@ -1007,7 +1023,7 @@ private fun PledgeLoanDetailBottomSheet(
 
     eventPendingDelete?.let { target ->
         val amountDisplay = if (isPrivacyMode) {
-            "••••••"
+            DEFAULT_PRIVACY_MASK
         } else {
             target.amount.formatFinancial(prefix = "NT$ ")
         }
@@ -1454,7 +1470,16 @@ private fun CollateralSelectorFields(
                     FilterChip(
                         selected = selectedSymbol.equals(h.stockSymbol, ignoreCase = true),
                         onClick = { onSelectStock(h.stockSymbol, h.stockName) },
-                        label = { Text("${h.stockSymbol} ${h.stockName} (可質押 ${available.stripTrailingZeros().toPlainString()})") },
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string.pledge_holding_option_format,
+                                    h.stockSymbol,
+                                    h.stockName,
+                                    available.stripTrailingZeros().toPlainString(),
+                                ),
+                            )
+                        },
                     )
                 }
             }

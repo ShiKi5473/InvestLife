@@ -52,11 +52,13 @@ import tw.com.investlife.ui.account.detail.DividendTabState
 import tw.com.investlife.ui.account.detail.InventoryHoldingUiModel
 import tw.com.investlife.ui.components.AppBottomSheet
 import tw.com.investlife.ui.components.BadgeTone
+import tw.com.investlife.ui.components.DEFAULT_PRIVACY_MASK
 import tw.com.investlife.ui.components.FinancialText
 import tw.com.investlife.ui.components.LocalDatePickerDialog
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
+import tw.com.investlife.ui.components.SHORT_PRIVACY_MASK
 import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.toDecimalInputOrNull
@@ -120,7 +122,7 @@ fun AccountDividendTab(
                             style = InvestLifeTheme.financialTypography.cardMetric,
                             isMasked = isPrivacyMode,
                             scale = 2,
-                            suffix = " 股",
+                            suffix = stringResource(R.string.common_shares_suffix),
                         )
                     }
                 }
@@ -150,7 +152,10 @@ fun AccountDividendTab(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (div.nhiFee > BigDecimal.ZERO) {
                                 ProfitLossBadge(
-                                    text = "健保 ${div.nhiFee.toPlainString()}",
+                                    text = stringResource(
+                                        R.string.dividend_nhi_badge_format,
+                                        div.nhiFee.toPlainString(),
+                                    ),
                                     tone = BadgeTone.WARNING,
                                     isMasked = isPrivacyMode,
                                 )
@@ -158,14 +163,14 @@ fun AccountDividendTab(
                             IconButton(onClick = { onEditDividend(div) }) {
                                 Icon(
                                     imageVector = Icons.Rounded.Edit,
-                                    contentDescription = "編輯股利",
+                                    contentDescription = stringResource(R.string.dividend_edit_desc),
                                     tint = colors.textSecondary,
                                 )
                             }
                             IconButton(onClick = { dividendPendingDelete = div }) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "刪除股利",
+                                    contentDescription = stringResource(R.string.dividend_delete_desc),
                                     tint = colors.danger,
                                 )
                             }
@@ -177,12 +182,18 @@ fun AccountDividendTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "除權息：${div.exDate.format(dateFormatter)}",
+                            text = stringResource(
+                                R.string.dividend_ex_date_format,
+                                div.exDate.format(dateFormatter),
+                            ),
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
                         Text(
-                            text = "發放日：${div.payDate.format(dateFormatter)}",
+                            text = stringResource(
+                                R.string.dividend_pay_date_format,
+                                div.payDate.format(dateFormatter),
+                            ),
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
@@ -194,13 +205,13 @@ fun AccountDividendTab(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "每股配息 / 配股",
+                                text = stringResource(R.string.dividend_per_share_header),
                                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                                 color = colors.textSecondary,
                             )
                             FinancialText(
                                 text = if (isPrivacyMode) {
-                                    "•••• / ••••"
+                                    "$SHORT_PRIVACY_MASK / $SHORT_PRIVACY_MASK"
                                 } else {
                                     "${div.cashPerShare.toPlainString()} / ${div.stockPerShare.toPlainString()}"
                                 },
@@ -211,18 +222,18 @@ fun AccountDividendTab(
                                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                                 color = colors.textSecondary,
                                 isMasked = isPrivacyMode,
-                                suffix = " 股基準",
+                                suffix = stringResource(R.string.dividend_held_shares_base_suffix),
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "健保 / 匯費",
+                                text = stringResource(R.string.dividend_nhi_remittance_header),
                                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                                 color = colors.textSecondary,
                             )
                             FinancialText(
                                 text = if (isPrivacyMode) {
-                                    "•••• / ••••"
+                                    "$SHORT_PRIVACY_MASK / $SHORT_PRIVACY_MASK"
                                 } else {
                                     "${div.nhiFee.toPlainString()} / ${div.remittanceFee.toPlainString()}"
                                 },
@@ -235,8 +246,8 @@ fun AccountDividendTab(
                                     color = colors.brandAccent,
                                     isMasked = isPrivacyMode,
                                     scale = 2,
-                                    prefix = "配股 +",
-                                    suffix = " 股",
+                                    prefix = stringResource(R.string.dividend_stock_bonus_prefix),
+                                    suffix = stringResource(R.string.common_shares_suffix),
                                 )
                             }
                         }
@@ -245,7 +256,7 @@ fun AccountDividendTab(
                             horizontalAlignment = Alignment.End,
                         ) {
                             Text(
-                                text = "實領現金",
+                                text = stringResource(R.string.dividend_net_cash_label),
                                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                                 color = colors.textSecondary,
                             )
@@ -270,7 +281,7 @@ fun AccountDividendTab(
     dividendPendingDelete?.let { target ->
         val stockLabel = "${target.stockSymbol} ${target.stockName}".trim()
         val amountDisplay = if (isPrivacyMode) {
-            "••••••"
+            DEFAULT_PRIVACY_MASK
         } else {
             target.netCash.formatFinancial(prefix = "NT$ ")
         }
@@ -350,9 +361,11 @@ fun DividendEditorBottomSheet(
 
     val heldTrimmed = heldSharesInput.trim()
     val parsedHeldShares = heldSharesInput.toDecimalInputOrNull()
+    val invalidNumberMsg = stringResource(R.string.common_invalid_number)
+    val nonNegativeErrorMsg = stringResource(R.string.common_non_negative_error)
     val heldSharesError = when {
-        heldTrimmed.isEmpty() || parsedHeldShares == null -> "請輸入有效股數"
-        parsedHeldShares <= BigDecimal.ZERO -> "持有股數須大於 0"
+        heldTrimmed.isEmpty() || parsedHeldShares == null -> stringResource(R.string.dividend_error_valid_shares)
+        parsedHeldShares <= BigDecimal.ZERO -> stringResource(R.string.dividend_error_shares_positive)
         else -> null
     }
     val heldShares = parsedHeldShares?.takeIf { it > BigDecimal.ZERO } ?: BigDecimal.ZERO
@@ -360,8 +373,8 @@ fun DividendEditorBottomSheet(
     val cashTrimmed = cashPerShareInput.trim()
     val parsedCash = if (cashTrimmed.isEmpty()) BigDecimal.ZERO else cashPerShareInput.toDecimalInputOrNull()
     val cashError = when {
-        cashTrimmed.isNotEmpty() && parsedCash == null -> "請輸入有效數字"
-        parsedCash != null && parsedCash < BigDecimal.ZERO -> "不可小於 0"
+        cashTrimmed.isNotEmpty() && parsedCash == null -> invalidNumberMsg
+        parsedCash != null && parsedCash < BigDecimal.ZERO -> nonNegativeErrorMsg
         else -> null
     }
     val cashPerShare = parsedCash?.takeIf { it >= BigDecimal.ZERO } ?: BigDecimal.ZERO
@@ -369,8 +382,8 @@ fun DividendEditorBottomSheet(
     val stockTrimmed = stockPerShareInput.trim()
     val parsedStock = if (stockTrimmed.isEmpty()) BigDecimal.ZERO else stockPerShareInput.toDecimalInputOrNull()
     val stockError = when {
-        stockTrimmed.isNotEmpty() && parsedStock == null -> "請輸入有效數字"
-        parsedStock != null && parsedStock < BigDecimal.ZERO -> "不可小於 0"
+        stockTrimmed.isNotEmpty() && parsedStock == null -> invalidNumberMsg
+        parsedStock != null && parsedStock < BigDecimal.ZERO -> nonNegativeErrorMsg
         else -> null
     }
     val stockPerShare = parsedStock?.takeIf { it >= BigDecimal.ZERO } ?: BigDecimal.ZERO
@@ -378,8 +391,8 @@ fun DividendEditorBottomSheet(
     val remTrimmed = remittanceInput.trim()
     val parsedRemittance = if (remTrimmed.isEmpty()) BigDecimal.ZERO else remittanceInput.toDecimalInputOrNull()
     val remittanceError = when {
-        remTrimmed.isNotEmpty() && parsedRemittance == null -> "請輸入有效數字"
-        parsedRemittance != null && parsedRemittance < BigDecimal.ZERO -> "不可小於 0"
+        remTrimmed.isNotEmpty() && parsedRemittance == null -> invalidNumberMsg
+        parsedRemittance != null && parsedRemittance < BigDecimal.ZERO -> nonNegativeErrorMsg
         else -> null
     }
     val remittance = parsedRemittance?.takeIf { it >= BigDecimal.ZERO } ?: BigDecimal.ZERO
@@ -387,8 +400,8 @@ fun DividendEditorBottomSheet(
     val nhiTrimmed = nhiOverrideInput?.trim()
     val manualNhi = nhiTrimmed?.takeIf { it.isNotEmpty() }?.toDecimalInputOrNull()
     val nhiError = when {
-        nhiTrimmed != null && nhiTrimmed.isNotEmpty() && manualNhi == null -> "請輸入有效數字"
-        manualNhi != null && manualNhi < BigDecimal.ZERO -> "不可小於 0"
+        nhiTrimmed != null && nhiTrimmed.isNotEmpty() && manualNhi == null -> invalidNumberMsg
+        manualNhi != null && manualNhi < BigDecimal.ZERO -> nonNegativeErrorMsg
         else -> null
     }
     val bothDividendsZero = cashError == null &&
@@ -406,8 +419,10 @@ fun DividendEditorBottomSheet(
 
     AppBottomSheet(
         onDismissRequest = onDismissRequest,
-        title = if (initialDividend == null) "新增股利紀錄" else "編輯股利紀錄",
-        subtitle = "單筆股利總額達 NT$ 20,000 自動帶入 2.11% 二代健保",
+        title = stringResource(
+            if (initialDividend == null) R.string.dividend_sheet_add_title else R.string.dividend_sheet_edit_title,
+        ),
+        subtitle = stringResource(R.string.dividend_sheet_subtitle),
     ) {
         if (initialDividend == null && holdings.isNotEmpty()) {
             Text(
@@ -449,7 +464,7 @@ fun DividendEditorBottomSheet(
             OutlinedTextField(
                 value = symbolInput,
                 onValueChange = { symbolInput = it },
-                label = { Text("股票代號 *") },
+                label = { Text(stringResource(R.string.common_stock_symbol_required_label)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.Characters,
@@ -460,7 +475,7 @@ fun DividendEditorBottomSheet(
             OutlinedTextField(
                 value = nameInput,
                 onValueChange = { nameInput = it },
-                label = { Text("股票名稱") },
+                label = { Text(stringResource(R.string.common_stock_name_label)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 modifier = Modifier.weight(1f),
@@ -477,7 +492,7 @@ fun DividendEditorBottomSheet(
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Icon(Icons.Rounded.CalendarMonth, contentDescription = null)
-                Text(" 除息 ${exDate.format(dateFormatter)}")
+                Text(stringResource(R.string.dividend_ex_date_chip_format, exDate.format(dateFormatter)))
             }
             OutlinedButton(
                 onClick = { datePickerTarget = "PAY" },
@@ -485,7 +500,7 @@ fun DividendEditorBottomSheet(
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Icon(Icons.Rounded.CalendarMonth, contentDescription = null)
-                Text(" 發放 ${payDate.format(dateFormatter)}")
+                Text(stringResource(R.string.dividend_pay_date_chip_format, payDate.format(dateFormatter)))
             }
         }
 
@@ -495,7 +510,7 @@ fun DividendEditorBottomSheet(
                 heldSharesInput = it
                 nhiOverrideInput = null
             },
-            label = { Text("基準日持有股數 *") },
+            label = { Text(stringResource(R.string.dividend_held_shares_label)) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Decimal,
@@ -516,7 +531,7 @@ fun DividendEditorBottomSheet(
                     cashPerShareInput = it
                     nhiOverrideInput = null
                 },
-                label = { Text("每股現金 (元)") },
+                label = { Text(stringResource(R.string.dividend_cash_per_share_label)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Decimal,
@@ -532,7 +547,7 @@ fun DividendEditorBottomSheet(
                     stockPerShareInput = it
                     nhiOverrideInput = null
                 },
-                label = { Text("每股配股 (元)") },
+                label = { Text(stringResource(R.string.dividend_stock_per_share_label)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Decimal,
@@ -552,7 +567,7 @@ fun DividendEditorBottomSheet(
             OutlinedTextField(
                 value = displayedNhi,
                 onValueChange = { nhiOverrideInput = it },
-                label = { Text("二代健保補充保費") },
+                label = { Text(stringResource(R.string.dividend_nhi_fee_label)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Decimal,
@@ -565,7 +580,7 @@ fun DividendEditorBottomSheet(
             OutlinedTextField(
                 value = remittanceInput,
                 onValueChange = { remittanceInput = it },
-                label = { Text("匯費 (元)") },
+                label = { Text(stringResource(R.string.dividend_remittance_fee_label)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Decimal,
@@ -584,10 +599,13 @@ fun DividendEditorBottomSheet(
         }
 
         MetricCard(
-            title = "股利結算試算",
+            title = stringResource(R.string.dividend_preview_card_title),
             headerTrailing = {
                 if (calc.isNhiTriggered) {
-                    ProfitLossBadge(text = "已觸發 2.11% 健保", tone = BadgeTone.WARNING)
+                    ProfitLossBadge(
+                        text = stringResource(R.string.dividend_nhi_triggered_badge),
+                        tone = BadgeTone.WARNING,
+                    )
                 }
             },
         ) {
@@ -597,7 +615,7 @@ fun DividendEditorBottomSheet(
             ) {
                 Column {
                     Text(
-                        text = "實收現金淨額",
+                        text = stringResource(R.string.dividend_preview_net_cash_label),
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                         color = colors.textSecondary,
                     )
@@ -610,7 +628,7 @@ fun DividendEditorBottomSheet(
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = "配股入帳股數",
+                        text = stringResource(R.string.dividend_preview_stock_shares_label),
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                         color = colors.textSecondary,
                     )
@@ -618,7 +636,7 @@ fun DividendEditorBottomSheet(
                         amount = calc.stockSharesReceived,
                         style = InvestLifeTheme.financialTypography.cardMetric,
                         scale = 2,
-                        suffix = " 股",
+                        suffix = stringResource(R.string.common_shares_suffix),
                     )
                 }
             }
@@ -654,7 +672,7 @@ fun DividendEditorBottomSheet(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
         ) {
-            Text("儲存股利紀錄")
+            Text(stringResource(R.string.dividend_save_button))
         }
     }
 

@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.ui.theme.InvestLifeTheme
 
@@ -111,6 +112,36 @@ fun AppBottomSheet(
                 }
             }
             content()
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Preview(name = "Dark", showBackground = true)
+@Composable
+private fun AppBottomSheetDarkPreview() {
+    InvestLifeTheme(darkTheme = true) {
+        AppBottomSheet(
+            onDismissRequest = {},
+            title = "New Trade",
+            subtitle = "Instant fee preview",
+        ) {
+            Text("Sheet content")
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Preview(name = "Light", showBackground = true)
+@Composable
+private fun AppBottomSheetLightPreview() {
+    InvestLifeTheme(darkTheme = false) {
+        AppBottomSheet(
+            onDismissRequest = {},
+            title = "New Trade",
+            subtitle = "Instant fee preview",
+        ) {
+            Text("Sheet content")
         }
     }
 }
