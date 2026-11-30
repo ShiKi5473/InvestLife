@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -40,7 +41,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,6 +73,8 @@ import tw.com.investlife.ui.components.ProfitLossBadge
 import tw.com.investlife.ui.components.SettingSwitchRow
 import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
+import tw.com.investlife.util.ThousandsSeparatorVisualTransformation
+import tw.com.investlife.util.toDecimalInputOrNull
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -796,13 +803,20 @@ private fun PledgeLoanDetailBottomSheet(
                         )
                     }
                 }
+                val focusManager = LocalFocusManager.current
+                val keyboardController = LocalSoftwareKeyboardController.current
+                val amountTransformation = remember { ThousandsSeparatorVisualTransformation() }
                 val parsedAmt = parsePositiveDecimal(eventAmountInput)
                 OutlinedTextField(
                     value = eventAmountInput,
                     onValueChange = { eventAmountInput = it },
                     label = { Text(stringResource(R.string.pledge_amount_label)) },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    visualTransformation = amountTransformation,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Next,
+                    ),
                     isError = eventAmountInput.isNotBlank() && parsedAmt == null,
                     supportingText = if (eventAmountInput.isNotBlank() && parsedAmt == null) {
                         { Text(stringResource(R.string.pledge_error_positive_number)) }
@@ -829,6 +843,13 @@ private fun PledgeLoanDetailBottomSheet(
                         onValueChange = { eventNote = it },
                         label = { Text(stringResource(R.string.pledge_note_label)) },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                            },
+                        ),
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -1130,6 +1151,10 @@ fun PledgeLoanEditorBottomSheet(
         !initDrawError &&
         (colSharesInput.isBlank() || colSymbol.trim().isNotEmpty())
 
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val amountTransformation = remember { ThousandsSeparatorVisualTransformation() }
+
     AppBottomSheet(
         onDismissRequest = onDismissRequest,
         title = if (isEdit) {
@@ -1144,6 +1169,7 @@ fun PledgeLoanEditorBottomSheet(
             onValueChange = { lender = it },
             label = { Text(stringResource(R.string.pledge_lender_label)) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -1171,7 +1197,10 @@ fun PledgeLoanEditorBottomSheet(
                 onValueChange = { ratePctInput = it },
                 label = { Text(stringResource(R.string.pledge_rate_label)) },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Next,
+                ),
                 isError = ratePctInput.isNotBlank() && parsedRate == null,
                 modifier = Modifier.weight(1f),
             )
@@ -1180,7 +1209,10 @@ fun PledgeLoanEditorBottomSheet(
                 onValueChange = { warningRatioInput = it },
                 label = { Text(stringResource(R.string.pledge_warning_ratio_label)) },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Next,
+                ),
                 isError = !ratioRelationValid,
                 modifier = Modifier.weight(1f),
             )
@@ -1189,7 +1221,10 @@ fun PledgeLoanEditorBottomSheet(
                 onValueChange = { callRatioInput = it },
                 label = { Text(stringResource(R.string.pledge_call_ratio_label)) },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Next,
+                ),
                 isError = !ratioRelationValid,
                 modifier = Modifier.weight(1f),
             )
@@ -1259,6 +1294,7 @@ fun PledgeLoanEditorBottomSheet(
                 onOpenDatePicker = { showStartDatePicker = true },
                 dateFormatter = dateFormatter,
                 showDateButton = false,
+                sharesImeAction = ImeAction.Next,
             )
 
             OutlinedTextField(
@@ -1266,7 +1302,11 @@ fun PledgeLoanEditorBottomSheet(
                 onValueChange = { initialDrawInput = it },
                 label = { Text(stringResource(R.string.pledge_initial_draw_label)) },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                visualTransformation = amountTransformation,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Next,
+                ),
                 isError = initDrawError,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -1284,6 +1324,13 @@ fun PledgeLoanEditorBottomSheet(
             onValueChange = { note = it },
             label = { Text(stringResource(R.string.pledge_note_label)) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(
+                onDone = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                },
+            ),
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -1367,8 +1414,11 @@ private fun CollateralSelectorFields(
     onOpenDatePicker: () -> Unit,
     dateFormatter: DateTimeFormatter,
     showDateButton: Boolean = true,
+    sharesImeAction: ImeAction = ImeAction.Done,
 ) {
     val colors = InvestLifeTheme.colors
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         item(key = "pledge_source_inventory") {
@@ -1424,6 +1474,10 @@ private fun CollateralSelectorFields(
             },
             label = { Text(stringResource(R.string.pledge_symbol_label)) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Characters,
+                imeAction = ImeAction.Next,
+            ),
             modifier = Modifier.fillMaxWidth(),
         )
         val suggestions = remember(query, stockDirectory) {
@@ -1452,6 +1506,7 @@ private fun CollateralSelectorFields(
             onValueChange = { onSelectStock(selectedSymbol, it) },
             label = { Text(stringResource(R.string.pledge_name_label)) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -1474,7 +1529,20 @@ private fun CollateralSelectorFields(
             onValueChange = onSharesChange,
             label = { Text(stringResource(R.string.pledge_shares_label)) },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Number,
+                imeAction = sharesImeAction,
+            ),
+            keyboardActions = if (sharesImeAction == ImeAction.Done) {
+                KeyboardActions(
+                    onDone = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                    },
+                )
+            } else {
+                KeyboardActions.Default
+            },
             isError = sharesError,
             supportingText = if (sharesError) {
                 { Text(stringResource(R.string.pledge_collateral_shares_error)) }
@@ -1517,16 +1585,16 @@ fun PledgeRiskLevel.toBadgeTone(): BadgeTone = when (this) {
 }
 
 private fun parsePositiveIntShares(raw: String): BigDecimal? {
-    val parsed = raw.trim().replace(",", "").let { runCatching { BigDecimal(it) }.getOrNull() } ?: return null
+    val parsed = raw.toDecimalInputOrNull() ?: return null
     return parsed.takeIf { it > BigDecimal.ZERO && it.stripTrailingZeros().scale() <= 0 }
 }
 
 private fun parsePositiveDecimal(raw: String): BigDecimal? {
-    val parsed = raw.trim().replace(",", "").let { runCatching { BigDecimal(it) }.getOrNull() } ?: return null
+    val parsed = raw.toDecimalInputOrNull() ?: return null
     return parsed.takeIf { it > BigDecimal.ZERO }
 }
 
 private fun parseNonNegativeDecimal(raw: String): BigDecimal? {
-    val parsed = raw.trim().replace(",", "").let { runCatching { BigDecimal(it) }.getOrNull() } ?: return null
+    val parsed = raw.toDecimalInputOrNull() ?: return null
     return parsed.takeIf { it >= BigDecimal.ZERO }
 }

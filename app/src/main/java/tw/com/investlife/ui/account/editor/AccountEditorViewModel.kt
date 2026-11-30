@@ -15,6 +15,7 @@ import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.ui.navigation.AppDestination
 import tw.com.investlife.util.launchCatching
+import tw.com.investlife.util.toDecimalInputOrNull
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -326,8 +327,5 @@ class AccountEditorViewModel private constructor(
         else -> null
     }
 
-    private fun parseDecimal(raw: String): BigDecimal? =
-        raw.trim().replace(",", "").takeIf { it.isNotEmpty() }?.let {
-            runCatching { BigDecimal(it) }.getOrNull()
-        }
+    private fun parseDecimal(raw: String): BigDecimal? = raw.toDecimalInputOrNull()
 }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -40,7 +41,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
@@ -58,6 +62,7 @@ import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
 import tw.com.investlife.ui.theme.InvestLifeTheme
+import tw.com.investlife.util.toDecimalInputOrNull
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -463,7 +468,7 @@ fun AddSellTradeBottomSheet(
             .filter { it.lot.id in selectedLotIds }
             .fold(BigDecimal.ZERO) { acc, lot -> acc.add(lot.adjustedRemainingShares) }
     } else {
-        sharesInput.trim().replace(",", "").let { runCatching { BigDecimal(it) }.getOrNull() }
+        sharesInput.toDecimalInputOrNull()
     }
     val sharesValid = parsedShares != null &&
         parsedShares > BigDecimal.ZERO &&
@@ -481,7 +486,7 @@ fun AddSellTradeBottomSheet(
     } else {
         null
     }
-    val parsedPrice = priceInput.trim().replace(",", "").let { runCatching { BigDecimal(it) }.getOrNull() }
+    val parsedPrice = priceInput.toDecimalInputOrNull()
     val priceError = if (priceInput.isNotBlank() && (parsedPrice == null || parsedPrice <= BigDecimal.ZERO)) {
         "成交單價須大於 0"
     } else {
@@ -570,6 +575,8 @@ fun AddSellTradeBottomSheet(
 
     val colors = InvestLifeTheme.colors
     val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     AppBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -684,7 +691,10 @@ fun AddSellTradeBottomSheet(
                     enabled = !manualLotSelectionEnabled,
                     label = { Text("賣出股數 (上限 ${effectiveAvailableShares.stripTrailingZeros().toPlainString()})") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Next,
+                    ),
                     isError = sharesError != null,
                     supportingText = sharesError?.let { err -> { Text(err) } },
                     modifier = Modifier.weight(1f),
@@ -694,7 +704,10 @@ fun AddSellTradeBottomSheet(
                     onValueChange = { priceInput = it },
                     label = { Text("成交單價 *") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Next,
+                    ),
                     isError = priceError != null,
                     supportingText = priceError?.let { err -> { Text(err) } },
                     modifier = Modifier.weight(1f),
@@ -730,6 +743,13 @@ fun AddSellTradeBottomSheet(
                     onValueChange = { noteInput = it },
                     label = { Text("備註") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                        },
+                    ),
                     modifier = Modifier.weight(1f),
                 )
             }

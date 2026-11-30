@@ -1,8 +1,10 @@
 package tw.com.investlife.ui.account.editor
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -14,13 +16,17 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,20 +45,26 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
 import tw.com.investlife.ui.components.ErrorStateCard
+import tw.com.investlife.ui.components.FeeDiscountField
 import tw.com.investlife.ui.components.InvestLifeTopAppBar
 import tw.com.investlife.ui.components.LoadingStateCard
 import tw.com.investlife.ui.components.LocalDatePickerDialog
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.SettingSwitchRow
 import tw.com.investlife.ui.theme.InvestLifeTheme
+import tw.com.investlife.util.ThousandsSeparatorVisualTransformation
 import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -185,6 +197,28 @@ fun AccountEditorScreen(
                 )
             }
         } else {
+            val focusManager = LocalFocusManager.current
+            val keyboardController = LocalSoftwareKeyboardController.current
+            val doneActions = KeyboardActions(
+                onDone = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                },
+            )
+            val amountTransformation = remember { ThousandsSeparatorVisualTransformation() }
+            val hasCreditError = uiState.marginRateError != null ||
+                uiState.shortRateError != null ||
+                uiState.shortFeeRateError != null ||
+                uiState.marginLoanRatioError != null ||
+                uiState.shortDepositRatioError != null
+            var creditExpanded by rememberSaveable { mutableStateOf(false) }
+            LaunchedEffect(hasCreditError) {
+                if (hasCreditError) {
+                    creditExpanded = true
+                }
+            }
+            val isCreditVisible = creditExpanded || hasCreditError
+
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -201,6 +235,7 @@ fun AccountEditorScreen(
                     label = { Text("帳戶名稱 *") },
                     placeholder = { Text("例如：元大主力戶") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     isError = uiState.nameError != null,
                     supportingText = uiState.nameError?.let { err -> { Text(err) } },
                     modifier = Modifier.fillMaxWidth(),
@@ -212,6 +247,7 @@ fun AccountEditorScreen(
                     label = { Text("帳戶備註") },
                     placeholder = { Text("交割銀行或用途說明") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -220,7 +256,11 @@ fun AccountEditorScreen(
                     onValueChange = onInitialCapitalChange,
                     label = { Text("初始投入本金（TWD）*") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    visualTransformation = amountTransformation,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Next,
+                    ),
                     isError = uiState.initialCapitalError != null,
                     supportingText = uiState.initialCapitalError?.let { err -> { Text(err) } },
                     modifier = Modifier.fillMaxWidth(),
@@ -246,15 +286,11 @@ fun AccountEditorScreen(
 
             // 第二段：券商費率設定
             MetricCard(title = stringResource(R.string.editor_section_rates)) {
-                OutlinedTextField(
+                FeeDiscountField(
                     value = uiState.feeDiscountInput,
                     onValueChange = onFeeDiscountChange,
-                    label = { Text("手續費折數（如 28 折請填 0.28）*") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    isError = uiState.feeDiscountError != null,
-                    supportingText = uiState.feeDiscountError?.let { err -> { Text(err) } },
-                    modifier = Modifier.fillMaxWidth(),
+                    errorText = uiState.feeDiscountError,
+                    imeAction = ImeAction.Next,
                 )
 
                 Row(
@@ -266,7 +302,11 @@ fun AccountEditorScreen(
                         onValueChange = onMinFeeRegularChange,
                         label = { Text("整股低消 (元)") },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        visualTransformation = amountTransformation,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Decimal,
+                            imeAction = ImeAction.Next,
+                        ),
                         isError = uiState.minFeeRegularError != null,
                         supportingText = uiState.minFeeRegularError?.let { err -> { Text(err) } },
                         modifier = Modifier.weight(1f),
@@ -276,74 +316,123 @@ fun AccountEditorScreen(
                         onValueChange = onMinFeeOddLotChange,
                         label = { Text("零股低消 (元)") },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        visualTransformation = amountTransformation,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Decimal,
+                            imeAction = if (isCreditVisible) ImeAction.Next else ImeAction.Done,
+                        ),
+                        keyboardActions = if (isCreditVisible) KeyboardActions.Default else doneActions,
                         isError = uiState.minFeeOddLotError != null,
                         supportingText = uiState.minFeeOddLotError?.let { err -> { Text(err) } },
                         modifier = Modifier.weight(1f),
                     )
                 }
 
-                Row(
+                TextButton(
+                    onClick = { creditExpanded = !creditExpanded },
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                 ) {
-                    OutlinedTextField(
-                        value = uiState.marginRatePercentInput,
-                        onValueChange = onMarginRateChange,
-                        label = { Text("融資年利率 (%)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        isError = uiState.marginRateError != null,
-                        supportingText = uiState.marginRateError?.let { err -> { Text(err) } },
-                        modifier = Modifier.weight(1f),
+                    val headerText = if (hasCreditError) {
+                        "${stringResource(R.string.editor_section_credit_advanced)}（${stringResource(R.string.editor_credit_has_error)}）"
+                    } else {
+                        stringResource(R.string.editor_section_credit_advanced)
+                    }
+                    Text(
+                        text = headerText,
+                        style = InvestLifeTheme.financialTypography.secondaryLabel,
+                        color = if (hasCreditError) colors.danger else colors.brandAccent,
                     )
-                    OutlinedTextField(
-                        value = uiState.shortRatePercentInput,
-                        onValueChange = onShortRateChange,
-                        label = { Text("融券保證金利率 (%)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        isError = uiState.shortRateError != null,
-                        supportingText = uiState.shortRateError?.let { err -> { Text(err) } },
-                        modifier = Modifier.weight(1f),
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = if (isCreditVisible) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = if (hasCreditError) colors.danger else colors.brandAccent,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
 
-                OutlinedTextField(
-                    value = uiState.shortFeeRatePercentInput,
-                    onValueChange = onShortFeeRateChange,
-                    label = { Text("融券借券費率 (%)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    isError = uiState.shortFeeRateError != null,
-                    supportingText = uiState.shortFeeRateError?.let { err -> { Text(err) } },
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                AnimatedVisibility(visible = isCreditVisible) {
+                    Column(verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
+                        ) {
+                            OutlinedTextField(
+                                value = uiState.marginRatePercentInput,
+                                onValueChange = onMarginRateChange,
+                                label = { Text("融資年利率 (%)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Decimal,
+                                    imeAction = ImeAction.Next,
+                                ),
+                                isError = uiState.marginRateError != null,
+                                supportingText = uiState.marginRateError?.let { err -> { Text(err) } },
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = uiState.shortRatePercentInput,
+                                onValueChange = onShortRateChange,
+                                label = { Text("融券保證金利率 (%)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Decimal,
+                                    imeAction = ImeAction.Next,
+                                ),
+                                isError = uiState.shortRateError != null,
+                                supportingText = uiState.shortRateError?.let { err -> { Text(err) } },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
-                ) {
-                    OutlinedTextField(
-                        value = uiState.marginLoanRatioPercentInput,
-                        onValueChange = onMarginLoanRatioChange,
-                        label = { Text("融資成數 (%)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        isError = uiState.marginLoanRatioError != null,
-                        supportingText = uiState.marginLoanRatioError?.let { err -> { Text(err) } },
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = uiState.shortDepositRatioPercentInput,
-                        onValueChange = onShortDepositRatioChange,
-                        label = { Text("融券保證金成數 (%)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        isError = uiState.shortDepositRatioError != null,
-                        supportingText = uiState.shortDepositRatioError?.let { err -> { Text(err) } },
-                        modifier = Modifier.weight(1f),
-                    )
+                        OutlinedTextField(
+                            value = uiState.shortFeeRatePercentInput,
+                            onValueChange = onShortFeeRateChange,
+                            label = { Text("融券借券費率 (%)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Decimal,
+                                imeAction = ImeAction.Next,
+                            ),
+                            isError = uiState.shortFeeRateError != null,
+                            supportingText = uiState.shortFeeRateError?.let { err -> { Text(err) } },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
+                        ) {
+                            OutlinedTextField(
+                                value = uiState.marginLoanRatioPercentInput,
+                                onValueChange = onMarginLoanRatioChange,
+                                label = { Text("融資成數 (%)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Decimal,
+                                    imeAction = ImeAction.Next,
+                                ),
+                                isError = uiState.marginLoanRatioError != null,
+                                supportingText = uiState.marginLoanRatioError?.let { err -> { Text(err) } },
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = uiState.shortDepositRatioPercentInput,
+                                onValueChange = onShortDepositRatioChange,
+                                label = { Text("融券保證金成數 (%)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Decimal,
+                                    imeAction = ImeAction.Done,
+                                ),
+                                keyboardActions = doneActions,
+                                isError = uiState.shortDepositRatioError != null,
+                                supportingText = uiState.shortDepositRatioError?.let { err -> { Text(err) } },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
                 }
             }
 

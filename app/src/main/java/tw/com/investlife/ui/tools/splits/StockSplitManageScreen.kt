@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -42,7 +43,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -67,6 +72,7 @@ import tw.com.investlife.ui.components.LocalDatePickerDialog
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.launchCatching
+import tw.com.investlife.util.toDecimalInputOrNull
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -319,8 +325,8 @@ fun StockSplitManageScreen(
         var showDatePicker by remember { mutableStateOf(false) }
 
         val normSymbol = symbol.trim().uppercase()
-        val parsedN = numerator.trim().toBigDecimalOrNull()
-        val parsedD = denominator.trim().toBigDecimalOrNull()
+        val parsedN = numerator.toDecimalInputOrNull()
+        val parsedD = denominator.toDecimalInputOrNull()
         val hasValidRatio = parsedN != null && parsedD != null &&
             parsedN > BigDecimal.ZERO && parsedD > BigDecimal.ZERO &&
             parsedN.compareTo(parsedD) != 0
@@ -329,6 +335,8 @@ fun StockSplitManageScreen(
         }
         val latestCloseDate = uiState.latestCloseDateBySymbol[normSymbol]
         val hasRetroactiveClose = latestCloseDate != null && !latestCloseDate.isBefore(effectiveDate)
+        val focusManager = LocalFocusManager.current
+        val keyboardController = LocalSoftwareKeyboardController.current
 
         AppBottomSheet(
             onDismissRequest = { showAddSheet = false },
@@ -371,6 +379,10 @@ fun StockSplitManageScreen(
                     onValueChange = { symbol = it },
                     label = { Text("股票代號 *") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Characters,
+                        imeAction = ImeAction.Next,
+                    ),
                     modifier = Modifier.weight(1f),
                 )
                 OutlinedButton(
@@ -392,7 +404,10 @@ fun StockSplitManageScreen(
                     onValueChange = { numerator = it },
                     label = { Text("換發新股數（分子）") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Next,
+                    ),
                     modifier = Modifier.weight(1f),
                 )
                 OutlinedTextField(
@@ -400,7 +415,16 @@ fun StockSplitManageScreen(
                     onValueChange = { denominator = it },
                     label = { Text("原持有股數（分母）") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                        },
+                    ),
                     modifier = Modifier.weight(1f),
                 )
             }

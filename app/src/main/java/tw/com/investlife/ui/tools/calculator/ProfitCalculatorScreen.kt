@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -19,7 +20,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
@@ -29,6 +34,7 @@ import tw.com.investlife.ui.components.FinancialText
 import tw.com.investlife.ui.components.InvestLifeTopAppBar
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.theme.InvestLifeTheme
+import tw.com.investlife.util.toDecimalInputOrNull
 import java.math.BigDecimal
 
 @Composable
@@ -43,10 +49,10 @@ fun ProfitCalculatorScreen(
     var sellPriceInput by remember { mutableStateOf("110") }
     var discountInput by remember { mutableStateOf("0.28") }
 
-    val shares = sharesInput.trim().replace(",", "").toBigDecimalOrNull()
-    val buyPrice = buyPriceInput.trim().replace(",", "").toBigDecimalOrNull()
-    val sellPrice = sellPriceInput.trim().replace(",", "").toBigDecimalOrNull()
-    val discount = discountInput.trim().replace(",", "").toBigDecimalOrNull()
+    val shares = sharesInput.toDecimalInputOrNull()
+    val buyPrice = buyPriceInput.toDecimalInputOrNull()
+    val sellPrice = sellPriceInput.toDecimalInputOrNull()
+    val discount = discountInput.toDecimalInputOrNull()
 
     val sharesValid = shares != null &&
         shares > BigDecimal.ZERO &&
@@ -73,6 +79,8 @@ fun ProfitCalculatorScreen(
 
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     Scaffold(
         modifier = modifier
@@ -104,6 +112,10 @@ fun ProfitCalculatorScreen(
                         onValueChange = { symbolInput = it },
                         label = { Text("代號 (00開頭為ETF)") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Characters,
+                            imeAction = ImeAction.Next,
+                        ),
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedTextField(
@@ -111,7 +123,10 @@ fun ProfitCalculatorScreen(
                         onValueChange = { discountInput = it },
                         label = { Text("券商折數") },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Decimal,
+                            imeAction = ImeAction.Next,
+                        ),
                         isError = !discountValid,
                         supportingText = if (!discountValid) { { Text("折數須介於 0.01 ～ 1.00") } } else null,
                         modifier = Modifier.weight(1f),
@@ -122,7 +137,10 @@ fun ProfitCalculatorScreen(
                     onValueChange = { sharesInput = it },
                     label = { Text("股數") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Next,
+                    ),
                     isError = !sharesValid,
                     supportingText = if (!sharesValid) { { Text("股數須為正整數") } } else null,
                     modifier = Modifier.fillMaxWidth(),
@@ -136,7 +154,10 @@ fun ProfitCalculatorScreen(
                         onValueChange = { buyPriceInput = it },
                         label = { Text("買進價") },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Decimal,
+                            imeAction = ImeAction.Next,
+                        ),
                         isError = !buyValid,
                         modifier = Modifier.weight(1f),
                     )
@@ -145,7 +166,16 @@ fun ProfitCalculatorScreen(
                         onValueChange = { sellPriceInput = it },
                         label = { Text("賣出價") },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Decimal,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                            },
+                        ),
                         isError = !sellValid,
                         modifier = Modifier.weight(1f),
                     )

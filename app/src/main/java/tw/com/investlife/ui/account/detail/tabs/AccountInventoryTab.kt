@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -57,9 +58,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -81,6 +86,7 @@ import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
 import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
+import tw.com.investlife.util.toDecimalInputOrNull
 import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -782,7 +788,7 @@ fun AddBuyTradeBottomSheet(
         if (clean.isEmpty()) null else stockDirectory.firstOrNull { it.symbol.equals(clean, ignoreCase = true) }
     }
 
-    val parsedShares = sharesInput.trim().replace(",", "").let { runCatching { BigDecimal(it) }.getOrNull() }
+    val parsedShares = sharesInput.toDecimalInputOrNull()
     val sharesValid = parsedShares != null &&
         parsedShares > BigDecimal.ZERO &&
         parsedShares.stripTrailingZeros().scale() <= 0
@@ -793,7 +799,7 @@ fun AddBuyTradeBottomSheet(
             "股數須為正整數"
         else -> null
     }
-    val parsedPrice = priceInput.trim().replace(",", "").let { runCatching { BigDecimal(it) }.getOrNull() }
+    val parsedPrice = priceInput.toDecimalInputOrNull()
     val priceError = if (priceInput.isNotBlank() && (parsedPrice == null || parsedPrice <= BigDecimal.ZERO)) {
         "成交價須大於 0"
     } else {
@@ -807,6 +813,8 @@ fun AddBuyTradeBottomSheet(
 
     val colors = InvestLifeTheme.colors
     val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     AppBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -880,6 +888,10 @@ fun AddBuyTradeBottomSheet(
                 label = { Text("股票代號 *") },
                 placeholder = { Text("如 233 / 685") },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Characters,
+                    imeAction = ImeAction.Next,
+                ),
                 trailingIcon = if (symbolInput.isNotEmpty()) {
                     {
                         IconButton(
@@ -909,6 +921,7 @@ fun AddBuyTradeBottomSheet(
                 },
                 label = { Text("股票名稱") },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 modifier = Modifier.weight(1f),
             )
         }
@@ -958,7 +971,10 @@ fun AddBuyTradeBottomSheet(
                 onValueChange = { sharesInput = it },
                 label = { Text("股數 *") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Next,
+                ),
                 isError = sharesError != null,
                 supportingText = sharesError?.let { err -> { Text(err) } },
                 modifier = Modifier.weight(1f),
@@ -971,7 +987,10 @@ fun AddBuyTradeBottomSheet(
                 },
                 label = { Text("成交價 *") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Next,
+                ),
                 isError = priceError != null,
                 supportingText = priceError?.let { err -> { Text(err) } },
                 modifier = Modifier.weight(1f),
@@ -996,6 +1015,13 @@ fun AddBuyTradeBottomSheet(
                 onValueChange = { noteInput = it },
                 label = { Text("備註") },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                    },
+                ),
                 modifier = Modifier.weight(1f),
             )
         }
@@ -1128,28 +1154,31 @@ fun UpdateQuotePriceBottomSheet(
     var changeInput by remember { mutableStateOf(holding.dailyChangeAmount.stripTrailingZeros().toPlainString()) }
     var yieldInput by remember { mutableStateOf(holding.dividendYieldPercent.stripTrailingZeros().toPlainString()) }
 
-    val parsedPrice = priceInput.trim().replace(",", "").let { runCatching { BigDecimal(it) }.getOrNull() }
+    val parsedPrice = priceInput.toDecimalInputOrNull()
     val priceError = if (priceInput.isBlank() || parsedPrice == null || parsedPrice <= BigDecimal.ZERO) {
         "請輸入大於 0 的有效股價"
     } else {
         null
     }
 
-    val changeTrimmed = changeInput.trim().replace(",", "")
-    val parsedChange = if (changeTrimmed.isEmpty()) BigDecimal.ZERO else runCatching { BigDecimal(changeTrimmed) }.getOrNull()
+    val changeTrimmed = changeInput.trim()
+    val parsedChange = if (changeTrimmed.isEmpty()) BigDecimal.ZERO else changeInput.toDecimalInputOrNull()
     val changeError = if (changeTrimmed.isNotEmpty() && parsedChange == null) {
         "請輸入有效數字"
     } else {
         null
     }
 
-    val yieldTrimmed = yieldInput.trim().replace(",", "")
-    val parsedYield = if (yieldTrimmed.isEmpty()) BigDecimal.ZERO else runCatching { BigDecimal(yieldTrimmed) }.getOrNull()
+    val yieldTrimmed = yieldInput.trim()
+    val parsedYield = if (yieldTrimmed.isEmpty()) BigDecimal.ZERO else yieldInput.toDecimalInputOrNull()
     val yieldError = if (yieldTrimmed.isNotEmpty() && (parsedYield == null || parsedYield < BigDecimal.ZERO)) {
         "殖利率不可小於 0"
     } else {
         null
     }
+
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     AppBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -1161,7 +1190,10 @@ fun UpdateQuotePriceBottomSheet(
             onValueChange = { priceInput = it },
             label = { Text("最新股價（TWD）") },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Next,
+            ),
             isError = priceError != null,
             supportingText = priceError?.let { err -> { Text(err) } },
             modifier = Modifier.fillMaxWidth(),
@@ -1175,7 +1207,10 @@ fun UpdateQuotePriceBottomSheet(
                 onValueChange = { changeInput = it },
                 label = { Text("當日漲跌 (元)") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Next,
+                ),
                 isError = changeError != null,
                 supportingText = changeError?.let { err -> { Text(err) } },
                 trailingIcon = {
@@ -1201,7 +1236,16 @@ fun UpdateQuotePriceBottomSheet(
                 onValueChange = { yieldInput = it },
                 label = { Text("現金殖利率 (%)") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                    },
+                ),
                 isError = yieldError != null,
                 supportingText = yieldError?.let { err -> { Text(err) } },
                 modifier = Modifier.weight(1f),

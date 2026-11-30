@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -38,7 +39,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,6 +59,8 @@ import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
 import tw.com.investlife.ui.theme.InvestLifeTheme
+import tw.com.investlife.util.ThousandsSeparatorVisualTransformation
+import tw.com.investlife.util.toDecimalInputOrNull
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -345,9 +351,7 @@ fun AddCashFlowBottomSheet(
     var date by remember { mutableStateOf(LocalDate.now()) }
     var showDatePicker by remember { mutableStateOf(false) }
 
-    val parsedAmount = amountInput.trim().replace(",", "").let {
-        runCatching { BigDecimal(it) }.getOrNull()
-    }
+    val parsedAmount = amountInput.toDecimalInputOrNull()
     val noteCodePoints = noteInput.codePointCount(0, noteInput.length)
     val noteError = if (noteCodePoints > CashFlow.MAX_NOTE_LENGTH) {
         "備註不可超過 ${CashFlow.MAX_NOTE_LENGTH} 字 ($noteCodePoints/${CashFlow.MAX_NOTE_LENGTH})"
@@ -363,6 +367,9 @@ fun AddCashFlowBottomSheet(
     val preview = onPreview(selectedMode, parsedAmount ?: BigDecimal.ZERO)
     val colors = InvestLifeTheme.colors
     val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val amountTransformation = remember { ThousandsSeparatorVisualTransformation() }
 
     AppBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -419,7 +426,11 @@ fun AddCashFlowBottomSheet(
             onValueChange = { amountInput = it },
             label = { Text("金額（TWD）") },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            visualTransformation = amountTransformation,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Next,
+            ),
             isError = amountError != null,
             supportingText = amountError?.let { err -> { Text(err) } },
             modifier = Modifier.fillMaxWidth(),
@@ -430,6 +441,13 @@ fun AddCashFlowBottomSheet(
             onValueChange = { if (it.codePointCount(0, it.length) <= CashFlow.MAX_NOTE_LENGTH) noteInput = it },
             label = { Text("備註（上限 10 字，$noteCodePoints/10）") },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(
+                onDone = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                },
+            ),
             isError = noteError != null,
             supportingText = noteError?.let { err -> { Text(err) } },
             modifier = Modifier.fillMaxWidth(),

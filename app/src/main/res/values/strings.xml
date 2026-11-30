@@ -222,6 +222,15 @@
     <string name="editor_save_add">建立證券帳戶</string>
     <string name="editor_section_basic">基本設定</string>
     <string name="editor_section_rates">券商費率與融資券設定</string>
+    <string name="editor_section_credit_advanced">進階信用交易設定</string>
+    <string name="editor_credit_has_error">有欄位需要修正</string>
+    <string name="editor_fee_discount_label">手續費折數（如 2.8 折請填 0.28）*</string>
+    <string name="fee_discount_chip_28">2.8 折</string>
+    <string name="fee_discount_chip_60">6 折</string>
+    <string name="fee_discount_chip_none">無折扣</string>
+    <string name="fee_discount_effective_rate_format">實際費率 %1$s%%（0.1425%% × %2$s）</string>
+    <string name="dividend_prefill_holdings_label">快速帶入持股</string>
+    <string name="dividend_prefill_shares_hint">帶入的是目前股數，請確認除權息基準日的持股</string>
     <string name="settings_title">系統與帳務設定</string>
     <string name="calculator_title">台股損益試算機</string>
     <string name="splits_title">股票分割與反分割管理</string>

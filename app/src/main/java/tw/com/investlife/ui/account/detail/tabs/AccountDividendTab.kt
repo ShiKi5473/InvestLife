@@ -9,8 +9,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -19,6 +22,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,13 +38,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.usecase.DividendCalculationResult
 import tw.com.investlife.ui.account.detail.DividendTabState
+import tw.com.investlife.ui.account.detail.InventoryHoldingUiModel
 import tw.com.investlife.ui.components.AppBottomSheet
 import tw.com.investlife.ui.components.BadgeTone
 import tw.com.investlife.ui.components.FinancialText
@@ -50,6 +59,7 @@ import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
 import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
+import tw.com.investlife.util.toDecimalInputOrNull
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -313,6 +323,7 @@ fun DividendEditorBottomSheet(
     initialSymbol: String = "",
     initialName: String = "",
     initialHeldShares: BigDecimal? = null,
+    holdings: List<InventoryHoldingUiModel> = emptyList(),
 ) {
     var symbolInput by remember { mutableStateOf(initialDividend?.stockSymbol ?: initialSymbol) }
     var nameInput by remember { mutableStateOf(initialDividend?.stockName ?: initialName) }
@@ -333,11 +344,12 @@ fun DividendEditorBottomSheet(
     var nhiOverrideInput by remember {
         mutableStateOf(initialDividend?.nhiFee?.stripTrailingZeros()?.toPlainString())
     }
+    var hasPrefilledFromChip by remember { mutableStateOf(initialHeldShares != null) }
 
     var datePickerTarget by remember { mutableStateOf<String?>(null) }
 
-    val heldTrimmed = heldSharesInput.trim().replace(",", "")
-    val parsedHeldShares = runCatching { BigDecimal(heldTrimmed) }.getOrNull()
+    val heldTrimmed = heldSharesInput.trim()
+    val parsedHeldShares = heldSharesInput.toDecimalInputOrNull()
     val heldSharesError = when {
         heldTrimmed.isEmpty() || parsedHeldShares == null -> "請輸入有效股數"
         parsedHeldShares <= BigDecimal.ZERO -> "持有股數須大於 0"
@@ -345,8 +357,8 @@ fun DividendEditorBottomSheet(
     }
     val heldShares = parsedHeldShares?.takeIf { it > BigDecimal.ZERO } ?: BigDecimal.ZERO
 
-    val cashTrimmed = cashPerShareInput.trim().replace(",", "")
-    val parsedCash = if (cashTrimmed.isEmpty()) BigDecimal.ZERO else runCatching { BigDecimal(cashTrimmed) }.getOrNull()
+    val cashTrimmed = cashPerShareInput.trim()
+    val parsedCash = if (cashTrimmed.isEmpty()) BigDecimal.ZERO else cashPerShareInput.toDecimalInputOrNull()
     val cashError = when {
         cashTrimmed.isNotEmpty() && parsedCash == null -> "請輸入有效數字"
         parsedCash != null && parsedCash < BigDecimal.ZERO -> "不可小於 0"
@@ -354,8 +366,8 @@ fun DividendEditorBottomSheet(
     }
     val cashPerShare = parsedCash?.takeIf { it >= BigDecimal.ZERO } ?: BigDecimal.ZERO
 
-    val stockTrimmed = stockPerShareInput.trim().replace(",", "")
-    val parsedStock = if (stockTrimmed.isEmpty()) BigDecimal.ZERO else runCatching { BigDecimal(stockTrimmed) }.getOrNull()
+    val stockTrimmed = stockPerShareInput.trim()
+    val parsedStock = if (stockTrimmed.isEmpty()) BigDecimal.ZERO else stockPerShareInput.toDecimalInputOrNull()
     val stockError = when {
         stockTrimmed.isNotEmpty() && parsedStock == null -> "請輸入有效數字"
         parsedStock != null && parsedStock < BigDecimal.ZERO -> "不可小於 0"
@@ -363,8 +375,8 @@ fun DividendEditorBottomSheet(
     }
     val stockPerShare = parsedStock?.takeIf { it >= BigDecimal.ZERO } ?: BigDecimal.ZERO
 
-    val remTrimmed = remittanceInput.trim().replace(",", "")
-    val parsedRemittance = if (remTrimmed.isEmpty()) BigDecimal.ZERO else runCatching { BigDecimal(remTrimmed) }.getOrNull()
+    val remTrimmed = remittanceInput.trim()
+    val parsedRemittance = if (remTrimmed.isEmpty()) BigDecimal.ZERO else remittanceInput.toDecimalInputOrNull()
     val remittanceError = when {
         remTrimmed.isNotEmpty() && parsedRemittance == null -> "請輸入有效數字"
         parsedRemittance != null && parsedRemittance < BigDecimal.ZERO -> "不可小於 0"
@@ -372,8 +384,8 @@ fun DividendEditorBottomSheet(
     }
     val remittance = parsedRemittance?.takeIf { it >= BigDecimal.ZERO } ?: BigDecimal.ZERO
 
-    val nhiTrimmed = nhiOverrideInput?.trim()?.replace(",", "")
-    val manualNhi = nhiTrimmed?.takeIf { it.isNotEmpty() }?.let { runCatching { BigDecimal(it) }.getOrNull() }
+    val nhiTrimmed = nhiOverrideInput?.trim()
+    val manualNhi = nhiTrimmed?.takeIf { it.isNotEmpty() }?.toDecimalInputOrNull()
     val nhiError = when {
         nhiTrimmed != null && nhiTrimmed.isNotEmpty() && manualNhi == null -> "請輸入有效數字"
         manualNhi != null && manualNhi < BigDecimal.ZERO -> "不可小於 0"
@@ -389,12 +401,47 @@ fun DividendEditorBottomSheet(
 
     val colors = InvestLifeTheme.colors
     val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     AppBottomSheet(
         onDismissRequest = onDismissRequest,
         title = if (initialDividend == null) "新增股利紀錄" else "編輯股利紀錄",
         subtitle = "單筆股利總額達 NT$ 20,000 自動帶入 2.11% 二代健保",
     ) {
+        if (initialDividend == null && holdings.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.dividend_prefill_holdings_label),
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.textSecondary,
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                itemsIndexed(
+                    items = holdings,
+                    key = { index, h -> "div_holding_${h.stockSymbol}_$index" },
+                ) { _, h ->
+                    FilterChip(
+                        selected = symbolInput.equals(h.stockSymbol, ignoreCase = true),
+                        onClick = {
+                            symbolInput = h.stockSymbol
+                            nameInput = h.stockName
+                            heldSharesInput = h.shares.stripTrailingZeros().toPlainString()
+                            nhiOverrideInput = null
+                            hasPrefilledFromChip = true
+                        },
+                        label = { Text("${h.stockSymbol} ${h.stockName}".trim()) },
+                    )
+                }
+            }
+            if (hasPrefilledFromChip) {
+                Text(
+                    text = stringResource(R.string.dividend_prefill_shares_hint),
+                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                    color = colors.warning,
+                )
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -404,6 +451,10 @@ fun DividendEditorBottomSheet(
                 onValueChange = { symbolInput = it },
                 label = { Text("股票代號 *") },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Characters,
+                    imeAction = ImeAction.Next,
+                ),
                 modifier = Modifier.weight(1f),
             )
             OutlinedTextField(
@@ -411,6 +462,7 @@ fun DividendEditorBottomSheet(
                 onValueChange = { nameInput = it },
                 label = { Text("股票名稱") },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 modifier = Modifier.weight(1f),
             )
         }
@@ -445,7 +497,10 @@ fun DividendEditorBottomSheet(
             },
             label = { Text("基準日持有股數 *") },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Next,
+            ),
             isError = heldSharesError != null,
             supportingText = heldSharesError?.let { err -> { Text(err) } },
             modifier = Modifier.fillMaxWidth(),
@@ -463,7 +518,10 @@ fun DividendEditorBottomSheet(
                 },
                 label = { Text("每股現金 (元)") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Next,
+                ),
                 isError = cashError != null,
                 supportingText = cashError?.let { err -> { Text(err) } },
                 modifier = Modifier.weight(1f),
@@ -476,7 +534,10 @@ fun DividendEditorBottomSheet(
                 },
                 label = { Text("每股配股 (元)") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Next,
+                ),
                 isError = stockError != null,
                 supportingText = stockError?.let { err -> { Text(err) } },
                 modifier = Modifier.weight(1f),
@@ -493,7 +554,10 @@ fun DividendEditorBottomSheet(
                 onValueChange = { nhiOverrideInput = it },
                 label = { Text("二代健保補充保費") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Next,
+                ),
                 isError = nhiError != null,
                 supportingText = nhiError?.let { err -> { Text(err) } },
                 modifier = Modifier.weight(1f),
@@ -503,7 +567,16 @@ fun DividendEditorBottomSheet(
                 onValueChange = { remittanceInput = it },
                 label = { Text("匯費 (元)") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                    },
+                ),
                 isError = remittanceError != null,
                 supportingText = remittanceError?.let { err -> { Text(err) } },
                 modifier = Modifier.weight(1f),
