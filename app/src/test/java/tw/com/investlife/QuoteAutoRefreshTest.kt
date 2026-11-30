@@ -1,15 +1,25 @@
 package tw.com.investlife
 
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tw.com.investlife.data.remote.QuoteSyncFailedException
+import tw.com.investlife.data.remote.QuoteSyncOutcome
 import tw.com.investlife.data.remote.TwseClosingSyncService
 import tw.com.investlife.data.remote.TwseMisResponseDto
+import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.DailySnapshot
+import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
+import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
+import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
 import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZonedDateTime
 
@@ -85,5 +95,161 @@ class QuoteAutoRefreshTest {
         assertEquals(2, parsed.msgArray.size)
         assertEquals("2330", parsed.msgArray[0].symbol)
         assertEquals("otc", parsed.msgArray[1].exchange)
+    }
+
+    @Test
+    fun processOutcomeAndWriteSnapshots_retriesStaleApiThenTreatsFinalAttemptAsHoliday() = runTest {
+        val store = InMemoryLedgerStore()
+        val accountRepo = FakeAccountRepository(store)
+        val snapshotRepo = FakeDailySnapshotRepository(store)
+        val quoteRepo = FakeStockQuoteRepository()
+        val applySplit = ApplyStockSplitUseCase()
+        val metricsUseCase = CalculateAccountMetricsUseCase(
+            accountRepository = accountRepo,
+            cashFlowRepository = FakeCashFlowRepository(store),
+            transactionRepository = FakeTransactionRepository(store),
+            inventoryLotRepository = FakeInventoryLotRepository(store),
+            dividendRepository = FakeDividendRepository(store),
+            stockSplitRepository = FakeStockSplitRepository(store),
+            userPreferencesRepository = FakeUserPreferencesRepository(),
+            applyStockSplitUseCase = applySplit,
+            calculateTradeCostUseCase = CalculateTradeCostUseCase(),
+        )
+        val accountId = accountRepo.upsertAccount(
+            Account(
+                name = "測試帳戶",
+                initialCapital = BigDecimal("500000"),
+                initialDate = LocalDate.of(2026, 11, 1),
+            ),
+        )
+        val yesterday = LocalDate.of(2026, 11, 27)
+        val valuationDate = LocalDate.of(2026, 11, 30)
+        snapshotRepo.upsert(
+            DailySnapshot(
+                date = yesterday,
+                accountId = accountId,
+                totalMarketValue = BigDecimal.ZERO,
+                totalCost = BigDecimal.ZERO,
+                cashBalance = BigDecimal("500000"),
+            ),
+        )
+
+        val staleOutcome = QuoteSyncOutcome(
+            twseOk = true,
+            tpexOk = true,
+            upsertedCount = 0,
+            apiDataDate = yesterday,
+        )
+
+        // 1. 資料過舊且不是最後一次嘗試 -> 拋出 QuoteSyncFailedException
+        val thrown = runCatching {
+            TwseClosingSyncService.processOutcomeAndWriteSnapshots(
+                outcome = staleOutcome,
+                valuationDate = valuationDate,
+                isFinalAttempt = false,
+                today = valuationDate,
+                accountRepository = accountRepo,
+                stockQuoteRepository = quoteRepo,
+                dailySnapshotRepository = snapshotRepo,
+                calculateAccountMetricsUseCase = metricsUseCase,
+            )
+        }.exceptionOrNull()
+        assertTrue(thrown is QuoteSyncFailedException)
+        assertEquals(1, snapshotRepo.observeAll().first().size)
+
+        // 2. 最後一次嘗試仍過舊 -> 判定休市正常結束，不寫入新快照
+        TwseClosingSyncService.processOutcomeAndWriteSnapshots(
+            outcome = staleOutcome,
+            valuationDate = valuationDate,
+            isFinalAttempt = true,
+            today = valuationDate,
+            accountRepository = accountRepo,
+            stockQuoteRepository = quoteRepo,
+            dailySnapshotRepository = snapshotRepo,
+            calculateAccountMetricsUseCase = metricsUseCase,
+        )
+        assertEquals(1, snapshotRepo.observeAll().first().size)
+
+        // 3. API 資料已更新為今日 -> 寫入快照
+        val freshOutcome = QuoteSyncOutcome(
+            twseOk = true,
+            tpexOk = true,
+            upsertedCount = 1200,
+            apiDataDate = valuationDate,
+        )
+        TwseClosingSyncService.processOutcomeAndWriteSnapshots(
+            outcome = freshOutcome,
+            valuationDate = valuationDate,
+            isFinalAttempt = false,
+            today = valuationDate,
+            accountRepository = accountRepo,
+            stockQuoteRepository = quoteRepo,
+            dailySnapshotRepository = snapshotRepo,
+            calculateAccountMetricsUseCase = metricsUseCase,
+        )
+        val allSnapshots = snapshotRepo.observeAll().first()
+        assertEquals(2, allSnapshots.size)
+        assertTrue(allSnapshots.any { it.date == valuationDate })
+    }
+
+    @Test
+    fun processOutcomeAndWriteSnapshots_doesNotOverwriteExistingPastDateSnapshot() = runTest {
+        val store = InMemoryLedgerStore()
+        val accountRepo = FakeAccountRepository(store)
+        val snapshotRepo = FakeDailySnapshotRepository(store)
+        val quoteRepo = FakeStockQuoteRepository()
+        val metricsUseCase = CalculateAccountMetricsUseCase(
+            accountRepository = accountRepo,
+            cashFlowRepository = FakeCashFlowRepository(store),
+            transactionRepository = FakeTransactionRepository(store),
+            inventoryLotRepository = FakeInventoryLotRepository(store),
+            dividendRepository = FakeDividendRepository(store),
+            stockSplitRepository = FakeStockSplitRepository(store),
+            userPreferencesRepository = FakeUserPreferencesRepository(),
+            applyStockSplitUseCase = ApplyStockSplitUseCase(),
+            calculateTradeCostUseCase = CalculateTradeCostUseCase(),
+        )
+        val accountId = accountRepo.upsertAccount(
+            Account(
+                name = "測試帳戶",
+                initialCapital = BigDecimal("500000"),
+                initialDate = LocalDate.of(2026, 11, 1),
+            ),
+        )
+        val pastDate = LocalDate.of(2026, 11, 27)
+        val today = LocalDate.of(2026, 11, 30)
+        snapshotRepo.upsert(
+            DailySnapshot(
+                date = pastDate,
+                accountId = accountId,
+                totalMarketValue = BigDecimal("123456"),
+                totalCost = BigDecimal("100000"),
+                cashBalance = BigDecimal("400000"),
+            ),
+        )
+
+        TwseClosingSyncService.processOutcomeAndWriteSnapshots(
+            outcome = QuoteSyncOutcome(twseOk = true, tpexOk = true, upsertedCount = 1000, apiDataDate = pastDate),
+            valuationDate = pastDate,
+            isFinalAttempt = false,
+            today = today,
+            accountRepository = accountRepo,
+            stockQuoteRepository = quoteRepo,
+            dailySnapshotRepository = snapshotRepo,
+            calculateAccountMetricsUseCase = metricsUseCase,
+        )
+
+        val preserved = snapshotRepo.observeAll().first().single { it.date == pastDate }
+        assertEquals(0, preserved.totalMarketValue.compareTo(BigDecimal("123456")))
+        assertEquals(0, preserved.cashBalance.compareTo(BigDecimal("400000")))
+    }
+
+    @Test
+    fun shouldSkipQuoteCacheOverwrite_guardsPopulatedCacheAgainstStaleApiDate() {
+        val expected = LocalDate.of(2026, 11, 30)
+        val stale = LocalDate.of(2026, 11, 27)
+        assertTrue(TwseClosingSyncService.shouldSkipQuoteCacheOverwrite(200, stale, expected))
+        assertFalse(TwseClosingSyncService.shouldSkipQuoteCacheOverwrite(199, stale, expected))
+        assertFalse(TwseClosingSyncService.shouldSkipQuoteCacheOverwrite(500, expected, expected))
     }
 }

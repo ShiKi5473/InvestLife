@@ -15,6 +15,7 @@ import tw.com.investlife.domain.model.PledgeCollateralSource
 import tw.com.investlife.domain.model.PledgeLoan
 import tw.com.investlife.domain.model.PledgeLoanEvent
 import tw.com.investlife.domain.model.PledgeLoanStatus
+import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.ThemeMode
 import tw.com.investlife.domain.model.TradeLotMatch
@@ -26,6 +27,7 @@ import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
 import tw.com.investlife.domain.repository.PledgeRepository
+import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TradeLotMatchRepository
 import tw.com.investlife.domain.repository.TransactionRepository
@@ -565,5 +567,24 @@ class FakeUserPreferencesRepository(
 
     override suspend fun setLastAutoImportedModifiedMillis(millis: Long) {
         lastAutoImportedModifiedMillis = millis
+    }
+}
+
+class FakeStockQuoteRepository(
+    initialQuotes: List<StockQuote> = emptyList(),
+) : StockQuoteRepository {
+    private val quotesMap = linkedMapOf<String, StockQuote>().apply {
+        initialQuotes.forEach { put(it.symbol.trim().uppercase(), it) }
+    }
+    private val flow = MutableStateFlow(quotesMap.values.toList())
+
+    override fun observeAllQuotes(): Flow<List<StockQuote>> = flow
+
+    override suspend fun getQuoteBySymbol(symbol: String): StockQuote? =
+        quotesMap[symbol.trim().uppercase()]
+
+    override suspend fun upsertQuotes(quotes: List<StockQuote>) {
+        quotes.forEach { q -> quotesMap[q.symbol.trim().uppercase()] = q }
+        flow.value = quotesMap.values.toList()
     }
 }

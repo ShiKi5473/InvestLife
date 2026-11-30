@@ -261,63 +261,32 @@ class TwseClosingSyncService @Inject constructor(
 
     suspend fun syncClosingPricesAndWriteSnapshots(
         valuationDate: LocalDate = WorkScheduler.resolveValuationTradingDate(),
+        isFinalAttempt: Boolean = false,
+        today: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
     ): Int {
         val outcome = syncMutex.withLock {
-            syncMarketQuotesDirectoryInternal()
+            syncMarketQuotesDirectoryInternal(expectedTradingDate = valuationDate)
         }
-        if (!outcome.twseOk || !outcome.tpexOk) {
-            throw QuoteSyncFailedException(
-                "收盤報價同步未完整成功 (TWSE=${outcome.twseOk}, TPEx=${outcome.tpexOk})，已略過快照寫入",
-            )
-        }
-        if (outcome.upsertedCount > 0) {
-            _refreshState.value = _refreshState.value.copy(
-                lastUpdatedEpochMillis = System.currentTimeMillis(),
-                isIntradaySource = false,
-                lastErrorMessage = null,
-            )
-        }
-
-        val latestSnapshotDate = dailySnapshotRepository.observeAll()
-            .first()
-            .maxOfOrNull { it.date }
-        if (outcome.apiDataDate != null &&
-            latestSnapshotDate != null &&
-            outcome.apiDataDate == latestSnapshotDate &&
-            valuationDate.isAfter(outcome.apiDataDate)
-        ) {
-            // 國定假日休市時 API 仍回傳前交易日日期，避免重複寫入休市快照
-            return outcome.upsertedCount
-        }
-
-        val accounts = accountRepository.getAllAccounts()
-        if (accounts.isEmpty()) return outcome.upsertedCount
-
-        // 彙整最新價格並為每個帳戶寫入當日 DailySnapshotEntity
-        val latestPrices = stockQuoteRepository.observeAllQuotes()
-            .first()
-            .associate { it.symbol to it.lastPrice }
-
-        for (account in accounts) {
-            val metrics = calculateAccountMetricsUseCase(
-                accountId = account.id,
-                currentPrices = latestPrices,
-                valuationDate = valuationDate,
-            )
-
-            dailySnapshotRepository.upsert(
-                DailySnapshot(
-                    date = valuationDate,
-                    accountId = account.id,
-                    totalMarketValue = metrics.stockMarketValue,
-                    totalCost = metrics.stockCostBasis,
-                    cashBalance = metrics.cashBalance,
-                ),
-            )
-        }
-
-        pledgeRiskNotifier.checkAndNotify(valuationDate)
-        return outcome.upsertedCount
+        return processOutcomeAndWriteSnapshots(
+            outcome = outcome,
+            valuationDate = valuationDate,
+            isFinalAttempt = isFinalAttempt,
+            today = today,
+            accountRepository = accountRepository,
+            stockQuoteRepository = stockQuoteRepository,
+            dailySnapshotRepository = dailySnapshotRepository,
+            calculateAccountMetricsUseCase = calculateAccountMetricsUseCase,
+            onQuotesUpdated = {
+                _refreshState.value = _refreshState.value.copy(
+                    lastUpdatedEpochMillis = System.currentTimeMillis(),
+                    isIntradaySource = false,
+                    lastErrorMessage = null,
+                )
+            },
+            onSnapshotsWritten = { date ->
+                pledgeRiskNotifier.checkAndNotify(date)
+            },
+        )
     }
 
     private suspend fun collectTrackedSymbols(): List<String> {
@@ -517,7 +486,9 @@ class TwseClosingSyncService @Inject constructor(
         return null
     }
 
-    private suspend fun syncMarketQuotesDirectoryInternal(): QuoteSyncOutcome {
+    private suspend fun syncMarketQuotesDirectoryInternal(
+        expectedTradingDate: LocalDate? = null,
+    ): QuoteSyncOutcome {
         val nowMillis = System.currentTimeMillis()
         val quotesToUpsert = mutableListOf<StockQuote>()
         var twseOk = false
@@ -571,9 +542,16 @@ class TwseClosingSyncService @Inject constructor(
             )
         }
 
-        val existingBySymbol = stockQuoteRepository.observeAllQuotes()
-            .first()
-            .associateBy { it.symbol }
+        val existingQuotes = stockQuoteRepository.observeAllQuotes().first()
+        if (shouldSkipQuoteCacheOverwrite(existingQuotes.size, apiDataDate, expectedTradingDate)) {
+            return QuoteSyncOutcome(
+                twseOk = twseOk,
+                tpexOk = tpexOk,
+                upsertedCount = 0,
+                apiDataDate = apiDataDate,
+            )
+        }
+        val existingBySymbol = existingQuotes.associateBy { it.symbol }
 
         val mergedQuotes = quotesToUpsert.map { incoming ->
             val existingYield = existingBySymbol[incoming.symbol]?.dividendYieldPercent
@@ -718,6 +696,87 @@ class TwseClosingSyncService @Inject constructor(
                 return null
             }
             return runCatching { BigDecimal(cleaned) }.getOrNull()
+        }
+
+        internal fun shouldSkipQuoteCacheOverwrite(
+            existingQuoteCount: Int,
+            apiDataDate: LocalDate?,
+            expectedTradingDate: LocalDate?,
+        ): Boolean =
+            existingQuoteCount >= 200 &&
+                expectedTradingDate != null &&
+                apiDataDate != null &&
+                apiDataDate.isBefore(expectedTradingDate)
+
+        internal suspend fun processOutcomeAndWriteSnapshots(
+            outcome: QuoteSyncOutcome,
+            valuationDate: LocalDate,
+            isFinalAttempt: Boolean,
+            today: LocalDate,
+            accountRepository: AccountRepository,
+            stockQuoteRepository: StockQuoteRepository,
+            dailySnapshotRepository: DailySnapshotRepository,
+            calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
+            onQuotesUpdated: () -> Unit = {},
+            onSnapshotsWritten: suspend (LocalDate) -> Unit = {},
+        ): Int {
+            if (!outcome.twseOk || !outcome.tpexOk) {
+                throw QuoteSyncFailedException(
+                    "收盤報價同步未完整成功 (TWSE=${outcome.twseOk}, TPEx=${outcome.tpexOk})，已略過快照寫入",
+                )
+            }
+            if (outcome.upsertedCount > 0) {
+                onQuotesUpdated()
+            }
+
+            val allSnapshots = dailySnapshotRepository.observeAll().first()
+            val latestSnapshotDate = allSnapshots.maxOfOrNull { it.date }
+            if (outcome.apiDataDate != null &&
+                latestSnapshotDate != null &&
+                outcome.apiDataDate == latestSnapshotDate &&
+                valuationDate.isAfter(outcome.apiDataDate)
+            ) {
+                if (!isFinalAttempt) {
+                    throw QuoteSyncFailedException(
+                        "收盤報價尚未更新至 $valuationDate（API 日期仍為 ${outcome.apiDataDate}），等待重試",
+                    )
+                }
+                // 最後一次重試資料仍未更新，判定為休市日並結束本次工作
+                return outcome.upsertedCount
+            }
+
+            // 若估值日不是今天且該日已有快照，保留歷史快照不被今日剩餘股數覆寫
+            if (valuationDate != today && allSnapshots.any { it.date == valuationDate }) {
+                return outcome.upsertedCount
+            }
+
+            val accounts = accountRepository.getAllAccounts()
+            if (accounts.isEmpty()) return outcome.upsertedCount
+
+            val latestPrices = stockQuoteRepository.observeAllQuotes()
+                .first()
+                .associate { it.symbol.trim().uppercase() to it.lastPrice }
+
+            for (account in accounts) {
+                val metrics = calculateAccountMetricsUseCase(
+                    accountId = account.id,
+                    currentPrices = latestPrices,
+                    valuationDate = valuationDate,
+                )
+
+                dailySnapshotRepository.upsert(
+                    DailySnapshot(
+                        date = valuationDate,
+                        accountId = account.id,
+                        totalMarketValue = metrics.stockMarketValue,
+                        totalCost = metrics.stockCostBasis,
+                        cashBalance = metrics.cashBalance,
+                    ),
+                )
+            }
+
+            onSnapshotsWritten(valuationDate)
+            return outcome.upsertedCount
         }
     }
 }

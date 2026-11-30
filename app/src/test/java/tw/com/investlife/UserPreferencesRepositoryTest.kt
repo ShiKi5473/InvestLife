@@ -1,6 +1,8 @@
 package tw.com.investlife
 
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.emptyPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -73,6 +75,26 @@ class UserPreferencesRepositoryTest {
             assertTrue(updated.keepScreenOn)
             assertEquals(ThemeMode.LIGHT, updated.themeMode)
             assertTrue(updated.biometricLockEnabled)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun dataStorePreferences_recoversWithEmptyPreferencesWhenFileCorrupted() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val prefsFile = File(tempFolder.root, "corrupted_prefs.preferences_pb")
+            prefsFile.writeBytes(byteArrayOf(0x00, 0xFF.toByte(), 0x13, 0x37, 0x42))
+
+            val dataStore = PreferenceDataStoreFactory.create(
+                corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+                scope = scope,
+                produceFile = { prefsFile },
+            )
+            val repository = UserPreferencesRepositoryImpl(UserPreferencesDataSource(dataStore))
+            val recovered = repository.getSnapshot()
+            assertEquals(ThemeMode.DARK, recovered.themeMode)
         } finally {
             scope.cancel()
         }

@@ -10,12 +10,14 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
 import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.flow.first
 import tw.com.investlife.R
 import tw.com.investlife.domain.repository.DividendRepository
+import tw.com.investlife.util.runSuspendCatching
 import java.time.LocalDate
 
 /**
@@ -30,67 +32,65 @@ class DividendReminderWorker @AssistedInject constructor(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
-        val today = LocalDate.now(WorkScheduler.TAIPEI_ZONE)
-        val tomorrow = today.plusDays(1)
-        val allDividends = dividendRepository.observeAll().first()
+        val result = runSuspendCatching {
+            val today = LocalDate.now(WorkScheduler.TAIPEI_ZONE)
+            val tomorrow = today.plusDays(1)
+            val allDividends = dividendRepository.observeAll().first()
 
-        val exToday = allDividends.filter { it.exDate == today }
-        val exTomorrow = allDividends.filter { it.exDate == tomorrow }
-        val payToday = allDividends.filter { it.payDate == today }
+            val exToday = allDividends.filter { it.exDate == today }
+            val exTomorrow = allDividends.filter { it.exDate == tomorrow }
+            val payToday = allDividends.filter { it.payDate == today }
 
-        if (exToday.isEmpty() && exTomorrow.isEmpty() && payToday.isEmpty()) {
-            workScheduler.scheduleDividendCheckAt0830()
-            return Result.success()
+            if (exToday.isEmpty() && exTomorrow.isEmpty() && payToday.isEmpty()) {
+                return@runSuspendCatching
+            }
+
+            ensureNotificationChannel()
+
+            val hasPermission = ContextCompat.checkSelfPermission(
+                applicationContext,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+
+            if (!hasPermission) {
+                return@runSuspendCatching
+            }
+
+            val manager = NotificationManagerCompat.from(applicationContext)
+            if (!manager.areNotificationsEnabled()) {
+                return@runSuspendCatching
+            }
+
+            if (exToday.isNotEmpty()) {
+                val symbols = exToday.joinToString("、") { "${it.stockSymbol} ${it.stockName}".trim() }
+                postNotification(
+                    id = NOTIFICATION_ID_EX_TODAY,
+                    title = "今日除權息提醒 (${exToday.size} 檔)",
+                    body = "今日為 $symbols 之除權息交易日。",
+                )
+            }
+
+            if (exTomorrow.isNotEmpty()) {
+                val symbols = exTomorrow.joinToString("、") { "${it.stockSymbol} ${it.stockName}".trim() }
+                postNotification(
+                    id = NOTIFICATION_ID_EX_TOMORROW,
+                    title = "明日除權息預告 (${exTomorrow.size} 檔)",
+                    body = "$symbols 將於明日除權息，請留意持倉規劃。",
+                )
+            }
+
+            if (payToday.isNotEmpty()) {
+                val totalCash = payToday.fold(java.math.BigDecimal.ZERO) { acc, d -> acc.add(d.netCash) }
+                val symbols = payToday.joinToString("、") { it.stockSymbol }
+                postNotification(
+                    id = NOTIFICATION_ID_PAY_TODAY,
+                    title = "今日股利發放通知 (${payToday.size} 筆)",
+                    body = "$symbols 今日入帳，實收現金股利合計 NT$ ${totalCash.toPlainString()}。",
+                )
+            }
         }
-
-        ensureNotificationChannel()
-
-        val hasPermission = ContextCompat.checkSelfPermission(
-            applicationContext,
-            Manifest.permission.POST_NOTIFICATIONS,
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (!hasPermission) {
-            workScheduler.scheduleDividendCheckAt0830()
-            return Result.success()
-        }
-
-        val manager = NotificationManagerCompat.from(applicationContext)
-        if (!manager.areNotificationsEnabled()) {
-            workScheduler.scheduleDividendCheckAt0830()
-            return Result.success()
-        }
-
-        if (exToday.isNotEmpty()) {
-            val symbols = exToday.joinToString("、") { "${it.stockSymbol} ${it.stockName}".trim() }
-            postNotification(
-                id = NOTIFICATION_ID_EX_TODAY,
-                title = "今日除權息提醒 (${exToday.size} 檔)",
-                body = "今日為 $symbols 之除權息交易日。",
-            )
-        }
-
-        if (exTomorrow.isNotEmpty()) {
-            val symbols = exTomorrow.joinToString("、") { "${it.stockSymbol} ${it.stockName}".trim() }
-            postNotification(
-                id = NOTIFICATION_ID_EX_TOMORROW,
-                title = "明日除權息預告 (${exTomorrow.size} 檔)",
-                body = "$symbols 將於明日除權息，請留意持倉規劃。",
-            )
-        }
-
-        if (payToday.isNotEmpty()) {
-            val totalCash = payToday.fold(java.math.BigDecimal.ZERO) { acc, d -> acc.add(d.netCash) }
-            val symbols = payToday.joinToString("、") { it.stockSymbol }
-            postNotification(
-                id = NOTIFICATION_ID_PAY_TODAY,
-                title = "今日股利發放通知 (${payToday.size} 筆)",
-                body = "$symbols 今日入帳，實收現金股利合計 NT$ ${totalCash.toPlainString()}。",
-            )
-        }
-
-        workScheduler.scheduleDividendCheckAt0830()
-        return Result.success()
+        workScheduler.scheduleDividendCheckAt0830(ExistingWorkPolicy.REPLACE)
+        return if (result.isSuccess) Result.success() else Result.failure()
     }
 
     private fun ensureNotificationChannel() {

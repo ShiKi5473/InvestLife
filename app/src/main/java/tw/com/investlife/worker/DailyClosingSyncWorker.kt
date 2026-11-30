@@ -3,10 +3,10 @@ package tw.com.investlife.worker
 import android.content.Context
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
 import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
-import tw.com.investlife.data.remote.QuoteSyncFailedException
 import tw.com.investlife.data.remote.TwseClosingSyncService
 import tw.com.investlife.util.runSuspendCatching
 
@@ -23,23 +23,30 @@ class DailyClosingSyncWorker @AssistedInject constructor(
 
     override suspend fun doWork(): Result {
         val valuationDate = WorkScheduler.resolveValuationTradingDate()
+        val isFinalAttempt = runAttemptCount >= MAX_RETRY_ATTEMPTS
+        val shouldSelfReschedule = WorkScheduler.shouldSelfRescheduleClosingSync(inputData)
         val result = runSuspendCatching {
-            closingSyncService.syncClosingPricesAndWriteSnapshots(valuationDate)
+            closingSyncService.syncClosingPricesAndWriteSnapshots(
+                valuationDate = valuationDate,
+                isFinalAttempt = isFinalAttempt,
+            )
         }.fold(
             onSuccess = { Result.success() },
-            onFailure = { error ->
-                if (error is QuoteSyncFailedException && runAttemptCount < 3) {
-                    Result.retry()
-                } else if (runAttemptCount < 3) {
+            onFailure = {
+                if (runAttemptCount < MAX_RETRY_ATTEMPTS) {
                     Result.retry()
                 } else {
                     Result.failure()
                 }
             },
         )
-        if (result != Result.retry()) {
-            workScheduler.scheduleClosingSyncAt1430()
+        if (result != Result.retry() && shouldSelfReschedule) {
+            workScheduler.scheduleClosingSyncAt1430(ExistingWorkPolicy.REPLACE)
         }
         return result
+    }
+
+    companion object {
+        const val MAX_RETRY_ATTEMPTS = 3
     }
 }

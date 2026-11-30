@@ -3,6 +3,7 @@ package tw.com.investlife
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import androidx.work.ExistingWorkPolicy
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +49,6 @@ class InvestLifeApplication : Application(), Configuration.Provider {
             autoImportStartupRunner.importPendingExternalBackupIfPresent()
             runSuspendCatching { twseClosingSyncService.refreshQuotesSmartly(force = false) }
         }
-        workScheduler.scheduleDailyTasks()
+        workScheduler.scheduleDailyTasks(ExistingWorkPolicy.KEEP)
     }
 }
