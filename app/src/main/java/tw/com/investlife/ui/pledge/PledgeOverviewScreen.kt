@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
@@ -162,71 +163,91 @@ fun PledgeOverviewScreen(
                     if (uiState.alertSummaries.isNotEmpty()) {
                         item(key = "overview_alerts", contentType = "AlertsCard") {
                             MetricCard(title = stringResource(R.string.pledge_alert_section_title)) {
-                                uiState.alertSummaries.forEach { (accountName, summary) ->
+                                uiState.alertSummaries.forEachIndexed { index, (accountName, summary) ->
                                     val loan = summary.loan
-                                    Row(
+                                    val days = summary.daysToMaturity
+                                    val isOverdue = days != null && days < 0L
+                                    val isMaturingSoon = days != null && days in 0L..7L
+                                    Surface(
+                                        onClick = { onOpenAccountPledge(loan.accountId) },
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color.Transparent,
                                     ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "$accountName · ${loan.lender}",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = colors.textPrimary,
-                                            )
-                                            val maturityText = summary.daysToMaturity?.let { days ->
-                                                val dateStr = loan.maturityDate?.format(dateFormatter).orEmpty()
-                                                when {
-                                                    days < 0L -> stringResource(R.string.pledge_overdue_subtitle_format, -days, dateStr)
-                                                    days <= 7L -> stringResource(R.string.pledge_maturing_days_format, days, dateStr)
-                                                    else -> null
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 6.dp, horizontal = 2.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(end = 8.dp),
+                                            ) {
+                                                Text(
+                                                    text = "$accountName · ${loan.lender}",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = colors.textPrimary,
+                                                )
+                                                val maturityText = summary.daysToMaturity?.let { d ->
+                                                    val dateStr = loan.maturityDate?.format(dateFormatter).orEmpty()
+                                                    when {
+                                                        d < 0L -> stringResource(R.string.pledge_overdue_subtitle_format, -d, dateStr)
+                                                        d <= 7L -> stringResource(R.string.pledge_maturing_days_format, d, dateStr)
+                                                        else -> null
+                                                    }
                                                 }
-                                            }
-                                            val detail = buildList {
-                                                summary.maintenanceRatioPercent?.let { add("維持率 ${it.toPlainString()}%") }
-                                                maturityText?.let { add(it) }
-                                                if (summary.missingQuoteSymbols.isNotEmpty()) {
-                                                    add(
-                                                        stringResource(
-                                                            R.string.pledge_missing_quotes_subtitle,
-                                                            summary.missingQuoteSymbols.joinToString("、"),
-                                                        ),
+                                                val detail = buildList {
+                                                    summary.maintenanceRatioPercent?.let { add("維持率 ${it.toPlainString()}%") }
+                                                    maturityText?.let { add(it) }
+                                                    if (summary.missingQuoteSymbols.isNotEmpty()) {
+                                                        add(
+                                                            stringResource(
+                                                                R.string.pledge_missing_quotes_subtitle,
+                                                                summary.missingQuoteSymbols.joinToString("、"),
+                                                            ),
+                                                        )
+                                                    }
+                                                }.joinToString(" · ")
+                                                if (detail.isNotEmpty()) {
+                                                    Text(
+                                                        text = detail,
+                                                        style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                                        color = colors.textSecondary,
                                                     )
                                                 }
-                                            }.joinToString(" · ")
-                                            if (detail.isNotEmpty()) {
-                                                Text(
-                                                    text = detail,
-                                                    style = InvestLifeTheme.financialTypography.secondaryLabel,
-                                                    color = colors.textSecondary,
+                                            }
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                ProfitLossBadge(
+                                                    text = summary.maintenanceRatioPercent?.let { "${it.toPlainString()}%" }
+                                                        ?: stringResource(R.string.pledge_ratio_placeholder),
+                                                    tone = summary.riskLevel.toBadgeTone(),
+                                                    isMasked = false,
                                                 )
+                                                if (isOverdue) {
+                                                    ProfitLossBadge(
+                                                        text = stringResource(R.string.pledge_overdue_badge),
+                                                        tone = BadgeTone.DANGER,
+                                                        isMasked = false,
+                                                    )
+                                                } else if (isMaturingSoon) {
+                                                    ProfitLossBadge(
+                                                        text = stringResource(R.string.pledge_maturing_soon_badge),
+                                                        tone = BadgeTone.WARNING,
+                                                        isMasked = false,
+                                                    )
+                                                }
                                             }
                                         }
-                                        val days = summary.daysToMaturity
-                                        val isOverdue = days != null && days < 0L
-                                        val isMaturingSoon = days != null && days in 0L..7L
-                                        ProfitLossBadge(
-                                            text = when {
-                                                summary.riskLevel != tw.com.investlife.domain.model.PledgeRiskLevel.SAFE ->
-                                                    summary.maintenanceRatioPercent?.let { "${it.toPlainString()}%" }
-                                                        ?: stringResource(R.string.pledge_ratio_placeholder)
-                                                isOverdue -> stringResource(R.string.pledge_overdue_badge)
-                                                isMaturingSoon -> stringResource(R.string.pledge_maturing_soon_badge)
-                                                else -> summary.maintenanceRatioPercent?.let { "${it.toPlainString()}%" }
-                                                    ?: stringResource(R.string.pledge_ratio_placeholder)
-                                            },
-                                            tone = when {
-                                                summary.riskLevel != tw.com.investlife.domain.model.PledgeRiskLevel.SAFE ->
-                                                    summary.riskLevel.toBadgeTone()
-                                                isOverdue -> BadgeTone.DANGER
-                                                isMaturingSoon -> BadgeTone.WARNING
-                                                else -> summary.riskLevel.toBadgeTone()
-                                            },
-                                            isMasked = false,
-                                        )
                                     }
-                                    HorizontalDivider(color = colors.cardBorder)
+                                    if (index < uiState.alertSummaries.lastIndex) {
+                                        HorizontalDivider(color = colors.cardBorder)
+                                    }
                                 }
                             }
                         }

@@ -3,6 +3,7 @@ package tw.com.investlife.ui.home
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -288,9 +289,14 @@ fun HomeScreen(
                                 tint = colors.textSecondary,
                             )
                         }
+                        val isDarkTheme = when (uiState.themeMode) {
+                            ThemeMode.DARK -> true
+                            ThemeMode.LIGHT -> false
+                            ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                        }
                         IconButton(onClick = onToggleTheme) {
                             Icon(
-                                imageVector = if (uiState.themeMode == ThemeMode.DARK) {
+                                imageVector = if (isDarkTheme) {
                                     Icons.Rounded.LightMode
                                 } else {
                                     Icons.Rounded.DarkMode

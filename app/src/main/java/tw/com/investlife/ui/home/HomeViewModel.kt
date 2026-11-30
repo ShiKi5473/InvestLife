@@ -275,9 +275,16 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    fun toggleThemeMode() {
+    fun toggleThemeMode(currentlyDark: Boolean? = null) {
         launchCatching {
-            userPreferencesRepository.toggleThemeMode()
+            if (currentlyDark != null) {
+                userPreferencesRepository.setThemeMode(
+                    if (currentlyDark) tw.com.investlife.domain.model.ThemeMode.LIGHT
+                    else tw.com.investlife.domain.model.ThemeMode.DARK,
+                )
+            } else {
+                userPreferencesRepository.toggleThemeMode()
+            }
         }
     }
 

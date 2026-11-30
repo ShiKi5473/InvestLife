@@ -75,6 +75,9 @@ class UserPreferencesRepositoryTest {
             assertTrue(updated.keepScreenOn)
             assertEquals(ThemeMode.LIGHT, updated.themeMode)
             assertTrue(updated.biometricLockEnabled)
+
+            repository.setThemeMode(ThemeMode.SYSTEM)
+            assertEquals(ThemeMode.SYSTEM, repository.getSnapshot().themeMode)
         } finally {
             scope.cancel()
         }

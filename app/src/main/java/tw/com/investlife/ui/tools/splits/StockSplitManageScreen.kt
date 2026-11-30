@@ -232,8 +232,10 @@ fun StockSplitManageScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
             contentPadding = PaddingValues(
-                horizontal = spacing.screenHorizontal,
-                vertical = spacing.elementSpacing,
+                start = spacing.screenHorizontal,
+                top = spacing.elementSpacing,
+                end = spacing.screenHorizontal,
+                bottom = 88.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
         ) {

@@ -1,5 +1,6 @@
 package tw.com.investlife.ui.main
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -9,6 +10,7 @@ import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import tw.com.investlife.domain.model.ThemeMode
 import tw.com.investlife.ui.account.detail.AccountDetailScreen
 import tw.com.investlife.ui.account.detail.AccountDetailTab
 import tw.com.investlife.ui.account.detail.AccountDetailViewModel
@@ -22,6 +24,7 @@ import tw.com.investlife.ui.navigation.AppDestination
 import tw.com.investlife.ui.pledge.PledgeOverviewScreen
 import tw.com.investlife.ui.pledge.PledgeOverviewViewModel
 import tw.com.investlife.ui.tools.calculator.ProfitCalculatorScreen
+import tw.com.investlife.ui.tools.calculator.ProfitCalculatorViewModel
 import tw.com.investlife.ui.tools.settings.SettingsScreen
 import tw.com.investlife.ui.tools.settings.SettingsViewModel
 import tw.com.investlife.ui.tools.splits.StockSplitManageScreen
@@ -44,11 +47,17 @@ fun MainAppShell(
         composable<AppDestination.Home> {
             val viewModel: HomeViewModel = hiltViewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val isSystemDark = isSystemInDarkTheme()
+            val isCurrentlyDark = when (uiState.themeMode) {
+                ThemeMode.DARK -> true
+                ThemeMode.LIGHT -> false
+                ThemeMode.SYSTEM -> isSystemDark
+            }
 
             HomeScreen(
                 uiState = uiState,
                 onTogglePrivacy = viewModel::togglePrivacyMode,
-                onToggleTheme = viewModel::toggleThemeMode,
+                onToggleTheme = { viewModel.toggleThemeMode(isCurrentlyDark) },
                 onAddAccount = {
                     navController.navigate(AppDestination.AccountEditor(accountId = -1L))
                 },
@@ -192,7 +201,17 @@ fun MainAppShell(
         }
 
         composable<AppDestination.ProfitCalculator> {
+            val viewModel: ProfitCalculatorViewModel = hiltViewModel()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
             ProfitCalculatorScreen(
+                uiState = uiState,
+                onSelectAccount = viewModel::selectAccount,
+                onSymbolChange = viewModel::onSymbolChange,
+                onSharesChange = viewModel::onSharesChange,
+                onBuyPriceChange = viewModel::onBuyPriceChange,
+                onSellPriceChange = viewModel::onSellPriceChange,
+                onDiscountChange = viewModel::onDiscountChange,
                 onNavigateBack = dropUnlessResumed { navController.popBackStack() },
             )
         }
@@ -215,11 +234,13 @@ fun MainAppShell(
             val prefs by viewModel.prefs.collectAsStateWithLifecycle()
             val pendingRestore by viewModel.pendingRestoreBackup.collectAsStateWithLifecycle()
             val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+            val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
             SettingsScreen(
                 prefs = prefs,
                 pendingRestoreBackup = pendingRestore,
                 statusMessage = statusMessage,
+                isBusy = isBusy,
                 viewModel = viewModel,
                 onNavigateBack = dropUnlessResumed { navController.popBackStack() },
             )

@@ -1,5 +1,7 @@
 package tw.com.investlife.data.backup
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import tw.com.investlife.data.local.dao.AccountDao
 import tw.com.investlife.data.local.dao.CashFlowDao
@@ -37,6 +39,7 @@ class BackupManager @Inject constructor(
     private val pledgeDao: PledgeDao,
     private val userPreferencesRepository: UserPreferencesRepository,
 ) {
+    private val backupMutex = Mutex()
     private val backupJson = Json {
         prettyPrint = true
         ignoreUnknownKeys = true
@@ -49,25 +52,27 @@ class BackupManager @Inject constructor(
     }
 
     suspend fun exportBackupJson(now: LocalDateTime = LocalDateTime.now()): String =
-        transactionRunner {
-            val prefsSnapshot = userPreferencesRepository.getSnapshot()
-            val payload = BackupPayload(
-                schemaVersion = CURRENT_BACKUP_SCHEMA_VERSION,
-                exportedAt = now.toString(),
-                accounts = accountDao.getAll().map { it.toBackupDto() },
-                cashFlows = cashFlowDao.getAll().map { it.toBackupDto() },
-                transactions = transactionDao.getAll().map { it.toBackupDto() },
-                inventoryLots = inventoryLotDao.getAll().map { it.toBackupDto() },
-                tradeLotMatches = tradeLotMatchDao.getAll().map { it.toBackupDto() },
-                dividends = dividendDao.getAll().map { it.toBackupDto() },
-                stockSplits = stockSplitDao.getAll().map { it.toBackupDto() },
-                dailySnapshots = dailySnapshotDao.getAll().map { it.toBackupDto() },
-                pledgeLoans = pledgeDao.getAllLoans().map { it.toBackupDto() },
-                pledgeCollaterals = pledgeDao.getAllCollaterals().map { it.toBackupDto() },
-                pledgeLoanEvents = pledgeDao.getAllEvents().map { it.toBackupDto() },
-                preferences = prefsSnapshot.toBackupDto(),
-            )
-            backupJson.encodeToString(payload)
+        backupMutex.withLock {
+            transactionRunner {
+                val prefsSnapshot = userPreferencesRepository.getSnapshot()
+                val payload = BackupPayload(
+                    schemaVersion = CURRENT_BACKUP_SCHEMA_VERSION,
+                    exportedAt = now.toString(),
+                    accounts = accountDao.getAll().map { it.toBackupDto() },
+                    cashFlows = cashFlowDao.getAll().map { it.toBackupDto() },
+                    transactions = transactionDao.getAll().map { it.toBackupDto() },
+                    inventoryLots = inventoryLotDao.getAll().map { it.toBackupDto() },
+                    tradeLotMatches = tradeLotMatchDao.getAll().map { it.toBackupDto() },
+                    dividends = dividendDao.getAll().map { it.toBackupDto() },
+                    stockSplits = stockSplitDao.getAll().map { it.toBackupDto() },
+                    dailySnapshots = dailySnapshotDao.getAll().map { it.toBackupDto() },
+                    pledgeLoans = pledgeDao.getAllLoans().map { it.toBackupDto() },
+                    pledgeCollaterals = pledgeDao.getAllCollaterals().map { it.toBackupDto() },
+                    pledgeLoanEvents = pledgeDao.getAllEvents().map { it.toBackupDto() },
+                    preferences = prefsSnapshot.toBackupDto(),
+                )
+                backupJson.encodeToString(payload)
+            }
         }
 
     fun validateBackupJson(rawJson: String): Result<ValidatedBackup> = runCatching {
@@ -175,7 +180,7 @@ class BackupManager @Inject constructor(
         )
     }
 
-    suspend fun restoreValidatedBackup(validated: ValidatedBackup) {
+    suspend fun restoreValidatedBackup(validated: ValidatedBackup) = backupMutex.withLock {
         val payload = validated.payload
         transactionRunner {
             clearAllTablesInOrder()
@@ -224,7 +229,7 @@ class BackupManager @Inject constructor(
         }
     }
 
-    suspend fun wipeAllAccountData() {
+    suspend fun wipeAllAccountData() = backupMutex.withLock {
         transactionRunner {
             clearAllTablesInOrder()
         }

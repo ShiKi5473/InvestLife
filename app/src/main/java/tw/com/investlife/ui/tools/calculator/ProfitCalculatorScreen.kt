@@ -9,16 +9,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -28,59 +32,34 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
-import tw.com.investlife.domain.model.TradeType
-import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
+import tw.com.investlife.domain.model.FeeRoundingMode
+import tw.com.investlife.ui.components.FeeDiscountField
 import tw.com.investlife.ui.components.FinancialText
 import tw.com.investlife.ui.components.InvestLifeTopAppBar
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.theme.InvestLifeTheme
-import tw.com.investlife.util.toDecimalInputOrNull
+import tw.com.investlife.util.ThousandsSeparatorVisualTransformation
 import java.math.BigDecimal
 
 @Composable
 fun ProfitCalculatorScreen(
+    uiState: ProfitCalculatorUiState,
+    onSelectAccount: (Long?) -> Unit,
+    onSymbolChange: (String) -> Unit,
+    onSharesChange: (String) -> Unit,
+    onBuyPriceChange: (String) -> Unit,
+    onSellPriceChange: (String) -> Unit,
+    onDiscountChange: (String) -> Unit,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val costCalculator = remember { CalculateTradeCostUseCase() }
-    var symbolInput by remember { mutableStateOf("2330") }
-    var sharesInput by remember { mutableStateOf("1000") }
-    var buyPriceInput by remember { mutableStateOf("100") }
-    var sellPriceInput by remember { mutableStateOf("110") }
-    var discountInput by remember { mutableStateOf("0.28") }
-
-    val shares = sharesInput.toDecimalInputOrNull()
-    val buyPrice = buyPriceInput.toDecimalInputOrNull()
-    val sellPrice = sellPriceInput.toDecimalInputOrNull()
-    val discount = discountInput.toDecimalInputOrNull()
-
-    val sharesValid = shares != null &&
-        shares > BigDecimal.ZERO &&
-        shares.stripTrailingZeros().scale() <= 0
-    val buyValid = buyPrice != null && buyPrice > BigDecimal.ZERO
-    val sellValid = sellPrice != null && sellPrice > BigDecimal.ZERO
-    val discountValid = discount != null && discount > BigDecimal.ZERO && discount <= BigDecimal.ONE
-
-    val buyCost = if (sharesValid && buyValid && discountValid) {
-        costCalculator(shares!!, buyPrice!!, TradeType.BUY_CASH, discount!!, stockSymbol = symbolInput)
-    } else {
-        null
-    }
-    val sellCost = if (sharesValid && sellValid && discountValid) {
-        costCalculator(shares!!, sellPrice!!, TradeType.SELL_CASH, discount!!, stockSymbol = symbolInput)
-    } else {
-        null
-    }
-    val netPnl = if (buyCost != null && sellCost != null) {
-        sellCost.netAmount.subtract(buyCost.netAmount)
-    } else {
-        BigDecimal.ZERO
-    }
-
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val scrollState = rememberScrollState()
+
+    val discountErrorText = if (!uiState.discountValid) "折數須介於 0.01 ～ 1.00" else null
 
     Scaffold(
         modifier = modifier
@@ -99,71 +78,108 @@ fun ProfitCalculatorScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .verticalScroll(scrollState)
                 .padding(horizontal = spacing.screenHorizontal, vertical = spacing.elementSpacing),
             verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
         ) {
             MetricCard(title = "輸入成交條件") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = symbolInput,
-                        onValueChange = { symbolInput = it },
-                        label = { Text("代號 (00開頭為ETF)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Characters,
-                            imeAction = ImeAction.Next,
-                        ),
-                        modifier = Modifier.weight(1f),
+                if (uiState.accounts.isNotEmpty()) {
+                    Text(
+                        text = "手續費條件來源",
+                        style = InvestLifeTheme.financialTypography.secondaryLabel,
+                        color = colors.textSecondary,
                     )
-                    OutlinedTextField(
-                        value = discountInput,
-                        onValueChange = { discountInput = it },
-                        label = { Text("券商折數") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Decimal,
-                            imeAction = ImeAction.Next,
-                        ),
-                        isError = !discountValid,
-                        supportingText = if (!discountValid) { { Text("折數須介於 0.01 ～ 1.00") } } else null,
-                        modifier = Modifier.weight(1f),
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item(key = "custom_discount") {
+                            FilterChip(
+                                selected = uiState.selectedAccountId == null,
+                                onClick = { onSelectAccount(null) },
+                                label = { Text("自訂") },
+                            )
+                        }
+                        items(uiState.accounts, key = { it.id }) { account ->
+                            FilterChip(
+                                selected = uiState.selectedAccountId == account.id,
+                                onClick = { onSelectAccount(account.id) },
+                                label = { Text(account.name) },
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = uiState.symbolInput,
+                    onValueChange = onSymbolChange,
+                    label = { Text("代號 (00開頭為ETF)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Characters,
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Next,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                val selectedAccount = uiState.selectedAccount
+                if (selectedAccount != null) {
+                    val roundingLabel = when (uiState.feeRoundingMode) {
+                        FeeRoundingMode.FLOOR -> "無條件捨去"
+                        FeeRoundingMode.HALF_UP -> "四捨五入"
+                        FeeRoundingMode.CEILING -> "無條件進位"
+                    }
+                    Text(
+                        text = "套用「${selectedAccount.name}」：手續費折數 ${selectedAccount.feeDiscount.stripTrailingZeros().toPlainString()} · 低消整股 ${selectedAccount.minFeeRegular.toPlainString()} / 零股 ${selectedAccount.minFeeOddLot.toPlainString()} 元（$roundingLabel）",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                } else {
+                    FeeDiscountField(
+                        value = uiState.discountInput,
+                        onValueChange = onDiscountChange,
+                        label = "券商折數",
+                        errorText = discountErrorText,
+                        imeAction = ImeAction.Next,
                     )
                 }
+
                 OutlinedTextField(
-                    value = sharesInput,
-                    onValueChange = { sharesInput = it },
+                    value = uiState.sharesInput,
+                    onValueChange = onSharesChange,
                     label = { Text("股數") },
                     singleLine = true,
+                    visualTransformation = ThousandsSeparatorVisualTransformation(),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Number,
                         imeAction = ImeAction.Next,
                     ),
-                    isError = !sharesValid,
-                    supportingText = if (!sharesValid) { { Text("股數須為正整數") } } else null,
+                    isError = !uiState.sharesValid,
+                    supportingText = if (!uiState.sharesValid) {
+                        { Text("股數須為正整數") }
+                    } else {
+                        null
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedTextField(
-                        value = buyPriceInput,
-                        onValueChange = { buyPriceInput = it },
+                        value = uiState.buyPriceInput,
+                        onValueChange = onBuyPriceChange,
                         label = { Text("買進價") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Decimal,
                             imeAction = ImeAction.Next,
                         ),
-                        isError = !buyValid,
+                        isError = !uiState.buyValid,
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedTextField(
-                        value = sellPriceInput,
-                        onValueChange = { sellPriceInput = it },
+                        value = uiState.sellPriceInput,
+                        onValueChange = onSellPriceChange,
                         label = { Text("賣出價") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
@@ -176,7 +192,7 @@ fun ProfitCalculatorScreen(
                                 keyboardController?.hide()
                             },
                         ),
-                        isError = !sellValid,
+                        isError = !uiState.sellValid,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -184,14 +200,68 @@ fun ProfitCalculatorScreen(
 
             MetricCard(title = "試算結果") {
                 FinancialText(
-                    amount = netPnl,
+                    amount = uiState.netPnl,
                     style = InvestLifeTheme.financialTypography.primaryAsset,
                     trendColoring = true,
                     prefix = "預估淨損益 NT$ ",
                 )
-                if (buyCost != null && sellCost != null) {
+                HorizontalDivider(color = colors.cardBorder)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "報酬率",
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.textSecondary,
+                        )
+                        val rateText = uiState.returnRatePercent?.let { rate ->
+                            val sign = if (rate.signum() > 0) "+" else ""
+                            "$sign${rate.toPlainString()}%"
+                        } ?: "—"
+                        val rateColor = when {
+                            uiState.returnRatePercent == null -> colors.textSecondary
+                            uiState.returnRatePercent.signum() > 0 -> colors.profit
+                            uiState.returnRatePercent.signum() < 0 -> colors.loss
+                            else -> colors.textPrimary
+                        }
+                        Text(
+                            text = rateText,
+                            style = InvestLifeTheme.financialTypography.cardMetric,
+                            color = rateColor,
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.End,
+                    ) {
+                        Text(
+                            text = "損益兩平價（含台股升降單位）",
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.textSecondary,
+                        )
+                        Text(
+                            text = uiState.breakevenPrice?.let { "${it.toPlainString()} 元" } ?: "—",
+                            style = InvestLifeTheme.financialTypography.cardMetric,
+                            color = colors.textPrimary,
+                        )
+                    }
+                }
+                if (uiState.buyCost != null && uiState.sellCost != null) {
+                    val buyCost = uiState.buyCost
+                    val sellCost = uiState.sellCost
                     FinancialText(
                         text = "買進手續費 ${buyCost.fee.toPlainString()} · 賣出手續費 ${sellCost.fee.toPlainString()} · 證交稅 ${sellCost.tax.toPlainString()}",
+                        style = InvestLifeTheme.financialTypography.secondaryLabel,
+                        color = colors.textSecondary,
+                    )
+                }
+                if (uiState.buyCost != null) {
+                    val totalCost = uiState.buyCost.netAmount.setScale(0)
+                    FinancialText(
+                        text = "買進總投入成本 NT$ ${totalCost.toPlainString()}",
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                         color = colors.textSecondary,
                     )

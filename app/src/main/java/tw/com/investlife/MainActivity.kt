@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -128,8 +129,14 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
+            val isDarkTheme = when (uiState.themeMode) {
+                ThemeMode.DARK -> true
+                ThemeMode.LIGHT -> false
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+            }
+
             InvestLifeTheme(
-                darkTheme = uiState.themeMode == ThemeMode.DARK,
+                darkTheme = isDarkTheme,
                 isPrivacyMode = uiState.isPrivacyMode,
             ) {
                 if (!isAuthStateResolved || isLocked) {
@@ -160,7 +167,7 @@ class MainActivity : FragmentActivity() {
                         }
                         if (showRecentsCover) {
                             RecentsPrivacyOverlay(
-                                isDark = uiState.themeMode == ThemeMode.DARK,
+                                isDark = isDarkTheme,
                             )
                         }
                     }

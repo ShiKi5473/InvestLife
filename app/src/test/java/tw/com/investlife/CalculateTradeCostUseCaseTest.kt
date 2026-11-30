@@ -1,8 +1,11 @@
 package tw.com.investlife
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import tw.com.investlife.domain.model.FeeRoundingMode
+import tw.com.investlife.domain.model.TaiwanTickSize
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
 import java.math.BigDecimal
@@ -181,5 +184,53 @@ class CalculateTradeCostUseCaseTest {
             tradeDate = LocalDate.of(2028, 1, 2),
         )
         assertEquals(BigDecimal("100"), taxedAfter.tax)
+    }
+
+    @Test
+    fun taiwanTickSize_transitionsAtEveryStockAndEtfBracket() {
+        assertEquals(0, BigDecimal("10.00").compareTo(TaiwanTickSize.nextTickPrice(BigDecimal("9.99"), isEtf = false)))
+        assertEquals(0, BigDecimal("10.05").compareTo(TaiwanTickSize.nextTickPrice(BigDecimal("10.00"), isEtf = false)))
+        assertEquals(0, BigDecimal("50.00").compareTo(TaiwanTickSize.nextTickPrice(BigDecimal("49.95"), isEtf = false)))
+        assertEquals(0, BigDecimal("50.1").compareTo(TaiwanTickSize.nextTickPrice(BigDecimal("50.00"), isEtf = false)))
+        assertEquals(0, BigDecimal("50.05").compareTo(TaiwanTickSize.nextTickPrice(BigDecimal("50.00"), isEtf = true)))
+        assertEquals(0, BigDecimal("100.5").compareTo(TaiwanTickSize.nextTickPrice(BigDecimal("100.0"), isEtf = false)))
+        assertEquals(0, BigDecimal("501").compareTo(TaiwanTickSize.nextTickPrice(BigDecimal("500"), isEtf = false)))
+        assertEquals(0, BigDecimal("1005").compareTo(TaiwanTickSize.nextTickPrice(BigDecimal("1000"), isEtf = false)))
+    }
+
+    @Test
+    fun taiwanTickSize_calculateBreakevenPrice_findsMinimalProfitableTick() {
+        val shares = BigDecimal("1000")
+        val buyPrice = BigDecimal("100")
+        val buyCost = useCase(
+            shares = shares,
+            price = buyPrice,
+            tradeType = TradeType.BUY_CASH,
+            feeDiscount = BigDecimal("0.28"),
+            stockSymbol = "2330",
+        )
+        val breakeven = TaiwanTickSize.calculateBreakevenPrice(
+            buyPrice = buyPrice,
+            isEtf = false,
+        ) { sellPrice ->
+            useCase(
+                shares = shares,
+                price = sellPrice,
+                tradeType = TradeType.SELL_CASH,
+                feeDiscount = BigDecimal("0.28"),
+                stockSymbol = "2330",
+            ).netAmount.subtract(buyCost.netAmount)
+        }
+        assertNotNull(breakeven)
+        // 100 元級距一跳為 0.5 元：100.5 成交金額 100,500，扣手續費 40 與稅 301 後淨額 100,159 > 買進 100,039
+        assertEquals(0, BigDecimal("100.5").compareTo(breakeven))
+        val prevTickPnl = useCase(
+            shares = shares,
+            price = buyPrice,
+            tradeType = TradeType.SELL_CASH,
+            feeDiscount = BigDecimal("0.28"),
+            stockSymbol = "2330",
+        ).netAmount.subtract(buyCost.netAmount)
+        assertTrue(prevTickPnl.signum() < 0)
     }
 }
