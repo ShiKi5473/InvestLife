@@ -18,15 +18,20 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import tw.com.investlife.domain.analytics.AnalyticsPeriod
+import tw.com.investlife.domain.analytics.ConcentrationSnapshot
 import tw.com.investlife.domain.analytics.DonutDimension
 import tw.com.investlife.domain.analytics.HoldingTrendScope
 import tw.com.investlife.domain.analytics.PortfolioAnalyticsCalculator
+import tw.com.investlife.domain.analytics.PortfolioDiagnosticsUseCase
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.DailySnapshot
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.InventoryLot
+import tw.com.investlife.domain.model.PledgeCollateral
+import tw.com.investlife.domain.model.PledgeLoan
+import tw.com.investlife.domain.model.PledgeLoanEvent
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeLotMatch
@@ -45,6 +50,7 @@ import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.domain.usecase.AllocateDividendUseCase
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
+import tw.com.investlife.domain.usecase.CalculatePledgeStatusUseCase
 import tw.com.investlife.util.runSuspendCatching
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -67,6 +73,8 @@ class AnalyticsViewModel @Inject constructor(
     private val applyStockSplitUseCase: ApplyStockSplitUseCase,
     private val allocateDividendUseCase: AllocateDividendUseCase,
     private val analyticsCalculator: PortfolioAnalyticsCalculator,
+    private val calculatePledgeStatusUseCase: CalculatePledgeStatusUseCase,
+    private val portfolioDiagnosticsUseCase: PortfolioDiagnosticsUseCase,
 ) : ViewModel() {
 
     private val controls = MutableStateFlow(AnalyticsControls())
@@ -91,10 +99,11 @@ class AnalyticsViewModel @Inject constructor(
         AnalyticsMarketBundle(dividends, splits, snapshots, quotes, prefs)
     }
 
-    private val pledgeTriggerFlow: Flow<Int> = combine(
+    private val pledgeBundleFlow: Flow<AnalyticsPledgeBundle> = combine(
         pledgeRepository.observeAllLoans(),
+        pledgeRepository.observeAllCollaterals(),
         pledgeRepository.observeAllEvents(),
-    ) { loans, events -> loans.size + events.size }
+    ) { loans, collaterals, events -> AnalyticsPledgeBundle(loans, collaterals, events) }
 
     private val retryTrigger = MutableStateFlow(0)
 
@@ -107,9 +116,9 @@ class AnalyticsViewModel @Inject constructor(
         combine(
             ledgerBundleFlow,
             marketBundleFlow,
-            pledgeTriggerFlow,
+            pledgeBundleFlow,
             controls,
-        ) { ledger, market, _, ctrl ->
+        ) { ledger, market, pledge, ctrl ->
             runSuspendCatching {
                 val today = LocalDate.now()
                 val targetAccounts = if (ctrl.selectedAccountId != null) {
@@ -174,6 +183,41 @@ class AnalyticsViewModel @Inject constructor(
                     today = today,
                 )
 
+                // 投資健檢僅在健檢分頁計算，避免其他分頁多做質押與規則運算
+                val portfolioFacts = if (ctrl.mode == AnalyticsMode.HEALTH) {
+                    val collateralsByLoan = pledge.collaterals.groupBy { it.loanId }
+                    val eventsByLoan = pledge.events.groupBy { it.loanId }
+                    val pledgeSummaries = pledge.loans
+                        .filter { it.accountId in targetIds }
+                        .map { loan ->
+                            calculatePledgeStatusUseCase(
+                                loan = loan,
+                                collaterals = collateralsByLoan[loan.id].orEmpty(),
+                                events = eventsByLoan[loan.id].orEmpty(),
+                                quotesBySymbol = quoteMap,
+                                allSplits = market.splits,
+                                asOfDate = today,
+                            )
+                        }
+                    val top1 = holdingsReport.topMarketValue.firstOrNull()
+                    portfolioDiagnosticsUseCase(
+                        asOfDate = today,
+                        accountMetrics = targetAccounts.zip(metricsList),
+                        concentration = ConcentrationSnapshot(
+                            holdingCount = adjustedHoldings.size,
+                            top1Symbol = top1?.stockSymbol,
+                            top1Name = top1?.stockName,
+                            top1RatioPercent = holdingsReport.top1RatioPercent,
+                            top3RatioPercent = holdingsReport.top3RatioPercent,
+                        ),
+                        pledgeSummaries = pledgeSummaries,
+                        dividends = filteredDividends,
+                        matches = filteredMatches,
+                    )
+                } else {
+                    null
+                }
+
                 AnalyticsUiState(
                     isLoading = false,
                     mode = ctrl.mode,
@@ -187,6 +231,7 @@ class AnalyticsViewModel @Inject constructor(
                     isPrivacyMode = market.prefs.privacyMaskEnabled,
                     fundsReport = fundsReport,
                     holdingsReport = holdingsReport,
+                    portfolioFacts = portfolioFacts,
                 )
             }.getOrElse {
                 AnalyticsUiState(
@@ -258,6 +303,12 @@ class AnalyticsViewModel @Inject constructor(
         val transactions: List<Transaction>,
         val openLots: List<InventoryLot>,
         val matches: List<TradeLotMatch>,
+    )
+
+    private data class AnalyticsPledgeBundle(
+        val loans: List<PledgeLoan>,
+        val collaterals: List<PledgeCollateral>,
+        val events: List<PledgeLoanEvent>,
     )
 
     private data class AnalyticsMarketBundle(

@@ -263,6 +263,52 @@
     <string name="analytics_load_error">無法載入投資分析資料，請稍後再試。</string>
     <string name="pledge_load_error">無法載入股票質借資料，請稍後再試。</string>
 
+    <!-- 投資健檢（規則式，P8-5a） -->
+    <string name="analytics_mode_health">投資健檢</string>
+    <string name="health_disclaimer">依帳本數據與固定規則計算的狀況說明，不含股價預測，也不構成投資建議。</string>
+    <string name="health_summary_title">健檢結果</string>
+    <string name="health_summary_counts">高風險 %1$d 項 · 留意 %2$d 項 · 良好 %3$d 項</string>
+    <string name="health_as_of">資料日期 %1$s</string>
+    <string name="health_no_findings">目前沒有可判定的項目，建立持股或借款紀錄後即可檢視。</string>
+    <string name="health_severity_good">良好</string>
+    <string name="health_severity_info">參考</string>
+    <string name="health_severity_warning">留意</string>
+    <string name="health_severity_danger">高風險</string>
+    <string name="health_single_stock_title">單一持股集中度</string>
+    <string name="health_single_stock_desc">最大持股 %1$s 占股票市值 %2$s%%（門檻 %3$s%%）</string>
+    <string name="health_top3_title">前三大持股集中度</string>
+    <string name="health_top3_desc">前三大持股合計占股票市值 %1$s%%（門檻 %2$s%%）</string>
+    <string name="health_leverage_title">槓桿比率</string>
+    <string name="health_leverage_desc">總負債（融資＋質押）為淨資產的 %1$s%%（門檻 %2$s%%）</string>
+    <string name="health_pledge_below_call_title">質押維持率已低於追繳線</string>
+    <string name="health_pledge_below_call_desc">%1$s 目前維持率 %2$s%%，低於追繳線 %3$s%%</string>
+    <string name="health_pledge_stress_title">質押壓力測試</string>
+    <string name="health_pledge_stress_desc">%1$s 目前維持率 %2$s%%，擔保品下跌 %3$s%% 會觸及追繳線 %4$s%%</string>
+    <string name="health_pledge_missing_quote_title">擔保品報價不足</string>
+    <string name="health_pledge_missing_quote_desc">%1$s 有擔保品缺少報價，無法完整計算維持率與壓力測試</string>
+    <string name="health_income_coverage_title">股息覆蓋利息</string>
+    <string name="health_income_coverage_desc">近 12 個月淨股息為預估年利息的 %1$s 倍（門檻 %2$s 倍）</string>
+    <string name="health_total_return_title">整體報酬率</string>
+    <string name="health_total_return_desc">含已提領盈餘的累計報酬率 %1$s%%</string>
+    <string name="health_trading_title">近 12 個月交易行為</string>
+    <string name="health_trading_desc">平倉 %1$d 筆，勝率 %2$s%%，成本加權平均持有 %3$s 天</string>
+    <string name="health_overview_title">資產與槓桿概況</string>
+    <string name="health_overview_nav">淨資產</string>
+    <string name="health_overview_liabilities">總負債</string>
+    <string name="health_overview_leverage">負債／淨資產</string>
+    <string name="health_overview_unrealized">未實現損益</string>
+    <string name="health_overview_realized">已實現損益</string>
+    <string name="health_stress_card_title">質押壓力測試（擔保品同幅下跌）</string>
+    <string name="health_stress_current">目前 %1$s%%</string>
+    <string name="health_stress_scenario">跌 %1$s%%</string>
+    <string name="health_stress_trigger">跌 %1$s%% 觸及追繳線（%2$s%%）</string>
+    <string name="health_stress_below_call">已低於追繳線（%1$s%%）</string>
+    <string name="health_income_card_title">股息與利息</string>
+    <string name="health_income_ttm_dividend">近 12 個月淨股息</string>
+    <string name="health_income_annual_interest">預估年利息（依目前借款餘額）</string>
+    <string name="health_income_coverage_label">覆蓋倍數</string>
+    <string name="health_value_unavailable">--</string>
+
     <!-- Phase 2 動線與操作強化 -->
     <string name="home_expand_metrics">展開更多指標</string>
     <string name="home_collapse_metrics">收合指標</string>

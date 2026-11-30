@@ -245,7 +245,8 @@ fun AnalyticsScreen(
                     }
                 } else if (uiState.accounts.isEmpty() ||
                     (uiState.mode == AnalyticsMode.FUNDS && uiState.fundsReport == null) ||
-                    (uiState.mode == AnalyticsMode.HOLDINGS && uiState.holdingsReport == null)
+                    (uiState.mode == AnalyticsMode.HOLDINGS && uiState.holdingsReport == null) ||
+                    (uiState.mode == AnalyticsMode.HEALTH && uiState.portfolioFacts == null)
                 ) {
                     item(key = "analytics_empty", contentType = "EmptyState") {
                         EmptyStateCard(
@@ -286,6 +287,29 @@ fun AnalyticsScreen(
                                     isPrivacyMode = uiState.isPrivacyMode,
                                     selectionKey = uiState.selectedAccountId to uiState.fundsPeriod,
                                 )
+                            }
+                        }
+                    }
+                } else if (uiState.mode == AnalyticsMode.HEALTH) {
+                    val facts = uiState.portfolioFacts
+                    if (facts != null) {
+                        item(key = "health_summary_card", contentType = "HealthSummary") {
+                            HealthSummaryCard(facts = facts)
+                        }
+                        item(key = "health_overview_card", contentType = "HealthOverview") {
+                            HealthOverviewCard(facts = facts, isPrivacyMode = uiState.isPrivacyMode)
+                        }
+                        if (facts.pledgeStress.isNotEmpty()) {
+                            item(key = "health_pledge_stress_card", contentType = "HealthPledgeStress") {
+                                PledgeStressCard(
+                                    stressResults = facts.pledgeStress,
+                                    isPrivacyMode = uiState.isPrivacyMode,
+                                )
+                            }
+                        }
+                        if (facts.ttmDividendIncome.signum() > 0 || facts.estimatedAnnualInterest.signum() > 0) {
+                            item(key = "health_income_card", contentType = "HealthIncome") {
+                                IncomeCoverageCard(facts = facts, isPrivacyMode = uiState.isPrivacyMode)
                             }
                         }
                     }

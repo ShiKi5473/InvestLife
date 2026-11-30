@@ -1,0 +1,369 @@
+package tw.com.investlife
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import tw.com.investlife.domain.analytics.ConcentrationSnapshot
+import tw.com.investlife.domain.analytics.DiagnosticCode
+import tw.com.investlife.domain.analytics.DiagnosticFinding
+import tw.com.investlife.domain.analytics.DiagnosticSeverity
+import tw.com.investlife.domain.analytics.PortfolioDiagnosticsUseCase
+import tw.com.investlife.domain.analytics.PortfolioFacts
+import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.AccountMetrics
+import tw.com.investlife.domain.model.Dividend
+import tw.com.investlife.domain.model.PledgeCollateral
+import tw.com.investlife.domain.model.PledgeCollateralSource
+import tw.com.investlife.domain.model.PledgeLoan
+import tw.com.investlife.domain.model.PledgeLoanEvent
+import tw.com.investlife.domain.model.PledgeLoanEventType
+import tw.com.investlife.domain.model.PledgeLoanType
+import tw.com.investlife.domain.model.StockQuote
+import tw.com.investlife.domain.model.TradeLotMatch
+import tw.com.investlife.domain.usecase.CalculatePledgeStatusUseCase
+import tw.com.investlife.domain.usecase.PledgeLoanStatusSummary
+import java.math.BigDecimal
+import java.time.LocalDate
+
+class PortfolioDiagnosticsUseCaseTest {
+
+    private val diagnose = PortfolioDiagnosticsUseCase()
+    private val pledgeStatus = CalculatePledgeStatusUseCase()
+    private val today = LocalDate.of(2026, 11, 30)
+    private val account = Account(
+        id = 1L,
+        name = "主帳戶",
+        initialCapital = BigDecimal("800000"),
+        initialDate = LocalDate.of(2024, 1, 1),
+        marginRate = BigDecimal("0.0625"),
+    )
+
+    // ---------- 集中度 ----------
+
+    @Test
+    fun singleStockConcentration_appliesWarningAndDangerThresholds() {
+        val danger = run(concentration = concentration(top1 = "55", top3 = "80", count = 5))
+        assertEquals(DiagnosticSeverity.DANGER, danger.finding(DiagnosticCode.SINGLE_STOCK_CONCENTRATION).severity)
+        assertEquals("2330", danger.finding(DiagnosticCode.SINGLE_STOCK_CONCENTRATION).subject)
+
+        val warning = run(concentration = concentration(top1 = "35", top3 = "60", count = 5))
+        assertEquals(DiagnosticSeverity.WARNING, warning.finding(DiagnosticCode.SINGLE_STOCK_CONCENTRATION).severity)
+
+        val good = run(concentration = concentration(top1 = "20", top3 = "50", count = 5))
+        assertEquals(DiagnosticSeverity.GOOD, good.finding(DiagnosticCode.SINGLE_STOCK_CONCENTRATION).severity)
+    }
+
+    @Test
+    fun top3Concentration_onlyJudgedWhenMoreThanThreeHoldings() {
+        val fewHoldings = run(concentration = concentration(top1 = "40", top3 = "100", count = 3))
+        assertTrue(fewHoldings.findings.none { it.code == DiagnosticCode.TOP3_CONCENTRATION })
+
+        val manyHoldings = run(concentration = concentration(top1 = "40", top3 = "75", count = 6))
+        assertEquals(DiagnosticSeverity.WARNING, manyHoldings.finding(DiagnosticCode.TOP3_CONCENTRATION).severity)
+    }
+
+    @Test
+    fun noHoldings_producesNoConcentrationFinding() {
+        val facts = run(concentration = concentration(top1 = "0", top3 = "0", count = 0))
+        assertTrue(facts.findings.none { it.code == DiagnosticCode.SINGLE_STOCK_CONCENTRATION })
+    }
+
+    // ---------- 槓桿與總報酬 ----------
+
+    @Test
+    fun leverageRatio_isLiabilitiesOverNetAssetValue() {
+        val facts = run(
+            metrics = metrics(nav = "1000000", invested = "800000", liabilities = "700000"),
+        )
+        assertEquals(0, BigDecimal("70.00").compareTo(facts.leverageRatioPercent))
+        assertEquals(DiagnosticSeverity.DANGER, facts.finding(DiagnosticCode.LEVERAGE).severity)
+    }
+
+    @Test
+    fun noLiabilities_skipsLeverageFinding() {
+        val facts = run(metrics = metrics(nav = "1000000", invested = "800000", liabilities = "0"))
+        assertNull(facts.leverageRatioPercent)
+        assertTrue(facts.findings.none { it.code == DiagnosticCode.LEVERAGE })
+    }
+
+    @Test
+    fun totalReturn_matchesHomeFormulaIncludingWithdrawnProfit() {
+        // (1,000,000 + 100,000 − 800,000) ÷ 800,000 = 37.50%
+        val facts = run(
+            metrics = metrics(nav = "1000000", invested = "800000", liabilities = "0", withdrawnProfit = "100000"),
+        )
+        assertEquals(0, BigDecimal("37.50").compareTo(facts.totalReturnRatePercent))
+        assertEquals(DiagnosticSeverity.GOOD, facts.finding(DiagnosticCode.TOTAL_RETURN).severity)
+    }
+
+    // ---------- 質押壓力測試 ----------
+
+    @Test
+    fun pledgeStress_computesScenariosAndCallTriggerDrop() {
+        // 擔保市值 2,000,000 ÷ 借款 1,000,000 = 200%；追繳線 130 → 觸及跌幅 1 − 130/200 = 35%
+        val facts = run(pledgeSummaries = listOf(pledgeSummary(price = "2000")))
+        val stress = facts.pledgeStress.single()
+
+        assertEquals(0, BigDecimal("200").compareTo(stress.currentRatioPercent))
+        assertEquals(0, BigDecimal("35.00").compareTo(stress.callTriggerDropPercent))
+        val ratios = stress.scenarios.associate { (drop, ratio) -> drop.toPlainString() to ratio }
+        assertEquals(0, BigDecimal("180").compareTo(ratios.getValue("10")))
+        assertEquals(0, BigDecimal("160").compareTo(ratios.getValue("20")))
+        assertEquals(0, BigDecimal("140").compareTo(ratios.getValue("30")))
+        assertEquals(DiagnosticSeverity.GOOD, facts.finding(DiagnosticCode.PLEDGE_STRESS).severity)
+    }
+
+    @Test
+    fun pledgeStress_smallTriggerDrop_isDanger() {
+        // 150% → 觸及跌幅 1 − 130/150 ≈ 13.33% ≤ 15% → DANGER
+        val facts = run(pledgeSummaries = listOf(pledgeSummary(price = "1500")))
+        val finding = facts.finding(DiagnosticCode.PLEDGE_STRESS)
+        assertEquals(DiagnosticSeverity.DANGER, finding.severity)
+        assertEquals(0, BigDecimal("13.33").compareTo(finding.value))
+    }
+
+    @Test
+    fun pledgeBelowCall_isDangerWithZeroTriggerDrop() {
+        // 120% < 追繳線 130%
+        val facts = run(pledgeSummaries = listOf(pledgeSummary(price = "1200")))
+        assertEquals(DiagnosticSeverity.DANGER, facts.finding(DiagnosticCode.PLEDGE_BELOW_CALL).severity)
+        assertEquals(0, facts.pledgeStress.single().callTriggerDropPercent.signum())
+        assertTrue(facts.findings.none { it.code == DiagnosticCode.PLEDGE_STRESS })
+    }
+
+    @Test
+    fun pledgeMissingQuote_isWarningAndExcludedFromStress() {
+        val facts = run(pledgeSummaries = listOf(pledgeSummary(price = null)))
+        assertEquals(DiagnosticSeverity.WARNING, facts.finding(DiagnosticCode.PLEDGE_MISSING_QUOTE).severity)
+        assertTrue(facts.pledgeStress.isEmpty())
+    }
+
+    // ---------- 股息覆蓋利息 ----------
+
+    @Test
+    fun incomeCoverage_usesTrailing12MonthDividendsAndCurrentBalances() {
+        val dividends = listOf(
+            dividend(payDate = today.minusDays(30), netCash = "20000"),
+            dividend(payDate = today.minusDays(200), netCash = "10000"),
+            dividend(payDate = today.minusDays(400), netCash = "99999"), // 超過 12 個月，排除
+            dividend(payDate = today.plusDays(10), netCash = "88888"), // 尚未發放，排除
+        )
+        // 質押 1,000,000 × 2.25% = 22,500；融資 200,000 × 6.25% = 12,500 → 年利息 35,000
+        val facts = run(
+            metrics = metrics(nav = "3000000", invested = "2000000", liabilities = "1200000", marginOutstanding = "200000"),
+            pledgeSummaries = listOf(pledgeSummary(price = "3000")),
+            dividends = dividends,
+        )
+        assertEquals(0, BigDecimal("30000").compareTo(facts.ttmDividendIncome))
+        assertEquals(0, BigDecimal("35000").compareTo(facts.estimatedAnnualInterest))
+        // 30,000 ÷ 35,000 = 0.86 < 1 → DANGER
+        assertEquals(0, BigDecimal("0.86").compareTo(facts.incomeCoverageRatio))
+        assertEquals(DiagnosticSeverity.DANGER, facts.finding(DiagnosticCode.INCOME_COVERAGE).severity)
+    }
+
+    @Test
+    fun noInterest_skipsIncomeCoverage() {
+        val facts = run(dividends = listOf(dividend(payDate = today.minusDays(30), netCash = "20000")))
+        assertNull(facts.incomeCoverageRatio)
+        assertTrue(facts.findings.none { it.code == DiagnosticCode.INCOME_COVERAGE })
+    }
+
+    // ---------- 交易行為 ----------
+
+    @Test
+    fun tradingBehavior_winRateByCloseTransaction_andCostWeightedHoldingDays() {
+        val matches = listOf(
+            // 平倉交易 1：兩筆配對合計 +70 → 獲利
+            match(closeTxId = 1L, openDate = today.minusDays(20), closeDate = today.minusDays(10), cost = "1000", pnl = "100"),
+            match(closeTxId = 1L, openDate = today.minusDays(40), closeDate = today.minusDays(10), cost = "3000", pnl = "-30"),
+            // 平倉交易 2：虧損
+            match(closeTxId = 2L, openDate = today.minusDays(55), closeDate = today.minusDays(5), cost = "1000", pnl = "-50"),
+            // 平倉交易 3：超過 12 個月，排除
+            match(closeTxId = 3L, openDate = today.minusDays(500), closeDate = today.minusDays(400), cost = "9000", pnl = "900"),
+        )
+        val facts = run(matches = matches)
+
+        assertEquals(2, facts.closedTradeCount)
+        assertEquals(0, BigDecimal("50.0").compareTo(facts.winRatePercent))
+        // (1000×10 + 3000×30 + 1000×50) ÷ 5000 = 30.0 天
+        assertEquals(0, BigDecimal("30.0").compareTo(facts.avgHoldingDays))
+        assertEquals(2, facts.finding(DiagnosticCode.TRADING_BEHAVIOR).count)
+    }
+
+    // ---------- 排序與邊界 ----------
+
+    @Test
+    fun findings_areSortedDangerFirst() {
+        val facts = run(
+            metrics = metrics(nav = "1000000", invested = "800000", liabilities = "700000"),
+            concentration = concentration(top1 = "35", top3 = "60", count = 5),
+        )
+        val severities = facts.findings.map { it.severity.ordinal }
+        assertEquals(severities.sortedDescending(), severities)
+        assertEquals(DiagnosticSeverity.DANGER, facts.findings.first().severity)
+    }
+
+    @Test
+    fun emptyPortfolio_doesNotCrash_andHasNoFindings() {
+        val facts = diagnose(
+            asOfDate = today,
+            accountMetrics = emptyList(),
+            concentration = concentration(top1 = "0", top3 = "0", count = 0),
+            pledgeSummaries = emptyList(),
+            dividends = emptyList(),
+            matches = emptyList(),
+        )
+        assertTrue(facts.findings.isEmpty())
+        assertNull(facts.totalReturnRatePercent)
+        assertNull(facts.winRatePercent)
+        assertNull(facts.avgHoldingDays)
+    }
+
+    // ---------- helpers ----------
+
+    private fun run(
+        metrics: AccountMetrics = metrics(nav = "1000000", invested = "800000", liabilities = "0"),
+        concentration: ConcentrationSnapshot = concentration(top1 = "20", top3 = "50", count = 5),
+        pledgeSummaries: List<PledgeLoanStatusSummary> = emptyList(),
+        dividends: List<Dividend> = emptyList(),
+        matches: List<TradeLotMatch> = emptyList(),
+    ): PortfolioFacts = diagnose(
+        asOfDate = today,
+        accountMetrics = listOf(account to metrics),
+        concentration = concentration,
+        pledgeSummaries = pledgeSummaries,
+        dividends = dividends,
+        matches = matches,
+    )
+
+    private fun PortfolioFacts.finding(code: DiagnosticCode): DiagnosticFinding =
+        findings.single { it.code == code }
+
+    private fun concentration(top1: String, top3: String, count: Int) = ConcentrationSnapshot(
+        holdingCount = count,
+        top1Symbol = if (count > 0) "2330" else null,
+        top1Name = if (count > 0) "台積電" else null,
+        top1RatioPercent = BigDecimal(top1),
+        top3RatioPercent = BigDecimal(top3),
+    )
+
+    private fun metrics(
+        nav: String,
+        invested: String,
+        liabilities: String,
+        withdrawnProfit: String = "0",
+        marginOutstanding: String = "0",
+    ): AccountMetrics {
+        val navValue = BigDecimal(nav)
+        val liabilitiesValue = BigDecimal(liabilities)
+        return AccountMetrics(
+            accountPresentValue = navValue.add(liabilitiesValue),
+            investedCapital = BigDecimal(invested),
+            totalReturnRatePercent = BigDecimal.ZERO,
+            cashBalance = BigDecimal.ZERO,
+            stockMarketValue = navValue.add(liabilitiesValue),
+            annualizedReturnXirrPercent = BigDecimal.ZERO,
+            unrealizedPnl = BigDecimal.ZERO,
+            realizedPnl = BigDecimal.ZERO,
+            receivedCashDividend = BigDecimal.ZERO,
+            withdrawableProfit = BigDecimal.ZERO,
+            withdrawnProfit = BigDecimal(withdrawnProfit),
+            marginLoanOutstanding = BigDecimal(marginOutstanding),
+            totalLiabilities = liabilitiesValue,
+            netAssetValue = navValue,
+        )
+    }
+
+    /** 借款 1,000,000、擔保 2330 共 1000 股；price 為 null 代表缺報價 */
+    private fun pledgeSummary(price: String?): PledgeLoanStatusSummary {
+        val loan = PledgeLoan(
+            id = 1L,
+            accountId = account.id,
+            lender = "元大證金",
+            loanType = PledgeLoanType.BROKER_UNRESTRICTED,
+            annualRate = BigDecimal("0.0225"),
+            warningRatio = BigDecimal("150"),
+            callRatio = BigDecimal("130"),
+            startDate = LocalDate.of(2026, 1, 1),
+        )
+        val collateral = PledgeCollateral(
+            id = 1L,
+            loanId = 1L,
+            stockSymbol = "2330",
+            stockName = "台積電",
+            shares = BigDecimal("1000"),
+            source = PledgeCollateralSource.ACCOUNT_INVENTORY,
+            sourceAccountId = account.id,
+            pledgedDate = LocalDate.of(2026, 1, 1),
+        )
+        val draw = PledgeLoanEvent(
+            id = 1L,
+            loanId = 1L,
+            type = PledgeLoanEventType.DRAW,
+            amount = BigDecimal("1000000"),
+            date = LocalDate.of(2026, 1, 2),
+        )
+        val quotes = if (price == null) {
+            emptyMap()
+        } else {
+            mapOf(
+                "2330" to StockQuote(
+                    symbol = "2330",
+                    name = "台積電",
+                    market = "TWSE",
+                    lastPrice = BigDecimal(price),
+                    previousClose = BigDecimal(price),
+                    changeAmount = BigDecimal.ZERO,
+                    changePercent = BigDecimal.ZERO,
+                ),
+            )
+        }
+        return pledgeStatus(
+            loan = loan,
+            collaterals = listOf(collateral),
+            events = listOf(draw),
+            quotesBySymbol = quotes,
+            allSplits = emptyList(),
+            asOfDate = today,
+        )
+    }
+
+    private fun dividend(payDate: LocalDate, netCash: String) = Dividend(
+        accountId = account.id,
+        stockSymbol = "0056",
+        exDate = payDate.minusDays(30),
+        payDate = payDate,
+        cashPerShare = BigDecimal("1"),
+        stockPerShare = BigDecimal.ZERO,
+        heldShares = BigDecimal(netCash),
+        nhiFee = BigDecimal.ZERO,
+        remittanceFee = BigDecimal.ZERO,
+        netCash = BigDecimal(netCash),
+    )
+
+    private fun match(
+        closeTxId: Long,
+        openDate: LocalDate,
+        closeDate: LocalDate,
+        cost: String,
+        pnl: String,
+    ) = TradeLotMatch(
+        closeTxId = closeTxId,
+        openTxId = 100L,
+        lotId = 1L,
+        accountId = account.id,
+        stockSymbol = "2330",
+        stockName = "台積電",
+        matchedShares = BigDecimal("1"),
+        openDate = openDate,
+        openUnitCost = BigDecimal(cost),
+        closeDate = closeDate,
+        closePrice = BigDecimal(cost),
+        allocatedCostBasis = BigDecimal(cost),
+        allocatedNetProceeds = BigDecimal(cost).add(BigDecimal(pnl)),
+        allocatedFee = BigDecimal.ZERO,
+        allocatedTax = BigDecimal.ZERO,
+        realizedPnl = BigDecimal(pnl),
+    )
+}

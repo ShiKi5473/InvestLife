@@ -8,11 +8,13 @@ import tw.com.investlife.domain.analytics.DonutDimension
 import tw.com.investlife.domain.analytics.FundsAnalyticsReport
 import tw.com.investlife.domain.analytics.HoldingTrendScope
 import tw.com.investlife.domain.analytics.HoldingsAnalyticsReport
+import tw.com.investlife.domain.analytics.PortfolioFacts
 import tw.com.investlife.domain.model.Account
 
 enum class AnalyticsMode(@param:StringRes val labelRes: Int) {
     FUNDS(R.string.analytics_mode_funds),
     HOLDINGS(R.string.analytics_mode_holdings),
+    HEALTH(R.string.analytics_mode_health),
 }
 
 @Immutable
@@ -29,6 +31,7 @@ data class AnalyticsUiState(
     val isPrivacyMode: Boolean = false,
     val fundsReport: FundsAnalyticsReport? = null,
     val holdingsReport: HoldingsAnalyticsReport? = null,
+    val portfolioFacts: PortfolioFacts? = null,
     val hasLoadError: Boolean = false,
     val errorMessage: String? = null,
 )
