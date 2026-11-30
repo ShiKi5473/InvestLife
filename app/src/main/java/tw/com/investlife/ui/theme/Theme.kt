@@ -45,8 +45,10 @@ private val DarkColorScheme = darkColorScheme(
     surfaceContainerHighest = DarkSurfaceVariant,
     outline = DarkOutline,
     outlineVariant = DarkCardBorder,
-    error = StockUpDark,
+    error = StatusDangerDark,
     onError = Color.White,
+    errorContainer = StatusDangerDarkContainer,
+    onErrorContainer = StatusDangerDark,
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -75,8 +77,10 @@ private val LightColorScheme = lightColorScheme(
     surfaceContainerHighest = LightSurfaceVariant,
     outline = LightOutline,
     outlineVariant = LightCardBorder,
-    error = StockUpLight,
+    error = StatusDangerLight,
     onError = Color.White,
+    errorContainer = StatusDangerLightContainer,
+    onErrorContainer = StatusDangerLight,
 )
 
 val InvestLifeShapes = Shapes(

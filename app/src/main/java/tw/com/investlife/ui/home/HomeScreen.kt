@@ -1,5 +1,6 @@
 package tw.com.investlife.ui.home
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +27,10 @@ import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
@@ -58,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -65,6 +70,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,9 +83,11 @@ import tw.com.investlife.R
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.ThemeMode
 import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.ui.account.detail.AccountDetailTab
 import tw.com.investlife.ui.components.BadgeTone
 import tw.com.investlife.ui.components.BrandLogoBadge
 import tw.com.investlife.ui.components.FinancialText
+import tw.com.investlife.ui.components.LoadingStateCard
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
@@ -107,6 +115,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onRefreshQuotes: () -> Unit = {},
     onClearError: () -> Unit = {},
+    onOpenAccountDetailWithTab: (Long, AccountDetailTab) -> Unit = { accountId, _ -> onOpenAccountDetail(accountId) },
     modifier: Modifier = Modifier,
 ) {
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -306,182 +315,211 @@ fun HomeScreen(
                 }
             },
         ) { innerPadding ->
-            LazyColumn(
+            PullToRefreshBox(
+                isRefreshing = uiState.isRefreshingQuotes,
+                onRefresh = onRefreshQuotes,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
-                contentPadding = PaddingValues(
-                    horizontal = spacing.screenHorizontal,
-                    vertical = spacing.elementSpacing,
-                ),
-                verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
             ) {
-                item(key = "home_hero_summary", contentType = "HeroSummary") {
-                    HomeHeroSummaryCard(
-                        summary = uiState.summary,
-                        isRefreshingQuotes = uiState.isRefreshingQuotes,
-                        lastQuoteUpdatedMillis = uiState.lastQuoteUpdatedMillis,
-                        isIntradayQuote = uiState.isIntradayQuote,
-                    )
-                }
-
-                item(key = "home_quick_cards", contentType = "QuickCards") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
-                    ) {
-                        MetricCard(
-                            title = stringResource(R.string.home_quick_analysis_title),
-                            modifier = Modifier.weight(1f),
-                            onClick = onOpenAnalysis,
-                            headerTrailing = {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.TrendingUp,
-                                    contentDescription = null,
-                                    tint = colors.brandAccent,
-                                )
-                            },
-                        ) {
-                            Text(
-                                text = stringResource(R.string.home_quick_analysis_subtitle),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = stringResource(R.string.home_quick_analysis_hint),
-                                style = InvestLifeTheme.financialTypography.secondaryLabel,
-                                color = colors.textSecondary,
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        horizontal = spacing.screenHorizontal,
+                        vertical = spacing.elementSpacing,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
+                ) {
+                    if (uiState.isLoading && uiState.accounts.isEmpty()) {
+                        item(key = "home_loading", contentType = "LoadingState") {
+                            LoadingStateCard()
+                        }
+                    } else {
+                        item(key = "home_hero_summary", contentType = "HeroSummary") {
+                            HomeHeroSummaryCard(
+                                summary = uiState.summary,
+                                isRefreshingQuotes = uiState.isRefreshingQuotes,
+                                lastQuoteUpdatedMillis = uiState.lastQuoteUpdatedMillis,
+                                isIntradayQuote = uiState.isIntradayQuote,
+                                onOpenPledgeOverview = onOpenPledgeOverview,
                             )
                         }
 
-                        MetricCard(
-                            title = stringResource(R.string.home_quick_dividend_title, uiState.monthlyDividend.yearMonthLabel),
-                            modifier = Modifier.weight(1f),
-                            headerTrailing = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Payments,
-                                    contentDescription = null,
-                                    tint = colors.warning,
-                                )
-                            },
-                        ) {
-                            PrivacyMaskableText(
-                                amount = uiState.monthlyDividend.estimatedCashTotal,
-                                style = InvestLifeTheme.financialTypography.cardMetric,
-                                prefix = "NT$ ",
-                            )
+                        item(key = "home_quick_cards", contentType = "QuickCards") {
+                            val primaryDividendAccountId = uiState.accounts
+                                .firstOrNull { it.account.includeInSummary }
+                                ?.account
+                                ?.id
+                                ?: uiState.accounts.firstOrNull()?.account?.id
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
+                            ) {
+                                MetricCard(
+                                    title = stringResource(R.string.home_quick_analysis_title),
+                                    modifier = Modifier.weight(1f),
+                                    onClick = onOpenAnalysis,
+                                    headerTrailing = {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.TrendingUp,
+                                            contentDescription = null,
+                                            tint = colors.brandAccent,
+                                        )
+                                    },
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.home_quick_analysis_subtitle),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.home_quick_analysis_hint),
+                                        style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                        color = colors.textSecondary,
+                                    )
+                                }
+
+                                MetricCard(
+                                    title = stringResource(R.string.home_quick_dividend_title, uiState.monthlyDividend.yearMonthLabel),
+                                    modifier = Modifier.weight(1f),
+                                    onClick = primaryDividendAccountId?.let { id ->
+                                        { onOpenAccountDetailWithTab(id, AccountDetailTab.DIVIDEND) }
+                                    },
+                                    headerTrailing = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Payments,
+                                            contentDescription = null,
+                                            tint = colors.warning,
+                                        )
+                                    },
+                                ) {
+                                    PrivacyMaskableText(
+                                        amount = uiState.monthlyDividend.estimatedCashTotal,
+                                        style = InvestLifeTheme.financialTypography.cardMetric,
+                                        prefix = "NT$ ",
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = "${uiState.monthlyDividend.recordCount} 筆",
+                                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                            color = colors.textSecondary,
+                                        )
+                                        PrivacyMaskableText(
+                                            amount = uiState.monthlyDividend.estimatedStockSharesTotal,
+                                            isMasked = uiState.isPrivacyMode,
+                                            maskText = "••••",
+                                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                            color = colors.textSecondary,
+                                            scale = 2,
+                                            prefix = "配股 ",
+                                            suffix = " 股",
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        item(key = "accounts_section_header", contentType = "SectionHeader") {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "${uiState.monthlyDividend.recordCount} 筆",
-                                    style = InvestLifeTheme.financialTypography.secondaryLabel,
-                                    color = colors.textSecondary,
+                                    text = stringResource(R.string.home_accounts_section, uiState.accounts.size),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = colors.textPrimary,
                                 )
-                                FinancialText(
-                                    amount = uiState.monthlyDividend.estimatedStockSharesTotal,
-                                    style = InvestLifeTheme.financialTypography.secondaryLabel,
-                                    color = colors.textSecondary,
-                                    scale = 2,
-                                    prefix = "配股 ",
-                                    suffix = " 股",
+                                TextButton(onClick = onAddAccount) {
+                                    Text(stringResource(R.string.home_add_account_btn))
+                                }
+                            }
+                        }
+
+                        if (uiState.accounts.isEmpty()) {
+                            item(key = "accounts_empty", contentType = "EmptyState") {
+                                MetricCard(
+                                    title = stringResource(R.string.home_empty_accounts_title),
+                                    onClick = onAddAccount,
+                                    headerTrailing = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AccountBalance,
+                                            contentDescription = null,
+                                            tint = colors.brandAccent,
+                                        )
+                                    },
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.home_empty_accounts_desc),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.textSecondary,
+                                    )
+                                }
+                            }
+                        } else {
+                            items(
+                                items = uiState.accounts,
+                                key = { card -> "account_${card.account.id}" },
+                                contentType = { "AccountCard" },
+                            ) { card ->
+                                BrokerAccountSummaryCard(
+                                    model = card,
+                                    isPrivacyMode = uiState.isPrivacyMode,
+                                    onClick = { onOpenAccountDetail(card.account.id) },
+                                    onToggleIncludeInSummary = { onToggleIncludeInSummary(card.account) },
+                                    onEdit = { onEditAccount(card.account.id) },
+                                    onRequestDelete = { pendingDeleteAccount = card.account },
                                 )
                             }
                         }
-                    }
-                }
 
-                item(key = "accounts_section_header", contentType = "SectionHeader") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.home_accounts_section, uiState.accounts.size),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.textPrimary,
-                        )
-                        TextButton(onClick = onAddAccount) {
-                            Text(stringResource(R.string.home_add_account_btn))
+                        item(key = "recent_transactions_header", contentType = "SectionHeader") {
+                            Text(
+                                text = stringResource(R.string.home_recent_tx_header),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.textPrimary,
+                                modifier = Modifier.padding(top = spacing.microSpacing),
+                            )
                         }
-                    }
-                }
 
-                if (uiState.accounts.isEmpty() && !uiState.isLoading) {
-                    item(key = "accounts_empty", contentType = "EmptyState") {
-                        MetricCard(
-                            title = stringResource(R.string.home_empty_accounts_title),
-                            onClick = onAddAccount,
-                            headerTrailing = {
-                                Icon(
-                                    imageVector = Icons.Rounded.AccountBalance,
-                                    contentDescription = null,
-                                    tint = colors.brandAccent,
+                        if (uiState.recentTransactions.isEmpty()) {
+                            item(key = "recent_transactions_empty", contentType = "EmptyState") {
+                                MetricCard(title = stringResource(R.string.home_empty_tx_title)) {
+                                    Text(
+                                        text = stringResource(R.string.home_empty_tx_desc),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.textSecondary,
+                                    )
+                                }
+                            }
+                        } else {
+                            items(
+                                items = uiState.recentTransactions,
+                                key = { tx -> "recent_tx_${tx.id}" },
+                                contentType = { "RecentTransactionRow" },
+                            ) { tx ->
+                                val targetTab = when (tx.tradeType) {
+                                    TradeType.STOCK_DIVIDEND -> AccountDetailTab.DIVIDEND
+                                    TradeType.SELL_CASH, TradeType.SELL_MARGIN, TradeType.BUY_SHORT ->
+                                        AccountDetailTab.REALIZED
+                                    else -> AccountDetailTab.INVENTORY
+                                }
+                                RecentTransactionRowCard(
+                                    tx = tx,
+                                    onClick = { onOpenAccountDetailWithTab(tx.accountId, targetTab) },
                                 )
-                            },
-                        ) {
-                            Text(
-                                text = stringResource(R.string.home_empty_accounts_desc),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textSecondary,
-                            )
+                            }
+                        }
+
+                        item(key = "home_bottom_spacer", contentType = "Spacer") {
+                            Spacer(modifier = Modifier.height(72.dp))
                         }
                     }
-                } else {
-                    items(
-                        items = uiState.accounts,
-                        key = { card -> "account_${card.account.id}" },
-                        contentType = { "AccountCard" },
-                    ) { card ->
-                        BrokerAccountSummaryCard(
-                            model = card,
-                            isPrivacyMode = uiState.isPrivacyMode,
-                            onClick = { onOpenAccountDetail(card.account.id) },
-                            onToggleIncludeInSummary = { onToggleIncludeInSummary(card.account) },
-                            onEdit = { onEditAccount(card.account.id) },
-                            onRequestDelete = { pendingDeleteAccount = card.account },
-                        )
-                    }
-                }
-
-                item(key = "recent_transactions_header", contentType = "SectionHeader") {
-                    Text(
-                        text = stringResource(R.string.home_recent_tx_header),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary,
-                        modifier = Modifier.padding(top = spacing.microSpacing),
-                    )
-                }
-
-                if (uiState.recentTransactions.isEmpty()) {
-                    item(key = "recent_transactions_empty", contentType = "EmptyState") {
-                        MetricCard(title = stringResource(R.string.home_empty_tx_title)) {
-                            Text(
-                                text = stringResource(R.string.home_empty_tx_desc),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textSecondary,
-                            )
-                        }
-                    }
-                } else {
-                    items(
-                        items = uiState.recentTransactions,
-                        key = { tx -> "recent_tx_${tx.id}" },
-                        contentType = { "RecentTransactionRow" },
-                    ) { tx ->
-                        RecentTransactionRowCard(
-                            tx = tx,
-                            onClick = { onOpenAccountDetail(tx.accountId) },
-                        )
-                    }
-                }
-
-                item(key = "home_bottom_spacer", contentType = "Spacer") {
-                    Spacer(modifier = Modifier.height(72.dp))
                 }
             }
         }
@@ -499,7 +537,7 @@ fun HomeScreen(
                         pendingDeleteAccount = null
                     },
                 ) {
-                    Text(stringResource(R.string.common_confirm_delete), color = colors.profit)
+                    Text(stringResource(R.string.common_confirm_delete), color = colors.danger)
                 }
             },
             dismissButton = {
@@ -517,6 +555,7 @@ private fun HomeHeroSummaryCard(
     isRefreshingQuotes: Boolean = false,
     lastQuoteUpdatedMillis: Long? = null,
     isIntradayQuote: Boolean = false,
+    onOpenPledgeOverview: () -> Unit = {},
 ) {
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
@@ -554,21 +593,34 @@ private fun HomeHeroSummaryCard(
                     prefix = "NT$ ",
                 )
                 if (summary.totalLiabilities.signum() > 0) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Surface(
+                        onClick = onOpenPledgeOverview,
+                        shape = RoundedCornerShape(8.dp),
+                        color = colors.warningContainer,
                     ) {
-                        Text(
-                            text = stringResource(R.string.home_outstanding_liabilities),
-                            style = InvestLifeTheme.financialTypography.secondaryLabel,
-                            color = colors.textSecondary,
-                        )
-                        PrivacyMaskableText(
-                            amount = summary.totalLiabilities,
-                            style = InvestLifeTheme.financialTypography.secondaryLabel,
-                            color = colors.textSecondary,
-                            prefix = "NT$ ",
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.home_outstanding_liabilities),
+                                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                color = colors.warning,
+                            )
+                            PrivacyMaskableText(
+                                amount = summary.totalLiabilities,
+                                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                color = colors.textPrimary,
+                                prefix = "NT$ ",
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = stringResource(R.string.home_liabilities_tap_hint),
+                                tint = colors.warning,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -671,6 +723,7 @@ private fun BrokerAccountSummaryCard(
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
     var menuExpanded by remember { mutableStateOf(false) }
+    var metricsExpanded by rememberSaveable(model.account.id) { mutableStateOf(false) }
     val m = model.metrics
 
     Surface(
@@ -746,7 +799,7 @@ private fun BrokerAccountSummaryCard(
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text("刪除帳戶", color = colors.profit) },
+                            text = { Text("刪除帳戶", color = colors.danger) },
                             onClick = {
                                 menuExpanded = false
                                 onRequestDelete()
@@ -814,37 +867,61 @@ private fun BrokerAccountSummaryCard(
 
             HorizontalDivider(color = colors.cardBorder)
 
-            // 其餘指標 3 欄整齊網格（共完整呈現 11 項指標）
+            // 核心指標列預設展示，其餘 6 項進階指標可按需展開
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 MetricGridRow(
                     items = listOf(
-                        GridMetricItem("投資本金", m.investedCapital, trend = false),
+                        GridMetricItem("今日損益", model.todayPnl, trend = true),
                         GridMetricItem("帳戶餘額", m.cashBalance, trend = false),
                         GridMetricItem("股票市值", m.stockMarketValue, trend = false),
                     ),
                     isPrivacyMode = isPrivacyMode,
                 )
-                MetricGridRow(
-                    items = listOf(
-                        GridMetricItem(
-                            label = "年化 XIRR",
-                            amount = m.annualizedReturnXirrPercent,
-                            trend = true,
-                            isPercent = true,
+                AnimatedVisibility(visible = metricsExpanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MetricGridRow(
+                            items = listOf(
+                                GridMetricItem("投資本金", m.investedCapital, trend = false),
+                                GridMetricItem(
+                                    label = "年化 XIRR",
+                                    amount = m.annualizedReturnXirrPercent,
+                                    trend = true,
+                                    isPercent = true,
+                                ),
+                                GridMetricItem("已實現損益", m.realizedPnl, trend = true),
+                            ),
+                            isPrivacyMode = isPrivacyMode,
+                        )
+                        MetricGridRow(
+                            items = listOf(
+                                GridMetricItem("已發現金股息", m.receivedCashDividend, trend = false),
+                                GridMetricItem("可提領盈餘", m.withdrawableProfit, trend = false),
+                                GridMetricItem("已提領盈餘", m.withdrawnProfit, trend = false),
+                            ),
+                            isPrivacyMode = isPrivacyMode,
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = { metricsExpanded = !metricsExpanded },
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (metricsExpanded) R.string.home_collapse_metrics else R.string.home_expand_metrics,
                         ),
-                        GridMetricItem("已實現損益", m.realizedPnl, trend = true),
-                        GridMetricItem("已發現金股息", m.receivedCashDividend, trend = false),
-                    ),
-                    isPrivacyMode = isPrivacyMode,
-                )
-                MetricGridRow(
-                    items = listOf(
-                        GridMetricItem("可提領盈餘", m.withdrawableProfit, trend = false),
-                        GridMetricItem("已提領盈餘", m.withdrawnProfit, trend = false),
-                        GridMetricItem("今日損益", model.todayPnl, trend = true),
-                    ),
-                    isPrivacyMode = isPrivacyMode,
-                )
+                        style = InvestLifeTheme.financialTypography.secondaryLabel,
+                        color = colors.brandAccent,
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = if (metricsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = colors.brandAccent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
     }

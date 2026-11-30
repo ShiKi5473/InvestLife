@@ -1,5 +1,6 @@
 package tw.com.investlife.ui.account.editor
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,8 +10,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -18,7 +22,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,6 +54,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
+import tw.com.investlife.ui.components.ErrorStateCard
+import tw.com.investlife.ui.components.LoadingStateCard
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.time.Instant
@@ -90,9 +98,22 @@ fun AccountEditorScreen(
     }
 
     var showDatePicker by remember { mutableStateOf(false) }
+    var showDiscardDialog by remember { mutableStateOf(false) }
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
     val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
+
+    val handleBackAttempt = {
+        if (uiState.isDirty && !uiState.isSaving) {
+            showDiscardDialog = true
+        } else if (!uiState.isSaving) {
+            onNavigateBack()
+        }
+    }
+
+    BackHandler(enabled = uiState.isDirty && !uiState.isSaving) {
+        showDiscardDialog = true
+    }
 
     Scaffold(
         modifier = modifier
@@ -104,7 +125,7 @@ fun AccountEditorScreen(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(onClick = handleBackAttempt) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = stringResource(R.string.common_back),
@@ -123,35 +144,70 @@ fun AccountEditorScreen(
             )
         },
         bottomBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = spacing.screenHorizontal, vertical = spacing.elementSpacing),
-            ) {
-                Button(
-                    onClick = onSave,
-                    enabled = uiState.canSave && !uiState.isLoading && !uiState.isSaving,
+            if (!uiState.notFound && !uiState.isLoading) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp),
-                    shape = RoundedCornerShape(14.dp),
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(horizontal = spacing.screenHorizontal, vertical = spacing.elementSpacing),
                 ) {
-                    Text(
-                        text = stringResource(if (uiState.isEditMode) R.string.editor_save_edit else R.string.editor_save_add),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
+                    Button(
+                        onClick = onSave,
+                        enabled = uiState.canSave && !uiState.isLoading && !uiState.isSaving,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        if (uiState.isSaving) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        } else {
+                            Text(
+                                text = stringResource(if (uiState.isEditMode) R.string.editor_save_edit else R.string.editor_save_add),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    }
                 }
             }
         },
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = spacing.screenHorizontal, vertical = spacing.elementSpacing),
-            verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
-        ) {
+        if (uiState.isLoading) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(horizontal = spacing.screenHorizontal, vertical = spacing.elementSpacing),
+            ) {
+                LoadingStateCard()
+            }
+        } else if (uiState.notFound) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(horizontal = spacing.screenHorizontal, vertical = spacing.elementSpacing),
+            ) {
+                ErrorStateCard(
+                    title = stringResource(R.string.editor_account_not_found_title),
+                    message = stringResource(R.string.editor_account_not_found_msg),
+                    actionLabel = stringResource(R.string.common_back),
+                    onAction = onNavigateBack,
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = spacing.screenHorizontal, vertical = spacing.elementSpacing),
+                verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
+            ) {
             // 第一段：基本設定
             MetricCard(title = stringResource(R.string.editor_section_basic)) {
                 OutlinedTextField(
@@ -323,7 +379,31 @@ fun AccountEditorScreen(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+            }
         }
+    }
+
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            title = { Text(stringResource(R.string.editor_discard_title)) },
+            text = { Text(stringResource(R.string.editor_discard_msg)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardDialog = false
+                        onNavigateBack()
+                    },
+                ) {
+                    Text(stringResource(R.string.common_discard), color = colors.danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardDialog = false }) {
+                    Text(stringResource(R.string.common_keep_editing))
+                }
+            },
+        )
     }
 
     if (showDatePicker) {

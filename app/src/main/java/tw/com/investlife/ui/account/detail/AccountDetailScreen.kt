@@ -34,8 +34,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -90,6 +90,7 @@ import tw.com.investlife.ui.account.detail.tabs.DividendEditorBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.PledgeLoanEditorBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.UpdateQuotePriceBottomSheet
 import tw.com.investlife.ui.components.AppBottomSheet
+import tw.com.investlife.ui.components.LoadingStateCard
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -186,6 +187,9 @@ fun AccountDetailScreen(
     var showAddActionSheet by rememberSaveable { mutableStateOf(false) }
     var editingQuoteTarget by remember { mutableStateOf<InventoryHoldingUiModel?>(null) }
     var editingDividendTarget by remember { mutableStateOf<Dividend?>(null) }
+    var quickBuyTarget by remember { mutableStateOf<InventoryHoldingUiModel?>(null) }
+    var quickSellTarget by remember { mutableStateOf<InventoryHoldingUiModel?>(null) }
+    var quickDividendTarget by remember { mutableStateOf<InventoryHoldingUiModel?>(null) }
 
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
@@ -254,17 +258,31 @@ fun AccountDetailScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
+            val fabLabelRes = when (uiState.selectedTab) {
+                AccountDetailTab.FUNDS -> R.string.detail_fab_add_funds
+                AccountDetailTab.INVENTORY -> R.string.detail_fab_add_buy
+                AccountDetailTab.REALIZED -> R.string.detail_fab_add_sell
+                AccountDetailTab.DIVIDEND -> R.string.detail_fab_add_dividend
+                AccountDetailTab.PLEDGE -> R.string.detail_fab_add_pledge
+            }
+            ExtendedFloatingActionButton(
                 onClick = { showAddActionSheet = true },
                 containerColor = colors.brandAccent,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 shape = RoundedCornerShape(16.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = stringResource(R.string.detail_add_record),
-                )
-            }
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                    )
+                },
+                text = {
+                    Text(
+                        text = stringResource(fabLabelRes),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                },
+            )
         },
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
@@ -306,67 +324,107 @@ fun AccountDetailScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            // 五大分頁共用頂部篩選與排序列
-            SharedFilterToolbar(
-                dateRangeFilter = uiState.dateRangeFilter,
-                selectedStockCount = uiState.selectedStockSymbols.size,
-                showStockFilter = uiState.selectedTab != AccountDetailTab.FUNDS &&
-                    uiState.selectedTab != AccountDetailTab.PLEDGE,
-                onSelectDateRange = onSelectDateRange,
-                onOpenStockSearch = { showStockSearchSheet = true },
-                onOpenSortSheet = { showSortSheet = true },
-                modifier = Modifier.padding(
-                    horizontal = spacing.screenHorizontal,
-                    vertical = 4.dp,
-                ),
-            )
+            if (uiState.isLoading && uiState.account == null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = spacing.screenHorizontal, vertical = spacing.elementSpacing),
+                ) {
+                    LoadingStateCard()
+                }
+            } else {
+                // 依當前分頁動態呈現適用的篩選與排序列（質借分頁不適用日期/股票篩選）
+                if (uiState.selectedTab != AccountDetailTab.PLEDGE) {
+                    val sortLabel = when (uiState.selectedTab) {
+                        AccountDetailTab.FUNDS -> stringResource(uiState.cashFlowSort.labelRes)
+                        AccountDetailTab.INVENTORY -> {
+                            val fieldLabel = stringResource(uiState.holdingSortField.labelRes)
+                            if (uiState.holdingSortField == HoldingSortField.MANUAL) {
+                                fieldLabel
+                            } else {
+                                val dirArrow = if (uiState.holdingSortDirection == SortDirection.DESC) "↓" else "↑"
+                                "$fieldLabel $dirArrow"
+                            }
+                        }
+                        AccountDetailTab.REALIZED -> stringResource(uiState.realizedSort.labelRes)
+                        AccountDetailTab.DIVIDEND -> stringResource(uiState.dividendSort.labelRes)
+                        AccountDetailTab.PLEDGE -> ""
+                    }
+                    val isCustomSort = when (uiState.selectedTab) {
+                        AccountDetailTab.FUNDS -> uiState.cashFlowSort != CashFlowSortOption.DATE_DESC
+                        AccountDetailTab.INVENTORY -> uiState.holdingSortField != HoldingSortField.MANUAL
+                        AccountDetailTab.REALIZED -> uiState.realizedSort != RealizedSortOption.LATEST_DESC
+                        AccountDetailTab.DIVIDEND -> uiState.dividendSort != DividendSortOption.PAY_DATE_DESC
+                        AccountDetailTab.PLEDGE -> false
+                    }
+                    SharedFilterToolbar(
+                        dateRangeFilter = uiState.dateRangeFilter,
+                        selectedStockCount = uiState.selectedStockSymbols.size,
+                        showStockFilter = uiState.selectedTab != AccountDetailTab.FUNDS,
+                        sortLabel = sortLabel,
+                        isCustomSort = isCustomSort,
+                        onSelectDateRange = onSelectDateRange,
+                        onOpenStockSearch = { showStockSearchSheet = true },
+                        onOpenSortSheet = { showSortSheet = true },
+                        modifier = Modifier.padding(
+                            horizontal = spacing.screenHorizontal,
+                            vertical = 4.dp,
+                        ),
+                    )
+                }
 
-            when (uiState.selectedTab) {
-                AccountDetailTab.FUNDS -> AccountFundsTab(
-                    state = uiState.fundsTab,
-                    isPrivacyMode = uiState.isPrivacyMode,
-                    onDeleteCashFlow = onDeleteCashFlow,
-                    onOpenPledgeTab = { onSelectTab(AccountDetailTab.PLEDGE) },
-                    modifier = Modifier.weight(1f),
-                )
+                when (uiState.selectedTab) {
+                    AccountDetailTab.FUNDS -> AccountFundsTab(
+                        state = uiState.fundsTab,
+                        isPrivacyMode = uiState.isPrivacyMode,
+                        onDeleteCashFlow = onDeleteCashFlow,
+                        onOpenPledgeTab = { onSelectTab(AccountDetailTab.PLEDGE) },
+                        modifier = Modifier.weight(1f),
+                    )
 
-                AccountDetailTab.INVENTORY -> AccountInventoryTab(
-                    state = uiState.inventoryTab,
-                    isPrivacyMode = uiState.isPrivacyMode,
-                    onTogglePinSummaryBar = onTogglePinInventorySummaryBar,
-                    onPersistManualOrder = onPersistManualOrder,
-                    onEditStockQuote = { editingQuoteTarget = it },
-                    modifier = Modifier.weight(1f),
-                )
+                    AccountDetailTab.INVENTORY -> AccountInventoryTab(
+                        state = uiState.inventoryTab,
+                        isPrivacyMode = uiState.isPrivacyMode,
+                        onTogglePinSummaryBar = onTogglePinInventorySummaryBar,
+                        onPersistManualOrder = onPersistManualOrder,
+                        onEditStockQuote = { editingQuoteTarget = it },
+                        isManualSort = uiState.holdingSortField == HoldingSortField.MANUAL,
+                        onRefreshQuotes = onRefreshQuotes,
+                        onQuickBuy = { quickBuyTarget = it },
+                        onQuickSell = { quickSellTarget = it },
+                        onQuickDividend = { quickDividendTarget = it },
+                        modifier = Modifier.weight(1f),
+                    )
 
-                AccountDetailTab.REALIZED -> AccountRealizedTab(
-                    state = uiState.realizedTab,
-                    isPrivacyMode = uiState.isPrivacyMode,
-                    modifier = Modifier.weight(1f),
-                )
+                    AccountDetailTab.REALIZED -> AccountRealizedTab(
+                        state = uiState.realizedTab,
+                        isPrivacyMode = uiState.isPrivacyMode,
+                        modifier = Modifier.weight(1f),
+                    )
 
-                AccountDetailTab.DIVIDEND -> AccountDividendTab(
-                    state = uiState.dividendTab,
-                    isPrivacyMode = uiState.isPrivacyMode,
-                    onEditDividend = { editingDividendTarget = it },
-                    onDeleteDividend = onDeleteDividend,
-                    modifier = Modifier.weight(1f),
-                )
+                    AccountDetailTab.DIVIDEND -> AccountDividendTab(
+                        state = uiState.dividendTab,
+                        isPrivacyMode = uiState.isPrivacyMode,
+                        onEditDividend = { editingDividendTarget = it },
+                        onDeleteDividend = onDeleteDividend,
+                        modifier = Modifier.weight(1f),
+                    )
 
-                AccountDetailTab.PLEDGE -> AccountPledgeTab(
-                    state = uiState.pledgeTab,
-                    inventoryHoldings = uiState.inventoryTab.holdings,
-                    stockDirectory = uiState.stockDirectory,
-                    isPrivacyMode = uiState.isPrivacyMode,
-                    onSaveLoan = onSavePledgeLoan,
-                    onDeleteLoan = onDeletePledgeLoan,
-                    onSetLoanStatus = onSetPledgeLoanStatus,
-                    onAddEvent = onAddPledgeEvent,
-                    onDeleteEvent = onDeletePledgeEvent,
-                    onAddCollateral = onAddPledgeCollateral,
-                    onReleaseCollateral = onReleasePledgeCollateral,
-                    modifier = Modifier.weight(1f),
-                )
+                    AccountDetailTab.PLEDGE -> AccountPledgeTab(
+                        state = uiState.pledgeTab,
+                        inventoryHoldings = uiState.inventoryTab.holdings,
+                        stockDirectory = uiState.stockDirectory,
+                        isPrivacyMode = uiState.isPrivacyMode,
+                        onSaveLoan = onSavePledgeLoan,
+                        onDeleteLoan = onDeletePledgeLoan,
+                        onSetLoanStatus = onSetPledgeLoanStatus,
+                        onAddEvent = onAddPledgeEvent,
+                        onDeleteEvent = onDeletePledgeEvent,
+                        onAddCollateral = onAddPledgeCollateral,
+                        onReleaseCollateral = onReleasePledgeCollateral,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }
@@ -480,6 +538,45 @@ fun AccountDetailScreen(
             onSave = onSaveDividend,
         )
     }
+
+    quickBuyTarget?.let { target ->
+        AddBuyTradeBottomSheet(
+            recentTenStocks = uiState.recentTenStocks,
+            stockDirectory = uiState.stockDirectory,
+            initialSymbol = target.stockSymbol,
+            initialName = target.stockName,
+            onDismissRequest = { quickBuyTarget = null },
+            onPreviewCost = onPreviewTradeCost,
+            onSubmitTrade = { symbol, name, type, shares, price, date, note, onSuccess, onComplete ->
+                onExecuteTrade(symbol, name, type, shares, price, date, note, null, onSuccess, onComplete)
+            },
+        )
+    }
+
+    quickSellTarget?.let { target ->
+        AddSellTradeBottomSheet(
+            sellableHoldings = uiState.realizedTab.sellableHoldings,
+            manualLotSelectionEnabled = uiState.manualLotSelectionEnabled,
+            initialSymbol = target.stockSymbol,
+            initialTradeType = if (target.isShortPosition) TradeType.BUY_SHORT else TradeType.SELL_CASH,
+            onDismissRequest = { quickSellTarget = null },
+            onPreviewCost = onPreviewTradeCost,
+            onSubmitSell = onExecuteTrade,
+        )
+    }
+
+    quickDividendTarget?.let { target ->
+        DividendEditorBottomSheet(
+            accountId = uiState.account?.id ?: 0L,
+            initialDividend = null,
+            initialSymbol = target.stockSymbol,
+            initialName = target.stockName,
+            initialHeldShares = target.shares,
+            onDismissRequest = { quickDividendTarget = null },
+            onCalculatePreview = onCalculateDividendPreview,
+            onSave = onSaveDividend,
+        )
+    }
 }
 
 @Composable
@@ -487,6 +584,8 @@ private fun SharedFilterToolbar(
     dateRangeFilter: DateRangeFilter,
     selectedStockCount: Int,
     showStockFilter: Boolean,
+    sortLabel: String,
+    isCustomSort: Boolean,
     onSelectDateRange: (DateRangeFilter) -> Unit,
     onOpenStockSearch: () -> Unit,
     onOpenSortSheet: () -> Unit,
@@ -500,12 +599,12 @@ private fun SharedFilterToolbar(
     ) {
         item(key = "sort_chip") {
             FilterChip(
-                selected = false,
+                selected = isCustomSort,
                 onClick = onOpenSortSheet,
                 leadingIcon = {
                     Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = null)
                 },
-                label = { Text(stringResource(R.string.detail_sort)) },
+                label = { Text(sortLabel) },
             )
         }
         if (showStockFilter) {

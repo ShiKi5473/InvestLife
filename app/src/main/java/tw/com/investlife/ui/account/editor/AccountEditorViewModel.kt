@@ -39,6 +39,7 @@ class AccountEditorViewModel @Inject constructor(
     val uiState: StateFlow<AccountEditorUiState> = _uiState.asStateFlow()
 
     private var existingSortOrder: Int = 0
+    private var initialSnapshot: EditorFormSnapshot = snapshotOf(_uiState.value)
 
     init {
         if (targetAccountId > 0L) {
@@ -46,33 +47,40 @@ class AccountEditorViewModel @Inject constructor(
                 val account = accountRepository.getAccountById(targetAccountId)
                 if (account != null) {
                     existingSortOrder = account.sortOrder
-                    _uiState.update {
-                        validateState(
-                            it.copy(
-                                isLoading = false,
-                                name = account.name,
-                                note = account.note,
-                                initialCapitalInput = account.initialCapital.stripTrailingZeros().toPlainString(),
-                                initialDate = account.initialDate,
-                                includeInSummary = account.includeInSummary,
-                                feeDiscountInput = account.feeDiscount.stripTrailingZeros().toPlainString(),
-                                minFeeRegularInput = account.minFeeRegular.stripTrailingZeros().toPlainString(),
-                                minFeeOddLotInput = account.minFeeOddLot.stripTrailingZeros().toPlainString(),
-                                marginRatePercentInput = account.marginRate.multiply(FinancialConstants.HUNDRED)
-                                    .stripTrailingZeros().toPlainString(),
-                                shortRatePercentInput = account.shortRate.multiply(FinancialConstants.HUNDRED)
-                                    .stripTrailingZeros().toPlainString(),
-                                shortFeeRatePercentInput = account.shortFeeRate.multiply(FinancialConstants.HUNDRED)
-                                    .stripTrailingZeros().toPlainString(),
-                                marginLoanRatioPercentInput = account.marginLoanRatio.multiply(FinancialConstants.HUNDRED)
-                                    .stripTrailingZeros().toPlainString(),
-                                shortDepositRatioPercentInput = account.shortDepositRatio.multiply(FinancialConstants.HUNDRED)
-                                    .stripTrailingZeros().toPlainString(),
-                            ),
+                    _uiState.update { current ->
+                        val loaded = current.copy(
+                            isLoading = false,
+                            notFound = false,
+                            name = account.name,
+                            note = account.note,
+                            initialCapitalInput = account.initialCapital.stripTrailingZeros().toPlainString(),
+                            initialDate = account.initialDate,
+                            includeInSummary = account.includeInSummary,
+                            feeDiscountInput = account.feeDiscount.stripTrailingZeros().toPlainString(),
+                            minFeeRegularInput = account.minFeeRegular.stripTrailingZeros().toPlainString(),
+                            minFeeOddLotInput = account.minFeeOddLot.stripTrailingZeros().toPlainString(),
+                            marginRatePercentInput = account.marginRate.multiply(FinancialConstants.HUNDRED)
+                                .stripTrailingZeros().toPlainString(),
+                            shortRatePercentInput = account.shortRate.multiply(FinancialConstants.HUNDRED)
+                                .stripTrailingZeros().toPlainString(),
+                            shortFeeRatePercentInput = account.shortFeeRate.multiply(FinancialConstants.HUNDRED)
+                                .stripTrailingZeros().toPlainString(),
+                            marginLoanRatioPercentInput = account.marginLoanRatio.multiply(FinancialConstants.HUNDRED)
+                                .stripTrailingZeros().toPlainString(),
+                            shortDepositRatioPercentInput = account.shortDepositRatio.multiply(FinancialConstants.HUNDRED)
+                                .stripTrailingZeros().toPlainString(),
                         )
+                        initialSnapshot = snapshotOf(loaded)
+                        validateState(loaded).copy(isDirty = false)
                     }
                 } else {
-                    _uiState.update { it.copy(isLoading = false) }
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            notFound = true,
+                            errorMessage = "找不到指定的證券帳戶",
+                        )
+                    }
                 }
             }
         }
@@ -124,7 +132,8 @@ class AccountEditorViewModel @Inject constructor(
                 sortOrder = existingSortOrder,
             )
             accountRepository.upsertAccount(account)
-            _uiState.update { it.copy(isSaving = false, isSaved = true) }
+            initialSnapshot = snapshotOf(current)
+            _uiState.update { it.copy(isSaving = false, isSaved = true, isDirty = false) }
         }
     }
 
@@ -152,8 +161,43 @@ class AccountEditorViewModel @Inject constructor(
     }
 
     private fun updateAndValidate(transform: (AccountEditorUiState) -> AccountEditorUiState) {
-        _uiState.update { validateState(transform(it)) }
+        _uiState.update { current ->
+            val validated = validateState(transform(current))
+            validated.copy(isDirty = snapshotOf(validated) != initialSnapshot)
+        }
     }
+
+    private fun snapshotOf(state: AccountEditorUiState): EditorFormSnapshot = EditorFormSnapshot(
+        name = state.name,
+        note = state.note,
+        initialCapitalInput = state.initialCapitalInput,
+        initialDate = state.initialDate,
+        includeInSummary = state.includeInSummary,
+        feeDiscountInput = state.feeDiscountInput,
+        minFeeRegularInput = state.minFeeRegularInput,
+        minFeeOddLotInput = state.minFeeOddLotInput,
+        marginRatePercentInput = state.marginRatePercentInput,
+        shortRatePercentInput = state.shortRatePercentInput,
+        shortFeeRatePercentInput = state.shortFeeRatePercentInput,
+        marginLoanRatioPercentInput = state.marginLoanRatioPercentInput,
+        shortDepositRatioPercentInput = state.shortDepositRatioPercentInput,
+    )
+
+    private data class EditorFormSnapshot(
+        val name: String,
+        val note: String,
+        val initialCapitalInput: String,
+        val initialDate: LocalDate,
+        val includeInSummary: Boolean,
+        val feeDiscountInput: String,
+        val minFeeRegularInput: String,
+        val minFeeOddLotInput: String,
+        val marginRatePercentInput: String,
+        val shortRatePercentInput: String,
+        val shortFeeRatePercentInput: String,
+        val marginLoanRatioPercentInput: String,
+        val shortDepositRatioPercentInput: String,
+    )
 
     private fun validateState(state: AccountEditorUiState): AccountEditorUiState {
         val nameError = if (state.name.isBlank()) "請輸入帳戶名稱" else null

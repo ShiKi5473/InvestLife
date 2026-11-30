@@ -228,4 +228,62 @@
     <string name="quote_updated_closing">收盤報價 %s</string>
     <string name="settings_auto_refresh_quotes_title">自動更新股價</string>
     <string name="settings_auto_refresh_quotes_subtitle">開啟 App 自動同步最新報價，盤中停留畫面時每 60 秒自動刷新持股即時價</string>
+
+    <!-- 共用狀態與確認對話框 -->
+    <string name="common_loading">資料載入中…</string>
+    <string name="common_error_title">載入發生問題</string>
+    <string name="common_discard">捨棄變更</string>
+    <string name="common_keep_editing">繼續編輯</string>
+    <string name="editor_discard_title">捨棄未儲存的變更？</string>
+    <string name="editor_discard_msg">您有尚未儲存的帳戶設定變更，離開後這些修改將會遺失。</string>
+    <string name="editor_account_not_found_title">找不到證券帳戶</string>
+    <string name="editor_account_not_found_msg">指定的證券帳戶可能已被刪除或不存在，請返回上一頁。</string>
+    <string name="dividend_delete_confirm_title">確認刪除股利紀錄？</string>
+    <string name="dividend_delete_confirm_msg">確定刪除 %1$s（發放日 %2$s，實領現金 %3$s）？此操作無法復原。</string>
+    <string name="pledge_release_confirm_title">確認解除質押擔保品？</string>
+    <string name="pledge_release_confirm_msg">確定解除 %1$s %2$s 股之質押設定？解除後將即時重算維持率。</string>
+    <string name="pledge_delete_event_confirm_title">確認刪除借還款事件？</string>
+    <string name="pledge_delete_event_confirm_msg">確定刪除 %1$s 的%2$s（%3$s）？此操作無法復原。</string>
+    <string name="analytics_empty_title">尚無可分析的投資資料</string>
+    <string name="analytics_empty_desc">建立證券帳戶並記錄資金進出或買賣交易後，即可於此檢視資產趨勢與配置分析。</string>
+    <string name="analytics_load_error">無法載入投資分析資料，請稍後再試。</string>
+    <string name="pledge_load_error">無法載入股票質借資料，請稍後再試。</string>
+
+    <!-- Phase 2 動線與操作強化 -->
+    <string name="home_expand_metrics">展開更多指標</string>
+    <string name="home_collapse_metrics">收合指標</string>
+    <string name="home_liabilities_tap_hint">查看質借</string>
+    <string name="detail_fab_add_funds">新增資金</string>
+    <string name="detail_fab_add_buy">新增買進</string>
+    <string name="detail_fab_add_sell">賣出沖銷</string>
+    <string name="detail_fab_add_dividend">新增股利</string>
+    <string name="detail_fab_add_pledge">新增質借</string>
+    <string name="inventory_action_buy_more">加碼</string>
+    <string name="inventory_action_sell">賣出</string>
+    <string name="inventory_action_cover">回補</string>
+    <string name="inventory_action_dividend">股利</string>
+    <string name="inventory_action_quote">報價</string>
+    <string name="inventory_lots_header">持有批次明細 (%d 筆)</string>
+    <string name="inventory_expand_lots">展開批次與操作</string>
+    <string name="inventory_collapse_lots">收合批次與操作</string>
+
+    <!-- Phase 3 分析頁與圖表 -->
+    <string name="analytics_funds_no_data">暫無期間資金資料</string>
+    <string name="analytics_trend_no_data">暫無趨勢資料</string>
+    <string name="analytics_donut_no_data">此維度（%s）目前無持股資料</string>
+    <string name="analytics_donut_others">其他</string>
+    <string name="analytics_donut_others_count">其餘 %d 檔</string>
+    <string name="analytics_donut_total_prefix">合計%s</string>
+    <string name="analytics_chart_unit_twd">單位：NT$</string>
+    <string name="analytics_chart_legend_inflow">淨流入</string>
+    <string name="analytics_chart_legend_outflow">淨流出</string>
+    <string name="analytics_chart_latest_tag">最新</string>
+    <string name="analytics_chart_selected_tag">選取</string>
+    <string name="analytics_trend_metric_mv">總市值</string>
+    <string name="analytics_trend_metric_pnl">累計損益</string>
+    <string name="analytics_funds_cumulative_label">累積資金</string>
+    <string name="analytics_funds_period_flow_label">期間淨流動</string>
+    <string name="analytics_withdrawal_detail_expand">展開提領健康明細</string>
+    <string name="analytics_withdrawal_detail_collapse">收合提領健康明細</string>
+    <string name="analytics_single_stock_empty">目前尚無可檢視的個股趨勢資料。</string>
 </resources>

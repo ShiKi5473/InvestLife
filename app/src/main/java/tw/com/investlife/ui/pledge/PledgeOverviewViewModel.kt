@@ -49,6 +49,7 @@ data class PledgeOverviewUiState(
     val overallRiskLevel: PledgeRiskLevel = PledgeRiskLevel.SAFE,
     val alertSummaries: List<Pair<String, PledgeLoanStatusSummary>> = emptyList(),
     val accountGroups: List<AccountPledgeGroupUiModel> = emptyList(),
+    val errorMessage: String? = null,
 )
 
 @HiltViewModel
@@ -153,7 +154,12 @@ class PledgeOverviewViewModel @Inject constructor(
     }.flowOn(Dispatchers.Default)
         .catch { e ->
             if (e is CancellationException) throw e
-            emit(PledgeOverviewUiState(isLoading = false))
+            emit(
+                PledgeOverviewUiState(
+                    isLoading = false,
+                    errorMessage = "無法載入股票質借資料，請稍後再試。",
+                ),
+            )
         }
         .stateIn(
             scope = viewModelScope,

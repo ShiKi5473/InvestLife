@@ -19,11 +19,17 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Sell
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -39,6 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -50,7 +57,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -71,6 +81,7 @@ import tw.com.investlife.ui.components.FinancialText
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
+import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
@@ -80,6 +91,7 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountInventoryTab(
     state: InventoryTabState,
@@ -88,14 +100,22 @@ fun AccountInventoryTab(
     onPersistManualOrder: (List<String>) -> Unit,
     onEditStockQuote: (InventoryHoldingUiModel) -> Unit,
     modifier: Modifier = Modifier,
+    isManualSort: Boolean = true,
+    onRefreshQuotes: () -> Unit = {},
+    onQuickBuy: (InventoryHoldingUiModel) -> Unit = {},
+    onQuickSell: (InventoryHoldingUiModel) -> Unit = {},
+    onQuickDividend: (InventoryHoldingUiModel) -> Unit = {},
 ) {
     val spacing = InvestLifeTheme.spacing
     val colors = InvestLifeTheme.colors
+    val haptic = LocalHapticFeedback.current
+    val dragThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
 
     // 本機拖曳暫存順序，確保 120Hz 長按拖曳流暢不卡頓，放手後一次寫入 Room
     var draggingSymbol by remember { mutableStateOf<String?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var localOrderedHoldings by remember(state.holdings) { mutableStateOf(state.holdings) }
+    var expandedSymbols by remember { mutableStateOf(setOf<String>()) }
 
     Column(modifier = modifier.fillMaxSize()) {
         if (state.pinSummaryBar) {
@@ -110,127 +130,166 @@ fun AccountInventoryTab(
             )
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                horizontal = spacing.screenHorizontal,
-                vertical = spacing.elementSpacing,
-            ),
-            verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
+        PullToRefreshBox(
+            isRefreshing = state.isRefreshingQuotes,
+            onRefresh = onRefreshQuotes,
+            modifier = Modifier.weight(1f),
         ) {
-            if (!state.pinSummaryBar) {
-                item(key = "inventory_summary_unpinned", contentType = "InventorySummary") {
-                    InventorySummaryBar(
-                        state = state,
-                        isPrivacyMode = isPrivacyMode,
-                        onTogglePin = onTogglePinSummaryBar,
-                    )
-                }
-            }
-
-            if (localOrderedHoldings.isEmpty()) {
-                item(key = "inventory_empty", contentType = "EmptyState") {
-                    MetricCard(title = "尚無持有庫存") {
-                        Text(
-                            text = "點擊右下角「+」記錄買進、融資買進、融券賣出或當沖交易。",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textSecondary,
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    horizontal = spacing.screenHorizontal,
+                    vertical = spacing.elementSpacing,
+                ),
+                verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
+            ) {
+                if (!state.pinSummaryBar) {
+                    item(key = "inventory_summary_unpinned", contentType = "InventorySummary") {
+                        InventorySummaryBar(
+                            state = state,
+                            isPrivacyMode = isPrivacyMode,
+                            onTogglePin = onTogglePinSummaryBar,
                         )
                     }
                 }
-            } else {
-                itemsIndexed(
-                    items = localOrderedHoldings,
-                    key = { _, holding -> "holding_${holding.stockSymbol}" },
-                    contentType = { _, _ -> "HoldingCard" },
-                ) { index, holding ->
-                    val isDragging = draggingSymbol == holding.stockSymbol
-                    val dragThresholdPx = 180f
 
-                    val dragModifier = Modifier
-                        .zIndex(if (isDragging) 1f else 0f)
-                        .graphicsLayer {
-                            translationY = if (isDragging) dragOffsetY else 0f
-                            scaleX = if (isDragging) 1.02f else 1f
-                            scaleY = if (isDragging) 1.02f else 1f
-                        }
-                        .pointerInput(holding.stockSymbol, localOrderedHoldings.size) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = {
-                                    draggingSymbol = holding.stockSymbol
-                                    dragOffsetY = 0f
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    dragOffsetY += dragAmount.y
-                                    val currentIndex = localOrderedHoldings.indexOfFirst {
-                                        it.stockSymbol == holding.stockSymbol
-                                    }
-                                    if (currentIndex >= 0) {
-                                        if (dragOffsetY > dragThresholdPx &&
-                                            currentIndex < localOrderedHoldings.lastIndex
-                                        ) {
-                                            val mutable = localOrderedHoldings.toMutableList()
-                                            val moved = mutable.removeAt(currentIndex)
-                                            mutable.add(currentIndex + 1, moved)
-                                            localOrderedHoldings = mutable
-                                            dragOffsetY -= dragThresholdPx
-                                        } else if (dragOffsetY < -dragThresholdPx && currentIndex > 0) {
-                                            val mutable = localOrderedHoldings.toMutableList()
-                                            val moved = mutable.removeAt(currentIndex)
-                                            mutable.add(currentIndex - 1, moved)
-                                            localOrderedHoldings = mutable
-                                            dragOffsetY += dragThresholdPx
-                                        }
-                                    }
-                                },
-                                onDragEnd = {
-                                    draggingSymbol = null
-                                    dragOffsetY = 0f
-                                    onPersistManualOrder(localOrderedHoldings.map { it.stockSymbol })
-                                },
-                                onDragCancel = {
-                                    draggingSymbol = null
-                                    dragOffsetY = 0f
-                                },
+                if (localOrderedHoldings.isEmpty()) {
+                    item(key = "inventory_empty", contentType = "EmptyState") {
+                        MetricCard(title = "尚無持有庫存") {
+                            Text(
+                                text = "點擊右下角「+ 新增買進」記錄買進、融資買進、融券賣出或當沖交易。",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textSecondary,
                             )
                         }
+                    }
+                } else {
+                    itemsIndexed(
+                        items = localOrderedHoldings,
+                        key = { _, holding -> "holding_${holding.stockSymbol}" },
+                        contentType = { _, _ -> "HoldingCard" },
+                    ) { _, holding ->
+                        val isDragging = draggingSymbol == holding.stockSymbol
+                        val isExpanded = holding.stockSymbol in expandedSymbols
 
-                    InventoryHoldingCard(
-                        holding = holding,
-                        isPrivacyMode = isPrivacyMode,
-                        isDragging = isDragging,
-                        onEditQuote = { onEditStockQuote(holding) },
-                        modifier = dragModifier,
-                    )
-                }
-            }
+                        val dragModifier = if (isManualSort) {
+                            Modifier
+                                .zIndex(if (isDragging) 1f else 0f)
+                                .graphicsLayer {
+                                    translationY = if (isDragging) dragOffsetY else 0f
+                                    scaleX = if (isDragging) 1.02f else 1f
+                                    scaleY = if (isDragging) 1.02f else 1f
+                                }
+                                .pointerInput(holding.stockSymbol, localOrderedHoldings.size) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = {
+                                            draggingSymbol = holding.stockSymbol
+                                            dragOffsetY = 0f
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragOffsetY += dragAmount.y
+                                            val currentIndex = localOrderedHoldings.indexOfFirst {
+                                                it.stockSymbol == holding.stockSymbol
+                                            }
+                                            if (currentIndex >= 0) {
+                                                if (dragOffsetY > dragThresholdPx &&
+                                                    currentIndex < localOrderedHoldings.lastIndex
+                                                ) {
+                                                    val mutable = localOrderedHoldings.toMutableList()
+                                                    val moved = mutable.removeAt(currentIndex)
+                                                    mutable.add(currentIndex + 1, moved)
+                                                    localOrderedHoldings = mutable
+                                                    dragOffsetY -= dragThresholdPx
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                } else if (dragOffsetY < -dragThresholdPx && currentIndex > 0) {
+                                                    val mutable = localOrderedHoldings.toMutableList()
+                                                    val moved = mutable.removeAt(currentIndex)
+                                                    mutable.add(currentIndex - 1, moved)
+                                                    localOrderedHoldings = mutable
+                                                    dragOffsetY += dragThresholdPx
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            draggingSymbol = null
+                                            dragOffsetY = 0f
+                                            onPersistManualOrder(localOrderedHoldings.map { it.stockSymbol })
+                                        },
+                                        onDragCancel = {
+                                            draggingSymbol = null
+                                            dragOffsetY = 0f
+                                        },
+                                    )
+                                }
+                        } else {
+                            Modifier
+                        }
 
-            if (state.shortHoldings.isNotEmpty()) {
-                item(key = "short_holdings_header", contentType = "SectionHeader") {
-                    Text(
-                        text = "融券／先賣部位",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
+                        InventoryHoldingCard(
+                            holding = holding,
+                            isPrivacyMode = isPrivacyMode,
+                            isDragging = isDragging,
+                            isExpanded = isExpanded,
+                            showDragHandle = isManualSort,
+                            onToggleExpand = {
+                                expandedSymbols = if (isExpanded) {
+                                    expandedSymbols - holding.stockSymbol
+                                } else {
+                                    expandedSymbols + holding.stockSymbol
+                                }
+                            },
+                            onEditQuote = { onEditStockQuote(holding) },
+                            onQuickBuy = { onQuickBuy(holding) },
+                            onQuickSell = { onQuickSell(holding) },
+                            onQuickDividend = { onQuickDividend(holding) },
+                            modifier = dragModifier,
+                        )
+                    }
                 }
-                items(
-                    items = state.shortHoldings,
-                    key = { holding -> "short_${holding.stockSymbol}" },
-                    contentType = { "ShortHoldingCard" },
-                ) { shortHolding ->
-                    InventoryHoldingCard(
-                        holding = shortHolding,
-                        isPrivacyMode = isPrivacyMode,
-                        isDragging = false,
-                        onEditQuote = { onEditStockQuote(shortHolding) },
-                    )
-                }
-            }
 
-            item(key = "inventory_bottom_spacer", contentType = "Spacer") {
-                Spacer(modifier = Modifier.height(72.dp))
+                if (state.shortHoldings.isNotEmpty()) {
+                    item(key = "short_holdings_header", contentType = "SectionHeader") {
+                        Text(
+                            text = "融券／先賣部位",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.textPrimary,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                    items(
+                        items = state.shortHoldings,
+                        key = { holding -> "short_${holding.stockSymbol}" },
+                        contentType = { "ShortHoldingCard" },
+                    ) { shortHolding ->
+                        val shortKey = "short_${shortHolding.stockSymbol}"
+                        val isExpanded = shortKey in expandedSymbols
+                        InventoryHoldingCard(
+                            holding = shortHolding,
+                            isPrivacyMode = isPrivacyMode,
+                            isDragging = false,
+                            isExpanded = isExpanded,
+                            showDragHandle = false,
+                            onToggleExpand = {
+                                expandedSymbols = if (isExpanded) {
+                                    expandedSymbols - shortKey
+                                } else {
+                                    expandedSymbols + shortKey
+                                }
+                            },
+                            onEditQuote = { onEditStockQuote(shortHolding) },
+                            onQuickBuy = { onQuickBuy(shortHolding) },
+                            onQuickSell = { onQuickSell(shortHolding) },
+                            onQuickDividend = { onQuickDividend(shortHolding) },
+                        )
+                    }
+                }
+
+                item(key = "inventory_bottom_spacer", contentType = "Spacer") {
+                    Spacer(modifier = Modifier.height(72.dp))
+                }
             }
         }
     }
@@ -346,13 +405,21 @@ private fun InventoryHoldingCard(
     holding: InventoryHoldingUiModel,
     isPrivacyMode: Boolean,
     isDragging: Boolean,
+    isExpanded: Boolean,
+    showDragHandle: Boolean,
+    onToggleExpand: () -> Unit,
     onEditQuote: () -> Unit,
+    onQuickBuy: () -> Unit,
+    onQuickSell: () -> Unit,
+    onQuickDividend: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
+    val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
 
     Surface(
+        onClick = onToggleExpand,
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(spacing.cardCornerRadius),
         color = if (isDragging) colors.surfaceElevated else colors.cardBackground,
@@ -377,11 +444,13 @@ private fun InventoryHoldingCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DragIndicator,
-                        contentDescription = "長按拖曳排序",
-                        tint = colors.textMuted,
-                    )
+                    if (showDragHandle) {
+                        Icon(
+                            imageVector = Icons.Rounded.DragIndicator,
+                            contentDescription = "長按拖曳排序",
+                            tint = colors.textMuted,
+                        )
+                    }
                     Column {
                         Text(
                             text = "${holding.stockSymbol} ${holding.stockName}",
@@ -407,7 +476,7 @@ private fun InventoryHoldingCard(
                             if (holding.isShortPosition) {
                                 ProfitLossBadge(
                                     text = "空單負債",
-                                    tone = BadgeTone.LOSS,
+                                    tone = BadgeTone.WARNING,
                                     isMasked = false,
                                 )
                             } else {
@@ -433,10 +502,19 @@ private fun InventoryHoldingCard(
                     }
                 }
 
-                IconButton(onClick = onEditQuote) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onEditQuote) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "更新即時報價",
+                            tint = colors.textSecondary,
+                        )
+                    }
                     Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = "更新即時報價",
+                        imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = stringResource(
+                            if (isExpanded) R.string.inventory_collapse_lots else R.string.inventory_expand_lots,
+                        ),
                         tint = colors.textSecondary,
                     )
                 }
@@ -512,6 +590,101 @@ private fun InventoryHoldingCard(
                     )
                 }
             }
+
+            AnimatedVisibility(visible = isExpanded) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    HorizontalDivider(color = colors.cardBorder)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!holding.isShortPosition) {
+                            item(key = "quick_buy") {
+                                AssistChip(
+                                    onClick = onQuickBuy,
+                                    leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                                    label = { Text(stringResource(R.string.inventory_action_buy_more)) },
+                                )
+                            }
+                            item(key = "quick_sell") {
+                                AssistChip(
+                                    onClick = onQuickSell,
+                                    leadingIcon = { Icon(Icons.Rounded.Sell, contentDescription = null) },
+                                    label = { Text(stringResource(R.string.inventory_action_sell)) },
+                                )
+                            }
+                            item(key = "quick_dividend") {
+                                AssistChip(
+                                    onClick = onQuickDividend,
+                                    leadingIcon = { Icon(Icons.Rounded.Payments, contentDescription = null) },
+                                    label = { Text(stringResource(R.string.inventory_action_dividend)) },
+                                )
+                            }
+                            item(key = "quick_quote") {
+                                AssistChip(
+                                    onClick = onEditQuote,
+                                    leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                    label = { Text(stringResource(R.string.inventory_action_quote)) },
+                                )
+                            }
+                        } else {
+                            item(key = "quick_cover") {
+                                AssistChip(
+                                    onClick = onQuickSell,
+                                    leadingIcon = { Icon(Icons.Rounded.Sell, contentDescription = null) },
+                                    label = { Text(stringResource(R.string.inventory_action_cover)) },
+                                )
+                            }
+                            item(key = "quick_quote_short") {
+                                AssistChip(
+                                    onClick = onEditQuote,
+                                    leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                    label = { Text(stringResource(R.string.inventory_action_quote)) },
+                                )
+                            }
+                        }
+                    }
+
+                    if (holding.lots.isNotEmpty()) {
+                        HorizontalDivider(color = colors.cardBorder)
+                        Text(
+                            text = stringResource(R.string.inventory_lots_header, holding.lots.size),
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.textSecondary,
+                        )
+                        holding.lots.forEach { adjLot ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = adjLot.lot.buyDate.format(dateFormatter),
+                                        style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                        color = colors.textPrimary,
+                                    )
+                                    FinancialText(
+                                        text = if (isPrivacyMode) {
+                                            "•••• 股 · 成本 ••••"
+                                        } else {
+                                            "${adjLot.adjustedRemainingShares.formatFinancial()} 股 · 成本 ${adjLot.adjustedUnitCost.formatFinancial(scale = 2)}"
+                                        },
+                                        style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                        color = colors.textSecondary,
+                                    )
+                                }
+                                PrivacyMaskableText(
+                                    amount = adjLot.costBasis,
+                                    style = InvestLifeTheme.financialTypography.listValue,
+                                    isMasked = isPrivacyMode,
+                                    prefix = "NT$ ",
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -534,6 +707,9 @@ fun AddBuyTradeBottomSheet(
         onSuccess: () -> Unit,
         onComplete: () -> Unit,
     ) -> Unit,
+    initialSymbol: String = "",
+    initialName: String = "",
+    initialTradeType: TradeType = TradeType.BUY_CASH,
 ) {
     val buyTradeTypes = remember {
         listOf(
@@ -544,14 +720,21 @@ fun AddBuyTradeBottomSheet(
         )
     }
 
+    val initialRefPrice = remember(initialSymbol, stockDirectory) {
+        if (initialSymbol.isBlank()) null
+        else stockDirectory.firstOrNull { it.symbol.equals(initialSymbol, ignoreCase = true) }
+            ?.lastPrice
+            ?.takeIf { it > BigDecimal.ZERO }
+    }
+
     var continuousMode by remember { mutableStateOf(false) }
-    var symbolInput by remember { mutableStateOf("") }
-    var nameInput by remember { mutableStateOf("") }
-    var selectedType by remember { mutableStateOf(TradeType.BUY_CASH) }
+    var symbolInput by remember { mutableStateOf(initialSymbol) }
+    var nameInput by remember { mutableStateOf(initialName) }
+    var selectedType by remember { mutableStateOf(initialTradeType) }
     var sharesInput by remember { mutableStateOf("") }
-    var priceInput by remember { mutableStateOf("") }
-    var priceAutoFilled by remember { mutableStateOf(false) }
-    var suggestionsDismissedForQuery by remember { mutableStateOf<String?>(null) }
+    var priceInput by remember { mutableStateOf(initialRefPrice?.stripTrailingZeros()?.toPlainString().orEmpty()) }
+    var priceAutoFilled by remember { mutableStateOf(initialRefPrice != null) }
+    var suggestionsDismissedForQuery by remember { mutableStateOf<String?>(initialSymbol.takeIf { it.isNotBlank() }) }
     var noteInput by remember { mutableStateOf("") }
     var date by remember { mutableStateOf(LocalDate.now()) }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -805,6 +988,7 @@ fun AddBuyTradeBottomSheet(
         }
 
         if (preview != null) {
+            val isMasked = InvestLifeTheme.isPrivacyMode
             MetricCard(title = "交割試算") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -816,19 +1000,24 @@ fun AddBuyTradeBottomSheet(
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textSecondary,
                         )
-                        FinancialText(
-                            text = "NT$ ${preview.fee.toPlainString()} / ${preview.tax.toPlainString()}",
+                        PrivacyMaskableText(
+                            text = "NT$ ${preview.fee.formatFinancial()} / ${preview.tax.formatFinancial()}",
+                            isMasked = isMasked,
                             style = InvestLifeTheme.financialTypography.listValue,
                         )
                         if (selectedType == TradeType.BUY_MARGIN && preview.leverageAmount > BigDecimal.ZERO) {
-                            FinancialText(
-                                text = "融資 ${preview.leverageAmount.toPlainString()} · 自備款 ${preview.signedCashFlow.abs().toPlainString()}",
+                            PrivacyMaskableText(
+                                text = "融資 ${preview.leverageAmount.formatFinancial()} · 自備款 ${preview.signedCashFlow.abs().formatFinancial()}",
+                                isMasked = isMasked,
+                                maskText = "融資 •••• · 自備款 ••••",
                                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                                 color = colors.textSecondary,
                             )
                         } else if (selectedType == TradeType.SELL_SHORT && preview.leverageAmount > BigDecimal.ZERO) {
-                            FinancialText(
-                                text = "保證金 ${preview.leverageAmount.toPlainString()} · 借券費 ${preview.borrowFee.toPlainString()}",
+                            PrivacyMaskableText(
+                                text = "保證金 ${preview.leverageAmount.formatFinancial()} · 借券費 ${preview.borrowFee.formatFinancial()}",
+                                isMasked = isMasked,
+                                maskText = "保證金 •••• · 借券費 ••••",
                                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                                 color = colors.textSecondary,
                             )
@@ -849,8 +1038,9 @@ fun AddBuyTradeBottomSheet(
                                 preview.signedCashFlow.abs()
                             else -> preview.netAmount
                         }
-                        FinancialText(
+                        PrivacyMaskableText(
                             amount = displayCash,
+                            isMasked = isMasked,
                             style = InvestLifeTheme.financialTypography.cardMetric,
                             color = colors.brandAccent,
                             prefix = "NT$ ",
@@ -1175,10 +1365,15 @@ private fun MatchedStockDetailCard(
             }
 
             if (item.heldShares > BigDecimal.ZERO) {
-                val sharesText = item.heldShares.stripTrailingZeros().toPlainString()
-                val avgText = item.averageCost.setScale(2, RoundingMode.HALF_UP).toPlainString()
+                val displayText = if (InvestLifeTheme.isPrivacyMode) {
+                    "目前庫存 •••• 股 ｜ 均價 ••••"
+                } else {
+                    val sharesText = item.heldShares.formatFinancial()
+                    val avgText = item.averageCost.formatFinancial(scale = 2)
+                    "目前庫存 $sharesText 股 ｜ 均價 $avgText"
+                }
                 Text(
-                    text = "目前庫存 $sharesText 股 ｜ 均價 $avgText",
+                    text = displayText,
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                     color = colors.textSecondary,
                 )

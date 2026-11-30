@@ -32,6 +32,8 @@ data class AccountEditorUiState(
     val shortDepositRatioPercentInput: String = "90",
     val shortDepositRatioError: String? = null,
     val canSave: Boolean = false,
+    val isDirty: Boolean = false,
+    val notFound: Boolean = false,
     val isSaving: Boolean = false,
     val isSaved: Boolean = false,
     val errorMessage: String? = null,

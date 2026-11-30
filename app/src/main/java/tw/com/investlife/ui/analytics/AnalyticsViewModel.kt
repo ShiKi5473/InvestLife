@@ -3,11 +3,13 @@ package tw.com.investlife.ui.analytics
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
@@ -173,6 +175,15 @@ class AnalyticsViewModel @Inject constructor(
             holdingsReport = holdingsReport,
         )
     }.flowOn(Dispatchers.Default)
+        .catch { e ->
+            if (e is CancellationException) throw e
+            emit(
+                AnalyticsUiState(
+                    isLoading = false,
+                    errorMessage = "無法載入投資分析資料，請稍後再試。",
+                ),
+            )
+        }
         .stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),

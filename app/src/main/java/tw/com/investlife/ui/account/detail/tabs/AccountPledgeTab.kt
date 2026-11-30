@@ -52,6 +52,7 @@ import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.PledgeCollateral
 import tw.com.investlife.domain.model.PledgeCollateralSource
 import tw.com.investlife.domain.model.PledgeLoan
+import tw.com.investlife.domain.model.PledgeLoanEvent
 import tw.com.investlife.domain.model.PledgeLoanEventType
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.PledgeLoanType
@@ -66,6 +67,7 @@ import tw.com.investlife.ui.components.FinancialText
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
+import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -504,6 +506,8 @@ private fun PledgeLoanDetailBottomSheet(
     val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
 
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var collateralPendingRelease by remember { mutableStateOf<PledgeCollateral?>(null) }
+    var eventPendingDelete by remember { mutableStateOf<PledgeLoanEvent?>(null) }
     var showAddEventForm by remember { mutableStateOf(false) }
     var showAddCollateralForm by remember { mutableStateOf(false) }
 
@@ -571,7 +575,7 @@ private fun PledgeLoanDetailBottomSheet(
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
                     contentDescription = stringResource(R.string.pledge_delete_loan),
-                    tint = colors.loss,
+                    tint = colors.danger,
                 )
             }
         }
@@ -689,7 +693,7 @@ private fun PledgeLoanDetailBottomSheet(
                             )
                         }
                         if (!isReleased) {
-                            TextButton(onClick = { onReleaseCollateral(col) }) {
+                            TextButton(onClick = { collateralPendingRelease = col }) {
                                 Text(stringResource(R.string.pledge_release_collateral))
                             }
                         }
@@ -901,11 +905,11 @@ private fun PledgeLoanDetailBottomSheet(
                                 isMasked = isPrivacyMode,
                                 prefix = "NT$ ",
                             )
-                            IconButton(onClick = { onDeleteEvent(ev.id) }) {
+                            IconButton(onClick = { eventPendingDelete = ev }) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,
                                     contentDescription = stringResource(R.string.pledge_delete_event_desc),
-                                    tint = colors.textSecondary,
+                                    tint = colors.danger,
                                 )
                             }
                         }
@@ -928,11 +932,84 @@ private fun PledgeLoanDetailBottomSheet(
                         onDeleteLoan()
                     },
                 ) {
-                    Text(stringResource(R.string.pledge_delete_loan), color = colors.loss)
+                    Text(stringResource(R.string.pledge_delete_loan), color = colors.danger)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
+
+    collateralPendingRelease?.let { target ->
+        val sharesDisplay = if (isPrivacyMode) {
+            "••••"
+        } else {
+            target.shares.stripTrailingZeros().toPlainString()
+        }
+        AlertDialog(
+            onDismissRequest = { collateralPendingRelease = null },
+            title = { Text(stringResource(R.string.pledge_release_confirm_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.pledge_release_confirm_msg,
+                        "${target.stockSymbol} ${target.stockName}".trim(),
+                        sharesDisplay,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onReleaseCollateral(target)
+                        collateralPendingRelease = null
+                    },
+                ) {
+                    Text(stringResource(R.string.pledge_release_collateral), color = colors.warning)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { collateralPendingRelease = null }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
+
+    eventPendingDelete?.let { target ->
+        val amountDisplay = if (isPrivacyMode) {
+            "••••••"
+        } else {
+            target.amount.formatFinancial(prefix = "NT$ ")
+        }
+        AlertDialog(
+            onDismissRequest = { eventPendingDelete = null },
+            title = { Text(stringResource(R.string.pledge_delete_event_confirm_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.pledge_delete_event_confirm_msg,
+                        target.date.format(dateFormatter),
+                        target.type.localizedLabel(),
+                        amountDisplay,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteEvent(target.id)
+                        eventPendingDelete = null
+                    },
+                ) {
+                    Text(stringResource(R.string.common_confirm_delete), color = colors.danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { eventPendingDelete = null }) {
                     Text(stringResource(R.string.common_cancel))
                 }
             },
@@ -1465,9 +1542,9 @@ private fun PledgeLoanEventType.localizedLabel(): String = when (this) {
 }
 
 fun PledgeRiskLevel.toBadgeTone(): BadgeTone = when (this) {
-    PledgeRiskLevel.SAFE -> BadgeTone.BRAND
+    PledgeRiskLevel.SAFE -> BadgeTone.SAFE
     PledgeRiskLevel.WARNING -> BadgeTone.WARNING
-    PledgeRiskLevel.CALL -> BadgeTone.LOSS
+    PledgeRiskLevel.CALL -> BadgeTone.DANGER
 }
 
 private fun parsePositiveIntShares(raw: String): BigDecimal? {

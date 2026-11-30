@@ -5,15 +5,16 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -31,30 +32,29 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import tw.com.investlife.R
 import tw.com.investlife.domain.analytics.DonutSliceData
 import tw.com.investlife.ui.components.FinancialText
 import tw.com.investlife.ui.components.PrivacyMaskableText
+import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.math.BigDecimal
 import kotlin.math.atan2
 import kotlin.math.hypot
 
-private val DonutPalette = listOf(
-    Color(0xFFC8B07D), // 香檳刷金 (對應品牌 Logo 右側金柱)
-    Color(0xFFF0E8DA), // 溫潤象牙白 (對應品牌 Logo 左側礦物白柱)
-    Color(0xFF9E824C), // 古銅金 (對應品牌 Logo 流線金帶)
-    Color(0xFFF05A5A), // 朱砂紅
-    Color(0xFF18B87A), // 翡翠綠
-    Color(0xFF7B93A4), // 霧鋼藍
-    Color(0xFFD98A4E), // 暖赤銅
-    Color(0xFF9683B0), // 煙燻紫晶
-)
+private const val OTHER_SLICE_SYMBOL = "__OTHERS__"
 
 /**
  * Compose Canvas 自繪互動式甜甜圈圓餅圖（Donut Chart）：
- * - 點擊扇形區或明細列可觸發彈性放大高亮動畫，並於中心顯示該標的明細
+ * - 自動將第 7 檔以後持股彙整為「其他」，確保圖例與調色盤一一對應
+ * - 繪製與點擊命中測試共用正規化角度，精準不偏移
+ * - 使用高對比色覺友善主題色票，並具備完整無障礙語意描述
  */
 @Composable
 fun HoldingsDonutChart(
@@ -65,36 +65,74 @@ fun HoldingsDonutChart(
     modifier: Modifier = Modifier,
 ) {
     val colors = InvestLifeTheme.colors
+    val palette = colors.chartPalette
     if (slices.isEmpty() || totalAmount <= BigDecimal.ZERO) {
         Text(
-            text = "此維度（$dimensionLabel）目前無持股資料",
+            text = stringResource(R.string.analytics_donut_no_data, dimensionLabel),
             style = InvestLifeTheme.financialTypography.secondaryLabel,
             color = colors.textSecondary,
         )
         return
     }
 
-    var selectedSymbol by remember(slices, dimensionLabel) { mutableStateOf<String?>(null) }
-    val selectedSlice = slices.firstOrNull { it.symbol == selectedSymbol }
-
-    // 預先計算每個扇形區的角度區間（0..360，從 -90° 開始）
-    val sweepAngles = remember(slices) {
-        val raw = slices.map { slice ->
-            (slice.ratioPercent.toPlainString().toFloatOrNull() ?: 0f) * 3.6f
+    val othersCountText = if (slices.size > 7) {
+        stringResource(R.string.analytics_donut_others_count, slices.size - 6)
+    } else {
+        ""
+    }
+    val displaySlices = remember(slices, othersCountText) {
+        if (slices.size <= 7) {
+            slices.mapIndexed { idx, slice -> slice.copy(colorIndex = idx) }
+        } else {
+            val topSix = slices.take(6).mapIndexed { idx, slice -> slice.copy(colorIndex = idx) }
+            val rest = slices.drop(6)
+            val restValue = rest.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.value) }
+            val restRatio = rest.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.ratioPercent) }
+            topSix + DonutSliceData(
+                symbol = OTHER_SLICE_SYMBOL,
+                name = othersCountText,
+                value = restValue,
+                ratioPercent = restRatio,
+                colorIndex = 6,
+            )
         }
-        raw
+    }
+
+    var selectedSymbol by remember(displaySlices, dimensionLabel) { mutableStateOf<String?>(null) }
+    val selectedSlice = displaySlices.firstOrNull { it.symbol == selectedSymbol }
+    val othersLabel = stringResource(R.string.analytics_donut_others)
+
+    // 繪製與點擊命中測試共用正規化後的 360° 扇形角度
+    val normalizedSweeps = remember(displaySlices) {
+        val raw = displaySlices.map { slice ->
+            ((slice.ratioPercent.toPlainString().toFloatOrNull() ?: 0f) * 3.6f).coerceAtLeast(3f)
+        }
+        val total = raw.sum().coerceAtLeast(1f)
+        raw.map { it / total * 360f }
+    }
+
+    val canvasSemantics = remember(displaySlices, dimensionLabel, isPrivacyMode, othersLabel) {
+        if (isPrivacyMode) {
+            "$dimensionLabel 圓餅圖，共 ${displaySlices.size} 項，金額已隱藏"
+        } else {
+            val summary = displaySlices.joinToString("，") { slice ->
+                val title = if (slice.symbol == OTHER_SLICE_SYMBOL) othersLabel else "${slice.symbol} ${slice.name}".trim()
+                "$title ${slice.ratioPercent.formatFinancial(scale = 1)}%"
+            }
+            "$dimensionLabel 圓餅圖：$summary"
+        }
     }
 
     Row(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            modifier = Modifier.size(176.dp),
+            modifier = Modifier.size(156.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val animScales = slices.map { slice ->
+            val animScales = displaySlices.map { slice ->
                 val isSelected = slice.symbol == selectedSymbol
                 val animated by animateFloatAsState(
                     targetValue = if (isSelected) 1.0f else 0.0f,
@@ -109,8 +147,9 @@ fun HoldingsDonutChart(
 
             Canvas(
                 modifier = Modifier
-                    .size(176.dp)
-                    .pointerInput(slices, sweepAngles) {
+                    .size(156.dp)
+                    .clearAndSetSemantics { contentDescription = canvasSemantics }
+                    .pointerInput(displaySlices, normalizedSweeps) {
                         detectTapGestures { tapOffset ->
                             val center = Offset(size.width / 2f, size.height / 2f)
                             val dx = tapOffset.x - center.x
@@ -120,14 +159,13 @@ fun HoldingsDonutChart(
                             val innerLimit = outerLimit * 0.48f
 
                             if (dist in innerLimit..outerLimit) {
-                                // 將 atan2 角度轉換為順時針從 12 點鐘方向起算 (0..360)
                                 val deg = ((Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())) + 450.0) % 360.0).toFloat()
                                 var acc = 0f
                                 var hitSymbol: String? = null
-                                for (i in slices.indices) {
-                                    val sweep = sweepAngles[i]
+                                for (i in displaySlices.indices) {
+                                    val sweep = normalizedSweeps[i]
                                     if (deg >= acc && deg <= acc + sweep) {
-                                        hitSymbol = slices[i].symbol
+                                        hitSymbol = displaySlices[i].symbol
                                         break
                                     }
                                     acc += sweep
@@ -139,8 +177,8 @@ fun HoldingsDonutChart(
                         }
                     },
             ) {
-                val baseStrokePx = 26.dp.toPx()
-                val highlightExtraPx = 7.dp.toPx()
+                val baseStrokePx = 22.dp.toPx()
+                val highlightExtraPx = 6.dp.toPx()
                 val inset = baseStrokePx / 2f + highlightExtraPx + 4.dp.toPx()
                 val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
                 val topLeft = Offset(inset, inset)
@@ -153,14 +191,14 @@ fun HoldingsDonutChart(
                 )
 
                 var startAngle = -90f
-                slices.forEachIndexed { index, slice ->
-                    val sweep = sweepAngles[index].coerceAtLeast(1.5f)
-                    val color = DonutPalette[slice.colorIndex % DonutPalette.size]
+                displaySlices.forEachIndexed { index, slice ->
+                    val sweep = normalizedSweeps[index]
+                    val color = palette[slice.colorIndex % palette.size]
                     val zoomProgress = animScales[index]
                     val dimmedAlpha = if (selectedSymbol == null || slice.symbol == selectedSymbol) {
                         1f
                     } else {
-                        0.38f
+                        0.35f
                     }
 
                     drawArc(
@@ -181,15 +219,26 @@ fun HoldingsDonutChart(
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(horizontal = 24.dp),
+                modifier = Modifier.padding(horizontal = 20.dp),
             ) {
                 Text(
-                    text = selectedSlice?.symbol ?: "合計$dimensionLabel",
+                    text = selectedSlice?.let {
+                        if (it.symbol == OTHER_SLICE_SYMBOL) othersLabel else it.symbol
+                    } ?: stringResource(R.string.analytics_donut_total_prefix, dimensionLabel),
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                     color = colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (selectedSlice != null && selectedSlice.name.isNotBlank()) {
+                    Text(
+                        text = selectedSlice.name,
+                        style = InvestLifeTheme.financialTypography.secondaryLabel,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 PrivacyMaskableText(
                     amount = selectedSlice?.value ?: totalAmount,
                     style = InvestLifeTheme.financialTypography.listValue,
@@ -209,21 +258,31 @@ fun HoldingsDonutChart(
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            slices.take(6).forEach { slice ->
-                val dotColor = DonutPalette[slice.colorIndex % DonutPalette.size]
+            displaySlices.forEach { slice ->
+                val dotColor = palette[slice.colorIndex % palette.size]
                 val isSelected = slice.symbol == selectedSymbol
+                val legendTitle = if (slice.symbol == OTHER_SLICE_SYMBOL) {
+                    "$othersLabel (${slice.name})"
+                } else {
+                    "${slice.symbol} ${slice.name}".trim()
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 44.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(
                             if (isSelected) colors.brandAccentContainer else Color.Transparent,
                         )
-                        .clickable {
-                            selectedSymbol = if (isSelected) null else slice.symbol
-                        }
+                        .selectable(
+                            selected = isSelected,
+                            role = Role.Button,
+                            onClick = {
+                                selectedSymbol = if (isSelected) null else slice.symbol
+                            },
+                        )
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
@@ -240,7 +299,7 @@ fun HoldingsDonutChart(
                                 .background(dotColor),
                         )
                         Text(
-                            text = "${slice.symbol} ${slice.name}".trim(),
+                            text = legendTitle,
                             style = InvestLifeTheme.financialTypography.secondaryLabel,
                             color = colors.textPrimary,
                             maxLines = 1,

@@ -353,6 +353,8 @@ fun AddSellTradeBottomSheet(
         onSuccess: () -> Unit,
         onComplete: () -> Unit,
     ) -> Unit,
+    initialSymbol: String? = null,
+    initialTradeType: TradeType = TradeType.SELL_CASH,
 ) {
     val sellTypes = remember {
         listOf(
@@ -363,7 +365,7 @@ fun AddSellTradeBottomSheet(
         )
     }
 
-    var selectedType by remember { mutableStateOf(TradeType.SELL_CASH) }
+    var selectedType by remember { mutableStateOf(initialTradeType) }
     val eligibleOriginTypes = remember(selectedType) {
         when (selectedType) {
             TradeType.SELL_CASH -> setOf(
@@ -387,7 +389,13 @@ fun AddSellTradeBottomSheet(
         }
     }
 
-    var selectedSymbol by remember { mutableStateOf(typeFilteredHoldings.firstOrNull()?.stockSymbol) }
+    var selectedSymbol by remember {
+        mutableStateOf(
+            initialSymbol
+                ?.let { sym -> typeFilteredHoldings.firstOrNull { it.stockSymbol.equals(sym, ignoreCase = true) }?.stockSymbol }
+                ?: typeFilteredHoldings.firstOrNull()?.stockSymbol,
+        )
+    }
     LaunchedEffect(typeFilteredHoldings) {
         if (selectedSymbol == null || typeFilteredHoldings.none { it.stockSymbol == selectedSymbol }) {
             selectedSymbol = typeFilteredHoldings.firstOrNull()?.stockSymbol
@@ -690,7 +698,7 @@ fun AddSellTradeBottomSheet(
                         pledgedShares.stripTrailingZeros().toPlainString(),
                     ),
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
-                    color = colors.loss,
+                    color = colors.warning,
                 )
             }
 

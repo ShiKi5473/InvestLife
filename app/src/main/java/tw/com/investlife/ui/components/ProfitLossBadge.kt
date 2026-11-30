@@ -31,6 +31,8 @@ enum class BadgeTone {
     FLAT,
     WARNING,
     BRAND,
+    SAFE,
+    DANGER,
 }
 
 /**
@@ -131,5 +133,7 @@ private fun resolveBadgeColors(tone: BadgeTone): Pair<Color, Color> {
         BadgeTone.FLAT -> colors.flat to colors.flatContainer
         BadgeTone.WARNING -> colors.warning to colors.warningContainer
         BadgeTone.BRAND -> colors.brandAccent to colors.brandAccentContainer
+        BadgeTone.SAFE -> colors.safe to colors.safeContainer
+        BadgeTone.DANGER -> colors.danger to colors.dangerContainer
     }
 }

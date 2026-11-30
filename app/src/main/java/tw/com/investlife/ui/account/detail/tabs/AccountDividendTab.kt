@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -49,6 +50,7 @@ import tw.com.investlife.ui.components.FinancialText
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
+import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.math.BigDecimal
 import java.time.Instant
@@ -67,6 +69,7 @@ fun AccountDividendTab(
     val spacing = InvestLifeTheme.spacing
     val colors = InvestLifeTheme.colors
     val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
+    var dividendPendingDelete by remember { mutableStateOf<Dividend?>(null) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -153,11 +156,11 @@ fun AccountDividendTab(
                                     tint = colors.textSecondary,
                                 )
                             }
-                            IconButton(onClick = { onDeleteDividend(div.id) }) {
+                            IconButton(onClick = { dividendPendingDelete = div }) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,
                                     contentDescription = "刪除股利",
-                                    tint = colors.textMuted,
+                                    tint = colors.danger,
                                 )
                             }
                         }
@@ -257,6 +260,44 @@ fun AccountDividendTab(
             Spacer(modifier = Modifier.height(72.dp))
         }
     }
+
+    dividendPendingDelete?.let { target ->
+        val stockLabel = "${target.stockSymbol} ${target.stockName}".trim()
+        val amountDisplay = if (isPrivacyMode) {
+            "••••••"
+        } else {
+            target.netCash.formatFinancial(prefix = "NT$ ")
+        }
+        AlertDialog(
+            onDismissRequest = { dividendPendingDelete = null },
+            title = { Text(stringResource(R.string.dividend_delete_confirm_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.dividend_delete_confirm_msg,
+                        stockLabel,
+                        target.payDate.format(dateFormatter),
+                        amountDisplay,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteDividend(target.id)
+                        dividendPendingDelete = null
+                    },
+                ) {
+                    Text(stringResource(R.string.common_confirm_delete), color = colors.danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { dividendPendingDelete = null }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -273,13 +314,16 @@ fun DividendEditorBottomSheet(
         overrideNhiFee: BigDecimal?,
     ) -> DividendCalculationResult,
     onSave: (Dividend) -> Unit,
+    initialSymbol: String = "",
+    initialName: String = "",
+    initialHeldShares: BigDecimal? = null,
 ) {
-    var symbolInput by remember { mutableStateOf(initialDividend?.stockSymbol.orEmpty()) }
-    var nameInput by remember { mutableStateOf(initialDividend?.stockName.orEmpty()) }
+    var symbolInput by remember { mutableStateOf(initialDividend?.stockSymbol ?: initialSymbol) }
+    var nameInput by remember { mutableStateOf(initialDividend?.stockName ?: initialName) }
     var exDate by remember { mutableStateOf(initialDividend?.exDate ?: LocalDate.now()) }
     var payDate by remember { mutableStateOf(initialDividend?.payDate ?: LocalDate.now().plusWeeks(3)) }
     var heldSharesInput by remember {
-        mutableStateOf(initialDividend?.heldShares?.stripTrailingZeros()?.toPlainString() ?: "1000")
+        mutableStateOf((initialDividend?.heldShares ?: initialHeldShares)?.stripTrailingZeros()?.toPlainString() ?: "1000")
     }
     var cashPerShareInput by remember {
         mutableStateOf(initialDividend?.cashPerShare?.stripTrailingZeros()?.toPlainString() ?: "0")
@@ -488,7 +532,7 @@ fun DividendEditorBottomSheet(
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                         color = colors.textSecondary,
                     )
-                    FinancialText(
+                    PrivacyMaskableText(
                         amount = calc.netCash,
                         style = InvestLifeTheme.financialTypography.cardMetric,
                         color = colors.brandAccent,
@@ -501,7 +545,7 @@ fun DividendEditorBottomSheet(
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                         color = colors.textSecondary,
                     )
-                    FinancialText(
+                    PrivacyMaskableText(
                         amount = calc.stockSharesReceived,
                         style = InvestLifeTheme.financialTypography.cardMetric,
                         scale = 2,

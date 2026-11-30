@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -36,6 +37,9 @@ import tw.com.investlife.R
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.ui.account.detail.tabs.toBadgeTone
 import tw.com.investlife.ui.components.BadgeTone
+import tw.com.investlife.ui.components.EmptyStateCard
+import tw.com.investlife.ui.components.ErrorStateCard
+import tw.com.investlife.ui.components.LoadingStateCard
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
@@ -92,125 +96,141 @@ fun PledgeOverviewScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
         ) {
-            item(key = "overview_hero", contentType = "OverviewHero") {
-                MetricCard(
-                    title = stringResource(R.string.pledge_overview_summary_title),
-                    featured = true,
-                    headerTrailing = {
-                        ProfitLossBadge(
-                            text = uiState.weightedMaintenanceRatioPercent?.let { "${it.toPlainString()}%" }
-                                ?: stringResource(R.string.pledge_ratio_placeholder),
-                            tone = uiState.overallRiskLevel.toBadgeTone(),
-                            isMasked = false,
-                        )
-                    },
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.pledge_total_outstanding),
-                                style = InvestLifeTheme.financialTypography.secondaryLabel,
-                                color = colors.textSecondary,
-                            )
-                            PrivacyMaskableText(
-                                amount = uiState.totalOutstandingPrincipal,
-                                style = InvestLifeTheme.financialTypography.primaryAsset,
-                                isMasked = uiState.isPrivacyMode,
-                                prefix = "NT$ ",
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            horizontalAlignment = Alignment.End,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.pledge_total_collateral_mv),
-                                style = InvestLifeTheme.financialTypography.secondaryLabel,
-                                color = colors.textSecondary,
-                            )
-                            PrivacyMaskableText(
-                                amount = uiState.totalCollateralMarketValue,
-                                style = InvestLifeTheme.financialTypography.cardMetric,
-                                isMasked = uiState.isPrivacyMode,
-                                prefix = "NT$ ",
-                            )
-                        }
+            when {
+                uiState.isLoading -> {
+                    item(key = "overview_loading", contentType = "LoadingState") {
+                        LoadingStateCard()
                     }
                 }
-            }
 
-            if (uiState.alertSummaries.isNotEmpty()) {
-                item(key = "overview_alerts", contentType = "AlertsCard") {
-                    MetricCard(title = stringResource(R.string.pledge_alert_section_title)) {
-                        uiState.alertSummaries.forEach { (accountName, summary) ->
-                            val loan = summary.loan
+                uiState.errorMessage != null -> {
+                    item(key = "overview_error", contentType = "ErrorState") {
+                        ErrorStateCard(
+                            title = stringResource(R.string.common_error_title),
+                            message = uiState.errorMessage,
+                        )
+                    }
+                }
+
+                uiState.accountGroups.isEmpty() -> {
+                    item(key = "overview_empty", contentType = "EmptyState") {
+                        EmptyStateCard(
+                            title = stringResource(R.string.pledge_empty_title),
+                            description = stringResource(R.string.pledge_overview_empty),
+                            icon = Icons.Rounded.Lock,
+                        )
+                    }
+                }
+
+                else -> {
+                    item(key = "overview_hero", contentType = "OverviewHero") {
+                        MetricCard(
+                            title = stringResource(R.string.pledge_overview_summary_title),
+                            featured = true,
+                            headerTrailing = {
+                                ProfitLossBadge(
+                                    text = uiState.weightedMaintenanceRatioPercent?.let { "${it.toPlainString()}%" }
+                                        ?: stringResource(R.string.pledge_ratio_placeholder),
+                                    tone = uiState.overallRiskLevel.toBadgeTone(),
+                                    isMasked = false,
+                                )
+                            },
+                        ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "$accountName · ${loan.lender}",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = colors.textPrimary,
+                                        text = stringResource(R.string.pledge_total_outstanding),
+                                        style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                        color = colors.textSecondary,
                                     )
-                                    val detail = buildList {
-                                        summary.maintenanceRatioPercent?.let { add("維持率 ${it.toPlainString()}%") }
-                                        summary.daysToMaturity?.takeIf { it in 0L..7L }?.let {
-                                            add("剩 $it 天到期 (${loan.maturityDate?.format(dateFormatter)})")
-                                        }
-                                    }.joinToString(" · ")
-                                    if (detail.isNotEmpty()) {
-                                        Text(
-                                            text = detail,
-                                            style = InvestLifeTheme.financialTypography.secondaryLabel,
-                                            color = colors.textSecondary,
-                                        )
-                                    }
+                                    PrivacyMaskableText(
+                                        amount = uiState.totalOutstandingPrincipal,
+                                        style = InvestLifeTheme.financialTypography.primaryAsset,
+                                        isMasked = uiState.isPrivacyMode,
+                                        prefix = "NT$ ",
+                                    )
                                 }
-                                ProfitLossBadge(
-                                    text = if (summary.daysToMaturity != null && summary.daysToMaturity in 0L..7L &&
-                                        summary.riskLevel == tw.com.investlife.domain.model.PledgeRiskLevel.SAFE
-                                    ) {
-                                        stringResource(R.string.pledge_maturing_soon_badge)
-                                    } else {
-                                        summary.maintenanceRatioPercent?.let { "${it.toPlainString()}%" }
-                                            ?: stringResource(R.string.pledge_ratio_placeholder)
-                                    },
-                                    tone = if (summary.riskLevel == tw.com.investlife.domain.model.PledgeRiskLevel.SAFE) {
-                                        BadgeTone.WARNING
-                                    } else {
-                                        summary.riskLevel.toBadgeTone()
-                                    },
-                                    isMasked = false,
-                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.End,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.pledge_total_collateral_mv),
+                                        style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                        color = colors.textSecondary,
+                                    )
+                                    PrivacyMaskableText(
+                                        amount = uiState.totalCollateralMarketValue,
+                                        style = InvestLifeTheme.financialTypography.cardMetric,
+                                        isMasked = uiState.isPrivacyMode,
+                                        prefix = "NT$ ",
+                                    )
+                                }
                             }
-                            HorizontalDivider(color = colors.cardBorder)
                         }
                     }
-                }
-            }
 
-            if (uiState.accountGroups.isEmpty() && !uiState.isLoading) {
-                item(key = "overview_empty", contentType = "EmptyState") {
-                    MetricCard(title = stringResource(R.string.pledge_empty_title)) {
-                        Text(
-                            text = stringResource(R.string.pledge_overview_empty),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textSecondary,
-                        )
+                    if (uiState.alertSummaries.isNotEmpty()) {
+                        item(key = "overview_alerts", contentType = "AlertsCard") {
+                            MetricCard(title = stringResource(R.string.pledge_alert_section_title)) {
+                                uiState.alertSummaries.forEach { (accountName, summary) ->
+                                    val loan = summary.loan
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "$accountName · ${loan.lender}",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = colors.textPrimary,
+                                            )
+                                            val detail = buildList {
+                                                summary.maintenanceRatioPercent?.let { add("維持率 ${it.toPlainString()}%") }
+                                                summary.daysToMaturity?.takeIf { it in 0L..7L }?.let {
+                                                    add("剩 $it 天到期 (${loan.maturityDate?.format(dateFormatter)})")
+                                                }
+                                            }.joinToString(" · ")
+                                            if (detail.isNotEmpty()) {
+                                                Text(
+                                                    text = detail,
+                                                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                                    color = colors.textSecondary,
+                                                )
+                                            }
+                                        }
+                                        ProfitLossBadge(
+                                            text = if (summary.daysToMaturity != null && summary.daysToMaturity in 0L..7L &&
+                                                summary.riskLevel == tw.com.investlife.domain.model.PledgeRiskLevel.SAFE
+                                            ) {
+                                                stringResource(R.string.pledge_maturing_soon_badge)
+                                            } else {
+                                                summary.maintenanceRatioPercent?.let { "${it.toPlainString()}%" }
+                                                    ?: stringResource(R.string.pledge_ratio_placeholder)
+                                            },
+                                            tone = if (summary.riskLevel == tw.com.investlife.domain.model.PledgeRiskLevel.SAFE) {
+                                                BadgeTone.WARNING
+                                            } else {
+                                                summary.riskLevel.toBadgeTone()
+                                            },
+                                            isMasked = false,
+                                        )
+                                    }
+                                    HorizontalDivider(color = colors.cardBorder)
+                                }
+                            }
+                        }
                     }
-                }
-            } else {
-                items(
-                    items = uiState.accountGroups,
-                    key = { grp -> "pledge_group_${grp.accountId}" },
-                    contentType = { "AccountPledgeGroup" },
-                ) { grp ->
+
+                    items(
+                        items = uiState.accountGroups,
+                        key = { grp -> "pledge_group_${grp.accountId}" },
+                        contentType = { "AccountPledgeGroup" },
+                    ) { grp ->
                     Surface(
                         onClick = { onOpenAccountPledge(grp.accountId) },
                         modifier = Modifier.fillMaxWidth(),
@@ -286,9 +306,11 @@ fun PledgeOverviewScreen(
                                 }
                             }
                         }
+                        }
                     }
                 }
             }
         }
     }
 }
+

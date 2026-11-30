@@ -1,14 +1,18 @@
 package tw.com.investlife.ui.analytics.charts
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -19,7 +23,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.patrykandpatrick.vico.compose.cartesian.CartesianChartHost
 import com.patrykandpatrick.vico.compose.cartesian.axis.rememberBottom
@@ -45,15 +53,20 @@ import com.patrykandpatrick.vico.core.cartesian.layer.LineCartesianLayer
 import com.patrykandpatrick.vico.core.cartesian.marker.CartesianMarker
 import com.patrykandpatrick.vico.core.cartesian.marker.CartesianMarkerVisibilityListener
 import com.patrykandpatrick.vico.core.cartesian.marker.ColumnCartesianLayerMarkerTarget
-import com.patrykandpatrick.vico.core.cartesian.marker.LineCartesianLayerMarkerTarget
 import com.patrykandpatrick.vico.core.cartesian.marker.DefaultCartesianMarker
+import com.patrykandpatrick.vico.core.cartesian.marker.LineCartesianLayerMarkerTarget
 import com.patrykandpatrick.vico.core.common.data.ExtraStore
 import com.patrykandpatrick.vico.core.common.shape.CorneredShape
+import tw.com.investlife.R
 import tw.com.investlife.domain.analytics.AnalyticsSeriesPoint
+import tw.com.investlife.ui.components.BadgeTone
 import tw.com.investlife.ui.components.FinancialText
 import tw.com.investlife.ui.components.PrivacyMaskableText
+import tw.com.investlife.ui.components.ProfitLossBadge
+import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.math.BigDecimal
+import java.math.RoundingMode
 import kotlin.math.abs
 import kotlin.math.round
 
@@ -83,12 +96,42 @@ internal fun formatAnalyticsMarkerLabel(
     return if (isPrivacyMode) {
         "${point.fullDateLabel} ••••••"
     } else {
-        "${point.fullDateLabel}  $primaryLabel NT$ ${point.value.toPlainString()}"
+        "${point.fullDateLabel}  $primaryLabel NT$ ${point.value.formatFinancial()}"
     }
 }
 
+internal fun formatCompactTwdAxisValue(value: Double): String {
+    if (value.isNaN() || value.isInfinite()) return "0"
+    val absVal = abs(value)
+    val sign = if (value < 0) "-" else ""
+    return when {
+        absVal >= 100_000_000.0 -> {
+            val yi = absVal / 100_000_000.0
+            val bd = BigDecimal.valueOf(yi).setScale(1, RoundingMode.HALF_UP).stripTrailingZeros()
+            "$sign${bd.toPlainString()}億"
+        }
+        absVal >= 1_000_000.0 -> {
+            val wan = round(absVal / 10_000.0).toLong()
+            "$sign${BigDecimal.valueOf(wan).formatFinancial()}萬"
+        }
+        absVal >= 10_000.0 -> {
+            val wan = absVal / 10_000.0
+            val bd = BigDecimal.valueOf(wan).setScale(1, RoundingMode.HALF_UP).stripTrailingZeros()
+            "$sign${bd.toPlainString()}萬"
+        }
+        else -> BigDecimal.valueOf(round(value).toLong()).formatFinancial()
+    }
+}
+
+private fun computeBottomAxisSpacing(count: Int): Int = when {
+    count <= 6 -> 1
+    count <= 12 -> 2
+    count <= 24 -> 4
+    else -> (count / 6).coerceAtLeast(1)
+}
+
 /**
- * Vico 期間資金長條圖（點擊／拖曳資料點顯示精確日期與金額浮動 Tooltip）
+ * Vico 期間資金長條圖（區分淨流入／淨流出語意色，固定高度查價列避免滑動跳動）
  */
 @Composable
 fun PeriodFundsColumnChart(
@@ -99,7 +142,7 @@ fun PeriodFundsColumnChart(
     val colors = InvestLifeTheme.colors
     if (points.isEmpty()) {
         Text(
-            text = "暫無期間資金資料",
+            text = stringResource(R.string.analytics_funds_no_data),
             style = InvestLifeTheme.financialTypography.secondaryLabel,
             color = colors.textSecondary,
         )
@@ -112,7 +155,8 @@ fun PeriodFundsColumnChart(
     LaunchedEffect(points) {
         modelProducer.runTransaction {
             columnSeries {
-                series(points.map { it.value.toDouble() })
+                series(points.map { if (it.value.signum() >= 0) it.value.toDouble() else 0.0 })
+                series(points.map { if (it.value.signum() < 0) it.value.toDouble() else 0.0 })
             }
             extras { extraStore ->
                 extraStore[AnalyticsPointsExtraKey] = points
@@ -131,13 +175,14 @@ fun PeriodFundsColumnChart(
     }
     val startAxisFormatter = remember(isPrivacyMode) {
         CartesianValueFormatter { _, value, _ ->
-            if (isPrivacyMode) "••" else value.toLong().toString()
+            if (isPrivacyMode) "••" else formatCompactTwdAxisValue(value)
         }
     }
 
+    val flowTitle = stringResource(R.string.analytics_funds_period_flow_label)
     val marker = rememberAnalyticsMarker(
         points = points,
-        primaryLabel = "期間淨流入",
+        primaryLabel = flowTitle,
         isPrivacyMode = isPrivacyMode,
     )
 
@@ -159,27 +204,73 @@ fun PeriodFundsColumnChart(
         }
     }
 
+    val activePoint = highlightedIndex?.let { points.getOrNull(it) } ?: points.last()
+    val isUserSelected = highlightedIndex != null && points.getOrNull(highlightedIndex!!) != null
+    val xSpacing = remember(points.size) { computeBottomAxisSpacing(points.size) }
+    val chartAccessibilitySummary = remember(points, isPrivacyMode, flowTitle) {
+        if (isPrivacyMode) {
+            "$flowTitle 圖表，共 ${points.size} 期，金額已隱藏"
+        } else {
+            val minVal = points.minOf { it.value }.formatFinancial(prefix = "NT$ ")
+            val maxVal = points.maxOf { it.value }.formatFinancial(prefix = "NT$ ")
+            val latest = points.last()
+            "$flowTitle 圖表，共 ${points.size} 期，範圍 $minVal 至 $maxVal，最新 ${latest.fullDateLabel} ${latest.value.formatFinancial(prefix = "NT$ ")}"
+        }
+    }
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        ChartTooltipBanner(
-            point = highlightedIndex?.let { points.getOrNull(it) },
-            primaryTitle = "期間淨資金",
+        ChartInfoBanner(
+            point = activePoint,
+            isSelected = isUserSelected,
+            primaryTitle = flowTitle,
             secondaryTitle = null,
             isPrivacyMode = isPrivacyMode,
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LegendDotLabel(
+                    color = colors.brandAccent,
+                    label = stringResource(R.string.analytics_chart_legend_inflow),
+                )
+                LegendDotLabel(
+                    color = colors.warning,
+                    label = stringResource(R.string.analytics_chart_legend_outflow),
+                )
+            }
+            Text(
+                text = stringResource(R.string.analytics_chart_unit_twd),
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.textSecondary,
+            )
+        }
+
+        val inflowColumn = rememberLineComponent(
+            fill = fill(colors.brandAccent),
+            thickness = 14.dp,
+            shape = CorneredShape.rounded(topLeftPercent = 30, topRightPercent = 30),
+        )
+        val outflowColumn = rememberLineComponent(
+            fill = fill(colors.warning),
+            thickness = 14.dp,
+            shape = CorneredShape.rounded(bottomLeftPercent = 30, bottomRightPercent = 30),
         )
 
         CartesianChartHost(
             chart = rememberCartesianChart(
                 rememberColumnCartesianLayer(
-                    columnProvider = ColumnCartesianLayer.ColumnProvider.series(
-                        rememberLineComponent(
-                            fill = fill(colors.brandAccent),
-                            thickness = 14.dp,
-                            shape = CorneredShape.rounded(topLeftPercent = 30, topRightPercent = 30),
-                        ),
-                    ),
+                    columnProvider = ColumnCartesianLayer.ColumnProvider.series(inflowColumn, outflowColumn),
+                    mergeMode = { ColumnCartesianLayer.MergeMode.Stacked },
                 ),
                 startAxis = VerticalAxis.rememberStart(
                     label = rememberTextComponent(color = colors.textSecondary),
@@ -188,6 +279,9 @@ fun PeriodFundsColumnChart(
                 bottomAxis = HorizontalAxis.rememberBottom(
                     label = rememberTextComponent(color = colors.textSecondary),
                     valueFormatter = bottomFormatter,
+                    itemPlacer = remember(xSpacing) {
+                        HorizontalAxis.ItemPlacer.aligned(spacing = { xSpacing })
+                    },
                 ),
                 marker = marker,
                 markerVisibilityListener = markerListener,
@@ -195,13 +289,14 @@ fun PeriodFundsColumnChart(
             modelProducer = modelProducer,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(210.dp),
+                .height(210.dp)
+                .semantics { contentDescription = chartAccessibilitySummary },
         )
     }
 }
 
 /**
- * Vico 面積折線圖（支援單線累積資金與雙線總市值／歷史損益對照，含浮動 Tooltip）
+ * Vico 面積折線圖（支援單線累積資金與雙指標切換檢視：獨立 Y 軸量級避免損益被市值壓扁）
  */
 @Composable
 fun AnalyticsAreaLineChart(
@@ -216,7 +311,7 @@ fun AnalyticsAreaLineChart(
     val colors = InvestLifeTheme.colors
     if (points.isEmpty()) {
         Text(
-            text = "暫無趨勢資料",
+            text = stringResource(R.string.analytics_trend_no_data),
             style = InvestLifeTheme.financialTypography.secondaryLabel,
             color = colors.textSecondary,
         )
@@ -226,14 +321,17 @@ fun AnalyticsAreaLineChart(
     val modelProducer = remember { CartesianChartModelProducer() }
     var highlightedIndex by remember(points) { mutableStateOf<Int?>(null) }
     val showSecondary = secondaryTitle != null && points.any { it.secondaryValue.signum() != 0 }
+    var showSecondarySeries by remember(points, showSecondary) { mutableStateOf(false) }
+    val plottingSecondary = showSecondary && showSecondarySeries
 
-    LaunchedEffect(points, showSecondary) {
+    LaunchedEffect(points, plottingSecondary) {
         modelProducer.runTransaction {
             lineSeries {
-                series(points.map { it.value.toDouble() })
-                if (showSecondary) {
-                    series(points.map { it.secondaryValue.toDouble() })
-                }
+                series(
+                    points.map {
+                        if (plottingSecondary) it.secondaryValue.toDouble() else it.value.toDouble()
+                    },
+                )
             }
             extras { extraStore ->
                 extraStore[AnalyticsPointsExtraKey] = points
@@ -252,14 +350,16 @@ fun AnalyticsAreaLineChart(
     }
     val startAxisFormatter = remember(isPrivacyMode) {
         CartesianValueFormatter { _, value, _ ->
-            if (isPrivacyMode) "••" else value.toLong().toString()
+            if (isPrivacyMode) "••" else formatCompactTwdAxisValue(value)
         }
     }
 
+    val activeMetricLabel = if (plottingSecondary) secondaryTitle else primaryTitle
     val marker = rememberAnalyticsMarker(
         points = points,
-        primaryLabel = primaryTitle,
+        primaryLabel = activeMetricLabel,
         isPrivacyMode = isPrivacyMode,
+        useSecondaryValue = plottingSecondary,
     )
 
     val markerListener = remember(points) {
@@ -280,35 +380,87 @@ fun AnalyticsAreaLineChart(
         }
     }
 
-    val primaryLine = LineCartesianLayer.rememberLine(
-        fill = LineCartesianLayer.LineFill.single(fill(primaryColor)),
+    val activeLineColor = if (!plottingSecondary) {
+        primaryColor
+    } else {
+        when (points.last().secondaryValue.signum().compareTo(0)) {
+            1 -> colors.profit
+            -1 -> colors.loss
+            else -> colors.flat
+        }
+    }
+
+    val activeLine = LineCartesianLayer.rememberLine(
+        fill = LineCartesianLayer.LineFill.single(fill(activeLineColor)),
         areaFill = LineCartesianLayer.AreaFill.single(
-            fill(primaryColor.copy(alpha = 0.20f)),
+            fill(activeLineColor.copy(alpha = 0.20f)),
         ),
     )
-    val secondaryLine = LineCartesianLayer.rememberLine(
-        fill = LineCartesianLayer.LineFill.single(fill(secondaryColor)),
-    )
+
+    val activePoint = highlightedIndex?.let { points.getOrNull(it) } ?: points.last()
+    val isUserSelected = highlightedIndex != null && points.getOrNull(highlightedIndex!!) != null
+    val xSpacing = remember(points.size) { computeBottomAxisSpacing(points.size) }
+    val chartAccessibilitySummary = remember(points, isPrivacyMode, activeMetricLabel, plottingSecondary) {
+        if (isPrivacyMode) {
+            "$activeMetricLabel 趨勢圖，共 ${points.size} 筆，金額已隱藏"
+        } else {
+            val values = points.map { if (plottingSecondary) it.secondaryValue else it.value }
+            val minVal = values.min().formatFinancial(prefix = "NT$ ")
+            val maxVal = values.max().formatFinancial(prefix = "NT$ ")
+            val latest = points.last()
+            val latestVal = (if (plottingSecondary) latest.secondaryValue else latest.value)
+                .formatFinancial(prefix = "NT$ ")
+            "$activeMetricLabel 趨勢圖，共 ${points.size} 筆，範圍 $minVal 至 $maxVal，最新 ${latest.fullDateLabel} $latestVal"
+        }
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        ChartTooltipBanner(
-            point = highlightedIndex?.let { points.getOrNull(it) },
+        ChartInfoBanner(
+            point = activePoint,
+            isSelected = isUserSelected,
             primaryTitle = primaryTitle,
             secondaryTitle = if (showSecondary) secondaryTitle else null,
             isPrivacyMode = isPrivacyMode,
         )
 
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (showSecondary) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilterChip(
+                        selected = !showSecondarySeries,
+                        onClick = { showSecondarySeries = false },
+                        label = { Text(primaryTitle) },
+                    )
+                    FilterChip(
+                        selected = showSecondarySeries,
+                        onClick = { showSecondarySeries = true },
+                        label = { Text(secondaryTitle) },
+                    )
+                }
+            } else {
+                LegendDotLabel(color = activeLineColor, label = primaryTitle)
+            }
+            Text(
+                text = stringResource(R.string.analytics_chart_unit_twd),
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.textSecondary,
+            )
+        }
+
         CartesianChartHost(
             chart = rememberCartesianChart(
                 rememberLineCartesianLayer(
-                    lineProvider = if (showSecondary) {
-                        LineCartesianLayer.LineProvider.series(primaryLine, secondaryLine)
-                    } else {
-                        LineCartesianLayer.LineProvider.series(primaryLine)
-                    },
+                    lineProvider = LineCartesianLayer.LineProvider.series(activeLine),
                 ),
                 startAxis = VerticalAxis.rememberStart(
                     label = rememberTextComponent(color = colors.textSecondary),
@@ -317,6 +469,9 @@ fun AnalyticsAreaLineChart(
                 bottomAxis = HorizontalAxis.rememberBottom(
                     label = rememberTextComponent(color = colors.textSecondary),
                     valueFormatter = bottomFormatter,
+                    itemPlacer = remember(xSpacing) {
+                        HorizontalAxis.ItemPlacer.aligned(spacing = { xSpacing })
+                    },
                 ),
                 marker = marker,
                 markerVisibilityListener = markerListener,
@@ -324,7 +479,8 @@ fun AnalyticsAreaLineChart(
             modelProducer = modelProducer,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(210.dp),
+                .height(210.dp)
+                .semantics { contentDescription = chartAccessibilitySummary },
         )
     }
 }
@@ -334,22 +490,33 @@ private fun rememberAnalyticsMarker(
     points: List<AnalyticsSeriesPoint>,
     primaryLabel: String,
     isPrivacyMode: Boolean,
+    useSecondaryValue: Boolean = false,
 ): DefaultCartesianMarker {
     val colors = InvestLifeTheme.colors
-    val formatter = remember(points, primaryLabel, isPrivacyMode) {
+    val formatter = remember(points, primaryLabel, isPrivacyMode, useSecondaryValue) {
         DefaultCartesianMarker.ValueFormatter { context, targets ->
             val xIndex = when (val first = targets.firstOrNull()) {
                 is ColumnCartesianLayerMarkerTarget -> first.columns.firstOrNull()?.entry?.x?.let { round(it).toInt() }
                 is LineCartesianLayerMarkerTarget -> first.points.firstOrNull()?.entry?.x?.let { round(it).toInt() }
                 else -> null
             }
-            formatAnalyticsMarkerLabel(
-                modelPoints = context.model.extraStore.getOrNull(AnalyticsPointsExtraKey),
-                fallbackPoints = points,
-                xIndex = xIndex,
-                primaryLabel = primaryLabel,
-                isPrivacyMode = isPrivacyMode,
-            )
+            if (!useSecondaryValue) {
+                formatAnalyticsMarkerLabel(
+                    modelPoints = context.model.extraStore.getOrNull(AnalyticsPointsExtraKey),
+                    fallbackPoints = points,
+                    xIndex = xIndex,
+                    primaryLabel = primaryLabel,
+                    isPrivacyMode = isPrivacyMode,
+                )
+            } else {
+                val activePoints = context.model.extraStore.getOrNull(AnalyticsPointsExtraKey) ?: points
+                val point = xIndex?.let { activePoints.getOrNull(it) } ?: return@ValueFormatter " "
+                if (isPrivacyMode) {
+                    "${point.fullDateLabel} ••••••"
+                } else {
+                    "${point.fullDateLabel}  $primaryLabel NT$ ${point.secondaryValue.formatFinancial()}"
+                }
+            }
         }
     }
 
@@ -368,50 +535,85 @@ private fun rememberAnalyticsMarker(
 }
 
 @Composable
-private fun ChartTooltipBanner(
-    point: AnalyticsSeriesPoint?,
+private fun LegendDotLabel(
+    color: Color,
+    label: String,
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(color),
+        )
+        Text(
+            text = label,
+            style = InvestLifeTheme.financialTypography.secondaryLabel,
+            color = InvestLifeTheme.colors.textSecondary,
+        )
+    }
+}
+
+@Composable
+private fun ChartInfoBanner(
+    point: AnalyticsSeriesPoint,
+    isSelected: Boolean,
     primaryTitle: String,
     secondaryTitle: String?,
     isPrivacyMode: Boolean,
 ) {
     val colors = InvestLifeTheme.colors
-    AnimatedVisibility(visible = point != null) {
-        if (point != null) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                color = colors.surfaceElevated,
-                border = BorderStroke(1.dp, colors.brandAccent.copy(alpha = 0.45f)),
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = colors.surfaceElevated,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isSelected) colors.brandAccent.copy(alpha = 0.65f) else colors.cardBorder,
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FinancialText(
-                        text = point.fullDateLabel,
+                ProfitLossBadge(
+                    text = stringResource(
+                        if (isSelected) R.string.analytics_chart_selected_tag else R.string.analytics_chart_latest_tag,
+                    ),
+                    tone = if (isSelected) BadgeTone.BRAND else BadgeTone.FLAT,
+                    isMasked = false,
+                )
+                FinancialText(
+                    text = point.fullDateLabel,
+                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                    color = if (isSelected) colors.brandAccent else colors.textPrimary,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                PrivacyMaskableText(
+                    amount = point.value,
+                    style = InvestLifeTheme.financialTypography.listValue,
+                    isMasked = isPrivacyMode,
+                    prefix = "$primaryTitle NT$ ",
+                )
+                if (secondaryTitle != null) {
+                    PrivacyMaskableText(
+                        amount = point.secondaryValue,
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
-                        color = colors.brandAccent,
+                        trendColoring = true,
+                        isMasked = isPrivacyMode,
+                        prefix = "$secondaryTitle NT$ ",
                     )
-                    Column(horizontalAlignment = Alignment.End) {
-                        PrivacyMaskableText(
-                            amount = point.value,
-                            style = InvestLifeTheme.financialTypography.listValue,
-                            isMasked = isPrivacyMode,
-                            prefix = "$primaryTitle NT$ ",
-                        )
-                        if (secondaryTitle != null) {
-                            PrivacyMaskableText(
-                                amount = point.secondaryValue,
-                                style = InvestLifeTheme.financialTypography.secondaryLabel,
-                                trendColoring = true,
-                                isMasked = isPrivacyMode,
-                                prefix = "$secondaryTitle NT$ ",
-                            )
-                        }
-                    }
                 }
             }
         }

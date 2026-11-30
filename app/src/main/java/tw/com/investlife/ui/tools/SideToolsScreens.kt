@@ -519,7 +519,7 @@ fun SettingsScreen(
                         onClick = { showWipeDialog = true },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.profit),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.danger),
                     ) {
                         Icon(Icons.Rounded.DeleteForever, contentDescription = null)
                         Text(" 一鍵清除所有帳戶資料")
@@ -542,7 +542,13 @@ fun SettingsScreen(
                 )
             },
             confirmButton = {
-                Button(onClick = viewModel::confirmRestoreBackup) {
+                Button(
+                    onClick = viewModel::confirmRestoreBackup,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.danger,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
                     Text("確認覆寫還原")
                 }
             },
@@ -578,7 +584,10 @@ fun SettingsScreen(
                         showWipeDialog = false
                     },
                     enabled = confirmText.trim() == "DELETE",
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.profit),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.danger,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
                 ) {
                     Text("確認清除")
                 }

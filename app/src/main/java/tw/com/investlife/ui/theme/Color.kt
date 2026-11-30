@@ -80,6 +80,45 @@ val StockFlatDarkContainer = StockFlatDark.copy(alpha = 0.12f)
 val StockFlatLight = Color(0xFF756E63)
 val StockFlatLightContainer = StockFlatLight.copy(alpha = 0.12f)
 
+// =============================================================================
+// 系統狀態與危險操作語意色（與台股紅漲綠跌分離，避免「綠＝斷頭／危險＝獲利」混淆）
+// =============================================================================
+val StatusDangerDark = Color(0xFFE5484D)
+val StatusDangerDarkContainer = StatusDangerDark.copy(alpha = 0.14f)
+val StatusDangerLight = Color(0xFFC62828)
+val StatusDangerLightContainer = StatusDangerLight.copy(alpha = 0.12f)
+
+val StatusSafeDark = Color(0xFF2ECC8B)
+val StatusSafeDarkContainer = StatusSafeDark.copy(alpha = 0.14f)
+val StatusSafeLight = Color(0xFF1B7F4E)
+val StatusSafeLightContainer = StatusSafeLight.copy(alpha = 0.12f)
+
+// =============================================================================
+// 圖表專用色票（與台股紅漲綠跌分離，兼顧深淺主題對比度與色覺友善）
+// =============================================================================
+val ChartNeutralDark = Color(0xFF9EB0C2)
+val ChartNeutralLight = Color(0xFF5A6B7C)
+
+val DarkChartPalette = listOf(
+    Color(0xFFC8B07D), // 香檳金
+    Color(0xFF5B9BD5), // 晴空藍
+    Color(0xFFE59934), // 琥珀橘
+    Color(0xFF9B7EDE), // 薰衣草紫
+    Color(0xFF4CC9C0), // 青瓷藍綠
+    Color(0xFFE08DAC), // 玫瑰粉
+    Color(0xFF8E9AAF), // 冷灰藍（其他）
+)
+
+val LightChartPalette = listOf(
+    Color(0xFF8C6F39), // 古銅金
+    Color(0xFF2B6CB0), // 深海藍
+    Color(0xFFC27112), // 焦糖橘
+    Color(0xFF6B46C1), // 紫羅蘭
+    Color(0xFF0E7C7B), // 孔雀藍綠
+    Color(0xFFB83280), // 梅紅
+    Color(0xFF64748B), // 岩板灰（其他）
+)
+
 /**
  * 金融語意色系統（透過 CompositionLocal 提供，確保深淺主題、黑金品牌識別與台股紅漲綠跌一致）
  */
@@ -106,6 +145,12 @@ data class FinancialSemanticColors(
     val brandAccentContainer: Color,
     val warning: Color,
     val warningContainer: Color,
+    val danger: Color,
+    val dangerContainer: Color,
+    val safe: Color,
+    val safeContainer: Color,
+    val chartNeutral: Color,
+    val chartPalette: List<Color>,
 )
 
 val DarkFinancialColors = FinancialSemanticColors(
@@ -130,6 +175,12 @@ val DarkFinancialColors = FinancialSemanticColors(
     brandAccentContainer = BrandGoldDarkContainer,
     warning = WarningAmberDark,
     warningContainer = WarningAmberDarkContainer,
+    danger = StatusDangerDark,
+    dangerContainer = StatusDangerDarkContainer,
+    safe = StatusSafeDark,
+    safeContainer = StatusSafeDarkContainer,
+    chartNeutral = ChartNeutralDark,
+    chartPalette = DarkChartPalette,
 )
 
 val LightFinancialColors = FinancialSemanticColors(
@@ -154,6 +205,12 @@ val LightFinancialColors = FinancialSemanticColors(
     brandAccentContainer = BrandGoldLightContainer,
     warning = WarningAmberLight,
     warningContainer = WarningAmberLightContainer,
+    danger = StatusDangerLight,
+    dangerContainer = StatusDangerLightContainer,
+    safe = StatusSafeLight,
+    safeContainer = StatusSafeLightContainer,
+    chartNeutral = ChartNeutralLight,
+    chartPalette = LightChartPalette,
 )
 
 val LocalFinancialColors = staticCompositionLocalOf { DarkFinancialColors }

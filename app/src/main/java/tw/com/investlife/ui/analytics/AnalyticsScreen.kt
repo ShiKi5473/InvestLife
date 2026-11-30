@@ -1,9 +1,13 @@
 package tw.com.investlife.ui.analytics
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,13 +18,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -30,22 +41,26 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,10 +77,14 @@ import tw.com.investlife.ui.analytics.charts.AnalyticsAreaLineChart
 import tw.com.investlife.ui.analytics.charts.HoldingsDonutChart
 import tw.com.investlife.ui.analytics.charts.PeriodFundsColumnChart
 import tw.com.investlife.ui.components.BadgeTone
+import tw.com.investlife.ui.components.EmptyStateCard
+import tw.com.investlife.ui.components.ErrorStateCard
 import tw.com.investlife.ui.components.FinancialText
+import tw.com.investlife.ui.components.LoadingStateCard
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
+import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.math.BigDecimal
 
@@ -85,7 +104,6 @@ fun AnalyticsScreen(
 ) {
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
-    var modeDropdownOpen by remember { mutableStateOf(false) }
     var accountDropdownOpen by remember { mutableStateOf(false) }
 
     val allAccountsLabel = stringResource(R.string.analytics_all_accounts)
@@ -128,77 +146,90 @@ fun AnalyticsScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            // 頂部雙下拉切換列：分析維度 + 帳戶範圍
-            Row(
+            // 分析模式主分頁（資金分析 / 持股分析）
+            PrimaryTabRow(
+                selectedTabIndex = uiState.mode.ordinal,
+                containerColor = colors.background,
+                contentColor = colors.brandAccent,
+            ) {
+                AnalyticsMode.entries.forEach { mode ->
+                    Tab(
+                        selected = uiState.mode == mode,
+                        onClick = { onSelectMode(mode) },
+                        text = {
+                            Text(
+                                text = stringResource(mode.labelRes),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        selectedContentColor = colors.brandAccent,
+                        unselectedContentColor = colors.textSecondary,
+                    )
+                }
+            }
+
+            // 帳戶範圍下拉選擇器
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = spacing.screenHorizontal, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = spacing.screenHorizontal, vertical = 8.dp),
             ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    OutlinedButton(
-                        onClick = { modeDropdownOpen = true },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text(
-                            text = stringResource(uiState.mode.labelRes),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
-                    }
-                    DropdownMenu(
-                        expanded = modeDropdownOpen,
-                        onDismissRequest = { modeDropdownOpen = false },
-                    ) {
-                        AnalyticsMode.entries.forEach { mode ->
-                            DropdownMenuItem(
-                                text = { Text(stringResource(mode.labelRes)) },
-                                onClick = {
-                                    modeDropdownOpen = false
-                                    onSelectMode(mode)
-                                },
-                            )
-                        }
-                    }
+                OutlinedButton(
+                    onClick = { accountDropdownOpen = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text(
+                        text = selectedAccountName,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
                 }
-
-                Box(modifier = Modifier.weight(1f)) {
-                    OutlinedButton(
-                        onClick = { accountDropdownOpen = true },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text(
-                            text = selectedAccountName,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
-                    }
-                    DropdownMenu(
-                        expanded = accountDropdownOpen,
-                        onDismissRequest = { accountDropdownOpen = false },
-                    ) {
+                DropdownMenu(
+                    expanded = accountDropdownOpen,
+                    onDismissRequest = { accountDropdownOpen = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(allAccountsLabel) },
+                        trailingIcon = if (uiState.selectedAccountId == null) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = colors.brandAccent,
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            accountDropdownOpen = false
+                            onSelectAccount(null)
+                        },
+                    )
+                    uiState.accounts.forEach { account ->
+                        val isSelected = uiState.selectedAccountId == account.id
                         DropdownMenuItem(
-                            text = { Text(allAccountsLabel) },
+                            text = { Text(account.name) },
+                            trailingIcon = if (isSelected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = colors.brandAccent,
+                                    )
+                                }
+                            } else {
+                                null
+                            },
                             onClick = {
                                 accountDropdownOpen = false
-                                onSelectAccount(null)
+                                onSelectAccount(account.id)
                             },
                         )
-                        uiState.accounts.forEach { account ->
-                            DropdownMenuItem(
-                                text = { Text(account.name) },
-                                onClick = {
-                                    accountDropdownOpen = false
-                                    onSelectAccount(account.id)
-                                },
-                            )
-                        }
                     }
                 }
             }
@@ -211,7 +242,29 @@ fun AnalyticsScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
             ) {
-                if (uiState.mode == AnalyticsMode.FUNDS) {
+                if (uiState.isLoading) {
+                    item(key = "analytics_loading", contentType = "LoadingState") {
+                        LoadingStateCard()
+                    }
+                } else if (uiState.errorMessage != null) {
+                    item(key = "analytics_error", contentType = "ErrorState") {
+                        ErrorStateCard(
+                            title = stringResource(R.string.common_error_title),
+                            message = uiState.errorMessage,
+                        )
+                    }
+                } else if (uiState.accounts.isEmpty() ||
+                    (uiState.mode == AnalyticsMode.FUNDS && uiState.fundsReport == null) ||
+                    (uiState.mode == AnalyticsMode.HOLDINGS && uiState.holdingsReport == null)
+                ) {
+                    item(key = "analytics_empty", contentType = "EmptyState") {
+                        EmptyStateCard(
+                            title = stringResource(R.string.analytics_empty_title),
+                            description = stringResource(R.string.analytics_empty_desc),
+                            icon = Icons.AutoMirrored.Rounded.TrendingUp,
+                        )
+                    }
+                } else if (uiState.mode == AnalyticsMode.FUNDS) {
                     val report = uiState.fundsReport
                     if (report != null) {
                         item(key = "funds_insight_card", contentType = "FundsInsight") {
@@ -221,15 +274,12 @@ fun AnalyticsScreen(
                             )
                         }
                         item(key = "funds_period_bar_chart", contentType = "FundsBarChart") {
-                            MetricCard(
-                                title = stringResource(R.string.analytics_funds_bar_title),
-                                headerTrailing = {
-                                    PeriodSegmentedSelector(
-                                        selected = uiState.fundsPeriod,
-                                        onSelect = onSelectFundsPeriod,
-                                    )
-                                },
-                            ) {
+                            MetricCard(title = stringResource(R.string.analytics_funds_bar_title)) {
+                                PeriodSegmentedSelector(
+                                    selected = uiState.fundsPeriod,
+                                    onSelect = onSelectFundsPeriod,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
                                 PeriodFundsColumnChart(
                                     points = report.periodFlowSeries,
                                     isPrivacyMode = uiState.isPrivacyMode,
@@ -240,7 +290,7 @@ fun AnalyticsScreen(
                             MetricCard(title = stringResource(R.string.analytics_funds_line_title)) {
                                 AnalyticsAreaLineChart(
                                     points = report.cumulativeCapitalSeries,
-                                    primaryTitle = "累積資金",
+                                    primaryTitle = stringResource(R.string.analytics_funds_cumulative_label),
                                     secondaryTitle = null,
                                     isPrivacyMode = uiState.isPrivacyMode,
                                 )
@@ -257,15 +307,12 @@ fun AnalyticsScreen(
                             )
                         }
                         item(key = "holdings_trend_chart", contentType = "HoldingsTrendChart") {
-                            MetricCard(
-                                title = stringResource(R.string.analytics_holdings_trend_title),
-                                headerTrailing = {
-                                    PeriodSegmentedSelector(
-                                        selected = uiState.trendPeriod,
-                                        onSelect = onSelectTrendPeriod,
-                                    )
-                                },
-                            ) {
+                            MetricCard(title = stringResource(R.string.analytics_holdings_trend_title)) {
+                                PeriodSegmentedSelector(
+                                    selected = uiState.trendPeriod,
+                                    onSelect = onSelectTrendPeriod,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(HoldingTrendScope.entries, key = { it.name }) { scope ->
                                         FilterChip(
@@ -275,25 +322,31 @@ fun AnalyticsScreen(
                                         )
                                     }
                                 }
-                                if (uiState.trendScope == HoldingTrendScope.SINGLE_STOCK &&
-                                    report.availableTrendSymbols.isNotEmpty()
-                                ) {
-                                    val activeSym = uiState.selectedTrendSymbol
-                                        ?: report.availableTrendSymbols.first().first
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        items(report.availableTrendSymbols, key = { it.first }) { (sym, name) ->
-                                            FilterChip(
-                                                selected = activeSym == sym,
-                                                onClick = { onSelectTrendSymbol(sym) },
-                                                label = { Text("$sym $name".trim()) },
-                                            )
+                                if (uiState.trendScope == HoldingTrendScope.SINGLE_STOCK) {
+                                    if (report.availableTrendSymbols.isEmpty()) {
+                                        Text(
+                                            text = stringResource(R.string.analytics_single_stock_empty),
+                                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                            color = colors.textSecondary,
+                                        )
+                                    } else {
+                                        val activeSym = uiState.selectedTrendSymbol
+                                            ?: report.availableTrendSymbols.first().first
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            items(report.availableTrendSymbols, key = { it.first }) { (sym, name) ->
+                                                FilterChip(
+                                                    selected = activeSym == sym,
+                                                    onClick = { onSelectTrendSymbol(sym) },
+                                                    label = { Text("$sym $name".trim()) },
+                                                )
+                                            }
                                         }
                                     }
                                 }
                                 AnalyticsAreaLineChart(
                                     points = report.trendSeries,
-                                    primaryTitle = "總市值",
-                                    secondaryTitle = "累計損益",
+                                    primaryTitle = stringResource(R.string.analytics_trend_metric_mv),
+                                    secondaryTitle = stringResource(R.string.analytics_trend_metric_pnl),
                                     isPrivacyMode = uiState.isPrivacyMode,
                                 )
                             }
@@ -332,8 +385,9 @@ fun AnalyticsScreen(
 private fun PeriodSegmentedSelector(
     selected: AnalyticsPeriod,
     onSelect: (AnalyticsPeriod) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    SingleChoiceSegmentedButtonRow {
+    SingleChoiceSegmentedButtonRow(modifier = modifier) {
         AnalyticsPeriod.entries.forEachIndexed { index, period ->
             SegmentedButton(
                 selected = selected == period,
@@ -354,14 +408,17 @@ private fun FundsInsightCard(
     isPrivacyMode: Boolean,
 ) {
     val colors = InvestLifeTheme.colors
+    var detailsExpanded by rememberSaveable(report.healthStatus) {
+        mutableStateOf(report.healthStatus != WithdrawalHealthStatus.HEALTHY)
+    }
     val healthTone = when (report.healthStatus) {
-        WithdrawalHealthStatus.HEALTHY -> BadgeTone.LOSS // 台股綠代表健康安全
+        WithdrawalHealthStatus.HEALTHY -> BadgeTone.SAFE
         WithdrawalHealthStatus.CAUTION -> BadgeTone.WARNING
-        WithdrawalHealthStatus.WARNING -> BadgeTone.PROFIT
+        WithdrawalHealthStatus.WARNING -> BadgeTone.DANGER
     }
     val activityTone = when (report.activityLevel) {
         CapitalActivityLevel.HIGH -> BadgeTone.BRAND
-        CapitalActivityLevel.MODERATE -> BadgeTone.LOSS
+        CapitalActivityLevel.MODERATE -> BadgeTone.SAFE
         CapitalActivityLevel.LOW -> BadgeTone.FLAT
     }
 
@@ -440,127 +497,171 @@ private fun FundsInsightCard(
                     text = if (isPrivacyMode) {
                         "•••• / ••••"
                     } else {
-                        "${report.totalDeposited.toPlainString()} / ${report.totalWithdrawn.toPlainString()}"
+                        "${report.totalDeposited.formatFinancial()} / ${report.totalWithdrawn.formatFinancial()}"
                     },
                     style = InvestLifeTheme.financialTypography.listValue,
                 )
             }
         }
 
-        // 雙色進度條：提領獲利 vs 新投入資金占比
-        val profitWeight = (report.withdrawnProfitRatioPercent.toPlainString().toFloatOrNull() ?: 0f)
-            .coerceIn(0f, 100f)
-        val capitalWeight = (100f - profitWeight).coerceAtLeast(0f)
+        AnimatedVisibility(visible = detailsExpanded) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                HorizontalDivider(color = colors.cardBorder)
 
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                FinancialText(
-                    text = "提領獲利 ${report.withdrawnProfitRatioPercent.toPlainString()}%",
-                    style = InvestLifeTheme.financialTypography.secondaryLabel,
-                    color = colors.warning,
-                )
-                FinancialText(
-                    text = "新投入本金 ${report.newCapitalRatioPercent.toPlainString()}%",
-                    style = InvestLifeTheme.financialTypography.secondaryLabel,
-                    color = colors.brandAccent,
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(10.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(colors.cardBorder),
-            ) {
-                if (profitWeight > 0f) {
-                    Box(
+                // 雙色進度條：提領獲利 vs 新投入資金占比
+                val profitWeight = (report.withdrawnProfitRatioPercent.toPlainString().toFloatOrNull() ?: 0f)
+                    .coerceIn(0f, 100f)
+                val capitalWeight = (100f - profitWeight).coerceAtLeast(0f)
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        FinancialText(
+                            amount = report.withdrawnProfitRatioPercent,
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.warning,
+                            scale = 1,
+                            prefix = "提領獲利 ",
+                            suffix = "%",
+                        )
+                        FinancialText(
+                            amount = report.newCapitalRatioPercent,
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.brandAccent,
+                            scale = 1,
+                            prefix = "新投入本金 ",
+                            suffix = "%",
+                        )
+                    }
+                    Row(
                         modifier = Modifier
-                            .weight(profitWeight)
-                            .fillMaxHeight()
-                            .background(colors.warning),
-                    )
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(colors.cardBorder),
+                    ) {
+                        if (profitWeight > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(profitWeight)
+                                    .fillMaxHeight()
+                                    .background(colors.warning),
+                            )
+                        }
+                        if (capitalWeight > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(capitalWeight)
+                                    .fillMaxHeight()
+                                    .background(colors.brandAccent),
+                            )
+                        }
+                    }
                 }
-                if (capitalWeight > 0f) {
-                    Box(
-                        modifier = Modifier
-                            .weight(capitalWeight)
-                            .fillMaxHeight()
-                            .background(colors.brandAccent),
-                    )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "已提領獲利",
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.textSecondary,
+                        )
+                        PrivacyMaskableText(
+                            amount = report.withdrawnProfitNet,
+                            style = InvestLifeTheme.financialTypography.listValue,
+                            isMasked = isPrivacyMode,
+                            prefix = "NT$ ",
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "已提領本金",
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.textSecondary,
+                        )
+                        PrivacyMaskableText(
+                            amount = report.withdrawnCapitalTotal,
+                            style = InvestLifeTheme.financialTypography.listValue,
+                            isMasked = isPrivacyMode,
+                            prefix = "NT$ ",
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.End,
+                    ) {
+                        Text(
+                            text = "待回補金額",
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.textSecondary,
+                        )
+                        PrivacyMaskableText(
+                            amount = report.pendingReplenishAmount,
+                            style = InvestLifeTheme.financialTypography.listValue,
+                            color = if (report.pendingReplenishAmount > BigDecimal.ZERO) colors.warning else colors.textPrimary,
+                            isMasked = isPrivacyMode,
+                            prefix = "NT$ ",
+                        )
+                    }
                 }
+
+                Text(
+                    text = report.healthAdvice,
+                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                    color = colors.textSecondary,
+                )
+                Text(
+                    text = "活躍度評級：${report.activityDescription}",
+                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                    color = colors.textSecondary,
+                )
             }
         }
 
-        HorizontalDivider(color = colors.cardBorder)
-
-        Row(
+        TextButton(
+            onClick = { detailsExpanded = !detailsExpanded },
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "已提領獲利",
-                    style = InvestLifeTheme.financialTypography.secondaryLabel,
-                    color = colors.textSecondary,
-                )
-                PrivacyMaskableText(
-                    amount = report.withdrawnProfitNet,
-                    style = InvestLifeTheme.financialTypography.listValue,
-                    isMasked = isPrivacyMode,
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "已提領本金",
-                    style = InvestLifeTheme.financialTypography.secondaryLabel,
-                    color = colors.textSecondary,
-                )
-                PrivacyMaskableText(
-                    amount = report.withdrawnCapitalTotal,
-                    style = InvestLifeTheme.financialTypography.listValue,
-                    isMasked = isPrivacyMode,
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.End,
-            ) {
-                Text(
-                    text = "待回補金額",
-                    style = InvestLifeTheme.financialTypography.secondaryLabel,
-                    color = colors.textSecondary,
-                )
-                PrivacyMaskableText(
-                    amount = report.pendingReplenishAmount,
-                    style = InvestLifeTheme.financialTypography.listValue,
-                    color = if (report.pendingReplenishAmount > BigDecimal.ZERO) colors.profit else colors.textPrimary,
-                    isMasked = isPrivacyMode,
-                )
-            }
+            Text(
+                text = stringResource(
+                    if (detailsExpanded) {
+                        R.string.analytics_withdrawal_detail_collapse
+                    } else {
+                        R.string.analytics_withdrawal_detail_expand
+                    },
+                ),
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.brandAccent,
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                imageVector = if (detailsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = colors.brandAccent,
+                modifier = Modifier.size(18.dp),
+            )
         }
-
-        Text(
-            text = report.healthAdvice,
-            style = InvestLifeTheme.financialTypography.secondaryLabel,
-            color = colors.textSecondary,
-        )
-        Text(
-            text = "活躍度評級：${report.activityDescription}",
-            style = InvestLifeTheme.financialTypography.secondaryLabel,
-            color = colors.textMuted,
-        )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HoldingsInsightCard(
     report: HoldingsAnalyticsReport,
     isPrivacyMode: Boolean,
 ) {
     val colors = InvestLifeTheme.colors
+    val barColors = listOf(
+        colors.brandAccent,
+        colors.chartNeutral,
+        colors.warning,
+    )
 
     MetricCard(
         title = stringResource(R.string.analytics_holdings_insight_title),
@@ -576,13 +677,25 @@ private fun HoldingsInsightCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            report.categoryBreakdown.forEach { cat ->
+            report.categoryBreakdown.forEachIndexed { idx, cat ->
+                val dotColor = barColors[idx % barColors.size]
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = cat.label,
-                        style = InvestLifeTheme.financialTypography.secondaryLabel,
-                        color = colors.textSecondary,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(dotColor),
+                        )
+                        Text(
+                            text = cat.label,
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.textSecondary,
+                        )
+                    }
                     FinancialText(
                         amount = cat.ratioPercent,
                         style = InvestLifeTheme.financialTypography.listValue,
@@ -593,11 +706,6 @@ private fun HoldingsInsightCard(
             }
         }
 
-        val barColors = listOf(
-            colors.brandAccent,
-            if (colors.isDark) Color(0xFFF0E8DA) else Color(0xFF5C5346),
-            colors.warning,
-        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -643,12 +751,23 @@ private fun HoldingsInsightCard(
                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                 color = colors.textSecondary,
             )
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(report.industryDistribution, key = { it.label }) { item ->
-                    ProfitLossBadge(
-                        text = "${item.label} ${item.ratioPercent.toPlainString()}%",
-                        tone = BadgeTone.BRAND,
-                    )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                report.industryDistribution.forEach { item ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = colors.surfaceElevated,
+                        border = BorderStroke(1.dp, colors.cardBorder),
+                    ) {
+                        FinancialText(
+                            text = "${item.label} ${item.ratioPercent.formatFinancial(scale = 1)}%",
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.textPrimary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
                 }
             }
         }

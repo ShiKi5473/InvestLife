@@ -29,4 +29,5 @@ data class AnalyticsUiState(
     val isPrivacyMode: Boolean = false,
     val fundsReport: FundsAnalyticsReport? = null,
     val holdingsReport: HoldingsAnalyticsReport? = null,
+    val errorMessage: String? = null,
 )

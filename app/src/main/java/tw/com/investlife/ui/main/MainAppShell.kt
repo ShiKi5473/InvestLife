@@ -59,6 +59,14 @@ fun MainAppShell(
                 onOpenAccountDetail = { accountId ->
                     navController.navigate(AppDestination.AccountDetail(accountId = accountId))
                 },
+                onOpenAccountDetailWithTab = { accountId, tab ->
+                    navController.navigate(
+                        AppDestination.AccountDetail(
+                            accountId = accountId,
+                            initialTab = tab.name,
+                        ),
+                    )
+                },
                 onOpenPledgeOverview = {
                     navController.navigate(AppDestination.PledgeOverview)
                 },
