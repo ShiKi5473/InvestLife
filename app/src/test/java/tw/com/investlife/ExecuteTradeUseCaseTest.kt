@@ -8,6 +8,11 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.PledgeCollateral
+import tw.com.investlife.domain.model.PledgeCollateralSource
+import tw.com.investlife.domain.model.PledgeLoan
+import tw.com.investlife.domain.model.PledgeLoanStatus
+import tw.com.investlife.domain.model.PledgeLoanType
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
@@ -484,5 +489,181 @@ class ExecuteTradeUseCaseTest {
             .subtract(shortSell.transaction.borrowFee)
             .add(cover.transaction.interest)
         assertEquals(0, cover.transaction.realizedPnl!!.compareTo(expectedPnl))
+    }
+
+    @Test
+    fun dayTradeBuyFirst_doesNotCloseExistingSellShortLot() = runTest {
+        val shortSell = executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.SELL_SHORT,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("500"),
+                date = LocalDate.of(2026, 4, 1),
+            ),
+        )
+        val shortLotId = shortSell.createdLot!!.id
+
+        val dtBuy = executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.DAY_TRADE_BUY_FIRST,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("490"),
+                date = LocalDate.of(2026, 4, 1),
+            ),
+        )
+
+        assertNotNull(dtBuy.createdLot)
+        assertNull(dtBuy.transaction.realizedPnl)
+        assertEquals(0, dtBuy.lotMatches.size)
+        assertEquals(0, store.lots.getValue(shortLotId).remainingShares.compareTo(BigDecimal("1000")))
+    }
+
+    @Test
+    fun dayTradeSellFirst_withOnlyPriorWeekBuyCash_opensNewShortLotWithDayTradeTax() = runTest {
+        val priorBuy = executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.BUY_CASH,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("500"),
+                date = LocalDate.of(2026, 4, 1),
+            ),
+        )
+        val priorLotId = priorBuy.createdLot!!.id
+
+        val dtSell = executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.DAY_TRADE_SELL_FIRST,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("520"),
+                date = LocalDate.of(2026, 4, 8),
+            ),
+        )
+
+        // 不應沖銷上週現股，應開立新先賣當沖倉位並套用 0.15% 當沖證交稅 (520,000 * 0.0015 = 780)
+        assertNotNull(dtSell.createdLot)
+        assertNull(dtSell.transaction.realizedPnl)
+        assertEquals(0, dtSell.lotMatches.size)
+        assertEquals(0, dtSell.transaction.tax.compareTo(BigDecimal("780")))
+        assertEquals(0, store.lots.getValue(priorLotId).remainingShares.compareTo(BigDecimal("1000")))
+    }
+
+    @Test
+    fun dayTradeSellFirst_withSameDayBuyCash_closesSameDayLotWithDayTradeTax() = runTest {
+        val sameDayBuy = executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.BUY_CASH,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("500"),
+                date = LocalDate.of(2026, 4, 8),
+            ),
+        )
+        val sameDayLotId = sameDayBuy.createdLot!!.id
+
+        val dtSell = executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.DAY_TRADE_SELL_FIRST,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("520"),
+                date = LocalDate.of(2026, 4, 8),
+            ),
+        )
+
+        assertNull(dtSell.createdLot)
+        assertEquals(1, dtSell.lotMatches.size)
+        assertEquals(0, dtSell.transaction.tax.compareTo(BigDecimal("780")))
+        assertEquals(0, store.lots.getValue(sameDayLotId).remainingShares.compareTo(BigDecimal.ZERO))
+    }
+
+    @Test
+    fun sellMargin_succeedsWhenCashSharesArePledged() = runTest {
+        val pledgeRepo = FakePledgeRepository(store)
+        val tradeUseCaseWithPledge = ExecuteTradeUseCase(
+            transactionRunner = FakeDatabaseTransactionRunner(store),
+            accountRepository = accountRepo,
+            transactionRepository = txRepo,
+            inventoryLotRepository = lotRepo,
+            tradeLotMatchRepository = FakeTradeLotMatchRepository(store),
+            stockSplitRepository = splitRepo,
+            userPreferencesRepository = prefsRepo,
+            calculateTradeCostUseCase = CalculateTradeCostUseCase(),
+            applyStockSplitUseCase = ApplyStockSplitUseCase(),
+            pledgeRepository = pledgeRepo,
+        )
+
+        tradeUseCaseWithPledge(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.BUY_CASH,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("500"),
+                date = LocalDate.of(2026, 4, 1),
+            ),
+        )
+        tradeUseCaseWithPledge(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.BUY_MARGIN,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("510"),
+                date = LocalDate.of(2026, 4, 2),
+            ),
+        )
+        val loanId = pledgeRepo.upsertLoan(
+            PledgeLoan(
+                accountId = accountId,
+                lender = "元大證金",
+                loanType = PledgeLoanType.BROKER_UNRESTRICTED,
+                annualRate = BigDecimal("0.02"),
+                startDate = LocalDate.of(2026, 4, 3),
+                status = PledgeLoanStatus.ACTIVE,
+            ),
+        )
+        pledgeRepo.upsertCollateral(
+            PledgeCollateral(
+                loanId = loanId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                shares = BigDecimal("1000"),
+                source = PledgeCollateralSource.ACCOUNT_INVENTORY,
+                sourceAccountId = accountId,
+                pledgedDate = LocalDate.of(2026, 4, 3),
+            ),
+        )
+
+        val marginSell = tradeUseCaseWithPledge(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.SELL_MARGIN,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("530"),
+                date = LocalDate.of(2026, 4, 5),
+            ),
+        )
+        assertEquals(0, marginSell.transaction.shares.compareTo(BigDecimal("1000")))
+        assertEquals(1, marginSell.lotMatches.size)
     }
 }

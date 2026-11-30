@@ -335,6 +335,16 @@ fun AccountPledgeTab(
                                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                                     color = colors.textSecondary,
                                 )
+                                if (summary.missingQuoteSymbols.isNotEmpty()) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.pledge_missing_quotes_subtitle,
+                                            summary.missingQuoteSymbols.joinToString("、"),
+                                        ),
+                                        style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                        color = colors.warning,
+                                    )
+                                }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (loan.status == PledgeLoanStatus.ACTIVE &&

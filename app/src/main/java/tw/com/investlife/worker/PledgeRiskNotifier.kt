@@ -71,18 +71,23 @@ class PledgeRiskNotifier @Inject constructor(
                 )
                 val accountName = accountsById[loan.accountId]?.name ?: "帳戶"
                 val ratioText = summary.maintenanceRatioPercent?.toPlainString() ?: "--"
+                val missingQuoteSuffix = if (summary.missingQuoteSymbols.isNotEmpty()) {
+                    "（${context.getString(R.string.pledge_missing_quotes_subtitle, summary.missingQuoteSymbols.joinToString("、"))}）"
+                } else {
+                    ""
+                }
 
                 when (summary.riskLevel) {
                     PledgeRiskLevel.CALL -> postNotification(
                         notificationId = BASE_RATIO_NOTIFICATION_ID + loan.id.toInt(),
                         title = "質押追繳警示：$accountName · ${loan.lender}",
-                        body = "目前擔保維持率 $ratioText%，已低於追繳線 ${loan.callRatio.toPlainString()}%，請儘速補繳擔保品或償還本金。",
+                        body = "目前擔保維持率 $ratioText%，已低於追繳線 ${loan.callRatio.toPlainString()}%，請儘速補繳擔保品或償還本金。$missingQuoteSuffix",
                     )
 
                     PledgeRiskLevel.WARNING -> postNotification(
                         notificationId = BASE_RATIO_NOTIFICATION_ID + loan.id.toInt(),
                         title = "質押警戒預警：$accountName · ${loan.lender}",
-                        body = "目前擔保維持率 $ratioText%，已低於警戒線 ${loan.warningRatio.toPlainString()}%，請留意後續波動。",
+                        body = "目前擔保維持率 $ratioText%，已低於警戒線 ${loan.warningRatio.toPlainString()}%，請留意後續波動。$missingQuoteSuffix",
                     )
 
                     PledgeRiskLevel.SAFE -> Unit

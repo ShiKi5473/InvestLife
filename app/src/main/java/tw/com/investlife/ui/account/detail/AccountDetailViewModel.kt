@@ -1224,10 +1224,13 @@ class AccountDetailViewModel @Inject constructor(
         val normSymbol = symbol.trim().uppercase()
         val lots = inventoryLotRepository.getOpenLotsForSymbol(accountId, normSymbol)
         val txsById = transactionRepository.getByIds(lots.map { it.buyTxId }.distinct()).associateBy { it.id }
-        val (longLots, _) = ApplyStockSplitUseCase.partitionLongShort(lots, txsById)
         val splits = stockSplitRepository.getSplitsForSymbolUpTo(normSymbol, asOfDate)
-        val adjustedInventoryShares = longLots
-            .filter { !it.buyDate.isAfter(asOfDate) && it.remainingShares > BigDecimal.ZERO }
+        val adjustedInventoryShares = lots
+            .filter { lot ->
+                !lot.buyDate.isAfter(asOfDate) &&
+                    lot.remainingShares > BigDecimal.ZERO &&
+                    txsById[lot.buyTxId]?.tradeType in TradeType.SPOT_CASH_ORIGIN_TYPES
+            }
             .fold(BigDecimal.ZERO) { acc, lot ->
                 acc.add(applyStockSplitUseCase.adjustLot(lot, splits, asOfDate).adjustedRemainingShares)
             }

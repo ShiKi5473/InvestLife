@@ -31,9 +31,9 @@ class AllocateDividendUseCase @Inject constructor(
     ): DividendAllocationResult {
         if (dividends.isEmpty()) return DividendAllocationResult()
 
-        val lotsBySymbol = longOpenLots
+        val lotsByAccountAndSymbol = longOpenLots
             .filter { it.remainingShares > BigDecimal.ZERO }
-            .groupBy { it.stockSymbol.trim().uppercase() }
+            .groupBy { it.accountId to it.stockSymbol.trim().uppercase() }
         val splitsBySymbol = allSplits.groupBy { it.stockSymbol.trim().uppercase() }
 
         val invBySymbol = linkedMapOf<String, BigDecimal>()
@@ -44,7 +44,7 @@ class AllocateDividendUseCase @Inject constructor(
         for (div in dividends) {
             val symbol = div.stockSymbol.trim().uppercase()
             val symbolSplits = splitsBySymbol[symbol].orEmpty()
-            val stillHeldAtExDate = lotsBySymbol[symbol]
+            val stillHeldAtExDate = lotsByAccountAndSymbol[div.accountId to symbol]
                 .orEmpty()
                 .asSequence()
                 // 除息日當天買進不參與當次除息

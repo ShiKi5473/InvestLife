@@ -122,13 +122,23 @@ class CalculatePledgeStatusUseCase @Inject constructor() {
             else -> null
         }
 
-        val riskLevel = when {
+        val baseRiskLevel = when {
             loan.status == PledgeLoanStatus.CLOSED ||
                 outstandingPrincipal.signum() <= 0 ||
                 maintenanceRatioPercent == null -> PledgeRiskLevel.SAFE
             maintenanceRatioPercent < loan.callRatio -> PledgeRiskLevel.CALL
             maintenanceRatioPercent < loan.warningRatio -> PledgeRiskLevel.WARNING
             else -> PledgeRiskLevel.SAFE
+        }
+        val riskLevel = if (
+            loan.status == PledgeLoanStatus.ACTIVE &&
+            outstandingPrincipal.signum() > 0 &&
+            missingQuoteSymbols.isNotEmpty() &&
+            baseRiskLevel == PledgeRiskLevel.SAFE
+        ) {
+            PledgeRiskLevel.WARNING
+        } else {
+            baseRiskLevel
         }
 
         val daysToMaturity = loan.maturityDate?.let { maturity ->

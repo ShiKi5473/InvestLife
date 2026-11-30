@@ -367,17 +367,7 @@ fun AddSellTradeBottomSheet(
 
     var selectedType by remember { mutableStateOf(initialTradeType) }
     val eligibleOriginTypes = remember(selectedType) {
-        when (selectedType) {
-            TradeType.SELL_CASH -> setOf(
-                TradeType.BUY_CASH,
-                TradeType.DAY_TRADE_BUY_FIRST,
-                TradeType.STOCK_DIVIDEND,
-            )
-            TradeType.SELL_MARGIN -> setOf(TradeType.BUY_MARGIN, TradeType.DAY_TRADE_MARGIN_BUY)
-            TradeType.BUY_SHORT -> setOf(TradeType.SELL_SHORT, TradeType.DAY_TRADE_SHORT_SELL)
-            TradeType.DAY_TRADE_BUY_FIRST -> setOf(TradeType.DAY_TRADE_SELL_FIRST, TradeType.SELL_SHORT)
-            else -> emptySet()
-        }
+        selectedType.closableOriginTypes()
     }
     val typeFilteredHoldings = remember(sellableHoldings, eligibleOriginTypes) {
         sellableHoldings.filter { holding ->
@@ -426,7 +416,7 @@ fun AddSellTradeBottomSheet(
                 .filter { !it.lot.buyDate.isAfter(date) && it.adjustedRemainingShares > BigDecimal.ZERO }
         }
     }
-    val isLongPledgeRestricted = selectedType == TradeType.SELL_CASH || selectedType == TradeType.SELL_MARGIN
+    val isLongPledgeRestricted = selectedType == TradeType.SELL_CASH
     val pledgedShares = if (isLongPledgeRestricted) {
         (holding?.pledgedShares ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
     } else {

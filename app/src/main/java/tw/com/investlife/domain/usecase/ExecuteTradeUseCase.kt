@@ -182,9 +182,8 @@ class ExecuteTradeUseCase @Inject constructor(
                     upToDate = request.date,
                 )
 
-                // Part 2：檢查帳戶庫存擔保質押股數，未解除質押之庫存不可賣出
+                // Part 2：檢查帳戶庫存擔保質押股數，僅現股賣出／先賣當沖受現股質押限制，且僅計入現股來源批次
                 if (request.tradeType == TradeType.SELL_CASH ||
-                    request.tradeType == TradeType.SELL_MARGIN ||
                     request.tradeType == TradeType.DAY_TRADE_SELL_FIRST
                 ) {
                     val activeCollaterals = pledgeRepository.getActiveAccountCollateralsForSymbol(
@@ -208,15 +207,20 @@ class ExecuteTradeUseCase @Inject constructor(
                                 )
                             }
                         if (pledgedShares > BigDecimal.ZERO) {
-                            val compatibleTotalShares = compatibleOpenLots.fold(BigDecimal.ZERO) { acc, lot ->
-                                val adjusted = applyStockSplitUseCase.adjustLot(
-                                    lot = lot,
-                                    splitsForSymbol = splits,
-                                    asOfDate = request.date,
-                                )
-                                acc.add(adjusted.adjustedRemainingShares)
-                            }
-                            val sellableShares = compatibleTotalShares.subtract(pledgedShares).max(BigDecimal.ZERO)
+                            val spotTotalShares = openLots
+                                .filter { lot ->
+                                    !lot.buyDate.isAfter(request.date) &&
+                                        openingTxMap[lot.buyTxId]?.tradeType in TradeType.SPOT_CASH_ORIGIN_TYPES
+                                }
+                                .fold(BigDecimal.ZERO) { acc, lot ->
+                                    val adjusted = applyStockSplitUseCase.adjustLot(
+                                        lot = lot,
+                                        splitsForSymbol = splits,
+                                        asOfDate = request.date,
+                                    )
+                                    acc.add(adjusted.adjustedRemainingShares)
+                                }
+                            val sellableShares = spotTotalShares.subtract(pledgedShares).max(BigDecimal.ZERO)
                             if (request.shares > sellableShares) {
                                 throw InsufficientInventoryException(
                                     "已質押 ${pledgedShares.stripTrailingZeros().toPlainString()} 股，請先解除質押",
@@ -483,26 +487,17 @@ class ExecuteTradeUseCase @Inject constructor(
         openingTxMap: Map<Long, Transaction>,
         tradeDate: LocalDate,
     ): List<InventoryLot> {
-        val eligibleOriginTypes: Set<TradeType> = when (tradeType) {
-            TradeType.SELL_CASH -> setOf(
-                TradeType.BUY_CASH,
-                TradeType.DAY_TRADE_BUY_FIRST,
-                TradeType.STOCK_DIVIDEND,
-            )
-            TradeType.SELL_MARGIN -> setOf(TradeType.BUY_MARGIN, TradeType.DAY_TRADE_MARGIN_BUY)
-            TradeType.BUY_SHORT -> setOf(TradeType.SELL_SHORT, TradeType.DAY_TRADE_SHORT_SELL)
-            TradeType.DAY_TRADE_SELL_FIRST -> setOf(TradeType.DAY_TRADE_BUY_FIRST, TradeType.BUY_CASH)
-            TradeType.DAY_TRADE_BUY_FIRST -> setOf(TradeType.DAY_TRADE_SELL_FIRST, TradeType.SELL_SHORT)
-            TradeType.DAY_TRADE_SHORT_SELL -> setOf(TradeType.DAY_TRADE_MARGIN_BUY, TradeType.BUY_MARGIN)
-            TradeType.DAY_TRADE_MARGIN_BUY -> setOf(TradeType.DAY_TRADE_SHORT_SELL)
-            TradeType.BUY_CASH, TradeType.BUY_MARGIN, TradeType.SELL_SHORT, TradeType.STOCK_DIVIDEND -> emptySet()
-        }
+        val eligibleOriginTypes: Set<TradeType> = tradeType.closableOriginTypes()
 
         if (eligibleOriginTypes.isEmpty()) return emptyList()
 
         val filtered = openLots.filter { lot ->
-            !lot.buyDate.isAfter(tradeDate) &&
-                openingTxMap[lot.buyTxId]?.tradeType in eligibleOriginTypes
+            val dateMatches = if (tradeType == TradeType.DAY_TRADE_SELL_FIRST) {
+                lot.buyDate == tradeDate
+            } else {
+                !lot.buyDate.isAfter(tradeDate)
+            }
+            dateMatches && openingTxMap[lot.buyTxId]?.tradeType in eligibleOriginTypes
         }
 
         return if (tradeType.isDayTrade) {

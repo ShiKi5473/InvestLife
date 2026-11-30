@@ -99,4 +99,45 @@ class AllocateDividendUseCaseTest {
         assertEquals(BigDecimal("10000"), result.inventoryPortionBySymbol["0050"])
         assertEquals(BigDecimal("10000"), result.soldPortionBySymbol["0050"])
     }
+
+    @Test
+    fun allocateDividend_groupsByAccountAndSymbolSeparately() {
+        // 帳戶 1 已賣光 2330；帳戶 2 仍持有 1,000 股 2330
+        val divAccount1 = Dividend(
+            id = 10L,
+            accountId = 1L,
+            stockSymbol = "2330",
+            stockName = "台積電",
+            exDate = LocalDate.of(2025, 6, 15),
+            payDate = LocalDate.of(2025, 7, 10),
+            cashPerShare = BigDecimal("5"),
+            stockPerShare = BigDecimal.ZERO,
+            heldShares = BigDecimal("1000"),
+            nhiFee = BigDecimal.ZERO,
+            remittanceFee = BigDecimal.ZERO,
+            netCash = BigDecimal("5000"),
+        )
+        val divAccount2 = divAccount1.copy(id = 20L, accountId = 2L)
+        val lotAccount2 = InventoryLot(
+            id = 2L,
+            accountId = 2L,
+            stockSymbol = "2330",
+            buyTxId = 2L,
+            originalShares = BigDecimal("1000"),
+            remainingShares = BigDecimal("1000"),
+            unitCost = BigDecimal("500"),
+            buyDate = LocalDate.of(2025, 1, 10),
+        )
+
+        val result = useCase(
+            dividends = listOf(divAccount1, divAccount2),
+            longOpenLots = listOf(lotAccount2),
+            allSplits = emptyList(),
+        )
+
+        assertEquals(BigDecimal.ZERO, result.inventoryPortionByDividendId[10L])
+        assertEquals(BigDecimal("5000"), result.soldPortionByDividendId[10L])
+        assertEquals(BigDecimal("5000"), result.inventoryPortionByDividendId[20L])
+        assertEquals(BigDecimal.ZERO, result.soldPortionByDividendId[20L])
+    }
 }

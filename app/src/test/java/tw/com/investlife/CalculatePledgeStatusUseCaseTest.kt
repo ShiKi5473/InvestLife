@@ -75,10 +75,10 @@ class CalculatePledgeStatusUseCaseTest {
             ),
         )
 
-        // 150.00% 邊界（900 * 1000 / 600,000 = 150.00% -> SAFE），且外部無報價標的標示並排除計算
+        // 150.00% 邊界（900 * 1000 / 600,000 = 150.00% -> SAFE）
         val safeSummary = calculateStatus(
             loan = baseLoan,
-            collaterals = listOf(colInventory, colExternalMissing),
+            collaterals = listOf(colInventory),
             events = events,
             quotesBySymbol = mapOf(
                 "2330" to StockQuote("2330", "台積電", "TSE", BigDecimal("900"), BigDecimal("900"), BigDecimal.ZERO, BigDecimal.ZERO),
@@ -90,9 +90,37 @@ class CalculatePledgeStatusUseCaseTest {
         assertEquals(BigDecimal("900000"), safeSummary.collateralMarketValue)
         assertEquals(BigDecimal("150.00"), safeSummary.maintenanceRatioPercent)
         assertEquals(PledgeRiskLevel.SAFE, safeSummary.riskLevel)
-        assertEquals(listOf("9999"), safeSummary.missingQuoteSymbols)
+        assertTrue(safeSummary.missingQuoteSymbols.isEmpty())
         assertEquals(5L, safeSummary.daysToMaturity)
         assertEquals(BigDecimal("1200"), safeSummary.cumulativeInterestAndFees)
+
+        // 部分缺報價（2330 達 150.00% 但 9999 無報價）-> 風險等級至少 WARNING
+        val partialMissingSummary = calculateStatus(
+            loan = baseLoan,
+            collaterals = listOf(colInventory, colExternalMissing),
+            events = events,
+            quotesBySymbol = mapOf(
+                "2330" to StockQuote("2330", "台積電", "TSE", BigDecimal("900"), BigDecimal("900"), BigDecimal.ZERO, BigDecimal.ZERO),
+            ),
+            allSplits = emptyList(),
+            asOfDate = LocalDate.of(2026, 1, 10),
+        )
+        assertEquals(BigDecimal("150.00"), partialMissingSummary.maintenanceRatioPercent)
+        assertEquals(PledgeRiskLevel.WARNING, partialMissingSummary.riskLevel)
+        assertEquals(listOf("9999"), partialMissingSummary.missingQuoteSymbols)
+
+        // 全部擔保品缺報價且仍有未還本金 -> maintenanceRatioPercent 为 null，風險等級為 WARNING
+        val allMissingSummary = calculateStatus(
+            loan = baseLoan,
+            collaterals = listOf(colInventory, colExternalMissing),
+            events = events,
+            quotesBySymbol = emptyMap(),
+            allSplits = emptyList(),
+            asOfDate = LocalDate.of(2026, 1, 10),
+        )
+        assertNull(allMissingSummary.maintenanceRatioPercent)
+        assertEquals(PledgeRiskLevel.WARNING, allMissingSummary.riskLevel)
+        assertEquals(listOf("2330", "9999"), allMissingSummary.missingQuoteSymbols)
 
         // 130.00% 邊界（780 * 1000 / 600,000 = 130.00% -> WARNING）
         val warningSummary = calculateStatus(

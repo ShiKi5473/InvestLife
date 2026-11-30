@@ -19,6 +19,10 @@ import tw.com.investlife.domain.math.XirrCalculator
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.model.FinancialConstants
+import tw.com.investlife.domain.model.InventoryLot
+import tw.com.investlife.domain.model.StockQuote
+import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.CashFlowRepository
 import tw.com.investlife.domain.repository.DividendRepository
@@ -93,8 +97,14 @@ class HomeViewModel @Inject constructor(
         actionErrorState,
     ) { bundle, quotes, prefs, quoteRefresh, errorMsg ->
         val today = LocalDate.now()
-        val quoteMap = quotes.associateBy { it.symbol }
-        val currentPriceMap = quotes.associate { it.symbol to it.lastPrice }
+        val quoteMap = quotes.associateBy { it.symbol.trim().uppercase() }
+        val currentPriceMap = quotes.associate { it.symbol.trim().uppercase() to it.lastPrice }
+        val openLotTxIds = bundle.openLots.map { it.buyTxId }.distinct()
+        val openLotTxsById = if (openLotTxIds.isEmpty()) {
+            emptyMap()
+        } else {
+            transactionRepository.getByIds(openLotTxIds).associateBy { it.id }
+        }
 
         val accountCards = bundle.accounts.mapNotNull { account ->
             val metrics = calculateAccountMetricsUseCase.invokeOrNull(
@@ -103,15 +113,14 @@ class HomeViewModel @Inject constructor(
                 valuationDate = today,
             ) ?: return@mapNotNull null
             val accountLots = bundle.openLots.filter { it.accountId == account.id }
-            val adjustedHoldings = applyStockSplitUseCase.adjustHoldings(
-                lots = accountLots,
+            val todayPnl = calculateAccountTodayPnl(
+                accountLots = accountLots,
+                openLotTxsById = openLotTxsById,
                 allSplits = bundle.allSplits,
+                quoteMap = quoteMap,
                 asOfDate = today,
+                applyStockSplitUseCase = applyStockSplitUseCase,
             )
-            val todayPnl = adjustedHoldings.fold(BigDecimal.ZERO) { acc, holding ->
-                val dailyChange = quoteMap[holding.stockSymbol]?.changeAmount ?: BigDecimal.ZERO
-                acc.add(holding.totalShares.multiply(dailyChange).setScale(0, RoundingMode.HALF_UP))
-            }
 
             AccountCardUiModel(
                 account = account,
@@ -302,9 +311,42 @@ class HomeViewModel @Inject constructor(
 
     private data class HomeDataBundle(
         val accounts: List<Account>,
-        val recentTxs: List<tw.com.investlife.domain.model.Transaction>,
-        val openLots: List<tw.com.investlife.domain.model.InventoryLot>,
+        val recentTxs: List<Transaction>,
+        val openLots: List<InventoryLot>,
         val allDividends: List<tw.com.investlife.domain.model.Dividend>,
-        val allSplits: List<tw.com.investlife.domain.model.StockSplit>,
+        val allSplits: List<StockSplit>,
     )
+
+    companion object {
+        internal fun calculateAccountTodayPnl(
+            accountLots: List<InventoryLot>,
+            openLotTxsById: Map<Long, Transaction>,
+            allSplits: List<StockSplit>,
+            quoteMap: Map<String, StockQuote>,
+            asOfDate: LocalDate,
+            applyStockSplitUseCase: ApplyStockSplitUseCase,
+        ): BigDecimal {
+            if (accountLots.isEmpty()) return BigDecimal.ZERO
+            val (longLots, shortLots) = ApplyStockSplitUseCase.partitionLongShort(accountLots, openLotTxsById)
+            val longHoldings = applyStockSplitUseCase.adjustHoldings(
+                lots = longLots,
+                allSplits = allSplits,
+                asOfDate = asOfDate,
+            )
+            val shortHoldings = applyStockSplitUseCase.adjustHoldings(
+                lots = shortLots,
+                allSplits = allSplits,
+                asOfDate = asOfDate,
+            )
+            val longTodayPnl = longHoldings.fold(BigDecimal.ZERO) { acc, holding ->
+                val dailyChange = quoteMap[holding.stockSymbol.trim().uppercase()]?.changeAmount ?: BigDecimal.ZERO
+                acc.add(holding.totalShares.multiply(dailyChange).setScale(0, RoundingMode.HALF_UP))
+            }
+            val shortTodayPnl = shortHoldings.fold(BigDecimal.ZERO) { acc, holding ->
+                val dailyChange = quoteMap[holding.stockSymbol.trim().uppercase()]?.changeAmount ?: BigDecimal.ZERO
+                acc.add(holding.totalShares.multiply(dailyChange).setScale(0, RoundingMode.HALF_UP).negate())
+            }
+            return longTodayPnl.add(shortTodayPnl)
+        }
+    }
 }

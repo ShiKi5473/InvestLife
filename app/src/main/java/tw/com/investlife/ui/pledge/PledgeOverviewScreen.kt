@@ -194,6 +194,14 @@ fun PledgeOverviewScreen(
                                                 summary.daysToMaturity?.takeIf { it in 0L..7L }?.let {
                                                     add("剩 $it 天到期 (${loan.maturityDate?.format(dateFormatter)})")
                                                 }
+                                                if (summary.missingQuoteSymbols.isNotEmpty()) {
+                                                    add(
+                                                        stringResource(
+                                                            R.string.pledge_missing_quotes_subtitle,
+                                                            summary.missingQuoteSymbols.joinToString("、"),
+                                                        ),
+                                                    )
+                                                }
                                             }.joinToString(" · ")
                                             if (detail.isNotEmpty()) {
                                                 Text(

@@ -19,6 +19,7 @@
     <string name="pledge_risk_warning">警戒線預警</string>
     <string name="pledge_risk_call">追繳線警示</string>
     <string name="pledge_no_quote">無報價</string>
+    <string name="pledge_missing_quotes_subtitle">報價不足：%s</string>
     <string name="pledge_lender_label">貸方機構名稱 *</string>
     <string name="pledge_loan_type_label">借款類型</string>
     <string name="pledge_loan_type_broker">不限用途借貸</string>
