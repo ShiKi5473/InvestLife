@@ -20,28 +20,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,11 +47,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
 import tw.com.investlife.ui.components.ErrorStateCard
+import tw.com.investlife.ui.components.InvestLifeTopAppBar
 import tw.com.investlife.ui.components.LoadingStateCard
+import tw.com.investlife.ui.components.LocalDatePickerDialog
 import tw.com.investlife.ui.components.MetricCard
+import tw.com.investlife.ui.components.SettingSwitchRow
 import tw.com.investlife.ui.theme.InvestLifeTheme
-import java.time.Instant
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -124,24 +117,9 @@ fun AccountEditorScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = handleBackAttempt) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.common_back),
-                            tint = colors.textPrimary,
-                        )
-                    }
-                },
-                title = {
-                    Text(
-                        text = stringResource(if (uiState.isEditMode) R.string.editor_title_edit else R.string.editor_title_add),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = colors.textPrimary,
-                    )
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
+            InvestLifeTopAppBar(
+                title = stringResource(if (uiState.isEditMode) R.string.editor_title_edit else R.string.editor_title_add),
+                onNavigateBack = handleBackAttempt,
             )
         },
         bottomBar = {
@@ -258,28 +236,12 @@ fun AccountEditorScreen(
                     Text("開戶／初始日期：${uiState.initialDate.format(dateFormatter)}")
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "計入首頁總覽彙總",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textPrimary,
-                        )
-                        Text(
-                            text = "關閉後仍可獨立查帳，但不納入首頁總現值統計",
-                            style = InvestLifeTheme.financialTypography.secondaryLabel,
-                            color = colors.textSecondary,
-                        )
-                    }
-                    Switch(
-                        checked = uiState.includeInSummary,
-                        onCheckedChange = onIncludeInSummaryChange,
-                    )
-                }
+                SettingSwitchRow(
+                    title = "計入首頁總覽彙總",
+                    subtitle = "關閉後仍可獨立查帳，但不納入首頁總現值統計",
+                    checked = uiState.includeInSummary,
+                    onCheckedChange = onIncludeInSummaryChange,
+                )
             }
 
             // 第二段：券商費率設定
@@ -414,35 +376,13 @@ fun AccountEditorScreen(
     }
 
     if (showDatePicker) {
-        val initialMillis = uiState.initialDate
-            .atStartOfDay(ZoneOffset.UTC)
-            .toInstant()
-            .toEpochMilli()
-        val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pickerState.selectedDateMillis?.let { millis ->
-                            val picked = Instant.ofEpochMilli(millis)
-                                .atZone(ZoneOffset.UTC)
-                                .toLocalDate()
-                            onInitialDateChange(picked)
-                        }
-                        showDatePicker = false
-                    },
-                ) {
-                    Text(stringResource(R.string.common_confirm))
-                }
+        LocalDatePickerDialog(
+            initialDate = uiState.initialDate,
+            onDismiss = { showDatePicker = false },
+            onConfirm = { picked ->
+                onInitialDateChange(picked)
+                showDatePicker = false
             },
-            dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
-        ) {
-            DatePicker(state = pickerState)
-        }
+        )
     }
 }

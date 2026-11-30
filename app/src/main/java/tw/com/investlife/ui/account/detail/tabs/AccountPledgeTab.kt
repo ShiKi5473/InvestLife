@@ -22,8 +22,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -33,10 +31,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,16 +61,16 @@ import tw.com.investlife.ui.account.detail.StockSuggestionUiModel
 import tw.com.investlife.ui.components.AppBottomSheet
 import tw.com.investlife.ui.components.BadgeTone
 import tw.com.investlife.ui.components.FinancialText
+import tw.com.investlife.ui.components.LocalDatePickerDialog
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
+import tw.com.investlife.ui.components.SettingSwitchRow
 import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.math.BigDecimal
 import java.math.RoundingMode
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 @Composable
@@ -836,21 +832,11 @@ private fun PledgeLoanDetailBottomSheet(
                         modifier = Modifier.weight(1f),
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.pledge_affects_cash_label),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textPrimary,
-                    )
-                    Switch(
-                        checked = eventAffectsCash,
-                        onCheckedChange = { eventAffectsCash = it },
-                    )
-                }
+                SettingSwitchRow(
+                    title = stringResource(R.string.pledge_affects_cash_label),
+                    checked = eventAffectsCash,
+                    onCheckedChange = { eventAffectsCash = it },
+                )
                 Button(
                     onClick = {
                         val amt = parsedAmt ?: return@Button
@@ -1036,7 +1022,7 @@ private fun PledgeLoanDetailBottomSheet(
     }
 
     if (showEventDatePicker) {
-        UtcDatePickerDialog(
+        LocalDatePickerDialog(
             initialDate = eventDate,
             onDismiss = { showEventDatePicker = false },
             onConfirm = {
@@ -1047,7 +1033,7 @@ private fun PledgeLoanDetailBottomSheet(
     }
 
     if (showColDatePicker) {
-        UtcDatePickerDialog(
+        LocalDatePickerDialog(
             initialDate = colDate,
             onDismiss = { showColDatePicker = false },
             onConfirm = {
@@ -1285,21 +1271,11 @@ fun PledgeLoanEditorBottomSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
             if (parsedInitDraw != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.pledge_affects_cash_label),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textPrimary,
-                    )
-                    Switch(
-                        checked = initialDrawAffectsCash,
-                        onCheckedChange = { initialDrawAffectsCash = it },
-                    )
-                }
+                SettingSwitchRow(
+                    title = stringResource(R.string.pledge_affects_cash_label),
+                    checked = initialDrawAffectsCash,
+                    onCheckedChange = { initialDrawAffectsCash = it },
+                )
             }
         }
 
@@ -1353,7 +1329,7 @@ fun PledgeLoanEditorBottomSheet(
     }
 
     if (showStartDatePicker) {
-        UtcDatePickerDialog(
+        LocalDatePickerDialog(
             initialDate = startDate,
             onDismiss = { showStartDatePicker = false },
             onConfirm = {
@@ -1363,7 +1339,7 @@ fun PledgeLoanEditorBottomSheet(
         )
     }
     if (showMaturityDatePicker) {
-        UtcDatePickerDialog(
+        LocalDatePickerDialog(
             initialDate = maturityDate ?: startDate.plusYears(1),
             onDismiss = { showMaturityDatePicker = false },
             onConfirm = {
@@ -1516,40 +1492,6 @@ private fun CollateralSelectorFields(
                 Text(" ${date.format(dateFormatter)}")
             }
         }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun UtcDatePickerDialog(
-    initialDate: LocalDate,
-    onDismiss: () -> Unit,
-    onConfirm: (LocalDate) -> Unit,
-) {
-    val state = rememberDatePickerState(
-        initialSelectedDateMillis = initialDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-    )
-    DatePickerDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val picked = state.selectedDateMillis?.let {
-                        Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()
-                    } ?: initialDate
-                    onConfirm(picked)
-                },
-            ) {
-                Text(stringResource(R.string.common_confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.common_cancel))
-            }
-        },
-    ) {
-        DatePicker(state = state)
     }
 }
 

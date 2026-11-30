@@ -21,11 +21,11 @@ import tw.com.investlife.ui.home.HomeViewModel
 import tw.com.investlife.ui.navigation.AppDestination
 import tw.com.investlife.ui.pledge.PledgeOverviewScreen
 import tw.com.investlife.ui.pledge.PledgeOverviewViewModel
-import tw.com.investlife.ui.tools.ProfitCalculatorScreen
-import tw.com.investlife.ui.tools.SettingsScreen
-import tw.com.investlife.ui.tools.SettingsViewModel
-import tw.com.investlife.ui.tools.StockSplitManageScreen
-import tw.com.investlife.ui.tools.StockSplitManageViewModel
+import tw.com.investlife.ui.tools.calculator.ProfitCalculatorScreen
+import tw.com.investlife.ui.tools.settings.SettingsScreen
+import tw.com.investlife.ui.tools.settings.SettingsViewModel
+import tw.com.investlife.ui.tools.splits.StockSplitManageScreen
+import tw.com.investlife.ui.tools.splits.StockSplitManageViewModel
 
 /**
  * 單一 Activity 導覽根圖（連接首頁儀表板、帳戶編輯、帳戶四大分頁、視覺化投資分析與系統工具）
