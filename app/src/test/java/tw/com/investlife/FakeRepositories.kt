@@ -443,11 +443,11 @@ class FakePledgeRepository(private val store: InMemoryLedgerStore) : PledgeRepos
         accountId: Long,
         stockSymbol: String,
     ): List<PledgeCollateral> = store.pledgeCollaterals.values.filter {
+        // 與 PledgeDao 一致：不過濾 releasedDate，由呼叫端依交易日判斷
         store.pledgeLoans[it.loanId]?.status == PledgeLoanStatus.ACTIVE &&
             it.source == PledgeCollateralSource.ACCOUNT_INVENTORY &&
             it.sourceAccountId == accountId &&
-            it.stockSymbol == stockSymbol &&
-            it.releasedDate == null
+            it.stockSymbol == stockSymbol
     }
 
     override suspend fun upsertCollateral(collateral: PledgeCollateral): Long {

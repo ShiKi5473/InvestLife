@@ -49,8 +49,10 @@ interface PledgeDao {
     @Query("SELECT * FROM pledge_collaterals ORDER BY id ASC")
     suspend fun getAllCollaterals(): List<PledgeCollateralEntity>
 
+    // 不在 SQL 過濾 releasedDate：呼叫端依交易日判斷「設質日 ≤ 交易日 < 解除日」，
+    // 補登解除質押前的歷史賣出時，已解除的擔保品仍須納入檢查。
     @Query(
-        "SELECT c.* FROM pledge_collaterals c INNER JOIN pledge_loans l ON c.loanId = l.id WHERE l.status = 'ACTIVE' AND c.source = 'ACCOUNT_INVENTORY' AND c.sourceAccountId = :accountId AND c.stockSymbol = :stockSymbol AND c.releasedDate IS NULL",
+        "SELECT c.* FROM pledge_collaterals c INNER JOIN pledge_loans l ON c.loanId = l.id WHERE l.status = 'ACTIVE' AND c.source = 'ACCOUNT_INVENTORY' AND c.sourceAccountId = :accountId AND c.stockSymbol = :stockSymbol",
     )
     suspend fun getActiveAccountCollateralsForSymbol(
         accountId: Long,

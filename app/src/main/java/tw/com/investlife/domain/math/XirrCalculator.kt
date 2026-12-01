@@ -22,6 +22,7 @@ object XirrCalculator {
     private val DAYS_IN_YEAR = BigDecimal("365")
     private val HUNDRED = BigDecimal("100")
     private val DEFAULT_GUESS = BigDecimal("0.1")
+    private val TOTAL_LOSS_RATE = BigDecimal("-1.000000")
 
     private val MIN_RATE = BigDecimal("-0.999999")
     private val MAX_RATE = BigDecimal("1000")
@@ -56,6 +57,8 @@ object XirrCalculator {
         cashFlows: List<DatedCashFlow>,
         initialGuess: BigDecimal = DEFAULT_GUESS,
     ): BigDecimal {
+        // 只有投入、沒有任何回收（期末淨值 ≤ 0 時期末現金流被濾除）＝全損，報酬率為 −100%
+        if (isTotalLoss(cashFlows)) return TOTAL_LOSS_RATE
         val normalized = normalizeCashFlows(cashFlows) ?: return BigDecimal.ZERO
         val newtonResult = solveByNewtonRaphson(normalized, initialGuess)
         val solved = newtonResult ?: solveByBisection(normalized) ?: return BigDecimal.ZERO
@@ -66,6 +69,19 @@ object XirrCalculator {
         val yearFraction: BigDecimal,
         val amount: BigDecimal,
     )
+
+    /**
+     * 依日期合併後仍有投入（負值），但完全沒有回收或期末價值（正值）。
+     * 同日投入與期末價值相抵為 0 的情況（例如剛建立的帳戶）不視為全損。
+     */
+    internal fun isTotalLoss(cashFlows: List<DatedCashFlow>): Boolean {
+        val netByDate = cashFlows
+            .groupBy { it.date }
+            .mapValues { (_, items) -> items.fold(BigDecimal.ZERO) { acc, item -> acc + item.amount } }
+            .values
+            .filter { it.signum() != 0 }
+        return netByDate.any { it.signum() < 0 } && netByDate.none { it.signum() > 0 }
+    }
 
     internal fun normalizeCashFlows(cashFlows: List<DatedCashFlow>): List<NormalizedCashFlow>? {
         val grouped = cashFlows

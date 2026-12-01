@@ -12,6 +12,7 @@ import tw.com.investlife.data.local.dao.PledgeDao
 import tw.com.investlife.data.local.dao.StockSplitDao
 import tw.com.investlife.data.local.dao.TradeLotMatchDao
 import tw.com.investlife.data.local.dao.TransactionDao
+import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.UserPreferencesRepository
 import java.math.BigDecimal
@@ -125,6 +126,24 @@ class BackupManager @Inject constructor(
         }
         require(payload.pledgeLoanEvents.all { it.amount > BigDecimal.ZERO }) {
             "備份檔案質押事件包含小於或等於 0 的金額"
+        }
+        // 與 domain 模型 init 規則一致：不合法的資料一旦還原，之後每次讀取都會拋例外
+        require(
+            payload.cashFlows.all { it.note.codePointCount(0, it.note.length) <= CashFlow.MAX_NOTE_LENGTH },
+        ) {
+            "備份檔案資金紀錄的備註超過 ${CashFlow.MAX_NOTE_LENGTH} 個字"
+        }
+        require(payload.stockSplits.all { it.numerator > BigDecimal.ZERO && it.denominator > BigDecimal.ZERO }) {
+            "備份檔案分割紀錄的比例分子與分母必須大於 0"
+        }
+        require(
+            payload.inventoryLots.all {
+                it.originalShares > BigDecimal.ZERO &&
+                    it.remainingShares >= BigDecimal.ZERO &&
+                    it.remainingShares <= it.originalShares
+            },
+        ) {
+            "備份檔案庫存批次的剩餘股數不合法（必須介於 0 與原始股數之間）"
         }
 
         require(payload.cashFlows.all { it.accountId in accountIds }) {

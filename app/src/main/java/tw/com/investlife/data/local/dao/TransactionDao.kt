@@ -28,10 +28,12 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE id IN (:ids)")
     suspend fun getByIds(ids: List<Long>): List<TransactionEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    // ABORT 而非 REPLACE：REPLACE 會先刪除同 id 舊列，透過外鍵 CASCADE 連帶刪掉庫存批次與沖銷明細。
+    // 交易只新增不覆寫（修改一律走刪除後重建），同 id 衝突代表程式錯誤，應直接失敗而非靜默刪資料。
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(transaction: TransactionEntity): Long
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertAll(transactions: List<TransactionEntity>)
 
     @Query("DELETE FROM transactions WHERE id = :id")

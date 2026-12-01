@@ -72,10 +72,30 @@ class XirrCalculatorTest {
     }
 
     @Test
-    fun xirr_singleDirectionCashFlows_returnsZero() {
+    fun xirr_onlyInvestmentsWithNoReturn_isTotalLoss() {
+        // 只有投入、沒有任何回收或期末價值（淨值歸零時期末現金流為 0 被濾除）
         val flows = listOf(
             DatedCashFlow(LocalDate.of(2025, 1, 1), BigDecimal("-100000")),
             DatedCashFlow(LocalDate.of(2026, 1, 1), BigDecimal("-50000")),
+            DatedCashFlow(LocalDate.of(2026, 6, 1), BigDecimal.ZERO),
+        )
+        assertEquals(BigDecimal("-100.00"), XirrCalculator.calculateXirrPercent(flows))
+    }
+
+    @Test
+    fun xirr_onlyWithdrawals_returnsZero() {
+        val flows = listOf(
+            DatedCashFlow(LocalDate.of(2025, 1, 1), BigDecimal("100000")),
+            DatedCashFlow(LocalDate.of(2026, 1, 1), BigDecimal("50000")),
+        )
+        assertEquals(BigDecimal("0.00"), XirrCalculator.calculateXirrPercent(flows))
+    }
+
+    @Test
+    fun xirr_sameDayInvestmentAndValueCancelOut_isNotTotalLoss() {
+        val flows = listOf(
+            DatedCashFlow(LocalDate.of(2026, 12, 1), BigDecimal("-100000")),
+            DatedCashFlow(LocalDate.of(2026, 12, 1), BigDecimal("100000")),
         )
         assertEquals(BigDecimal("0.00"), XirrCalculator.calculateXirrPercent(flows))
     }

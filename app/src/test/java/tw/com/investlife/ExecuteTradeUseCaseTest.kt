@@ -666,4 +666,87 @@ class ExecuteTradeUseCaseTest {
         assertEquals(0, marginSell.transaction.shares.compareTo(BigDecimal("1000")))
         assertEquals(1, marginSell.lotMatches.size)
     }
+
+    @Test
+    fun backdatedSellDuringPledgePeriod_isBlockedEvenAfterCollateralReleased() = runTest {
+        val pledgeRepo = FakePledgeRepository(store)
+        val tradeUseCaseWithPledge = ExecuteTradeUseCase(
+            transactionRunner = FakeDatabaseTransactionRunner(store),
+            accountRepository = accountRepo,
+            transactionRepository = txRepo,
+            inventoryLotRepository = lotRepo,
+            tradeLotMatchRepository = FakeTradeLotMatchRepository(store),
+            stockSplitRepository = splitRepo,
+            userPreferencesRepository = prefsRepo,
+            calculateTradeCostUseCase = CalculateTradeCostUseCase(),
+            applyStockSplitUseCase = ApplyStockSplitUseCase(),
+            pledgeRepository = pledgeRepo,
+        )
+        tradeUseCaseWithPledge(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.BUY_CASH,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("500"),
+                date = LocalDate.of(2026, 4, 1),
+            ),
+        )
+        val loanId = pledgeRepo.upsertLoan(
+            PledgeLoan(
+                accountId = accountId,
+                lender = "元大證金",
+                loanType = PledgeLoanType.BROKER_UNRESTRICTED,
+                annualRate = BigDecimal("0.02"),
+                startDate = LocalDate.of(2026, 4, 3),
+                status = PledgeLoanStatus.ACTIVE,
+            ),
+        )
+        // 4/3 設質、4/20 已解除
+        pledgeRepo.upsertCollateral(
+            PledgeCollateral(
+                loanId = loanId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                shares = BigDecimal("1000"),
+                source = PledgeCollateralSource.ACCOUNT_INVENTORY,
+                sourceAccountId = accountId,
+                pledgedDate = LocalDate.of(2026, 4, 3),
+                releasedDate = LocalDate.of(2026, 4, 20),
+            ),
+        )
+
+        // 補登 4/10（質押期間內）的賣出：仍須被擋下
+        try {
+            tradeUseCaseWithPledge(
+                ExecuteTradeRequest(
+                    accountId = accountId,
+                    stockSymbol = "2330",
+                    stockName = "台積電",
+                    tradeType = TradeType.SELL_CASH,
+                    shares = BigDecimal("1000"),
+                    price = BigDecimal("520"),
+                    date = LocalDate.of(2026, 4, 10),
+                ),
+            )
+            fail("質押期間內的補登賣出應被擋下")
+        } catch (expected: InsufficientInventoryException) {
+            // expected
+        }
+
+        // 解除質押之後（4/25）的賣出可以成交
+        val afterRelease = tradeUseCaseWithPledge(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.SELL_CASH,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("520"),
+                date = LocalDate.of(2026, 4, 25),
+            ),
+        )
+        assertEquals(0, afterRelease.transaction.shares.compareTo(BigDecimal("1000")))
+    }
 }

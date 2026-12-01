@@ -239,6 +239,27 @@ class Phase4BackupAndAnalyticsTest {
             }
         """.trimIndent()
         assertTrue(manager.validateBackupJson(brokenPledgeRefJson).isFailure)
+
+        // 與 domain init 規則一致：還原後會讓讀取拋例外的資料必須在驗證階段擋下
+        val accountJson = """{"id": 1, "name": "A", "initialCapital": "1000", "initialDate": "2026-01-01", "feeDiscount": "0.6", "minFeeRegular": "20", "minFeeOddLot": "1", "marginRate": "0.06", "shortRate": "0.002", "shortFeeRate": "0.0008", "includeInSummary": true, "sortOrder": 0}"""
+        val longNoteJson = """
+            {"schemaVersion": 2, "exportedAt": "2026-11-26T15:30", "accounts": [$accountJson],
+             "cashFlows": [{"id": 1, "accountId": 1, "type": "ADD_CAPITAL", "amount": "100", "date": "2026-01-02", "note": "一二三四五六七八九十一"}]}
+        """.trimIndent()
+        assertTrue(manager.validateBackupJson(longNoteJson).isFailure)
+
+        val zeroSplitJson = """
+            {"schemaVersion": 2, "exportedAt": "2026-11-26T15:30", "accounts": [$accountJson],
+             "stockSplits": [{"id": 1, "stockSymbol": "0050", "effectiveDate": "2025-06-18", "numerator": "4", "denominator": "0"}]}
+        """.trimIndent()
+        assertTrue(manager.validateBackupJson(zeroSplitJson).isFailure)
+
+        val overRemainingLotJson = """
+            {"schemaVersion": 2, "exportedAt": "2026-11-26T15:30", "accounts": [$accountJson],
+             "transactions": [{"id": 1, "accountId": 1, "stockSymbol": "2330", "stockName": "", "tradeType": "BUY_CASH", "shares": "1000", "price": "500", "fee": "0", "tax": "0", "netAmount": "500000", "date": "2026-01-02"}],
+             "inventoryLots": [{"id": 1, "accountId": 1, "stockSymbol": "2330", "buyTxId": 1, "originalShares": "1000", "remainingShares": "1200", "unitCost": "500", "buyDate": "2026-01-02"}]}
+        """.trimIndent()
+        assertTrue(manager.validateBackupJson(overRemainingLotJson).isFailure)
     }
 
     @Test
