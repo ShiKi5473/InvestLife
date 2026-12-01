@@ -185,6 +185,7 @@ fun MainAppShell(
         composable<AppDestination.InvestmentAnalysis> {
             val viewModel: AnalyticsViewModel = hiltViewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val backfillState by viewModel.backfillState.collectAsStateWithLifecycle()
 
             AnalyticsScreen(
                 uiState = uiState,
@@ -199,6 +200,8 @@ fun MainAppShell(
                 onRetry = viewModel::retry,
                 onSaveThresholds = viewModel::saveDiagnosticThresholds,
                 onResetThresholds = viewModel::resetDiagnosticThresholds,
+                backfillState = backfillState,
+                onStartHistoryBackfill = viewModel::startHistoryBackfill,
             )
         }
 

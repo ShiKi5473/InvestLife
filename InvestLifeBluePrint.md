@@ -2,7 +2,7 @@
 
 > 最後更新：2026-11-30  
 > 套件名稱：`tw.com.investlife` · Target / Compile / Min SDK：**API 36 (Android 16)**  
-> 資料庫版本：**Room `version = 4`**（`exportSchema = true`，Schema 位於 `app/schemas/`）  
+> 資料庫版本：**Room `version = 5`**（`exportSchema = true`，Schema 位於 `app/schemas/`）  
 > 備份格式：**JSON Schema v2**（向下相容 v1）
 
 ---
@@ -45,23 +45,24 @@
 ├── InvestLifeApplication.kt       # Hilt + HiltWorkerFactory 入口
 ├── MainActivity.kt                # Fail-closed 生物辨識鎖、多工毛玻璃隱私遮罩、Edge-to-Edge
 ├── di/
-│   ├── DatabaseModule.kt          # Room DB（invest_life.db + MIGRATION_2_3、MIGRATION_3_4）與 10 個 DAO
+│   ├── DatabaseModule.kt          # Room DB（invest_life.db + MIGRATION_2_3、MIGRATION_3_4、MIGRATION_4_5）與 11 個 DAO
 │   ├── DataStoreModule.kt         # Preferences DataStore 與 UserPreferencesRepository
 │   ├── NetworkModule.kt           # Ktor HttpClient (OkHttp) + kotlinx.serialization Json
 │   └── RepositoryModule.kt        # 介面與 Repository 實作 + DatabaseTransactionRunner 綁定
 ├── data/
 │   ├── local/
-│   │   ├── InvestLifeDatabase.kt  # version = 4，共 12 張 Entity 資料表
+│   │   ├── InvestLifeDatabase.kt  # version = 5，共 14 張 Entity 資料表
 │   │   ├── RoomTransactionRunner.kt
 │   │   ├── converter/RoomConverters.kt
 │   │   ├── migration/Migrations.kt
 │   │   ├── datastore/UserPreferencesDataSource.kt
-│   │   ├── entity/                # 12 個 Room Entity
-│   │   └── dao/                   # 10 個 DAO
+│   │   ├── entity/                # 14 個 Room Entity
+│   │   └── dao/                   # 11 個 DAO
 │   ├── mapper/LedgerMappers.kt    # Entity <-> Domain 雙向映射
-│   ├── repository/                # 11 個 RepositoryImpl
-│   ├── remote/                    # TwseClosingSyncService（TWSE + TPEx OpenAPI 同步）
-│   └── backup/                    # BackupModels / BackupManager (v2) / AutoImportStartupRunner
+│   ├── repository/                # 12 個 RepositoryImpl
+│   ├── remote/                    # TwseClosingSyncService（TWSE + TPEx OpenAPI 同步；14:30 收盤同步時將持股當日收盤價寫入 stock_price_history）
+│   ├── backup/                    # BackupModels / BackupManager (v2，含逐日收盤價與下載紀錄) / AutoImportStartupRunner
+│   └── history/                   # HistoricalPriceParser（證交所／櫃買月資料）、HistoricalMarketValueBackfillService（歷史市值回補）
 ├── domain/
 │   ├── model/                     # Account, AccountMetrics, CashFlow, Transaction, InventoryLot,
 │   │                              # TradeLotMatch, Dividend, StockSplit, StockQuote, DailySnapshot,
@@ -69,14 +70,15 @@
 │   ├── repository/                # 純介面定義（含 DatabaseTransactionRunner）
 │   ├── math/                      # BigDecimalMath（防溢位 expOrNull/powOrNull）、XirrCalculator
 │   ├── usecase/                   # 交易、費用稅負、股利分配/健保、配股、分割、質押、帳務指標
-│   └── analytics/                 # PortfolioAnalyticsCalculator
+│   └── analytics/                 # PortfolioAnalyticsCalculator（持股走勢含日/月/季/年）、HoldingHistory（逐日持股/成本/收盤價還原）、HistoricalSnapshotBuilder、PortfolioDiagnosticsUseCase
 ├── security/
 │   └── BiometricLockManager.kt    # 指紋 + 裝置 PIN 驗證
 ├── worker/
 │   ├── WorkScheduler.kt           # 台北時區 14:30 收盤同步與 08:30 股利提醒自我續排
 │   ├── DailyClosingSyncWorker.kt  # QuoteSyncFailedException 指數退避重試
 │   ├── DividendReminderWorker.kt  # 當日／明日除權息與今日入帳通知
-│   └── PledgeRiskNotifier.kt      # 盤後維持率 WARNING/CALL 與 7 天內到期提醒
+│   ├── PledgeRiskNotifier.kt      # 盤後維持率 WARNING/CALL 與 7 天內到期提醒
+│   └── HistoricalBackfillWorker.kt # 歷史市值回補背景工作與 HistoricalBackfillScheduler（KEEP、線性退避續傳）
 ├── util/CoroutineExt.kt           # CancellationException 安全透傳、launchCatching、runSuspendCatching
 └── ui/
     ├── navigation/AppDestination.kt
@@ -95,7 +97,7 @@
 
 ---
 
-## 4. 資料庫模型（Room v4，共 12 張資料表）
+## 4. 資料庫模型（Room v5，共 14 張資料表）
 
 | 資料表 | Entity 類別 | 說明與關鍵欄位 |
 |---|---|---|
@@ -106,8 +108,10 @@
 | `trade_lot_matches` | `TradeLotMatchEntity` | 賣出或回補沖銷時產生之逐筆批次配對損益明細 |
 | `dividends` | `DividendEntity` | 除權息紀錄（現金／股票股利、二代健保、匯費）；`stockDividendTxId` 關聯 0 成本配股交易與批次 |
 | `stock_splits` | `StockSplitEntity` | 正向分割／反分割（`numerator / denominator`、`effectiveDate`），動態還原歷史持股與質押擔保股數 |
-| `daily_snapshots` | `DailySnapshotEntity` | 複合主鍵 `(date, accountId)`；收盤後寫入之帳戶庫存市值、股票成本基礎與現金餘額快照；v4 起另存 `netAssetValue`、`totalLiabilities`（可為 NULL，v4 前的舊快照不回填），供投資健檢計算時間加權最大回撤 |
+| `daily_snapshots` | `DailySnapshotEntity` | 複合主鍵 `(date, accountId)`；收盤後寫入之帳戶庫存市值、股票成本基礎與現金餘額快照；v4 起另存 `netAssetValue`、`totalLiabilities`（可為 NULL，v4 前的舊快照不回填），供投資健檢計算時間加權最大回撤；v5 起 `isEstimated` 區分實際同步與歷史回補推估快照（推估快照可整批重建，永不覆蓋實際快照） |
 | `stock_quote_cache` | `StockQuoteCacheEntity` | 全市場 TWSE / TPEx 最新收盤報價與手動殖利率快取 |
+| `stock_price_history` | `StockPriceHistoryEntity` | v5：複合主鍵 `(symbol, date)`；證交所／櫃買逐月下載的歷史收盤價快取（市場資料，不納入備份） |
+| `price_history_fetch_log` | `PriceHistoryFetchLogEntity` | v5：複合主鍵 `(symbol, yearMonth)`；逐月下載時間，月底後下載者視為完整月份不再重抓 |
 | `pledge_loans` | `PledgeLoanEntity` | 質押借款主檔（`accountId` CASCADE、`lender`、`loanType`、`annualRate`、`warningRatio` 預設 `150`、`callRatio` 預設 `130`、`startDate`、`maturityDate?`、`status`） |
 | `pledge_collaterals` | `PledgeCollateralEntity` | 質押擔保品（`loanId` CASCADE、`source`：`ACCOUNT_INVENTORY` / `EXTERNAL`、`sourceAccountId?`、`pledgedDate`、`releasedDate?`） |
 | `pledge_loan_events` | `PledgeLoanEventEntity` | 撥款（`DRAW`）／還本（`REPAY`）／付息（`INTEREST`）／手續費（`FEE`）；`affectsAccountCash` 控制是否增減帳戶現金 |

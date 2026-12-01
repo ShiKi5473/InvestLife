@@ -1,0 +1,415 @@
+package tw.com.investlife
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import tw.com.investlife.data.history.HistoricalMarketValueBackfillService
+import tw.com.investlife.data.history.HistoricalPriceParser
+import tw.com.investlife.domain.analytics.AnalyticsPeriod
+import tw.com.investlife.domain.analytics.DonutDimension
+import tw.com.investlife.domain.analytics.HoldingTrendScope
+import tw.com.investlife.domain.analytics.HistoricalSnapshotBuilder
+import tw.com.investlife.domain.analytics.PortfolioAnalyticsCalculator
+import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.HistoricalClose
+import tw.com.investlife.domain.model.InventoryLot
+import tw.com.investlife.domain.model.PledgeLoan
+import tw.com.investlife.domain.model.PledgeLoanEvent
+import tw.com.investlife.domain.model.PledgeLoanEventType
+import tw.com.investlife.domain.model.PledgeLoanType
+import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.TradeLotMatch
+import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.domain.model.Transaction
+import tw.com.investlife.worker.HistoricalBackfillWorker
+import tw.com.investlife.worker.WorkScheduler
+import java.math.BigDecimal
+import java.time.LocalDate
+import java.time.YearMonth
+
+class HistoricalBackfillTest {
+
+    private val builder = HistoricalSnapshotBuilder()
+    private val account = Account(
+        id = 1L,
+        name = "主帳戶",
+        initialCapital = BigDecimal("100000"),
+        initialDate = LocalDate.of(2024, 1, 1),
+    )
+    private fun d(day: Int) = LocalDate.of(2024, 6, day)
+
+    // 6/3 買 1000 股 @200；6/5 一拆 22；6/6 賣 11000 股 @10（沖掉一半批次）
+    private val buy = tx(id = 1L, type = TradeType.BUY_CASH, date = d(3), shares = "1000", price = "200", net = "200000")
+    private val sell = tx(id = 2L, type = TradeType.SELL_CASH, date = d(6), shares = "11000", price = "10", net = "110000")
+    private val lot = InventoryLot(
+        id = 1L,
+        accountId = 1L,
+        stockSymbol = "00631L",
+        buyTxId = 1L,
+        originalShares = BigDecimal("1000"),
+        remainingShares = BigDecimal("500"),
+        unitCost = BigDecimal("200"),
+        buyDate = d(3),
+    )
+    private val match = TradeLotMatch(
+        closeTxId = 2L,
+        openTxId = 1L,
+        lotId = 1L,
+        accountId = 1L,
+        stockSymbol = "00631L",
+        stockName = "",
+        matchedShares = BigDecimal("11000"),
+        openDate = d(3),
+        openUnitCost = BigDecimal("200"),
+        closeDate = d(6),
+        closePrice = BigDecimal("10"),
+        allocatedCostBasis = BigDecimal("100000"),
+        allocatedNetProceeds = BigDecimal("110000"),
+        allocatedFee = BigDecimal.ZERO,
+        allocatedTax = BigDecimal.ZERO,
+        realizedPnl = BigDecimal("10000"),
+    )
+    private val split = StockSplit(
+        id = 1L,
+        stockSymbol = "00631L",
+        effectiveDate = d(5),
+        numerator = BigDecimal("22"),
+        denominator = BigDecimal("1"),
+    )
+    private val closes = listOf(
+        close(d(3), "200"),
+        close(d(4), "202"),
+        close(d(5), "9.2"),
+        close(d(6), "10"),
+    )
+
+    @Test
+    fun builder_reconstructsPositionsAcrossSplitAndPartialSell() {
+        val snaps = builder.build(
+            ledger = ledger(),
+            splits = listOf(split),
+            closes = closes,
+            dates = listOf(d(3), d(4), d(5), d(6), d(7)),
+        ).associateBy { it.date }
+
+        // 6/3：1000 股 × 200
+        assertDecimal("200000", snaps.getValue(d(3)).totalMarketValue)
+        assertDecimal("200000", snaps.getValue(d(3)).totalCost)
+        assertDecimal("-100000", snaps.getValue(d(3)).cashBalance)
+        assertDecimal("100000", snaps.getValue(d(3)).netAssetValue!!)
+        // 6/5 分割生效：22000 股 × 9.2，成本不變
+        assertDecimal("202400", snaps.getValue(d(5)).totalMarketValue)
+        assertDecimal("200000", snaps.getValue(d(5)).totalCost)
+        // 6/6 賣出一半：11000 股 × 10，剩餘成本 100,000，現金 +110,000
+        assertDecimal("110000", snaps.getValue(d(6)).totalMarketValue)
+        assertDecimal("100000", snaps.getValue(d(6)).totalCost)
+        assertDecimal("10000", snaps.getValue(d(6)).cashBalance)
+        // 6/7 無收盤價：沿用 6/6 收盤
+        assertDecimal("110000", snaps.getValue(d(7)).totalMarketValue)
+        assertTrue(snaps.values.all { it.isEstimated })
+    }
+
+    @Test
+    fun builder_skipsDaysWithMissingPricesAndRealSnapshotDates() {
+        val snaps = builder.build(
+            ledger = ledger(),
+            splits = listOf(split),
+            closes = closes.filter { it.date != d(3) },
+            dates = listOf(d(3), d(4), d(5)),
+            skipDates = setOf(d(5)),
+        )
+        // 6/3 持有中卻沒有任何收盤價 → 略過；6/5 已有實際快照 → 略過
+        assertEquals(listOf(d(4)), snaps.map { it.date })
+    }
+
+    @Test
+    fun builder_includesPledgeCashAndLiabilities() {
+        val loan = PledgeLoan(
+            id = 7L,
+            accountId = 1L,
+            lender = "銀行",
+            loanType = PledgeLoanType.BANK_PLEDGE,
+            annualRate = BigDecimal("0.02"),
+            startDate = d(4),
+        )
+        val draw = PledgeLoanEvent(
+            loanId = 7L,
+            type = PledgeLoanEventType.DRAW,
+            amount = BigDecimal("50000"),
+            date = d(4),
+            affectsAccountCash = true,
+        )
+        val snaps = builder.build(
+            ledger = ledger(pledgeLoans = listOf(loan), pledgeEvents = listOf(draw)),
+            splits = listOf(split),
+            closes = closes,
+            dates = listOf(d(3), d(4)),
+        ).associateBy { it.date }
+
+        assertDecimal("0", snaps.getValue(d(3)).totalLiabilities!!)
+        // 撥款入帳：現金 −100,000 + 50,000；淨資產 = 現金 + 市值 − 借款
+        assertDecimal("-50000", snaps.getValue(d(4)).cashBalance)
+        assertDecimal("50000", snaps.getValue(d(4)).totalLiabilities!!)
+        assertDecimal("102000", snaps.getValue(d(4)).netAssetValue!!)
+    }
+
+    @Test
+    fun builder_accountWithMarginTrades_leavesNavNull() {
+        val marginBuy = tx(id = 3L, type = TradeType.BUY_MARGIN, date = d(4), shares = "100", price = "202", net = "20200")
+        val snaps = builder.build(
+            ledger = ledger(transactions = listOf(buy, marginBuy)),
+            splits = emptyList(),
+            closes = closes,
+            dates = listOf(d(4)),
+        )
+        assertNull(snaps.single().netAssetValue)
+        assertNull(snaps.single().totalLiabilities)
+        assertDecimal("222200", snaps.single().totalMarketValue)
+    }
+
+    @Test
+    fun builder_ignoresDatesBeforeAccountCreation() {
+        val lateAccount = account.copy(initialDate = d(5))
+        val snaps = builder.build(
+            ledger = ledger().copy(account = lateAccount),
+            splits = listOf(split),
+            closes = closes,
+            dates = listOf(d(3), d(4), d(5)),
+        )
+        assertEquals(listOf(d(5)), snaps.map { it.date })
+    }
+
+    @Test
+    fun holdingHistory_preSplitTradeEnteredInPostSplitUnits_isNotMultipliedAgain() {
+        // 6/3（分割前）同時有一筆以分割前股數登錄（100 股 @200）與一筆以分割後股數登錄（2200 股 @9.1 ≈ 200/22）
+        val preSplitUnits = tx(id = 10L, type = TradeType.BUY_CASH, date = d(3), shares = "100", price = "200", net = "20000")
+        val postSplitUnits = tx(id = 11L, type = TradeType.BUY_CASH, date = d(3), shares = "2200", price = "9.1", net = "20020")
+        val history = tw.com.investlife.domain.analytics.HoldingHistory(
+            transactions = listOf(preSplitUnits, postSplitUnits),
+            splits = listOf(split),
+            lots = emptyList(),
+            matches = emptyList(),
+            closes = closes,
+        )
+
+        val (before, after) = history.valuations(listOf(d(4), d(6)))
+        // 分割前：100 + 2200/22 = 200 股（分割前單位）
+        assertDecimal("200", before.getValue("00631L").shares)
+        // 分割後：200 × 22 = 4400 股；若未辨識單位會變成 100×22 + 2200×22 = 50,600 股
+        assertDecimal("4400", after.getValue("00631L").shares)
+        assertDecimal("44000", after.getValue("00631L").marketValue!!)
+    }
+
+    // ---------- 交易所回應解析 ----------
+
+    @Test
+    fun parseTwse_readsCloseColumnByFieldName_andSkipsNoTradeDays() {
+        val body = """
+            {"stat":"OK","fields":["日期","成交股數","成交金額","開盤價","最高價","最低價","收盤價","漲跌價差","成交筆數"],
+             "data":[["114/06/02","1","1","178.00","178.05","175.25","175.90","-3.85","1"],
+                     ["114/06/03","0","0","--","--","--","--"," 0.00","0"],
+                     ["114/06/04","1","1","179.30","181.30","179.15","1,181.30","+4.15","1"]]}
+        """.trimIndent()
+        val parsed = HistoricalPriceParser.parseTwse(body)!!
+        assertEquals(listOf(LocalDate.of(2025, 6, 2), LocalDate.of(2025, 6, 4)), parsed.map { it.first })
+        assertDecimal("175.90", parsed[0].second)
+        assertDecimal("1181.30", parsed[1].second)
+    }
+
+    @Test
+    fun parseTwse_noDataIsEmpty_andHtmlBlockPageIsNull() {
+        assertTrue(HistoricalPriceParser.parseTwse("""{"stat":"很抱歉，沒有符合條件的資料!","total":0}""")!!.isEmpty())
+        assertNull(HistoricalPriceParser.parseTwse("<html><body>Access denied</body></html>"))
+        assertNull(HistoricalPriceParser.parseTwse("""{"stat":"查詢日期小於93年2月11日，請重新查詢!"}"""))
+    }
+
+    @Test
+    fun parseTpex_readsFirstTableRows() {
+        val body = """
+            {"tables":[{"title":"個股日成交資訊","data":[["114/06/02","3,367","999,842","313.00","313.00","291.50","293.00","-22.00","5,498"]]}]}
+        """.trimIndent()
+        val parsed = HistoricalPriceParser.parseTpex(body)!!
+        assertEquals(LocalDate.of(2025, 6, 2), parsed.single().first)
+        assertDecimal("293.00", parsed.single().second)
+        assertTrue(HistoricalPriceParser.parseTpex("""{"tables":[]}""")!!.isEmpty())
+    }
+
+    // ---------- 下載月份與重抓規則 ----------
+
+    @Test
+    fun monthsBetween_isInclusive() {
+        assertEquals(
+            listOf(YearMonth.of(2024, 11), YearMonth.of(2024, 12), YearMonth.of(2025, 1)),
+            HistoricalMarketValueBackfillService.monthsBetween(YearMonth.of(2024, 11), YearMonth.of(2025, 1)),
+        )
+        assertTrue(HistoricalMarketValueBackfillService.monthsBetween(YearMonth.of(2025, 2), YearMonth.of(2025, 1)).isEmpty())
+    }
+
+    @Test
+    fun needsFetch_refetchesOnlyIncompleteMonthsAfterCooldown() {
+        val month = YearMonth.of(2026, 11)
+        val monthEnd = month.plusMonths(1).atDay(1).atStartOfDay(WorkScheduler.TAIPEI_ZONE).toInstant().toEpochMilli()
+        val hour = 60 * 60 * 1000L
+
+        assertTrue(HistoricalMarketValueBackfillService.needsFetch(null, month, monthEnd))
+        // 月底之後下載 → 完整月份，不再重抓
+        assertFalse(HistoricalMarketValueBackfillService.needsFetch(monthEnd + hour, month, monthEnd + 100 * hour))
+        // 月中下載：1 小時內不重抓，超過 6 小時才重抓
+        assertFalse(HistoricalMarketValueBackfillService.needsFetch(monthEnd - 48 * hour, month, monthEnd - 47 * hour))
+        assertTrue(HistoricalMarketValueBackfillService.needsFetch(monthEnd - 48 * hour, month, monthEnd - 40 * hour))
+    }
+
+    // ---------- 續傳排程 ----------
+
+    @Test
+    fun continuationDelay_budgetIsShort_blockedDoublesUpToTwoHours() {
+        val minute = 60_000L
+        assertEquals(1 * minute, HistoricalBackfillWorker.continuationDelayMillis(continuation = 3, blocked = false))
+        assertEquals(15 * minute, HistoricalBackfillWorker.continuationDelayMillis(continuation = 0, blocked = true))
+        assertEquals(30 * minute, HistoricalBackfillWorker.continuationDelayMillis(continuation = 1, blocked = true))
+        assertEquals(60 * minute, HistoricalBackfillWorker.continuationDelayMillis(continuation = 2, blocked = true))
+        assertEquals(120 * minute, HistoricalBackfillWorker.continuationDelayMillis(continuation = 3, blocked = true))
+        assertEquals(120 * minute, HistoricalBackfillWorker.continuationDelayMillis(continuation = 7, blocked = true))
+    }
+
+    @Test
+    fun continuationTag_andSymbolProgress_roundTrip() {
+        assertEquals(
+            2 to HistoricalBackfillWorker.REASON_BLOCKED,
+            HistoricalBackfillWorker.parseContinuationTag(setOf("tw.com.investlife.worker.X", "backfill_continuation:2:blocked")),
+        )
+        assertNull(HistoricalBackfillWorker.parseContinuationTag(setOf("other")))
+
+        val encoded = HistoricalBackfillWorker.encodeSymbolProgress(mapOf("00631L" to (5 to 30), "0050" to (18 to 18)))
+        assertEquals(
+            listOf(Triple("0050", 18, 18), Triple("00631L", 5, 30)),
+            HistoricalBackfillWorker.decodeSymbolProgress(encoded),
+        )
+        assertTrue(HistoricalBackfillWorker.decodeSymbolProgress(null).isEmpty())
+    }
+
+    // ---------- 趨勢圖：逐日收盤價重算單一股票歷史市值 ----------
+
+    private fun singleStockTrend(period: AnalyticsPeriod, today: LocalDate) =
+        PortfolioAnalyticsCalculator().computeHoldingsAnalytics(
+            holdings = emptyList(),
+            transactions = listOf(buy, sell),
+            matches = listOf(match),
+            snapshots = emptyList(),
+            quotes = emptyMap(),
+            trendScope = HoldingTrendScope.SINGLE_STOCK,
+            selectedTrendSymbol = "00631L",
+            trendPeriod = period,
+            donutDimension = DonutDimension.MARKET_VALUE,
+            today = today,
+            allLots = listOf(lot),
+            splits = listOf(split),
+            historicalCloses = closes,
+        ).trendSeries
+
+    @Test
+    fun trendDayPeriod_singleStock_usesDailyClosesAcrossSplitAndSell() {
+        val series = singleStockTrend(AnalyticsPeriod.DAY, today = d(7))
+
+        // 交易日取自收盤價日期，今天（6/7）為最後一期
+        assertEquals(listOf("6/3", "6/4", "6/5", "6/6", "6/7"), series.map { it.label })
+        assertEquals(listOf("200000", "202000", "202400", "110000", "110000"), series.map { it.value.toPlainString() })
+        // 副數列 = 未實現 + 截至當日已實現：6/6 賣出後 未實現 10,000 + 已實現 10,000
+        assertDecimal("0", series[0].secondaryValue)
+        assertDecimal("2400", series[2].secondaryValue)
+        assertDecimal("20000", series[3].secondaryValue)
+    }
+
+    @Test
+    fun trendMonthPeriod_singleStock_valuesEachMonthAtMonthEnd() {
+        val series = singleStockTrend(AnalyticsPeriod.MONTH, today = d(7))
+        // 最少 6 個月；買進前的月份市值為 0，當月以今天（6/7）估值
+        assertEquals(6, series.size)
+        assertDecimal("0", series.first().value)
+        assertDecimal("110000", series.last().value)
+    }
+
+    @Test
+    fun trendDayPeriod_withoutAnyCloses_fallsBackToCalendarDaysAndCost() {
+        val series = PortfolioAnalyticsCalculator().computeHoldingsAnalytics(
+            holdings = emptyList(),
+            transactions = listOf(buy),
+            matches = emptyList(),
+            snapshots = emptyList(),
+            quotes = emptyMap(),
+            trendScope = HoldingTrendScope.SINGLE_STOCK,
+            selectedTrendSymbol = "00631L",
+            trendPeriod = AnalyticsPeriod.DAY,
+            donutDimension = DonutDimension.MARKET_VALUE,
+            today = d(7),
+            allLots = listOf(lot.copy(remainingShares = BigDecimal("1000"))),
+            splits = emptyList(),
+            historicalCloses = emptyList(),
+        ).trendSeries
+        assertEquals(PortfolioAnalyticsCalculator.DAY_BUCKET_FALLBACK, series.size)
+        // 缺收盤價時以成本估值，線不會斷成 0
+        assertDecimal("200000", series.last().value)
+    }
+
+    // ---------- 持股走勢期數 ----------
+
+    @Test
+    fun trendBuckets_extendBackToEarliestData() {
+        val calc = PortfolioAnalyticsCalculator()
+        val today = LocalDate.of(2026, 12, 1)
+        val earliest = LocalDate.of(2024, 6, 28)
+
+        assertEquals(31, calc.bucketCount(AnalyticsPeriod.MONTH, today, earliest))
+        assertEquals(11, calc.bucketCount(AnalyticsPeriod.QUARTER, today, earliest))
+        assertEquals(5, calc.bucketCount(AnalyticsPeriod.YEAR, today, earliest))
+        assertEquals(6, calc.bucketCount(AnalyticsPeriod.MONTH, today, null))
+        assertEquals(60, calc.bucketCount(AnalyticsPeriod.MONTH, today, LocalDate.of(2010, 1, 1)))
+    }
+
+    // ---------- helpers ----------
+
+    private fun ledger(
+        transactions: List<Transaction> = listOf(buy, sell),
+        pledgeLoans: List<PledgeLoan> = emptyList(),
+        pledgeEvents: List<PledgeLoanEvent> = emptyList(),
+    ) = HistoricalSnapshotBuilder.AccountLedger(
+        account = account,
+        transactions = transactions,
+        lots = listOf(lot),
+        matches = listOf(match),
+        cashFlows = emptyList(),
+        dividends = emptyList(),
+        pledgeLoans = pledgeLoans,
+        pledgeEvents = pledgeEvents,
+    )
+
+    private fun tx(
+        id: Long,
+        type: TradeType,
+        date: LocalDate,
+        shares: String,
+        price: String,
+        net: String,
+    ) = Transaction(
+        id = id,
+        accountId = 1L,
+        stockSymbol = "00631L",
+        stockName = "",
+        tradeType = type,
+        shares = BigDecimal(shares),
+        price = BigDecimal(price),
+        fee = BigDecimal.ZERO,
+        tax = BigDecimal.ZERO,
+        netAmount = BigDecimal(net),
+        date = date,
+        note = "",
+    )
+
+    private fun close(date: LocalDate, price: String) = HistoricalClose("00631L", date, BigDecimal(price))
+
+    private fun assertDecimal(expected: String, actual: BigDecimal) {
+        assertEquals("expected $expected but was $actual", 0, BigDecimal(expected).compareTo(actual))
+    }
+}

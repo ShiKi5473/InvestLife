@@ -14,6 +14,9 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.scan
+import tw.com.investlife.data.history.HistoricalMarketValueBackfillService
+import java.time.YearMonth
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -22,6 +25,7 @@ import tw.com.investlife.domain.analytics.AnalyticsPeriod
 import tw.com.investlife.domain.analytics.ConcentrationSnapshot
 import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.analytics.DonutDimension
+import tw.com.investlife.domain.analytics.HoldingHistory
 import tw.com.investlife.domain.analytics.HoldingTrendScope
 import tw.com.investlife.domain.analytics.PortfolioAnalyticsCalculator
 import tw.com.investlife.domain.analytics.PortfolioDiagnosticsUseCase
@@ -44,6 +48,7 @@ import tw.com.investlife.domain.repository.DailySnapshotRepository
 import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
 import tw.com.investlife.domain.repository.PledgeRepository
+import tw.com.investlife.domain.repository.StockPriceHistoryRepository
 import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TradeLotMatchRepository
@@ -54,6 +59,9 @@ import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.domain.usecase.CalculatePledgeStatusUseCase
 import tw.com.investlife.util.runSuspendCatching
+import tw.com.investlife.worker.HistoricalBackfillScheduler
+import tw.com.investlife.worker.HistoricalBackfillWorker
+import androidx.work.WorkInfo
 import java.math.BigDecimal
 import java.time.LocalDate
 import javax.inject.Inject
@@ -77,7 +85,22 @@ class AnalyticsViewModel @Inject constructor(
     private val analyticsCalculator: PortfolioAnalyticsCalculator,
     private val calculatePledgeStatusUseCase: CalculatePledgeStatusUseCase,
     private val portfolioDiagnosticsUseCase: PortfolioDiagnosticsUseCase,
+    private val historicalBackfillScheduler: HistoricalBackfillScheduler,
+    private val stockPriceHistoryRepository: StockPriceHistoryRepository,
 ) : ViewModel() {
+
+    /** 歷史市值回補進度獨立成 StateFlow，避免每次進度更新都重算整份分析報表 */
+    val backfillState: StateFlow<HistoryBackfillUiState> = historicalBackfillScheduler.observe()
+        .scan(HistoryBackfillUiState()) { previous, info -> info.toBackfillUiState(previous) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = HistoryBackfillUiState(),
+        )
+
+    fun startHistoryBackfill() {
+        historicalBackfillScheduler.enqueue()
+    }
 
     private val controls = MutableStateFlow(AnalyticsControls())
 
@@ -120,7 +143,8 @@ class AnalyticsViewModel @Inject constructor(
             marketBundleFlow,
             pledgeBundleFlow,
             controls,
-        ) { ledger, market, pledge, ctrl ->
+            stockPriceHistoryRepository.observeCloseCount(),
+        ) { ledger, market, pledge, ctrl, _ ->
             runSuspendCatching {
                 val today = LocalDate.now()
                 val targetAccounts = if (ctrl.selectedAccountId != null) {
@@ -172,6 +196,17 @@ class AnalyticsViewModel @Inject constructor(
                     adjustCostWithDividendInventory = market.prefs.adjustCostWithDividendInventory,
                 )
 
+                // 持股走勢需要逐日收盤價（單一股票／目前持有的歷史市值、「日」週期的交易日）
+                val historicalCloses = if (ctrl.mode == AnalyticsMode.HOLDINGS && filteredTxs.isNotEmpty()) {
+                    stockPriceHistoryRepository.getCloses(
+                        symbols = filteredTxs.map { it.stockSymbol.trim().uppercase() }.toSet(),
+                        from = filteredTxs.minOf { it.date }.minusDays(HoldingHistory.MAX_CARRY_FORWARD_DAYS),
+                        to = today,
+                    )
+                } else {
+                    emptyList()
+                }
+
                 val holdingsReport = analyticsCalculator.computeHoldingsAnalytics(
                     holdings = adjustedHoldings,
                     transactions = filteredTxs,
@@ -183,6 +218,9 @@ class AnalyticsViewModel @Inject constructor(
                     trendPeriod = ctrl.trendPeriod,
                     donutDimension = ctrl.donutDimension,
                     today = today,
+                    allLots = filteredLots,
+                    splits = market.splits,
+                    historicalCloses = historicalCloses,
                 )
 
                 // 投資健檢僅在健檢分頁計算，避免其他分頁多做質押與規則運算
@@ -245,6 +283,7 @@ class AnalyticsViewModel @Inject constructor(
                     portfolioFacts = portfolioFacts,
                     diagnosticThresholds = market.prefs.diagnosticThresholds,
                     dailyValues = dailyValues,
+                    firstTransactionDate = filteredTxs.minOfOrNull { it.date },
                 )
             }.getOrElse {
                 AnalyticsUiState(
@@ -330,6 +369,62 @@ class AnalyticsViewModel @Inject constructor(
         val openLots: List<InventoryLot>,
         val matches: List<TradeLotMatch>,
     )
+
+    /**
+     * 將 WorkInfo 轉成畫面狀態。等待重試時 WorkManager 不保留進度，沿用上一次執行中的各股票進度。
+     */
+    private fun WorkInfo?.toBackfillUiState(previous: HistoryBackfillUiState): HistoryBackfillUiState {
+        if (this == null) return HistoryBackfillUiState()
+        return when (state) {
+            WorkInfo.State.RUNNING -> {
+                val fetched = progress.getInt(HistoricalBackfillWorker.KEY_FETCHED_MONTHS, 0)
+                val total = progress.getInt(HistoricalBackfillWorker.KEY_TOTAL_MONTHS, 0)
+                val phase = if (progress.getString(HistoricalBackfillWorker.KEY_PHASE) == "REBUILDING") {
+                    HistoryBackfillPhase.REBUILDING
+                } else {
+                    HistoryBackfillPhase.DOWNLOADING
+                }
+                val symbols = HistoricalBackfillWorker
+                    .decodeSymbolProgress(progress.getString(HistoricalBackfillWorker.KEY_SYMBOL_PROGRESS))
+                    .map { (symbol, done, totalMonths) -> SymbolBackfillProgress(symbol, done, totalMonths) }
+                HistoryBackfillUiState(
+                    phase = phase,
+                    fetchedMonths = fetched,
+                    totalMonths = total,
+                    currentSymbol = progress.getString(HistoricalBackfillWorker.KEY_CURRENT_SYMBOL),
+                    currentMonth = progress.getString(HistoricalBackfillWorker.KEY_CURRENT_MONTH)
+                        ?.let { runCatching { YearMonth.parse(it) }.getOrNull() },
+                    symbolProgress = symbols.ifEmpty { previous.symbolProgress },
+                    attempt = (HistoricalBackfillWorker.parseContinuationTag(tags)?.first ?: 0) + 1,
+                    etaSeconds = if (phase == HistoryBackfillPhase.DOWNLOADING) {
+                        val averageIntervalMs = HistoricalMarketValueBackfillService.REQUEST_INTERVAL_MS +
+                            HistoricalMarketValueBackfillService.REQUEST_JITTER_MS / 2
+                        (total - fetched).coerceAtLeast(0) * averageIntervalMs / 1000
+                    } else {
+                        null
+                    },
+                )
+            }
+            WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> {
+                val continuation = HistoricalBackfillWorker.parseContinuationTag(tags)
+                if (continuation == null && runAttemptCount == 0) {
+                    HistoryBackfillUiState(phase = HistoryBackfillPhase.QUEUED)
+                } else {
+                    previous.copy(
+                        phase = HistoryBackfillPhase.WAITING_RETRY,
+                        currentSymbol = null,
+                        currentMonth = null,
+                        etaSeconds = null,
+                        attempt = continuation?.first ?: runAttemptCount,
+                        waitingBecauseBlocked = continuation?.second != HistoricalBackfillWorker.REASON_BUDGET,
+                        nextRunAtMillis = nextScheduleTimeMillis.takeIf { it in 1 until Long.MAX_VALUE },
+                    )
+                }
+            }
+            WorkInfo.State.FAILED -> previous.copy(phase = HistoryBackfillPhase.FAILED, etaSeconds = null)
+            WorkInfo.State.SUCCEEDED, WorkInfo.State.CANCELLED -> HistoryBackfillUiState()
+        }
+    }
 
     private data class AnalyticsPledgeBundle(
         val loans: List<PledgeLoan>,

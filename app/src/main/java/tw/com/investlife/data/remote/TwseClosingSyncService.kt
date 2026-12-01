@@ -21,12 +21,14 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import tw.com.investlife.domain.model.DailySnapshot
 import tw.com.investlife.domain.model.FinancialConstants
+import tw.com.investlife.domain.model.HistoricalClose
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.DailySnapshotRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
 import tw.com.investlife.domain.repository.PledgeRepository
+import tw.com.investlife.domain.repository.StockPriceHistoryRepository
 import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
@@ -115,6 +117,7 @@ class TwseClosingSyncService @Inject constructor(
     private val applyStockSplitUseCase: ApplyStockSplitUseCase,
     private val calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
     private val pledgeRiskNotifier: PledgeRiskNotifier,
+    private val stockPriceHistoryRepository: StockPriceHistoryRepository,
 ) {
     private val syncMutex = Mutex()
     private val lenientJson = Json {
@@ -276,6 +279,8 @@ class TwseClosingSyncService @Inject constructor(
             stockQuoteRepository = stockQuoteRepository,
             dailySnapshotRepository = dailySnapshotRepository,
             calculateAccountMetricsUseCase = calculateAccountMetricsUseCase,
+            stockPriceHistoryRepository = stockPriceHistoryRepository,
+            trackedSymbols = { collectTrackedSymbols() },
             onQuotesUpdated = {
                 _refreshState.value = _refreshState.value.copy(
                     lastUpdatedEpochMillis = System.currentTimeMillis(),
@@ -717,6 +722,8 @@ class TwseClosingSyncService @Inject constructor(
             stockQuoteRepository: StockQuoteRepository,
             dailySnapshotRepository: DailySnapshotRepository,
             calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
+            stockPriceHistoryRepository: StockPriceHistoryRepository? = null,
+            trackedSymbols: suspend () -> Collection<String> = { emptyList() },
             onQuotesUpdated: () -> Unit = {},
             onSnapshotsWritten: suspend (LocalDate) -> Unit = {},
         ): Int {
@@ -743,6 +750,26 @@ class TwseClosingSyncService @Inject constructor(
                 }
                 // 最後一次重試資料仍未更新，判定為休市日並結束本次工作
                 return outcome.upsertedCount
+            }
+
+            // 收盤資料已更新：把持股（含質押擔保）當日收盤價寫入逐日收盤價表，供趨勢圖與回補長期使用。
+            // 以 API 資料日期為準；寫入失敗不影響快照。
+            val closeDate = outcome.apiDataDate
+            if (stockPriceHistoryRepository != null && closeDate != null) {
+                runSuspendCatching {
+                    val symbols = trackedSymbols().map { it.trim().uppercase() }.filter { it.isNotEmpty() }.toSet()
+                    if (symbols.isNotEmpty()) {
+                        val quotesBySymbol = stockQuoteRepository.observeAllQuotes()
+                            .first()
+                            .associateBy { it.symbol.trim().uppercase() }
+                        val closes = symbols.mapNotNull { symbol ->
+                            quotesBySymbol[symbol]?.lastPrice
+                                ?.takeIf { it.signum() > 0 }
+                                ?.let { HistoricalClose(symbol = symbol, date = closeDate, close = it) }
+                        }
+                        stockPriceHistoryRepository.upsertCloses(closes)
+                    }
+                }
             }
 
             // 若估值日不是今天且該日已有快照，保留歷史快照不被今日剩餘股數覆寫

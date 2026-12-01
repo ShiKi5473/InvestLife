@@ -22,4 +22,13 @@ class DailySnapshotRepositoryImpl @Inject constructor(
 
     override suspend fun upsert(snapshot: DailySnapshot) =
         dao.upsert(snapshot.toEntity())
+
+    override suspend fun getAll(): List<DailySnapshot> = dao.getAll().map { it.toDomain() }
+
+    override suspend fun replaceEstimated(snapshots: List<DailySnapshot>) {
+        dao.deleteEstimated()
+        if (snapshots.isNotEmpty()) {
+            dao.insertAll(snapshots.map { it.copy(isEstimated = true).toEntity() })
+        }
+    }
 }

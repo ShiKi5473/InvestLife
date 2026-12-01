@@ -10,6 +10,7 @@ import tw.com.investlife.data.local.dao.DailySnapshotDao
 import tw.com.investlife.data.local.dao.DividendDao
 import tw.com.investlife.data.local.dao.InventoryLotDao
 import tw.com.investlife.data.local.dao.PledgeDao
+import tw.com.investlife.data.local.dao.StockPriceHistoryDao
 import tw.com.investlife.data.local.dao.StockQuoteCacheDao
 import tw.com.investlife.data.local.dao.StockSplitDao
 import tw.com.investlife.data.local.dao.TradeLotMatchDao
@@ -22,6 +23,8 @@ import tw.com.investlife.data.local.entity.InventoryLotEntity
 import tw.com.investlife.data.local.entity.PledgeCollateralEntity
 import tw.com.investlife.data.local.entity.PledgeLoanEntity
 import tw.com.investlife.data.local.entity.PledgeLoanEventEntity
+import tw.com.investlife.data.local.entity.PriceHistoryFetchLogEntity
+import tw.com.investlife.data.local.entity.StockPriceHistoryEntity
 import tw.com.investlife.data.local.entity.StockQuoteCacheEntity
 import tw.com.investlife.data.local.entity.StockSplitEntity
 import tw.com.investlife.data.local.entity.TradeLotMatchEntity
@@ -41,8 +44,10 @@ import tw.com.investlife.data.local.entity.TransactionEntity
         PledgeLoanEntity::class,
         PledgeCollateralEntity::class,
         PledgeLoanEventEntity::class,
+        StockPriceHistoryEntity::class,
+        PriceHistoryFetchLogEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -57,4 +62,5 @@ abstract class InvestLifeDatabase : RoomDatabase() {
     abstract fun dailySnapshotDao(): DailySnapshotDao
     abstract fun stockQuoteCacheDao(): StockQuoteCacheDao
     abstract fun pledgeDao(): PledgeDao
+    abstract fun stockPriceHistoryDao(): StockPriceHistoryDao
 }

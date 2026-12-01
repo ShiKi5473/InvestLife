@@ -8,7 +8,10 @@ import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.model.DailySnapshot
 import tw.com.investlife.domain.model.FinancialConstants
+import tw.com.investlife.domain.model.HistoricalClose
+import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.StockQuote
+import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.usecase.StockSymbolClassifier
@@ -21,6 +24,8 @@ import java.time.temporal.IsoFields
 import javax.inject.Inject
 
 enum class AnalyticsPeriod(val label: String) {
+    /** 逐交易日（僅持股走勢圖提供；資金分析長條圖不提供） */
+    DAY("日"),
     MONTH("月"),
     QUARTER("季"),
     YEAR("年"),
@@ -142,6 +147,8 @@ data class DailyValuePoint(
     val cashBalance: BigDecimal,
     val netAssetValue: BigDecimal?,
     val isPartial: Boolean,
+    /** 當日任一帳戶快照為歷史回補的推估值 */
+    val isEstimated: Boolean = false,
 ) {
     val unrealizedPnl: BigDecimal get() = stockMarketValue.subtract(totalCost)
 }
@@ -335,6 +342,10 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
         trendPeriod: AnalyticsPeriod,
         donutDimension: DonutDimension,
         today: LocalDate = LocalDate.now(),
+        // 單一股票／目前持有的歷史市值以逐日收盤價重算；未提供時該期缺價改以成本估值
+        allLots: List<InventoryLot> = emptyList(),
+        splits: List<StockSplit> = emptyList(),
+        historicalCloses: List<HistoricalClose> = emptyList(),
     ): HoldingsAnalyticsReport {
         val nameBySymbol = buildMap<String, String> {
             transactions.forEach { put(it.stockSymbol, it.stockName) }
@@ -441,6 +452,9 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
             selectedSymbol = selectedTrendSymbol ?: trendSymbols.firstOrNull()?.first,
             period = trendPeriod,
             today = today,
+            allLots = allLots,
+            splits = splits,
+            historicalCloses = historicalCloses,
         )
 
         // 6. 圓餅圖四維度資料（市值 / 成本 / 獲利 / 虧損）
@@ -508,6 +522,7 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
                         null
                     },
                     isPartial = list.map { it.accountId }.distinct().size < expectedAccounts,
+                    isEstimated = list.any { it.isEstimated },
                 )
             }
     }
@@ -521,8 +536,22 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
         selectedSymbol: String?,
         period: AnalyticsPeriod,
         today: LocalDate,
+        allLots: List<InventoryLot>,
+        splits: List<StockSplit>,
+        historicalCloses: List<HistoricalClose>,
     ): List<AnalyticsSeriesPoint> {
-        val buckets = buildPeriodBuckets(period, today)
+        // 期數從最早的快照或交易開始，讓去年以前的走勢也看得到
+        val earliestDataDate = listOfNotNull(
+            snapshots.minOfOrNull { it.date },
+            transactions.minOfOrNull { it.date },
+        ).minOrNull()
+        // 「日」週期以實際有收盤價或快照的交易日為期，避免假日出現重複的平線
+        val tradingDays = if (period == AnalyticsPeriod.DAY) {
+            (historicalCloses.map { it.date } + snapshots.map { it.date }).distinct().sorted()
+        } else {
+            emptyList()
+        }
+        val buckets = buildPeriodBuckets(period, today, earliestDataDate, tradingDays)
 
         return when (scope) {
             HoldingTrendScope.ALL_HISTORICAL -> {
@@ -563,28 +592,22 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
                 }
             }
 
-            HoldingTrendScope.CURRENT_HELD -> {
-                val heldSymbols = evals.keys
-                val currentMv = evals.values.fold(BigDecimal.ZERO) { acc, p -> acc.add(p.first) }
-                val currentPnl = evals.values.fold(BigDecimal.ZERO) { acc, p -> acc.add(p.second) }
-                val heldTxs = transactions.filter { it.stockSymbol in heldSymbols }
+            // 目前持有：以逐日收盤價重算這些股票在各期期末的市值；副數列為當時的未實現損益
+            HoldingTrendScope.CURRENT_HELD -> symbolScopeSeries(
+                buckets = buckets,
+                period = period,
+                today = today,
+                symbols = evals.keys,
+                evals = evals,
+                transactions = transactions,
+                matches = matches,
+                allLots = allLots,
+                splits = splits,
+                historicalCloses = historicalCloses,
+                includeRealized = false,
+            )
 
-                buckets.mapIndexed { idx, (key, shortLabel, fullLabel) ->
-                    val netInvestedUpToBucket = heldTxs
-                        .filter { periodKeyFor(it.date, period) <= key }
-                        .fold(BigDecimal.ZERO) { acc, tx -> acc.subtract(tx.signedCashFlow) }
-                        .max(BigDecimal.ZERO)
-                    val mv = if (idx == buckets.lastIndex && currentMv > BigDecimal.ZERO) currentMv else netInvestedUpToBucket
-                    val pnl = if (idx == buckets.lastIndex) currentPnl else BigDecimal.ZERO
-                    AnalyticsSeriesPoint(
-                        label = shortLabel,
-                        fullDateLabel = fullLabel,
-                        value = mv,
-                        secondaryValue = pnl,
-                    )
-                }
-            }
-
+            // 單一股票：以逐日收盤價重算該股各期期末市值；副數列為未實現＋截至當期的已實現損益
             HoldingTrendScope.SINGLE_STOCK -> {
                 val sym = selectedSymbol
                 if (sym.isNullOrBlank()) {
@@ -592,51 +615,149 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
                         AnalyticsSeriesPoint(shortLabel, fullLabel, BigDecimal.ZERO, BigDecimal.ZERO)
                     }
                 } else {
-                    val symTxs = transactions.filter { it.stockSymbol == sym }
-                    val symMatches = matches.filter { it.stockSymbol == sym }
-                    val currentEval = evals[sym]
-
-                    buckets.mapIndexed { idx, (key, shortLabel, fullLabel) ->
-                        val realizedUpTo = symMatches
-                            .filter { periodKeyFor(it.closeDate, period) <= key }
-                            .fold(BigDecimal.ZERO) { acc, m -> acc.add(m.realizedPnl) }
-                        val investedUpTo = symTxs
-                            .filter { periodKeyFor(it.date, period) <= key }
-                            .fold(BigDecimal.ZERO) { acc, tx -> acc.subtract(tx.signedCashFlow) }
-                            .max(BigDecimal.ZERO)
-                        val mv = if (idx == buckets.lastIndex && currentEval != null) {
-                            currentEval.first
-                        } else {
-                            investedUpTo
-                        }
-                        val pnl = if (idx == buckets.lastIndex && currentEval != null) {
-                            currentEval.second.add(realizedUpTo)
-                        } else {
-                            realizedUpTo
-                        }
-                        AnalyticsSeriesPoint(
-                            label = shortLabel,
-                            fullDateLabel = fullLabel,
-                            value = mv,
-                            secondaryValue = pnl,
-                        )
-                    }
+                    symbolScopeSeries(
+                        buckets = buckets,
+                        period = period,
+                        today = today,
+                        symbols = setOf(sym),
+                        evals = evals,
+                        transactions = transactions,
+                        matches = matches,
+                        allLots = allLots,
+                        splits = splits,
+                        historicalCloses = historicalCloses,
+                        includeRealized = true,
+                    )
                 }
             }
         }
     }
 
+    /**
+     * 以 [HoldingHistory] 還原指定股票在各期期末（不超過今天）的持股與成本，乘上當日收盤價得到市值。
+     * - 今天這一期沿用即時報價估值（evals），與頁面其他區塊一致。
+     * - 某檔在該日找不到收盤價（含往前 31 天）時，以當時成本估值，不讓整條線斷掉。
+     */
+    private fun symbolScopeSeries(
+        buckets: List<Triple<String, String, String>>,
+        period: AnalyticsPeriod,
+        today: LocalDate,
+        symbols: Set<String>,
+        evals: Map<String, Pair<BigDecimal, BigDecimal>>,
+        transactions: List<Transaction>,
+        matches: List<TradeLotMatch>,
+        allLots: List<InventoryLot>,
+        splits: List<StockSplit>,
+        historicalCloses: List<HistoricalClose>,
+        includeRealized: Boolean,
+    ): List<AnalyticsSeriesPoint> {
+        val scope = symbols.map(HoldingHistory::normalize).toSet()
+        fun inScope(symbol: String) = HoldingHistory.normalize(symbol) in scope
+
+        val endDates = buckets.map { (key, _, _) -> bucketEndDate(key, period, today) }
+        val history = HoldingHistory(
+            transactions = transactions.filter { inScope(it.stockSymbol) },
+            splits = splits.filter { inScope(it.stockSymbol) },
+            lots = allLots.filter { inScope(it.stockSymbol) },
+            matches = matches.filter { inScope(it.stockSymbol) },
+            closes = historicalCloses.filter { inScope(it.symbol) },
+        )
+        val valuations = history.valuations(endDates, scope)
+        val scopeMatches = matches.filter { inScope(it.stockSymbol) }
+        val liveEvals = evals.filterKeys { inScope(it) }
+        val liveMv = liveEvals.values.fold(BigDecimal.ZERO) { acc, p -> acc.add(p.first) }
+        val liveUnrealized = liveEvals.values.fold(BigDecimal.ZERO) { acc, p -> acc.add(p.second) }
+
+        return buckets.mapIndexed { idx, (_, shortLabel, fullLabel) ->
+            val date = endDates[idx]
+            val realizedUpTo = if (includeRealized) {
+                scopeMatches.filter { !it.closeDate.isAfter(date) }
+                    .fold(BigDecimal.ZERO) { acc, m -> acc.add(m.realizedPnl) }
+            } else {
+                BigDecimal.ZERO
+            }
+
+            val (marketValue, unrealized) = if (idx == buckets.lastIndex && date == today && liveEvals.isNotEmpty()) {
+                liveMv to liveUnrealized
+            } else {
+                var mv = BigDecimal.ZERO
+                var cost = BigDecimal.ZERO
+                for (valuation in valuations[idx].values) {
+                    val costBasis = valuation.costBasis.setScale(0, RoundingMode.HALF_UP)
+                    val value = when {
+                        valuation.shares.signum() == 0 -> BigDecimal.ZERO
+                        else -> valuation.marketValue ?: costBasis
+                    }
+                    mv = mv.add(value)
+                    cost = cost.add(costBasis)
+                }
+                mv to mv.subtract(cost)
+            }
+
+            AnalyticsSeriesPoint(
+                label = shortLabel,
+                fullDateLabel = fullLabel,
+                value = marketValue,
+                secondaryValue = unrealized.add(realizedUpTo),
+            )
+        }
+    }
+
+    /**
+     * 期數至少 6 個月／6 季／5 年；有更早的資料時往前延伸涵蓋，上限 60 個月／24 季／10 年。
+     */
+    internal fun bucketCount(period: AnalyticsPeriod, today: LocalDate, earliest: LocalDate?): Int {
+        val (minimum, maximum) = when (period) {
+            AnalyticsPeriod.DAY -> DAY_BUCKET_FALLBACK to MAX_DAY_BUCKETS
+            AnalyticsPeriod.MONTH -> 6 to 60
+            AnalyticsPeriod.QUARTER -> 6 to 24
+            AnalyticsPeriod.YEAR -> 5 to 10
+        }
+        if (earliest == null || earliest.isAfter(today)) return minimum
+        val span = when (period) {
+            AnalyticsPeriod.DAY -> ChronoUnit.DAYS.between(earliest, today).toInt() + 1
+            AnalyticsPeriod.MONTH ->
+                ChronoUnit.MONTHS.between(YearMonth.from(earliest), YearMonth.from(today)).toInt() + 1
+            AnalyticsPeriod.QUARTER -> {
+                val quarterIndex = { d: LocalDate -> d.year * 4 + d.get(IsoFields.QUARTER_OF_YEAR) }
+                quarterIndex(today) - quarterIndex(earliest) + 1
+            }
+            AnalyticsPeriod.YEAR -> today.year - earliest.year + 1
+        }
+        return span.coerceIn(minimum, maximum)
+    }
+
+    /**
+     * @param tradingDays 「日」週期使用的交易日（由舊到新，通常取自收盤價與快照日期）；
+     *   未提供時退回最近 [DAY_BUCKET_FALLBACK] 個日曆日。今天一律為最後一期。
+     */
     private fun buildPeriodBuckets(
         period: AnalyticsPeriod,
         today: LocalDate,
+        earliest: LocalDate? = null,
+        tradingDays: List<LocalDate> = emptyList(),
     ): List<Triple<String, String, String>> = when (period) {
-        AnalyticsPeriod.MONTH -> (5 downTo 0).map { offset ->
+        AnalyticsPeriod.DAY -> {
+            val days = if (tradingDays.isNotEmpty()) {
+                (tradingDays.filter { (earliest == null || !it.isBefore(earliest)) && it.isBefore(today) } + today)
+                    .distinct()
+                    .sorted()
+                    .takeLast(MAX_DAY_BUCKETS)
+            } else {
+                (DAY_BUCKET_FALLBACK - 1 downTo 0).map { today.minusDays(it.toLong()) }
+            }
+            days.map { day ->
+                Triple(day.toString(), "${day.monthValue}/${day.dayOfMonth}", "${day.year}年${day.monthValue}月${day.dayOfMonth}日")
+            }
+        }
+
+        AnalyticsPeriod.MONTH -> (bucketCount(period, today, earliest) - 1 downTo 0).map { offset ->
             val ym = YearMonth.from(today).minusMonths(offset.toLong())
             val key = "%04d-%02d".format(ym.year, ym.monthValue)
             Triple(key, "${ym.monthValue}月", "${ym.year}年${ym.monthValue}月")
         }
 
-        AnalyticsPeriod.QUARTER -> (5 downTo 0).map { offset ->
+        AnalyticsPeriod.QUARTER -> (bucketCount(period, today, earliest) - 1 downTo 0).map { offset ->
             val ref = today.minusMonths((offset * 3).toLong())
             val q = ref.get(IsoFields.QUARTER_OF_YEAR)
             val y = ref.year
@@ -644,7 +765,7 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
             Triple(key, "Q$q", "${y}年 Q$q")
         }
 
-        AnalyticsPeriod.YEAR -> (4 downTo 0).map { offset ->
+        AnalyticsPeriod.YEAR -> (bucketCount(period, today, earliest) - 1 downTo 0).map { offset ->
             val y = today.year - offset
             val key = "%04d".format(y)
             Triple(key, "$y", "${y}年")
@@ -652,14 +773,38 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
     }
 
     private fun periodKeyFor(date: LocalDate, period: AnalyticsPeriod): String = when (period) {
+        AnalyticsPeriod.DAY -> date.toString()
         AnalyticsPeriod.MONTH -> "%04d-%02d".format(date.year, date.monthValue)
         AnalyticsPeriod.QUARTER -> "%04d-Q%d".format(date.year, date.get(IsoFields.QUARTER_OF_YEAR))
         AnalyticsPeriod.YEAR -> "%04d".format(date.year)
+    }
+
+    /** 期別的最後一天（不超過今天），作為該期市值的估值日 */
+    private fun bucketEndDate(key: String, period: AnalyticsPeriod, today: LocalDate): LocalDate {
+        val end = when (period) {
+            AnalyticsPeriod.DAY -> LocalDate.parse(key)
+            AnalyticsPeriod.MONTH -> YearMonth.parse(key).atEndOfMonth()
+            AnalyticsPeriod.QUARTER -> {
+                val year = key.substringBefore("-Q").toInt()
+                val quarter = key.substringAfter("-Q").toInt()
+                YearMonth.of(year, quarter * 3).atEndOfMonth()
+            }
+            AnalyticsPeriod.YEAR -> LocalDate.of(key.toInt(), 12, 31)
+        }
+        return if (end.isAfter(today)) today else end
     }
 
     private fun safeRatioPercent(part: BigDecimal, whole: BigDecimal): BigDecimal {
         if (whole <= BigDecimal.ZERO) return BigDecimal.ZERO
         return part.multiply(FinancialConstants.HUNDRED)
             .divide(whole, 2, RoundingMode.HALF_UP)
+    }
+
+    companion object {
+        /** 「日」週期最多顯示的交易日數（約 3 年） */
+        const val MAX_DAY_BUCKETS = 750
+
+        /** 沒有任何交易日資料時，「日」週期退回顯示的日曆日數 */
+        const val DAY_BUCKET_FALLBACK = 30
     }
 }

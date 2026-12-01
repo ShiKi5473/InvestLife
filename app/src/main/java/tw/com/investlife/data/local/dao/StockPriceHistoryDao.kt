@@ -1,0 +1,43 @@
+package tw.com.investlife.data.local.dao
+
+import androidx.room.Dao
+import androidx.room.Query
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+import tw.com.investlife.data.local.entity.PriceHistoryFetchLogEntity
+import tw.com.investlife.data.local.entity.StockPriceHistoryEntity
+import java.time.LocalDate
+
+@Dao
+interface StockPriceHistoryDao {
+    @Query(
+        "SELECT * FROM stock_price_history WHERE symbol IN (:symbols) AND date BETWEEN :from AND :to " +
+            "ORDER BY symbol ASC, date ASC",
+    )
+    suspend fun getCloses(symbols: List<String>, from: LocalDate, to: LocalDate): List<StockPriceHistoryEntity>
+
+    @Upsert
+    suspend fun upsertCloses(closes: List<StockPriceHistoryEntity>)
+
+    @Query("SELECT * FROM stock_price_history ORDER BY symbol ASC, date ASC")
+    suspend fun getAllCloses(): List<StockPriceHistoryEntity>
+
+    /** 收盤價筆數變動時通知（供趨勢圖重新計算） */
+    @Query("SELECT COUNT(*) FROM stock_price_history")
+    fun observeCloseCount(): Flow<Int>
+
+    @Query("DELETE FROM stock_price_history")
+    suspend fun deleteAllCloses()
+
+    @Query("SELECT * FROM price_history_fetch_log")
+    suspend fun getFetchLog(): List<PriceHistoryFetchLogEntity>
+
+    @Upsert
+    suspend fun upsertFetchLog(log: PriceHistoryFetchLogEntity)
+
+    @Upsert
+    suspend fun upsertFetchLogs(logs: List<PriceHistoryFetchLogEntity>)
+
+    @Query("DELETE FROM price_history_fetch_log")
+    suspend fun deleteAllFetchLog()
+}

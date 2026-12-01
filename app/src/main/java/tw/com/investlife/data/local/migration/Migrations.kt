@@ -61,4 +61,21 @@ object Migrations {
             db.execSQL("ALTER TABLE `daily_snapshots` ADD COLUMN `totalLiabilities` TEXT")
         }
     }
+
+    /**
+     * v5：歷史市值回補。
+     * - daily_snapshots 新增 isEstimated（既有快照皆為實際寫入，預設 0）
+     * - 新增歷史收盤價快取與逐月下載紀錄兩張表（市場資料，可重新下載，不納入備份）
+     */
+    val MIGRATION_4_5 = object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `daily_snapshots` ADD COLUMN `isEstimated` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `stock_price_history` (`symbol` TEXT NOT NULL, `date` INTEGER NOT NULL, `close` TEXT NOT NULL, PRIMARY KEY(`symbol`, `date`))",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `price_history_fetch_log` (`symbol` TEXT NOT NULL, `yearMonth` TEXT NOT NULL, `fetchedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`symbol`, `yearMonth`))",
+            )
+        }
+    }
 }

@@ -20,6 +20,7 @@ import tw.com.investlife.data.local.dao.DailySnapshotDao
 import tw.com.investlife.data.local.dao.DividendDao
 import tw.com.investlife.data.local.dao.InventoryLotDao
 import tw.com.investlife.data.local.dao.PledgeDao
+import tw.com.investlife.data.local.dao.StockPriceHistoryDao
 import tw.com.investlife.data.local.dao.StockSplitDao
 import tw.com.investlife.data.local.dao.TradeLotMatchDao
 import tw.com.investlife.data.local.dao.TransactionDao
@@ -31,6 +32,8 @@ import tw.com.investlife.data.local.entity.InventoryLotEntity
 import tw.com.investlife.data.local.entity.PledgeCollateralEntity
 import tw.com.investlife.data.local.entity.PledgeLoanEntity
 import tw.com.investlife.data.local.entity.PledgeLoanEventEntity
+import tw.com.investlife.data.local.entity.PriceHistoryFetchLogEntity
+import tw.com.investlife.data.local.entity.StockPriceHistoryEntity
 import tw.com.investlife.data.local.entity.StockSplitEntity
 import tw.com.investlife.data.local.entity.TradeLotMatchEntity
 import tw.com.investlife.data.local.entity.TransactionEntity
@@ -71,6 +74,14 @@ class Phase4BackupAndAnalyticsTest {
         val splitDao = FakeStockSplitDao()
         val snapshotDao = FakeDailySnapshotDao()
         val pledgeDao = FakePledgeDao()
+        val priceHistoryDao = FakeStockPriceHistoryDao()
+        priceHistoryDao.upsertCloses(
+            listOf(
+                StockPriceHistoryEntity("00631L", LocalDate.of(2024, 6, 3), BigDecimal("217.70")),
+                StockPriceHistoryEntity("00631L", LocalDate.of(2024, 6, 4), BigDecimal("219.35")),
+            ),
+        )
+        priceHistoryDao.upsertFetchLog(PriceHistoryFetchLogEntity("00631L", "2024-06", 1_717_200_000_000L))
         val prefsRepo = FakeUserPreferencesRepository()
         prefsRepo.setAdjustCostWithDividendInventory(true)
         prefsRepo.setFeeRoundingMode(FeeRoundingMode.HALF_UP)
@@ -89,6 +100,7 @@ class Phase4BackupAndAnalyticsTest {
             dailySnapshotDao = snapshotDao,
             pledgeDao = pledgeDao,
             userPreferencesRepository = prefsRepo,
+            stockPriceHistoryDao = priceHistoryDao,
         )
 
         val defaultName = manager.defaultBackupFileName(LocalDateTime.of(2026, 11, 26, 15, 30))
@@ -177,7 +189,19 @@ class Phase4BackupAndAnalyticsTest {
         prefsRepo.setAdjustCostWithDividendInventory(false)
         prefsRepo.setFeeRoundingMode(FeeRoundingMode.FLOOR)
 
+        // 清除帳戶資料不影響逐日收盤價（市場資料）；模擬還原前手機上的收盤價已不同
+        assertEquals(2, priceHistoryDao.getAllCloses().size)
+        priceHistoryDao.deleteAllCloses()
+        priceHistoryDao.upsertCloses(listOf(StockPriceHistoryEntity("0050", LocalDate.of(2026, 1, 2), BigDecimal("50"))))
+
         manager.restoreValidatedBackup(validated)
+        // 逐日收盤價與下載紀錄以備份內容整批取代，價格精度完全保留
+        assertEquals(
+            listOf("217.70", "219.35"),
+            priceHistoryDao.getAllCloses().map { it.close.toPlainString() },
+        )
+        assertTrue(priceHistoryDao.getAllCloses().all { it.symbol == "00631L" })
+        assertEquals(listOf("2024-06"), priceHistoryDao.getFetchLog().map { it.yearMonth })
         assertEquals(1, accountDao.getAll().size)
         assertEquals(BigDecimal("1234567.89"), accountDao.getAll().first().initialCapital)
         assertEquals(BigDecimal("950.5"), txDao.getAll().first().price)
@@ -260,6 +284,26 @@ class Phase4BackupAndAnalyticsTest {
              "inventoryLots": [{"id": 1, "accountId": 1, "stockSymbol": "2330", "buyTxId": 1, "originalShares": "1000", "remainingShares": "1200", "unitCost": "500", "buyDate": "2026-01-02"}]}
         """.trimIndent()
         assertTrue(manager.validateBackupJson(overRemainingLotJson).isFailure)
+
+        // 逐日收盤價：價格需大於 0、代號與日期不可重複
+        val badCloseJson = """
+            {"schemaVersion": 2, "exportedAt": "2026-11-26T15:30", "accounts": [$accountJson],
+             "stockPriceHistory": [{"symbol": "0050", "date": "2026-01-02", "close": "0"}]}
+        """.trimIndent()
+        assertTrue(manager.validateBackupJson(badCloseJson).isFailure)
+        val duplicateCloseJson = """
+            {"schemaVersion": 2, "exportedAt": "2026-11-26T15:30", "accounts": [$accountJson],
+             "stockPriceHistory": [{"symbol": "0050", "date": "2026-01-02", "close": "50"}, {"symbol": "0050", "date": "2026-01-02", "close": "51"}]}
+        """.trimIndent()
+        assertTrue(manager.validateBackupJson(duplicateCloseJson).isFailure)
+
+        // 舊版備份（沒有逐日收盤價）還原時保留手機上現有的收盤價
+        val beforeLegacyRestore = priceHistoryDao.getAllCloses()
+        val legacy = manager.validateBackupJson(
+            """{"schemaVersion": 2, "exportedAt": "2026-11-26T15:30", "accounts": [$accountJson]}""",
+        ).getOrThrow()
+        manager.restoreValidatedBackup(legacy)
+        assertEquals(beforeLegacyRestore, priceHistoryDao.getAllCloses())
     }
 
     @Test
@@ -528,6 +572,25 @@ private class FakeDailySnapshotDao : DailySnapshotDao {
     override suspend fun upsert(snapshot: DailySnapshotEntity) { items.add(snapshot) }
     override suspend fun insertAll(snapshots: List<DailySnapshotEntity>) { items.addAll(snapshots) }
     override suspend fun deleteAll() { items.clear() }
+    override suspend fun deleteEstimated() { items.removeAll { it.isEstimated } }
+}
+
+private class FakeStockPriceHistoryDao : StockPriceHistoryDao {
+    private val closes = linkedMapOf<Pair<String, LocalDate>, StockPriceHistoryEntity>()
+    private val logs = linkedMapOf<Pair<String, String>, PriceHistoryFetchLogEntity>()
+    override suspend fun getCloses(symbols: List<String>, from: LocalDate, to: LocalDate): List<StockPriceHistoryEntity> =
+        closes.values.filter { it.symbol in symbols && !it.date.isBefore(from) && !it.date.isAfter(to) }
+    override suspend fun upsertCloses(closes: List<StockPriceHistoryEntity>) {
+        closes.forEach { this.closes[it.symbol to it.date] = it }
+    }
+    override suspend fun getAllCloses(): List<StockPriceHistoryEntity> =
+        closes.values.sortedWith(compareBy({ it.symbol }, { it.date }))
+    override fun observeCloseCount(): Flow<Int> = MutableStateFlow(closes.size)
+    override suspend fun deleteAllCloses() { closes.clear() }
+    override suspend fun getFetchLog(): List<PriceHistoryFetchLogEntity> = logs.values.toList()
+    override suspend fun upsertFetchLog(log: PriceHistoryFetchLogEntity) { logs[log.symbol to log.yearMonth] = log }
+    override suspend fun upsertFetchLogs(logs: List<PriceHistoryFetchLogEntity>) { logs.forEach { upsertFetchLog(it) } }
+    override suspend fun deleteAllFetchLog() { logs.clear() }
 }
 
 private class FakePledgeDao : PledgeDao {

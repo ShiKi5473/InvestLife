@@ -166,7 +166,60 @@ class MigrationTest {
         migratedDb.close()
     }
 
+    @Test
+    fun migrate4To5_marksExistingSnapshotsAsActualAndAddsPriceHistoryTables() {
+        helper.createDatabase(TEST_DB_V5, 4).apply {
+            execSQL(
+                """
+                INSERT INTO accounts (
+                    id, name, note, initialCapital, initialDate,
+                    feeDiscount, minFeeRegular, minFeeOddLot,
+                    marginRate, shortRate, shortFeeRate,
+                    marginLoanRatio, shortDepositRatio,
+                    includeInSummary, sortOrder
+                ) VALUES (
+                    1, '國泰證券', '', '500000', 20089,
+                    '0.28', '20', '1',
+                    '0.0625', '0.002', '0.0008',
+                    '0.6', '0.9',
+                    1, 0
+                )
+                """.trimIndent(),
+            )
+            execSQL(
+                """
+                INSERT INTO daily_snapshots (date, accountId, totalMarketValue, totalCost, cashBalance, netAssetValue, totalLiabilities)
+                VALUES (20420, 1, '900000', '800000', '10000', '910000', '0')
+                """.trimIndent(),
+            )
+            close()
+        }
+
+        val migratedDb = helper.runMigrationsAndValidate(
+            TEST_DB_V5,
+            5,
+            true,
+            Migrations.MIGRATION_4_5,
+        )
+
+        migratedDb.query("SELECT totalMarketValue, netAssetValue, isEstimated FROM daily_snapshots WHERE date = 20420").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("900000", cursor.getString(0))
+            assertEquals("910000", cursor.getString(1))
+            // 既有快照一律視為實際收盤同步寫入
+            assertEquals(0, cursor.getInt(2))
+        }
+        migratedDb.query(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('stock_price_history', 'price_history_fetch_log')",
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(2, cursor.getInt(0))
+        }
+        migratedDb.close()
+    }
+
     companion object {
+        private const val TEST_DB_V5 = "investlife-migration-test-v5"
         private const val TEST_DB_V4 = "investlife-migration-test-v4"
         private const val TEST_DB = "investlife-migration-test"
     }

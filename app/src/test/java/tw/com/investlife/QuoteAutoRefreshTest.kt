@@ -14,6 +14,7 @@ import tw.com.investlife.data.remote.TwseClosingSyncService
 import tw.com.investlife.data.remote.TwseMisResponseDto
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.DailySnapshot
+import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
@@ -251,5 +252,87 @@ class QuoteAutoRefreshTest {
         assertTrue(TwseClosingSyncService.shouldSkipQuoteCacheOverwrite(200, stale, expected))
         assertFalse(TwseClosingSyncService.shouldSkipQuoteCacheOverwrite(199, stale, expected))
         assertFalse(TwseClosingSyncService.shouldSkipQuoteCacheOverwrite(500, expected, expected))
+    }
+
+    @Test
+    fun processOutcomeAndWriteSnapshots_persistsHeldClosesOnlyWhenDataIsFresh() = runTest {
+        val store = InMemoryLedgerStore()
+        val accountRepo = FakeAccountRepository(store)
+        val snapshotRepo = FakeDailySnapshotRepository(store)
+        val priceHistory = FakeStockPriceHistoryRepository()
+        val quoteRepo = FakeStockQuoteRepository(
+            listOf(
+                StockQuote(
+                    symbol = "00631L",
+                    name = "元大台灣50正2",
+                    market = "TSE",
+                    lastPrice = BigDecimal("312.45"),
+                    previousClose = BigDecimal("310"),
+                    changeAmount = BigDecimal("2.45"),
+                    changePercent = BigDecimal("0.79"),
+                ),
+                StockQuote(
+                    symbol = "2330",
+                    name = "台積電",
+                    market = "TSE",
+                    lastPrice = BigDecimal("1500"),
+                    previousClose = BigDecimal("1490"),
+                    changeAmount = BigDecimal("10"),
+                    changePercent = BigDecimal("0.67"),
+                ),
+            ),
+        )
+        val metricsUseCase = CalculateAccountMetricsUseCase(
+            accountRepository = accountRepo,
+            cashFlowRepository = FakeCashFlowRepository(store),
+            transactionRepository = FakeTransactionRepository(store),
+            inventoryLotRepository = FakeInventoryLotRepository(store),
+            dividendRepository = FakeDividendRepository(store),
+            stockSplitRepository = FakeStockSplitRepository(store),
+            userPreferencesRepository = FakeUserPreferencesRepository(),
+            applyStockSplitUseCase = ApplyStockSplitUseCase(),
+            calculateTradeCostUseCase = CalculateTradeCostUseCase(),
+        )
+        val accountId = accountRepo.upsertAccount(
+            Account(name = "測試帳戶", initialCapital = BigDecimal("500000"), initialDate = LocalDate.of(2026, 11, 1)),
+        )
+        val yesterday = LocalDate.of(2026, 11, 27)
+        val valuationDate = LocalDate.of(2026, 11, 30)
+        snapshotRepo.upsert(
+            DailySnapshot(
+                date = yesterday,
+                accountId = accountId,
+                totalMarketValue = BigDecimal.ZERO,
+                totalCost = BigDecimal.ZERO,
+                cashBalance = BigDecimal("500000"),
+            ),
+        )
+
+        suspend fun run(apiDate: LocalDate, isFinalAttempt: Boolean) = runCatching {
+            TwseClosingSyncService.processOutcomeAndWriteSnapshots(
+                outcome = QuoteSyncOutcome(twseOk = true, tpexOk = true, upsertedCount = 1, apiDataDate = apiDate),
+                valuationDate = valuationDate,
+                isFinalAttempt = isFinalAttempt,
+                today = valuationDate,
+                accountRepository = accountRepo,
+                stockQuoteRepository = quoteRepo,
+                dailySnapshotRepository = snapshotRepo,
+                calculateAccountMetricsUseCase = metricsUseCase,
+                stockPriceHistoryRepository = priceHistory,
+                trackedSymbols = { listOf("00631l ") },
+            )
+        }
+
+        // API 仍是前一交易日（等待重試或判定休市）：不寫入收盤價
+        run(apiDate = yesterday, isFinalAttempt = false)
+        run(apiDate = yesterday, isFinalAttempt = true)
+        assertTrue(priceHistory.closes.isEmpty())
+
+        // 資料已更新：只寫入持股（含代號正規化），日期以 API 資料日為準；未持有的 2330 不寫入
+        run(apiDate = valuationDate, isFinalAttempt = false).getOrThrow()
+        val written = priceHistory.closes.values.single()
+        assertEquals("00631L", written.symbol)
+        assertEquals(valuationDate, written.date)
+        assertEquals(0, BigDecimal("312.45").compareTo(written.close))
     }
 }

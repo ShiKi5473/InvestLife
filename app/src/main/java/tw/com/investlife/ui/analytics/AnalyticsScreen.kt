@@ -87,6 +87,9 @@ import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.math.BigDecimal
 
+/** 資金分析長條圖可選的週期（「日」只提供給持股走勢圖） */
+private val FUNDS_PERIOD_OPTIONS = listOf(AnalyticsPeriod.MONTH, AnalyticsPeriod.QUARTER, AnalyticsPeriod.YEAR)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AnalyticsScreen(
@@ -103,6 +106,8 @@ fun AnalyticsScreen(
     modifier: Modifier = Modifier,
     onSaveThresholds: (DiagnosticThresholds) -> Unit = {},
     onResetThresholds: () -> Unit = {},
+    backfillState: HistoryBackfillUiState = HistoryBackfillUiState(),
+    onStartHistoryBackfill: () -> Unit = {},
 ) {
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
@@ -170,6 +175,15 @@ fun AnalyticsScreen(
                         unselectedContentColor = colors.textSecondary,
                     )
                 }
+            }
+
+            // 歷史市值回補進度（任一分頁都看得到，點擊切到庫存損益分頁看各檔明細）
+            if (backfillState.isVisible) {
+                HistoryBackfillBanner(
+                    state = backfillState,
+                    onOpenDetail = { onSelectMode(AnalyticsMode.HOLDINGS) },
+                    modifier = Modifier.padding(horizontal = spacing.screenHorizontal, vertical = 8.dp),
+                )
             }
 
             // 帳戶範圍下拉選擇器
@@ -289,6 +303,8 @@ fun AnalyticsScreen(
                                     selected = uiState.fundsPeriod,
                                     onSelect = onSelectFundsPeriod,
                                     modifier = Modifier.fillMaxWidth(),
+                                    // 資金進出以月／季／年彙總，不提供逐日
+                                    options = FUNDS_PERIOD_OPTIONS,
                                 )
                                 PeriodFundsColumnChart(
                                     points = report.periodFlowSeries,
@@ -392,6 +408,8 @@ fun AnalyticsScreen(
                                         uiState.trendScope,
                                         uiState.selectedTrendSymbol,
                                     ),
+                                    // 期數拉長到涵蓋最早資料後，超過 12 期改為整段縮放到圖寬
+                                    fitToWidth = report.trendSeries.size > 12,
                                 )
                             }
                         }
@@ -400,6 +418,9 @@ fun AnalyticsScreen(
                                 points = uiState.dailyValues,
                                 isPrivacyMode = uiState.isPrivacyMode,
                                 selectionKey = uiState.selectedAccountId,
+                                firstTransactionDate = uiState.firstTransactionDate,
+                                backfillState = backfillState,
+                                onStartBackfill = onStartHistoryBackfill,
                             )
                         }
                         item(key = "holdings_donut_chart", contentType = "HoldingsDonutChart") {
@@ -438,15 +459,16 @@ private fun PeriodSegmentedSelector(
     selected: AnalyticsPeriod,
     onSelect: (AnalyticsPeriod) -> Unit,
     modifier: Modifier = Modifier,
+    options: List<AnalyticsPeriod> = AnalyticsPeriod.entries,
 ) {
     SingleChoiceSegmentedButtonRow(modifier = modifier) {
-        AnalyticsPeriod.entries.forEachIndexed { index, period ->
+        options.forEachIndexed { index, period ->
             SegmentedButton(
                 selected = selected == period,
                 onClick = { onSelect(period) },
                 shape = SegmentedButtonDefaults.itemShape(
                     index = index,
-                    count = AnalyticsPeriod.entries.size,
+                    count = options.size,
                 ),
                 label = { Text(period.label) },
             )

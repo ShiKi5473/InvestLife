@@ -15,6 +15,8 @@ import tw.com.investlife.data.local.entity.InventoryLotEntity
 import tw.com.investlife.data.local.entity.PledgeCollateralEntity
 import tw.com.investlife.data.local.entity.PledgeLoanEntity
 import tw.com.investlife.data.local.entity.PledgeLoanEventEntity
+import tw.com.investlife.data.local.entity.PriceHistoryFetchLogEntity
+import tw.com.investlife.data.local.entity.StockPriceHistoryEntity
 import tw.com.investlife.data.local.entity.StockSplitEntity
 import tw.com.investlife.data.local.entity.TradeLotMatchEntity
 import tw.com.investlife.data.local.entity.TransactionEntity
@@ -61,7 +63,30 @@ data class BackupPayload(
     val pledgeCollaterals: List<PledgeCollateralBackupDto> = emptyList(),
     val pledgeLoanEvents: List<PledgeLoanEventBackupDto> = emptyList(),
     val preferences: PreferencesBackupDto? = null,
+    // 逐日個股收盤價與逐月下載紀錄（Room v5）；舊版備份沒有這兩個欄位，還原時保留手機上現有的資料
+    val stockPriceHistory: List<StockPriceHistoryBackupDto> = emptyList(),
+    val priceHistoryFetchLog: List<PriceHistoryFetchLogBackupDto> = emptyList(),
 )
+
+@Serializable
+data class StockPriceHistoryBackupDto(
+    val symbol: String,
+    @Serializable(with = LocalDateIsoSerializer::class) val date: LocalDate,
+    @Serializable(with = BigDecimalSerializer::class) val close: BigDecimal,
+)
+
+@Serializable
+data class PriceHistoryFetchLogBackupDto(
+    val symbol: String,
+    /** "yyyy-MM" */
+    val yearMonth: String,
+    val fetchedAtEpochMillis: Long,
+)
+
+fun StockPriceHistoryEntity.toBackupDto() = StockPriceHistoryBackupDto(symbol, date, close)
+fun StockPriceHistoryBackupDto.toEntity() = StockPriceHistoryEntity(symbol, date, close)
+fun PriceHistoryFetchLogEntity.toBackupDto() = PriceHistoryFetchLogBackupDto(symbol, yearMonth, fetchedAtEpochMillis)
+fun PriceHistoryFetchLogBackupDto.toEntity() = PriceHistoryFetchLogEntity(symbol, yearMonth, fetchedAtEpochMillis)
 
 @Serializable
 data class AccountBackupDto(
@@ -184,6 +209,8 @@ data class DailySnapshotBackupDto(
     // Room v4 新增；舊版備份檔沒有這兩個欄位，還原為 null
     @Serializable(with = BigDecimalSerializer::class) val netAssetValue: BigDecimal? = null,
     @Serializable(with = BigDecimalSerializer::class) val totalLiabilities: BigDecimal? = null,
+    // Room v5 新增；舊版備份檔視為實際快照
+    val isEstimated: Boolean = false,
 )
 
 data class ValidatedBackup(
@@ -256,11 +283,11 @@ fun StockSplitEntity.toBackupDto() = StockSplitBackupDto(id, stockSymbol, effect
 fun StockSplitBackupDto.toEntity() = StockSplitEntity(id, stockSymbol, effectiveDate, numerator, denominator)
 
 fun DailySnapshotEntity.toBackupDto() = DailySnapshotBackupDto(
-    date, accountId, totalMarketValue, totalCost, cashBalance, netAssetValue, totalLiabilities,
+    date, accountId, totalMarketValue, totalCost, cashBalance, netAssetValue, totalLiabilities, isEstimated,
 )
 
 fun DailySnapshotBackupDto.toEntity() = DailySnapshotEntity(
-    date, accountId, totalMarketValue, totalCost, cashBalance, netAssetValue, totalLiabilities,
+    date, accountId, totalMarketValue, totalCost, cashBalance, netAssetValue, totalLiabilities, isEstimated,
 )
 
 @Serializable

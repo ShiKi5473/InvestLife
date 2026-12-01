@@ -339,6 +339,30 @@
     <string name="analytics_daily_mv_nav">淨資產</string>
     <string name="analytics_daily_mv_show_more">顯示更多（還有 %1$d 天）</string>
     <string name="analytics_daily_mv_partial">部分帳戶當日無快照，合計可能偏低</string>
+    <string name="analytics_history_missing">交易紀錄從 %1$s 開始，但市值紀錄從 %2$s 才有。可以下載證交所／櫃買中心的歷史收盤價，用交易紀錄重建過去每天的市值。</string>
+    <string name="analytics_history_missing_none">交易紀錄從 %1$s 開始，但還沒有任何市值紀錄。可以下載歷史收盤價，用交易紀錄重建過去每天的市值。</string>
+    <string name="analytics_history_backfill_button">回補歷史市值</string>
+    <string name="analytics_history_recalc_button">重新計算歷史市值</string>
+    <string name="analytics_history_resume_now_button">立即續傳</string>
+    <string name="analytics_history_estimated_note">標示「推估」的日子是用交易紀錄與歷史收盤價重建的；修改過去的交易後請重新計算。</string>
+    <string name="analytics_history_running_hint">為避免被證交所限制，每個月份間隔數秒下載；在背景執行，可以先離開此頁。</string>
+    <string name="analytics_daily_mv_estimated_badge">推估</string>
+    <string name="backfill_banner_title">歷史市值回補</string>
+    <string name="backfill_banner_percent">%1$d%%</string>
+    <string name="backfill_phase_queued">已排入，等待網路連線後開始</string>
+    <string name="backfill_phase_downloading">下載中：%1$s %2$s</string>
+    <string name="backfill_phase_downloading_generic">下載歷史收盤價中</string>
+    <string name="backfill_phase_rebuilding">下載完成，正在重建每日市值…</string>
+    <string name="backfill_phase_waiting">證交所暫時限制查詢，預計 %2$s 自動續傳（第 %1$d 次）</string>
+    <string name="backfill_phase_waiting_unknown">證交所暫時限制查詢，稍後自動續傳（第 %1$d 次）</string>
+    <string name="backfill_phase_waiting_budget">分段下載中，預計 %1$s 繼續下一段</string>
+    <string name="backfill_phase_failed">回補多次未完成（可能仍被證交所限制），已下載的月份會保留，稍後再按一次「回補歷史市值」即可續傳</string>
+    <string name="backfill_queue_progress">本次下載 %1$d／%2$d 個月份</string>
+    <string name="backfill_eta_minutes">約剩 %1$d 分鐘</string>
+    <string name="backfill_eta_seconds">約剩 %1$d 秒</string>
+    <string name="backfill_symbol_progress">%1$d／%2$d 個月</string>
+    <string name="backfill_banner_open_detail">點此查看各檔進度</string>
+    <string name="backfill_month_format">%1$d 年 %2$d 月</string>
 
     <!-- Phase 2 動線與操作強化 -->
     <string name="home_expand_metrics">展開更多指標</string>

@@ -1,5 +1,6 @@
 package tw.com.investlife.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -28,4 +29,7 @@ data class DailySnapshotEntity(
     // v4：淨資產與總負債（舊資料為 NULL，不回填推估值）
     val netAssetValue: BigDecimal? = null,
     val totalLiabilities: BigDecimal? = null,
+    // v5：是否為歷史市值回補的推估快照
+    @ColumnInfo(defaultValue = "0")
+    val isEstimated: Boolean = false,
 )

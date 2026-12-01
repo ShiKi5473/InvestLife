@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -26,8 +27,10 @@ import tw.com.investlife.R
 import tw.com.investlife.domain.analytics.AnalyticsSeriesPoint
 import tw.com.investlife.domain.analytics.DailyValuePoint
 import tw.com.investlife.ui.analytics.charts.AnalyticsAreaLineChart
+import tw.com.investlife.ui.components.BadgeTone
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
+import tw.com.investlife.ui.components.ProfitLossBadge
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -57,6 +60,9 @@ internal fun DailyMarketValueCard(
     isPrivacyMode: Boolean,
     selectionKey: Any?,
     today: LocalDate = LocalDate.now(),
+    firstTransactionDate: LocalDate? = null,
+    backfillState: HistoryBackfillUiState = HistoryBackfillUiState(),
+    onStartBackfill: () -> Unit = {},
 ) {
     val colors = InvestLifeTheme.colors
     var range by rememberSaveable { mutableStateOf(DailyValueRange.DAYS_90) }
@@ -81,6 +87,15 @@ internal fun DailyMarketValueCard(
     val rowsNewestFirst = remember(rangePoints) { rangePoints.asReversed() }
 
     MetricCard(title = stringResource(R.string.analytics_daily_mv_title)) {
+        HistoryBackfillSection(
+            firstTransactionDate = firstTransactionDate,
+            firstRecordedDate = points.firstOrNull()?.date,
+            hasEstimated = points.any { it.isEstimated },
+            state = backfillState,
+            dateText = { it.format(fullFormatter) },
+            onStartBackfill = onStartBackfill,
+        )
+
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(DailyValueRange.entries, key = { it.name }) { option ->
                 FilterChip(
@@ -129,6 +144,77 @@ internal fun DailyMarketValueCard(
     }
 }
 
+/**
+ * 歷史市值回補提示與操作：缺少早期市值時提示回補、執行中顯示進度、已有推估資料時提供重新計算。
+ */
+@Composable
+private fun HistoryBackfillSection(
+    firstTransactionDate: LocalDate?,
+    firstRecordedDate: LocalDate?,
+    hasEstimated: Boolean,
+    state: HistoryBackfillUiState,
+    dateText: (LocalDate) -> String,
+    onStartBackfill: () -> Unit,
+) {
+    val colors = InvestLifeTheme.colors
+    val typography = InvestLifeTheme.financialTypography
+    val missingHistory = firstTransactionDate != null &&
+        (firstRecordedDate == null || firstRecordedDate.isAfter(firstTransactionDate.plusDays(7)))
+
+    when {
+        // 下載中／重建中／等待續傳／失敗：顯示完整進度面板（含各檔月份進度）
+        state.isVisible -> {
+            HistoryBackfillProgressPanel(state = state)
+            if (state.isRunning) {
+                Text(
+                    text = stringResource(R.string.analytics_history_running_hint),
+                    style = typography.secondaryLabel,
+                    color = colors.textSecondary,
+                )
+            }
+            if (state.lastFailed) {
+                Button(onClick = onStartBackfill, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.analytics_history_backfill_button))
+                }
+            }
+            // 等待續傳時可手動提前（例如已確認證交所解除限制）；已下載的月份不會重抓
+            if (state.hasPendingRetry) {
+                TextButton(onClick = onStartBackfill) {
+                    Text(stringResource(R.string.analytics_history_resume_now_button))
+                }
+            }
+        }
+        missingHistory -> {
+            Text(
+                text = if (firstRecordedDate == null) {
+                    stringResource(R.string.analytics_history_missing_none, dateText(firstTransactionDate))
+                } else {
+                    stringResource(
+                        R.string.analytics_history_missing,
+                        dateText(firstTransactionDate),
+                        dateText(firstRecordedDate),
+                    )
+                },
+                style = typography.secondaryLabel,
+                color = colors.textSecondary,
+            )
+            Button(onClick = onStartBackfill, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.analytics_history_backfill_button))
+            }
+        }
+        hasEstimated -> {
+            Text(
+                text = stringResource(R.string.analytics_history_estimated_note),
+                style = typography.secondaryLabel,
+                color = colors.textSecondary,
+            )
+            TextButton(onClick = onStartBackfill) {
+                Text(stringResource(R.string.analytics_history_recalc_button))
+            }
+        }
+    }
+}
+
 @Composable
 private fun DailyValueRow(
     point: DailyValuePoint,
@@ -146,11 +232,23 @@ private fun DailyValueRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = dateText,
-                style = typography.listValue,
-                color = colors.textPrimary,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = dateText,
+                    style = typography.listValue,
+                    color = colors.textPrimary,
+                )
+                if (point.isEstimated) {
+                    ProfitLossBadge(
+                        text = stringResource(R.string.analytics_daily_mv_estimated_badge),
+                        tone = BadgeTone.FLAT,
+                        isMasked = false,
+                    )
+                }
+            }
             PrivacyMaskableText(
                 amount = point.stockMarketValue,
                 style = typography.listValue,

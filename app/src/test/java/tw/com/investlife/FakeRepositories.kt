@@ -397,6 +397,14 @@ class FakeDailySnapshotRepository(private val store: InMemoryLedgerStore) : Dail
         store.snapshots[snapshot.date to snapshot.accountId] = snapshot
         flow.value = store.snapshots.values.toList()
     }
+
+    override suspend fun getAll(): List<DailySnapshot> = store.snapshots.values.sortedBy { it.date }
+
+    override suspend fun replaceEstimated(snapshots: List<DailySnapshot>) {
+        store.snapshots.entries.removeAll { it.value.isEstimated }
+        snapshots.forEach { store.snapshots[it.date to it.accountId] = it.copy(isEstimated = true) }
+        flow.value = store.snapshots.values.toList()
+    }
 }
 
 class FakePledgeRepository(private val store: InMemoryLedgerStore) : PledgeRepository {
@@ -571,6 +579,33 @@ class FakeUserPreferencesRepository(
 
     override suspend fun setLastAutoImportedModifiedMillis(millis: Long) {
         lastAutoImportedModifiedMillis = millis
+    }
+}
+
+class FakeStockPriceHistoryRepository : tw.com.investlife.domain.repository.StockPriceHistoryRepository {
+    val closes = linkedMapOf<Pair<String, LocalDate>, tw.com.investlife.domain.model.HistoricalClose>()
+    private val fetchLog = mutableMapOf<Pair<String, java.time.YearMonth>, Long>()
+    private val count = MutableStateFlow(0)
+
+    override suspend fun getCloses(
+        symbols: Collection<String>,
+        from: LocalDate,
+        to: LocalDate,
+    ): List<tw.com.investlife.domain.model.HistoricalClose> =
+        closes.values.filter { it.symbol in symbols && !it.date.isBefore(from) && !it.date.isAfter(to) }
+            .sortedWith(compareBy({ it.symbol }, { it.date }))
+
+    override suspend fun upsertCloses(closes: List<tw.com.investlife.domain.model.HistoricalClose>) {
+        closes.forEach { this.closes[it.symbol to it.date] = it }
+        count.value = this.closes.size
+    }
+
+    override fun observeCloseCount(): Flow<Int> = count
+
+    override suspend fun getFetchLog(): Map<Pair<String, java.time.YearMonth>, Long> = fetchLog.toMap()
+
+    override suspend fun markFetched(symbol: String, month: java.time.YearMonth, fetchedAtEpochMillis: Long) {
+        fetchLog[symbol to month] = fetchedAtEpochMillis
     }
 }
 

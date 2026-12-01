@@ -14,6 +14,7 @@ import tw.com.investlife.data.local.dao.DailySnapshotDao
 import tw.com.investlife.data.local.dao.DividendDao
 import tw.com.investlife.data.local.dao.InventoryLotDao
 import tw.com.investlife.data.local.dao.PledgeDao
+import tw.com.investlife.data.local.dao.StockPriceHistoryDao
 import tw.com.investlife.data.local.dao.StockQuoteCacheDao
 import tw.com.investlife.data.local.dao.StockSplitDao
 import tw.com.investlife.data.local.dao.TradeLotMatchDao
@@ -34,7 +35,7 @@ object DatabaseModule {
         InvestLifeDatabase::class.java,
         "invest_life.db",
     )
-        .addMigrations(Migrations.MIGRATION_2_3, Migrations.MIGRATION_3_4)
+        .addMigrations(Migrations.MIGRATION_2_3, Migrations.MIGRATION_3_4, Migrations.MIGRATION_4_5)
         .build()
 
     @Provides
@@ -70,4 +71,8 @@ object DatabaseModule {
 
     @Provides
     fun providePledgeDao(database: InvestLifeDatabase): PledgeDao = database.pledgeDao()
+
+    @Provides
+    fun provideStockPriceHistoryDao(database: InvestLifeDatabase): StockPriceHistoryDao =
+        database.stockPriceHistoryDao()
 }

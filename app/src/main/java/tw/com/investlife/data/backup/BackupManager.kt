@@ -9,6 +9,7 @@ import tw.com.investlife.data.local.dao.DailySnapshotDao
 import tw.com.investlife.data.local.dao.DividendDao
 import tw.com.investlife.data.local.dao.InventoryLotDao
 import tw.com.investlife.data.local.dao.PledgeDao
+import tw.com.investlife.data.local.dao.StockPriceHistoryDao
 import tw.com.investlife.data.local.dao.StockSplitDao
 import tw.com.investlife.data.local.dao.TradeLotMatchDao
 import tw.com.investlife.data.local.dao.TransactionDao
@@ -17,6 +18,7 @@ import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.UserPreferencesRepository
 import java.math.BigDecimal
 import java.time.LocalDateTime
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -39,6 +41,7 @@ class BackupManager @Inject constructor(
     private val dailySnapshotDao: DailySnapshotDao,
     private val pledgeDao: PledgeDao,
     private val userPreferencesRepository: UserPreferencesRepository,
+    private val stockPriceHistoryDao: StockPriceHistoryDao,
 ) {
     private val backupMutex = Mutex()
     private val backupJson = Json {
@@ -71,6 +74,8 @@ class BackupManager @Inject constructor(
                     pledgeCollaterals = pledgeDao.getAllCollaterals().map { it.toBackupDto() },
                     pledgeLoanEvents = pledgeDao.getAllEvents().map { it.toBackupDto() },
                     preferences = prefsSnapshot.toBackupDto(),
+                    stockPriceHistory = stockPriceHistoryDao.getAllCloses().map { it.toBackupDto() },
+                    priceHistoryFetchLog = stockPriceHistoryDao.getFetchLog().map { it.toBackupDto() },
                 )
                 backupJson.encodeToString(payload)
             }
@@ -144,6 +149,21 @@ class BackupManager @Inject constructor(
             },
         ) {
             "備份檔案庫存批次的剩餘股數不合法（必須介於 0 與原始股數之間）"
+        }
+        require(payload.stockPriceHistory.all { it.symbol.isNotBlank() && it.close > BigDecimal.ZERO }) {
+            "備份檔案逐日收盤價包含空白代號或小於等於 0 的價格"
+        }
+        require(
+            payload.stockPriceHistory.map { it.symbol to it.date }.distinct().size == payload.stockPriceHistory.size,
+        ) {
+            "備份檔案逐日收盤價包含重複的代號與日期"
+        }
+        require(
+            payload.priceHistoryFetchLog.all {
+                it.symbol.isNotBlank() && runCatching { YearMonth.parse(it.yearMonth) }.isSuccess
+            },
+        ) {
+            "備份檔案收盤價下載紀錄的月份格式不正確"
         }
 
         require(payload.cashFlows.all { it.accountId in accountIds }) {
@@ -236,6 +256,15 @@ class BackupManager @Inject constructor(
             }
             if (payload.pledgeLoanEvents.isNotEmpty()) {
                 pledgeDao.insertAllEvents(payload.pledgeLoanEvents.map { it.toEntity() })
+            }
+            // 逐日收盤價屬於市場資料：備份內有才整批取代；舊版備份沒有時保留手機上現有的資料
+            if (payload.stockPriceHistory.isNotEmpty()) {
+                stockPriceHistoryDao.deleteAllCloses()
+                stockPriceHistoryDao.upsertCloses(payload.stockPriceHistory.map { it.toEntity() })
+            }
+            if (payload.priceHistoryFetchLog.isNotEmpty()) {
+                stockPriceHistoryDao.deleteAllFetchLog()
+                stockPriceHistoryDao.upsertFetchLogs(payload.priceHistoryFetchLog.map { it.toEntity() })
             }
         }
         payload.preferences?.let { prefs ->

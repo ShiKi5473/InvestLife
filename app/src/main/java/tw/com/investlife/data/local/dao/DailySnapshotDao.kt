@@ -27,4 +27,7 @@ interface DailySnapshotDao {
 
     @Query("DELETE FROM daily_snapshots")
     suspend fun deleteAll()
+
+    @Query("DELETE FROM daily_snapshots WHERE isEstimated = 1")
+    suspend fun deleteEstimated()
 }
