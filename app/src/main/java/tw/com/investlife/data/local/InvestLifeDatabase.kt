@@ -42,7 +42,7 @@ import tw.com.investlife.data.local.entity.TransactionEntity
         PledgeCollateralEntity::class,
         PledgeLoanEventEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)

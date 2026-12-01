@@ -308,6 +308,37 @@
     <string name="health_income_annual_interest">預估年利息（依目前借款餘額）</string>
     <string name="health_income_coverage_label">覆蓋倍數</string>
     <string name="health_value_unavailable">--</string>
+    <string name="health_drawdown_title">近 12 個月最大回撤</string>
+    <string name="health_drawdown_desc">時間加權淨值最大回撤 %1$s%%，目前距高點 %2$s%%（門檻 %3$s%%，依 %4$d 個快照日計算，已排除出入金）</string>
+    <string name="health_overview_drawdown">近 12 個月最大回撤</string>
+    <string name="health_overview_drawdown_pending">資料累積中（%1$d／%2$d 天）</string>
+    <string name="health_thresholds_button">調整門檻</string>
+    <string name="health_thresholds_title">健檢門檻設定</string>
+    <string name="health_thresholds_subtitle">百分比請填 0–100 的數字，覆蓋倍數填倍數。越高越危險的項目，「高風險」要大於「留意」；越低越危險的項目則相反。</string>
+    <string name="health_thresholds_warning_label">留意</string>
+    <string name="health_thresholds_danger_label">高風險</string>
+    <string name="health_thresholds_single_stock">單一持股占比（%）</string>
+    <string name="health_thresholds_top3">前三大持股占比（%，僅留意）</string>
+    <string name="health_thresholds_leverage">負債／淨資產（%）</string>
+    <string name="health_thresholds_pledge_stress">觸及追繳線的跌幅（%，越小越危險）</string>
+    <string name="health_thresholds_income_coverage">股息覆蓋利息（倍，越小越危險）</string>
+    <string name="health_thresholds_drawdown">最大回撤（%）</string>
+    <string name="health_thresholds_invalid">門檻組合不合理，請確認數值皆大於 0，且留意與高風險的大小順序正確。</string>
+    <string name="health_thresholds_save">儲存</string>
+    <string name="health_thresholds_reset">恢復預設</string>
+    <string name="analytics_daily_mv_title">每日市值紀錄</string>
+    <string name="analytics_daily_mv_range_30">近 30 天</string>
+    <string name="analytics_daily_mv_range_90">近 90 天</string>
+    <string name="analytics_daily_mv_range_365">近 1 年</string>
+    <string name="analytics_daily_mv_range_all">全部</string>
+    <string name="analytics_daily_mv_metric_mv">股票市值</string>
+    <string name="analytics_daily_mv_metric_unrealized">未實現損益</string>
+    <string name="analytics_daily_mv_empty">尚無每日快照。收盤同步成功後，每個交易日會自動記錄一筆。</string>
+    <string name="analytics_daily_mv_cost">成本</string>
+    <string name="analytics_daily_mv_cash">現金</string>
+    <string name="analytics_daily_mv_nav">淨資產</string>
+    <string name="analytics_daily_mv_show_more">顯示更多（還有 %1$d 天）</string>
+    <string name="analytics_daily_mv_partial">部分帳戶當日無快照，合計可能偏低</string>
 
     <!-- Phase 2 動線與操作強化 -->
     <string name="home_expand_metrics">展開更多指標</string>

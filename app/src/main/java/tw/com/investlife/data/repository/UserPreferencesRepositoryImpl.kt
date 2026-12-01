@@ -2,6 +2,7 @@ package tw.com.investlife.data.repository
 
 import kotlinx.coroutines.flow.Flow
 import tw.com.investlife.data.local.datastore.UserPreferencesDataSource
+import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.domain.model.ThemeMode
@@ -59,6 +60,9 @@ class UserPreferencesRepositoryImpl @Inject constructor(
 
     override suspend fun setAutoRefreshQuotesEnabled(enabled: Boolean) =
         dataSource.setAutoRefreshQuotesEnabled(enabled)
+
+    override suspend fun setDiagnosticThresholds(thresholds: DiagnosticThresholds) =
+        dataSource.setDiagnosticThresholds(thresholds)
 
     override suspend fun getLastAutoImportedModifiedMillis(): Long =
         dataSource.getLastAutoImportedModifiedMillis()

@@ -7,6 +7,8 @@ import tw.com.investlife.domain.analytics.AnalyticsPeriod
 import tw.com.investlife.domain.analytics.DonutDimension
 import tw.com.investlife.domain.analytics.FundsAnalyticsReport
 import tw.com.investlife.domain.analytics.HoldingTrendScope
+import tw.com.investlife.domain.analytics.DailyValuePoint
+import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.analytics.HoldingsAnalyticsReport
 import tw.com.investlife.domain.analytics.PortfolioFacts
 import tw.com.investlife.domain.model.Account
@@ -32,6 +34,8 @@ data class AnalyticsUiState(
     val fundsReport: FundsAnalyticsReport? = null,
     val holdingsReport: HoldingsAnalyticsReport? = null,
     val portfolioFacts: PortfolioFacts? = null,
+    val diagnosticThresholds: DiagnosticThresholds = DiagnosticThresholds(),
+    val dailyValues: List<DailyValuePoint> = emptyList(),
     val hasLoadError: Boolean = false,
     val errorMessage: String? = null,
 )

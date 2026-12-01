@@ -1,6 +1,7 @@
 package tw.com.investlife.domain.model
 
 import androidx.compose.runtime.Immutable
+import tw.com.investlife.domain.analytics.DiagnosticThresholds
 
 /**
  * 使用者全域設定與帳務計算偏好
@@ -20,4 +21,6 @@ data class AppPreferences(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val biometricLockEnabled: Boolean = false,
     val autoRefreshQuotesEnabled: Boolean = true,
+    /** 投資健檢門檻（未設定時使用預設值） */
+    val diagnosticThresholds: DiagnosticThresholds = DiagnosticThresholds(),
 )

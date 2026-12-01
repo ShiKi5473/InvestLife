@@ -771,6 +771,8 @@ class TwseClosingSyncService @Inject constructor(
                         totalMarketValue = metrics.stockMarketValue,
                         totalCost = metrics.stockCostBasis,
                         cashBalance = metrics.cashBalance,
+                        netAssetValue = metrics.netAssetValue,
+                        totalLiabilities = metrics.totalLiabilities,
                     ),
                 )
             }

@@ -1,6 +1,7 @@
 package tw.com.investlife
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -8,10 +9,14 @@ import tw.com.investlife.domain.analytics.ConcentrationSnapshot
 import tw.com.investlife.domain.analytics.DiagnosticCode
 import tw.com.investlife.domain.analytics.DiagnosticFinding
 import tw.com.investlife.domain.analytics.DiagnosticSeverity
+import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.analytics.PortfolioDiagnosticsUseCase
 import tw.com.investlife.domain.analytics.PortfolioFacts
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AccountMetrics
+import tw.com.investlife.domain.model.CashFlow
+import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.DailySnapshot
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.PledgeCollateral
 import tw.com.investlife.domain.model.PledgeCollateralSource
@@ -220,7 +225,160 @@ class PortfolioDiagnosticsUseCaseTest {
         assertNull(facts.avgHoldingDays)
     }
 
+    // ---------- 最大回撤（時間加權） ----------
+
+    @Test
+    fun drawdown_insufficientSamples_returnsNullWithSampleCount() {
+        val snaps = (0 until 5).map { snapshot(accountId = 1L, dayIndex = it, nav = "100000") }
+        val facts = run(snapshots = snaps)
+        assertNull(facts.maxDrawdownPercent)
+        assertEquals(5, facts.navSampleDays)
+        assertTrue(facts.findings.none { it.code == DiagnosticCode.MAX_DRAWDOWN })
+    }
+
+    @Test
+    fun drawdown_excludesDepositsAndWithdrawals() {
+        // 0–9：100,000；10：存入 50,000 → 150,000；11–14：跌到 135,000（−10%）；
+        // 15：提領 35,000 → 100,000（不應算虧損）；16–24：漲到 110,000（+10%）
+        val navs = List(10) { "100000" } +
+            listOf("150000", "145000", "140000", "135000", "135000") +
+            listOf("100000") + List(9) { "110000" }
+        val snaps = navs.mapIndexed { i, nav -> snapshot(accountId = 1L, dayIndex = i, nav = nav) }
+        val flows = listOf(
+            cashFlow(CashFlowType.ADD_CAPITAL, dayIndex = 10, amount = "50000"),
+            cashFlow(CashFlowType.WITHDRAW_PROFIT, dayIndex = 15, amount = "35000"),
+        )
+
+        val facts = run(snapshots = snaps, cashFlows = flows)
+
+        assertEquals(25, facts.navSampleDays)
+        assertEquals(0, BigDecimal("10.00").compareTo(facts.maxDrawdownPercent))
+        // 指數 0.9 × 1.1 = 0.99 → 距高點 1%
+        assertEquals(0, BigDecimal("1.00").compareTo(facts.currentDrawdownPercent))
+        assertEquals(DiagnosticSeverity.GOOD, facts.finding(DiagnosticCode.MAX_DRAWDOWN).severity)
+    }
+
+    @Test
+    fun drawdown_newAccountAppearing_isNotCountedAsReturn() {
+        val accountB = account.copy(id = 2L, name = "副帳戶", initialDate = dayOf(10))
+        val snaps = (0 until 25).map { snapshot(accountId = 1L, dayIndex = it, nav = "100000") } +
+            (10 until 25).map { snapshot(accountId = 2L, dayIndex = it, nav = "50000") }
+
+        val facts = diagnose(
+            asOfDate = today,
+            accountMetrics = listOf(
+                account to metrics(nav = "100000", invested = "100000", liabilities = "0"),
+                accountB to metrics(nav = "50000", invested = "50000", liabilities = "0"),
+            ),
+            concentration = concentration(top1 = "20", top3 = "50", count = 5),
+            pledgeSummaries = emptyList(),
+            dividends = emptyList(),
+            matches = emptyList(),
+            snapshots = snaps,
+        )
+
+        assertEquals(0, BigDecimal.ZERO.compareTo(facts.maxDrawdownPercent))
+        assertEquals(0, BigDecimal.ZERO.compareTo(facts.currentDrawdownPercent))
+    }
+
+    @Test
+    fun drawdown_pledgeDrawNotIntoAccountCash_isTreatedAsOutflow() {
+        // 撥款 100,000 未入帳戶現金：負債增加使淨資產 200,000 → 100,000，不應算成回撤
+        val navs = List(13) { "200000" } + List(12) { "100000" }
+        val snaps = navs.mapIndexed { i, nav -> snapshot(accountId = 1L, dayIndex = i, nav = nav) }
+        val loan = PledgeLoan(
+            id = 9L,
+            accountId = account.id,
+            lender = "銀行",
+            loanType = PledgeLoanType.BANK_PLEDGE,
+            annualRate = BigDecimal("0.025"),
+            startDate = dayOf(13),
+        )
+        val draw = PledgeLoanEvent(
+            loanId = 9L,
+            type = PledgeLoanEventType.DRAW,
+            amount = BigDecimal("100000"),
+            date = dayOf(13),
+            affectsAccountCash = false,
+        )
+        val summary = pledgeStatus(
+            loan = loan,
+            collaterals = emptyList(),
+            events = listOf(draw),
+            quotesBySymbol = emptyMap(),
+            allSplits = emptyList(),
+            asOfDate = today,
+        )
+
+        val facts = run(snapshots = snaps, pledgeSummaries = listOf(summary))
+
+        assertEquals(0, BigDecimal.ZERO.compareTo(facts.maxDrawdownPercent))
+    }
+
+    @Test
+    fun drawdown_legacySnapshotsWithoutNav_areIgnored() {
+        val legacy = (0 until 30).map { snapshot(accountId = 1L, dayIndex = it, nav = null) }
+        val facts = run(snapshots = legacy)
+        assertNull(facts.maxDrawdownPercent)
+        assertEquals(0, facts.navSampleDays)
+    }
+
+    // ---------- 門檻 ----------
+
+    @Test
+    fun customThresholds_changeSeverity() {
+        val relaxed = DiagnosticThresholds(
+            singleStockWarningPercent = BigDecimal("60"),
+            singleStockDangerPercent = BigDecimal("80"),
+        )
+        val facts = diagnose(
+            asOfDate = today,
+            accountMetrics = listOf(account to metrics(nav = "1000000", invested = "800000", liabilities = "0")),
+            concentration = concentration(top1 = "55", top3 = "80", count = 5),
+            pledgeSummaries = emptyList(),
+            dividends = emptyList(),
+            matches = emptyList(),
+            thresholds = relaxed,
+        )
+        assertEquals(DiagnosticSeverity.GOOD, facts.finding(DiagnosticCode.SINGLE_STOCK_CONCENTRATION).severity)
+    }
+
+    @Test
+    fun thresholds_validation_rejectsWrongOrderZeroAndOverHundred() {
+        assertTrue(DiagnosticThresholds().isValid())
+        // 越高越危險：留意必須小於高風險
+        assertFalse(DiagnosticThresholds(leverageWarningPercent = BigDecimal("60"), leverageDangerPercent = BigDecimal("60")).isValid())
+        // 越低越危險：高風險必須小於留意
+        assertFalse(
+            DiagnosticThresholds(
+                pledgeStressWarningDropPercent = BigDecimal("10"),
+                pledgeStressDangerDropPercent = BigDecimal("20"),
+            ).isValid(),
+        )
+        assertFalse(DiagnosticThresholds(incomeCoverageDangerRatio = BigDecimal.ZERO).isValid())
+        assertFalse(DiagnosticThresholds(drawdownDangerPercent = BigDecimal("120")).isValid())
+    }
+
     // ---------- helpers ----------
+
+    private fun dayOf(dayIndex: Int): LocalDate = today.minusDays(30).plusDays(dayIndex.toLong())
+
+    private fun snapshot(accountId: Long, dayIndex: Int, nav: String?) = DailySnapshot(
+        date = dayOf(dayIndex),
+        accountId = accountId,
+        totalMarketValue = BigDecimal("1"),
+        totalCost = BigDecimal("1"),
+        cashBalance = BigDecimal.ZERO,
+        netAssetValue = nav?.let(::BigDecimal),
+        totalLiabilities = nav?.let { BigDecimal.ZERO },
+    )
+
+    private fun cashFlow(type: CashFlowType, dayIndex: Int, amount: String) = CashFlow(
+        accountId = account.id,
+        type = type,
+        amount = BigDecimal(amount),
+        date = dayOf(dayIndex),
+    )
 
     private fun run(
         metrics: AccountMetrics = metrics(nav = "1000000", invested = "800000", liabilities = "0"),
@@ -228,6 +386,8 @@ class PortfolioDiagnosticsUseCaseTest {
         pledgeSummaries: List<PledgeLoanStatusSummary> = emptyList(),
         dividends: List<Dividend> = emptyList(),
         matches: List<TradeLotMatch> = emptyList(),
+        snapshots: List<DailySnapshot> = emptyList(),
+        cashFlows: List<CashFlow> = emptyList(),
     ): PortfolioFacts = diagnose(
         asOfDate = today,
         accountMetrics = listOf(account to metrics),
@@ -235,6 +395,8 @@ class PortfolioDiagnosticsUseCaseTest {
         pledgeSummaries = pledgeSummaries,
         dividends = dividends,
         matches = matches,
+        snapshots = snapshots,
+        cashFlows = cashFlows,
     )
 
     private fun PortfolioFacts.finding(code: DiagnosticCode): DiagnosticFinding =

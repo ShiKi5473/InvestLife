@@ -114,7 +114,60 @@ class MigrationTest {
         migratedDb.close()
     }
 
+    @Test
+    fun migrate3To4_keepsSnapshotValuesAndAddsNullableNavColumns() {
+        helper.createDatabase(TEST_DB_V4, 3).apply {
+            execSQL(
+                """
+                INSERT INTO accounts (
+                    id, name, note, initialCapital, initialDate,
+                    feeDiscount, minFeeRegular, minFeeOddLot,
+                    marginRate, shortRate, shortFeeRate,
+                    marginLoanRatio, shortDepositRatio,
+                    includeInSummary, sortOrder
+                ) VALUES (
+                    1, '國泰證券', '主力戶', '500000', 20089,
+                    '0.28', '20', '1',
+                    '0.0625', '0.002', '0.0008',
+                    '0.6', '0.9',
+                    1, 0
+                )
+                """.trimIndent(),
+            )
+            execSQL(
+                """
+                INSERT INTO daily_snapshots (date, accountId, totalMarketValue, totalCost, cashBalance)
+                VALUES (20400, 1, '1234567.89', '1000000', '50000')
+                """.trimIndent(),
+            )
+            close()
+        }
+
+        val migratedDb = helper.runMigrationsAndValidate(
+            TEST_DB_V4,
+            4,
+            true,
+            Migrations.MIGRATION_3_4,
+        )
+
+        migratedDb.query(
+            "SELECT totalMarketValue, totalCost, cashBalance, netAssetValue, totalLiabilities FROM daily_snapshots WHERE date = 20400 AND accountId = 1",
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            // 既有的歷史股票市值完整保留
+            assertEquals("1234567.89", cursor.getString(0))
+            assertEquals("1000000", cursor.getString(1))
+            assertEquals("50000", cursor.getString(2))
+            // 新欄位不以推估值回填
+            assertTrue(cursor.isNull(3))
+            assertTrue(cursor.isNull(4))
+        }
+
+        migratedDb.close()
+    }
+
     companion object {
+        private const val TEST_DB_V4 = "investlife-migration-test-v4"
         private const val TEST_DB = "investlife-migration-test"
     }
 }

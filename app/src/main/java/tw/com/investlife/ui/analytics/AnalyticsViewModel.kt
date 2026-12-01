@@ -17,8 +17,10 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import tw.com.investlife.domain.analytics.AnalyticsPeriod
 import tw.com.investlife.domain.analytics.ConcentrationSnapshot
+import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.analytics.DonutDimension
 import tw.com.investlife.domain.analytics.HoldingTrendScope
 import tw.com.investlife.domain.analytics.PortfolioAnalyticsCalculator
@@ -67,7 +69,7 @@ class AnalyticsViewModel @Inject constructor(
     stockSplitRepository: StockSplitRepository,
     dailySnapshotRepository: DailySnapshotRepository,
     stockQuoteRepository: StockQuoteRepository,
-    userPreferencesRepository: UserPreferencesRepository,
+    private val userPreferencesRepository: UserPreferencesRepository,
     pledgeRepository: PledgeRepository,
     private val calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
     private val applyStockSplitUseCase: ApplyStockSplitUseCase,
@@ -213,9 +215,18 @@ class AnalyticsViewModel @Inject constructor(
                         pledgeSummaries = pledgeSummaries,
                         dividends = filteredDividends,
                         matches = filteredMatches,
+                        snapshots = filteredSnapshots,
+                        cashFlows = filteredCashFlows,
+                        thresholds = market.prefs.diagnosticThresholds,
                     )
                 } else {
                     null
+                }
+
+                val dailyValues = if (ctrl.mode == AnalyticsMode.HOLDINGS) {
+                    analyticsCalculator.computeDailyValueHistory(filteredSnapshots)
+                } else {
+                    emptyList()
                 }
 
                 AnalyticsUiState(
@@ -232,6 +243,8 @@ class AnalyticsViewModel @Inject constructor(
                     fundsReport = fundsReport,
                     holdingsReport = holdingsReport,
                     portfolioFacts = portfolioFacts,
+                    diagnosticThresholds = market.prefs.diagnosticThresholds,
+                    dailyValues = dailyValues,
                 )
             }.getOrElse {
                 AnalyticsUiState(
@@ -285,6 +298,19 @@ class AnalyticsViewModel @Inject constructor(
 
     fun setDonutDimension(dimension: DonutDimension) {
         controls.value = controls.value.copy(donutDimension = dimension)
+    }
+
+    fun saveDiagnosticThresholds(thresholds: DiagnosticThresholds) {
+        if (!thresholds.isValid()) return
+        viewModelScope.launch {
+            runSuspendCatching { userPreferencesRepository.setDiagnosticThresholds(thresholds) }
+        }
+    }
+
+    fun resetDiagnosticThresholds() {
+        viewModelScope.launch {
+            runSuspendCatching { userPreferencesRepository.setDiagnosticThresholds(DiagnosticThresholds()) }
+        }
     }
 
     private data class AnalyticsControls(

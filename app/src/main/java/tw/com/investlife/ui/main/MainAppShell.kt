@@ -197,6 +197,8 @@ fun MainAppShell(
                 onSelectTrendSymbol = viewModel::setSelectedTrendSymbol,
                 onSelectDonutDimension = viewModel::setDonutDimension,
                 onRetry = viewModel::retry,
+                onSaveThresholds = viewModel::saveDiagnosticThresholds,
+                onResetThresholds = viewModel::resetDiagnosticThresholds,
             )
         }
 

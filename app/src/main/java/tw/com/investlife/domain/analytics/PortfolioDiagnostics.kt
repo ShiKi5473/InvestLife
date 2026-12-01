@@ -3,8 +3,12 @@ package tw.com.investlife.domain.analytics
 import androidx.compose.runtime.Immutable
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AccountMetrics
+import tw.com.investlife.domain.model.CashFlow
+import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.DailySnapshot
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.FinancialConstants
+import tw.com.investlife.domain.model.PledgeLoanEventType
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.usecase.PledgeLoanStatusSummary
@@ -54,6 +58,9 @@ enum class DiagnosticCode {
 
     /** 近 12 個月平倉勝率與平均持有天數 */
     TRADING_BEHAVIOR,
+
+    /** 近 12 個月最大回撤（時間加權，已排除出入金） */
+    MAX_DRAWDOWN,
 }
 
 /**
@@ -94,7 +101,37 @@ data class DiagnosticThresholds(
     val incomeCoverageWarningRatio: BigDecimal = BigDecimal("1.5"),
     /** 股息覆蓋倍數低於此值 → DANGER */
     val incomeCoverageDangerRatio: BigDecimal = BigDecimal("1"),
-)
+    /** 近 12 個月最大回撤大於等於此值 → WARNING */
+    val drawdownWarningPercent: BigDecimal = BigDecimal("15"),
+    /** 近 12 個月最大回撤大於等於此值 → DANGER */
+    val drawdownDangerPercent: BigDecimal = BigDecimal("30"),
+) {
+    /**
+     * 門檻是否合理：全部大於 0、百分比不超過 100，
+     * 且「越高越危險」的指標留意 < 高風險，「越低越危險」的指標高風險 < 留意。
+     */
+    fun isValid(): Boolean {
+        val all = listOf(
+            singleStockWarningPercent, singleStockDangerPercent, top3WarningPercent,
+            leverageWarningPercent, leverageDangerPercent,
+            pledgeStressWarningDropPercent, pledgeStressDangerDropPercent,
+            incomeCoverageWarningRatio, incomeCoverageDangerRatio,
+            drawdownWarningPercent, drawdownDangerPercent,
+        )
+        if (all.any { it.signum() <= 0 }) return false
+        val percents = listOf(
+            singleStockWarningPercent, singleStockDangerPercent, top3WarningPercent,
+            pledgeStressWarningDropPercent, pledgeStressDangerDropPercent,
+            drawdownWarningPercent, drawdownDangerPercent,
+        )
+        if (percents.any { it > FinancialConstants.HUNDRED }) return false
+        return singleStockWarningPercent < singleStockDangerPercent &&
+            leverageWarningPercent < leverageDangerPercent &&
+            drawdownWarningPercent < drawdownDangerPercent &&
+            pledgeStressDangerDropPercent < pledgeStressWarningDropPercent &&
+            incomeCoverageDangerRatio < incomeCoverageWarningRatio
+    }
+}
 
 /**
  * 持股集中度輸入（由 [HoldingsAnalyticsReport] 轉入，避免健檢引擎依賴整份報表）。
@@ -148,6 +185,12 @@ data class PortfolioFacts(
     val closedTradeCount: Int,
     val winRatePercent: BigDecimal?,
     val avgHoldingDays: BigDecimal?,
+    /** 近 12 個月最大回撤（%）；淨值快照不足 [PortfolioDiagnosticsUseCase.MIN_DRAWDOWN_SAMPLES] 筆時為 null */
+    val maxDrawdownPercent: BigDecimal? = null,
+    /** 目前距離近 12 個月高點的回撤（%） */
+    val currentDrawdownPercent: BigDecimal? = null,
+    /** 近 12 個月內含淨資產的快照日數 */
+    val navSampleDays: Int = 0,
     val findings: List<DiagnosticFinding>,
 )
 
@@ -166,6 +209,8 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
         pledgeSummaries: List<PledgeLoanStatusSummary>,
         dividends: List<Dividend>,
         matches: List<TradeLotMatch>,
+        snapshots: List<DailySnapshot> = emptyList(),
+        cashFlows: List<CashFlow> = emptyList(),
         thresholds: DiagnosticThresholds = DiagnosticThresholds(),
     ): PortfolioFacts {
         val metrics = accountMetrics.map { it.second }
@@ -230,11 +275,40 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
         }
         val avgHoldingDays = costWeightedHoldingDays(recentMatches)
 
+        val drawdown = computeDrawdown(
+            asOfDate = asOfDate,
+            accounts = accountMetrics.map { it.first },
+            snapshots = snapshots,
+            cashFlows = cashFlows,
+            pledgeSummaries = pledgeSummaries,
+        )
+
         val findings = buildList {
             addConcentrationFindings(concentration, thresholds)
             addLeverageFinding(leverageRatioPercent, thresholds)
             addPledgeFindings(activeSummaries, pledgeStress, thresholds)
             addIncomeCoverageFinding(incomeCoverageRatio, thresholds)
+            drawdown.maxDrawdownPercent?.let { maxDd ->
+                val severity = when {
+                    maxDd >= thresholds.drawdownDangerPercent -> DiagnosticSeverity.DANGER
+                    maxDd >= thresholds.drawdownWarningPercent -> DiagnosticSeverity.WARNING
+                    else -> DiagnosticSeverity.GOOD
+                }
+                add(
+                    DiagnosticFinding(
+                        code = DiagnosticCode.MAX_DRAWDOWN,
+                        severity = severity,
+                        value = maxDd,
+                        threshold = if (severity == DiagnosticSeverity.DANGER) {
+                            thresholds.drawdownDangerPercent
+                        } else {
+                            thresholds.drawdownWarningPercent
+                        },
+                        secondaryValue = drawdown.currentDrawdownPercent,
+                        count = drawdown.sampleDays,
+                    ),
+                )
+            }
             if (totalReturnRatePercent != null) {
                 add(
                     DiagnosticFinding(
@@ -274,7 +348,102 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
             closedTradeCount = closedTradeCount,
             winRatePercent = winRatePercent,
             avgHoldingDays = avgHoldingDays,
+            maxDrawdownPercent = drawdown.maxDrawdownPercent,
+            currentDrawdownPercent = drawdown.currentDrawdownPercent,
+            navSampleDays = drawdown.sampleDays,
             findings = findings,
+        )
+    }
+
+    private data class DrawdownResult(
+        val maxDrawdownPercent: BigDecimal?,
+        val currentDrawdownPercent: BigDecimal?,
+        val sampleDays: Int,
+    )
+
+    /**
+     * 以時間加權報酬（TWR）串接近 12 個月的淨資產快照，計算最大回撤與目前回撤。
+     *
+     * - 每段報酬只計入「前後兩個快照日都有淨資產」的帳戶，新帳戶首次出現不會被當成獲利。
+     * - 外部現金流（本金存入／回補為流入，提領為流出，期初本金於建立日流入，
+     *   不入帳戶現金的質押撥款為流出、還本為流入）視為發生在區間結束日，從期末淨值扣除。
+     */
+    private fun computeDrawdown(
+        asOfDate: LocalDate,
+        accounts: List<Account>,
+        snapshots: List<DailySnapshot>,
+        cashFlows: List<CashFlow>,
+        pledgeSummaries: List<PledgeLoanStatusSummary>,
+    ): DrawdownResult {
+        val windowStart = asOfDate.minusDays(365)
+        val targetIds = accounts.map { it.id }.toSet()
+        val navByDate: Map<LocalDate, Map<Long, BigDecimal>> = snapshots
+            .filter { snap ->
+                snap.netAssetValue != null &&
+                    snap.accountId in targetIds &&
+                    snap.date.isAfter(windowStart) &&
+                    !snap.date.isAfter(asOfDate)
+            }
+            .groupBy { it.date }
+            .mapValues { (_, list) -> list.associate { it.accountId to it.netAssetValue!! } }
+        val dates = navByDate.keys.sorted()
+        if (dates.size < MIN_DRAWDOWN_SAMPLES) {
+            return DrawdownResult(null, null, dates.size)
+        }
+
+        val externalFlows: List<Triple<Long, LocalDate, BigDecimal>> = buildList {
+            accounts.forEach { account ->
+                if (account.initialCapital.signum() != 0) {
+                    add(Triple(account.id, account.initialDate, account.initialCapital))
+                }
+            }
+            cashFlows.forEach { cf ->
+                val signed = when (cf.type) {
+                    CashFlowType.ADD_CAPITAL, CashFlowType.REPLENISH -> cf.amount
+                    CashFlowType.WITHDRAW_PROFIT, CashFlowType.WITHDRAW_CAPITAL -> cf.amount.negate()
+                }
+                add(Triple(cf.accountId, cf.date, signed))
+            }
+            pledgeSummaries.forEach { summary ->
+                summary.events
+                    .filter { !it.affectsAccountCash }
+                    .forEach { event ->
+                        val signed = when (event.type) {
+                            PledgeLoanEventType.DRAW -> event.amount.negate()
+                            PledgeLoanEventType.REPAY -> event.amount
+                            PledgeLoanEventType.INTEREST, PledgeLoanEventType.FEE -> null
+                        }
+                        if (signed != null) add(Triple(summary.loan.accountId, event.date, signed))
+                    }
+            }
+        }
+
+        var index = BigDecimal.ONE
+        var peak = BigDecimal.ONE
+        var maxDrawdown = BigDecimal.ZERO
+        for (i in 1 until dates.size) {
+            val d0 = dates[i - 1]
+            val d1 = dates[i]
+            val nav0 = navByDate.getValue(d0)
+            val nav1 = navByDate.getValue(d1)
+            val common = nav0.keys.intersect(nav1.keys)
+            val denominator = common.sumOf { nav0.getValue(it) }
+            if (denominator.signum() <= 0) continue
+            val flow = externalFlows
+                .filter { (accId, date, _) -> accId in common && date.isAfter(d0) && !date.isAfter(d1) }
+                .sumOf { it.third }
+            val numerator = common.sumOf { nav1.getValue(it) }.subtract(flow)
+            val growth = numerator.divide(denominator, FinancialConstants.DIVISION_CONTEXT).max(BigDecimal.ZERO)
+            index = index.multiply(growth, FinancialConstants.DIVISION_CONTEXT)
+            if (index > peak) peak = index
+            val drawdown = peak.subtract(index).divide(peak, FinancialConstants.DIVISION_CONTEXT)
+            if (drawdown > maxDrawdown) maxDrawdown = drawdown
+        }
+        val current = peak.subtract(index).divide(peak, FinancialConstants.DIVISION_CONTEXT)
+        return DrawdownResult(
+            maxDrawdownPercent = maxDrawdown.multiply(FinancialConstants.HUNDRED).setScale(2, RoundingMode.HALF_UP),
+            currentDrawdownPercent = current.multiply(FinancialConstants.HUNDRED).setScale(2, RoundingMode.HALF_UP),
+            sampleDays = dates.size,
         )
     }
 
@@ -455,6 +624,9 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
     }
 
     companion object {
+        /** 計算最大回撤所需的最少淨值快照日數（約一個月交易日） */
+        const val MIN_DRAWDOWN_SAMPLES: Int = 20
+
         /** 壓力測試情境跌幅（%） */
         val STRESS_DROPS_PERCENT: List<BigDecimal> = listOf(
             BigDecimal("10"),

@@ -1,6 +1,7 @@
 package tw.com.investlife.domain.repository
 
 import kotlinx.coroutines.flow.Flow
+import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.domain.model.ThemeMode
@@ -27,6 +28,7 @@ interface UserPreferencesRepository {
     suspend fun toggleThemeMode()
     suspend fun setBiometricLockEnabled(enabled: Boolean)
     suspend fun setAutoRefreshQuotesEnabled(enabled: Boolean) {}
+    suspend fun setDiagnosticThresholds(thresholds: DiagnosticThresholds) {}
     suspend fun getLastAutoImportedModifiedMillis(): Long = 0L
     suspend fun setLastAutoImportedModifiedMillis(millis: Long) {}
 }

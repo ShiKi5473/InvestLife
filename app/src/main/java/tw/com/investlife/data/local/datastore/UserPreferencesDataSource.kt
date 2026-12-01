@@ -9,7 +9,9 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.model.AppPreferences
+import java.math.BigDecimal
 import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.domain.model.ThemeMode
 import javax.inject.Inject
@@ -42,6 +44,45 @@ class UserPreferencesDataSource @Inject constructor(
         val AUTO_REFRESH_QUOTES_ENABLED = booleanPreferencesKey("auto_refresh_quotes_enabled")
         val LAST_AUTO_IMPORTED_MODIFIED_MILLIS =
             longPreferencesKey("last_auto_imported_modified_millis")
+
+        // 投資健檢門檻（BigDecimal 以 toPlainString 字串儲存）
+        val DIAG_SINGLE_STOCK_WARNING = stringPreferencesKey("diag_single_stock_warning")
+        val DIAG_SINGLE_STOCK_DANGER = stringPreferencesKey("diag_single_stock_danger")
+        val DIAG_TOP3_WARNING = stringPreferencesKey("diag_top3_warning")
+        val DIAG_LEVERAGE_WARNING = stringPreferencesKey("diag_leverage_warning")
+        val DIAG_LEVERAGE_DANGER = stringPreferencesKey("diag_leverage_danger")
+        val DIAG_PLEDGE_STRESS_WARNING_DROP = stringPreferencesKey("diag_pledge_stress_warning_drop")
+        val DIAG_PLEDGE_STRESS_DANGER_DROP = stringPreferencesKey("diag_pledge_stress_danger_drop")
+        val DIAG_INCOME_COVERAGE_WARNING = stringPreferencesKey("diag_income_coverage_warning")
+        val DIAG_INCOME_COVERAGE_DANGER = stringPreferencesKey("diag_income_coverage_danger")
+        val DIAG_DRAWDOWN_WARNING = stringPreferencesKey("diag_drawdown_warning")
+        val DIAG_DRAWDOWN_DANGER = stringPreferencesKey("diag_drawdown_danger")
+    }
+
+    private fun readThresholds(prefs: Preferences): DiagnosticThresholds {
+        val defaults = DiagnosticThresholds()
+        fun read(key: Preferences.Key<String>, fallback: BigDecimal): BigDecimal =
+            prefs[key]?.toBigDecimalOrNull() ?: fallback
+
+        val stored = DiagnosticThresholds(
+            singleStockWarningPercent = read(Keys.DIAG_SINGLE_STOCK_WARNING, defaults.singleStockWarningPercent),
+            singleStockDangerPercent = read(Keys.DIAG_SINGLE_STOCK_DANGER, defaults.singleStockDangerPercent),
+            top3WarningPercent = read(Keys.DIAG_TOP3_WARNING, defaults.top3WarningPercent),
+            leverageWarningPercent = read(Keys.DIAG_LEVERAGE_WARNING, defaults.leverageWarningPercent),
+            leverageDangerPercent = read(Keys.DIAG_LEVERAGE_DANGER, defaults.leverageDangerPercent),
+            pledgeStressWarningDropPercent =
+                read(Keys.DIAG_PLEDGE_STRESS_WARNING_DROP, defaults.pledgeStressWarningDropPercent),
+            pledgeStressDangerDropPercent =
+                read(Keys.DIAG_PLEDGE_STRESS_DANGER_DROP, defaults.pledgeStressDangerDropPercent),
+            incomeCoverageWarningRatio =
+                read(Keys.DIAG_INCOME_COVERAGE_WARNING, defaults.incomeCoverageWarningRatio),
+            incomeCoverageDangerRatio =
+                read(Keys.DIAG_INCOME_COVERAGE_DANGER, defaults.incomeCoverageDangerRatio),
+            drawdownWarningPercent = read(Keys.DIAG_DRAWDOWN_WARNING, defaults.drawdownWarningPercent),
+            drawdownDangerPercent = read(Keys.DIAG_DRAWDOWN_DANGER, defaults.drawdownDangerPercent),
+        )
+        // 儲存值組合不合理時（例如檔案被手動修改）整組退回預設值
+        return if (stored.isValid()) stored else defaults
     }
 
     val preferencesFlow: Flow<AppPreferences> = dataStore.data.map { prefs ->
@@ -70,6 +111,7 @@ class UserPreferencesDataSource @Inject constructor(
             themeMode = themeMode,
             biometricLockEnabled = prefs[Keys.BIOMETRIC_LOCK_ENABLED] ?: false,
             autoRefreshQuotesEnabled = prefs[Keys.AUTO_REFRESH_QUOTES_ENABLED] ?: true,
+            diagnosticThresholds = readThresholds(prefs),
         )
     }
 
@@ -144,6 +186,23 @@ class UserPreferencesDataSource @Inject constructor(
 
     suspend fun setAutoRefreshQuotesEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.AUTO_REFRESH_QUOTES_ENABLED] = enabled }
+    }
+
+    suspend fun setDiagnosticThresholds(thresholds: DiagnosticThresholds) {
+        require(thresholds.isValid()) { "健檢門檻設定不合理" }
+        dataStore.edit { prefs ->
+            prefs[Keys.DIAG_SINGLE_STOCK_WARNING] = thresholds.singleStockWarningPercent.toPlainString()
+            prefs[Keys.DIAG_SINGLE_STOCK_DANGER] = thresholds.singleStockDangerPercent.toPlainString()
+            prefs[Keys.DIAG_TOP3_WARNING] = thresholds.top3WarningPercent.toPlainString()
+            prefs[Keys.DIAG_LEVERAGE_WARNING] = thresholds.leverageWarningPercent.toPlainString()
+            prefs[Keys.DIAG_LEVERAGE_DANGER] = thresholds.leverageDangerPercent.toPlainString()
+            prefs[Keys.DIAG_PLEDGE_STRESS_WARNING_DROP] = thresholds.pledgeStressWarningDropPercent.toPlainString()
+            prefs[Keys.DIAG_PLEDGE_STRESS_DANGER_DROP] = thresholds.pledgeStressDangerDropPercent.toPlainString()
+            prefs[Keys.DIAG_INCOME_COVERAGE_WARNING] = thresholds.incomeCoverageWarningRatio.toPlainString()
+            prefs[Keys.DIAG_INCOME_COVERAGE_DANGER] = thresholds.incomeCoverageDangerRatio.toPlainString()
+            prefs[Keys.DIAG_DRAWDOWN_WARNING] = thresholds.drawdownWarningPercent.toPlainString()
+            prefs[Keys.DIAG_DRAWDOWN_DANGER] = thresholds.drawdownDangerPercent.toPlainString()
+        }
     }
 
     suspend fun getLastAutoImportedModifiedMillis(): Long =

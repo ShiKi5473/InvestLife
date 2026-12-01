@@ -34,7 +34,7 @@ object DatabaseModule {
         InvestLifeDatabase::class.java,
         "invest_life.db",
     )
-        .addMigrations(Migrations.MIGRATION_2_3)
+        .addMigrations(Migrations.MIGRATION_2_3, Migrations.MIGRATION_3_4)
         .build()
 
     @Provides

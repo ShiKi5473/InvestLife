@@ -128,6 +128,24 @@ data class HoldingsAnalyticsReport(
     val availableTrendSymbols: List<Pair<String, String>>,
 )
 
+/**
+ * 單日跨帳戶彙總的快照數值（每日市值紀錄用）。
+ *
+ * @param netAssetValue 當日所有快照都有淨資產時才彙總，否則為 null（Room v4 以前的舊快照）
+ * @param isPartial 當日快照帳戶數少於「當時已開始記錄快照」的帳戶數，合計可能偏低
+ */
+@Immutable
+data class DailyValuePoint(
+    val date: LocalDate,
+    val stockMarketValue: BigDecimal,
+    val totalCost: BigDecimal,
+    val cashBalance: BigDecimal,
+    val netAssetValue: BigDecimal?,
+    val isPartial: Boolean,
+) {
+    val unrealizedPnl: BigDecimal get() = stockMarketValue.subtract(totalCost)
+}
+
 object TaiwanAssetClassifier {
     fun classifyCategory(stockSymbol: String): AssetCategory {
         return when {
@@ -464,6 +482,34 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
             donutTotal = donutTotal,
             availableTrendSymbols = trendSymbols,
         )
+    }
+
+    /**
+     * 將每日快照依日期彙總成跨帳戶的每日市值紀錄（日期由舊到新）。
+     */
+    fun computeDailyValueHistory(snapshots: List<DailySnapshot>): List<DailyValuePoint> {
+        if (snapshots.isEmpty()) return emptyList()
+        val firstDateByAccount = snapshots.groupBy { it.accountId }
+            .mapValues { (_, list) -> list.minOf { it.date } }
+        return snapshots
+            .groupBy { it.date }
+            .toSortedMap()
+            .map { (date, list) ->
+                val expectedAccounts = firstDateByAccount.count { (_, first) -> !first.isAfter(date) }
+                val allHaveNav = list.all { it.netAssetValue != null }
+                DailyValuePoint(
+                    date = date,
+                    stockMarketValue = list.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.totalMarketValue) },
+                    totalCost = list.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.totalCost) },
+                    cashBalance = list.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.cashBalance) },
+                    netAssetValue = if (allHaveNav) {
+                        list.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.netAssetValue!!) }
+                    } else {
+                        null
+                    },
+                    isPartial = list.map { it.accountId }.distinct().size < expectedAccounts,
+                )
+            }
     }
 
     private fun buildTrendSeries(

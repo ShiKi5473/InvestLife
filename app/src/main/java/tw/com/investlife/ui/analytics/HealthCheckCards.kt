@@ -4,12 +4,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -25,6 +32,7 @@ import tw.com.investlife.domain.analytics.DiagnosticCode
 import tw.com.investlife.domain.analytics.DiagnosticFinding
 import tw.com.investlife.domain.analytics.DiagnosticSeverity
 import tw.com.investlife.domain.analytics.PledgeStressResult
+import tw.com.investlife.domain.analytics.PortfolioDiagnosticsUseCase
 import tw.com.investlife.domain.analytics.PortfolioFacts
 import tw.com.investlife.ui.components.BadgeTone
 import tw.com.investlife.ui.components.MetricCard
@@ -40,7 +48,10 @@ import java.time.format.DateTimeFormatter
  * 健檢結果總覽：免責說明、資料日期、各嚴重度計數與逐條判定。
  */
 @Composable
-internal fun HealthSummaryCard(facts: PortfolioFacts) {
+internal fun HealthSummaryCard(
+    facts: PortfolioFacts,
+    onEditThresholds: (() -> Unit)? = null,
+) {
     val colors = InvestLifeTheme.colors
     val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
     val dangerCount = facts.findings.count { it.severity == DiagnosticSeverity.DANGER }
@@ -50,6 +61,19 @@ internal fun HealthSummaryCard(facts: PortfolioFacts) {
     MetricCard(
         title = stringResource(R.string.health_summary_title),
         featured = true,
+        headerTrailing = onEditThresholds?.let { onClick ->
+            {
+                TextButton(onClick = onClick) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.health_thresholds_button))
+                }
+            }
+        },
     ) {
         Text(
             text = stringResource(R.string.health_disclaimer),
@@ -130,6 +154,15 @@ internal fun HealthOverviewCard(
         )
         AmountRow(stringResource(R.string.health_overview_unrealized), facts.unrealizedPnl, isPrivacyMode, trend = true)
         AmountRow(stringResource(R.string.health_overview_realized), facts.realizedPnl, isPrivacyMode, trend = true)
+        ValueRow(
+            label = stringResource(R.string.health_overview_drawdown),
+            value = facts.maxDrawdownPercent?.let { "${it.formatFinancial(scale = 1)}%" }
+                ?: stringResource(
+                    R.string.health_overview_drawdown_pending,
+                    facts.navSampleDays,
+                    PortfolioDiagnosticsUseCase.MIN_DRAWDOWN_SAMPLES,
+                ),
+        )
     }
 }
 
@@ -321,6 +354,7 @@ private fun findingTitle(code: DiagnosticCode): String = stringResource(
         DiagnosticCode.INCOME_COVERAGE -> R.string.health_income_coverage_title
         DiagnosticCode.TOTAL_RETURN -> R.string.health_total_return_title
         DiagnosticCode.TRADING_BEHAVIOR -> R.string.health_trading_title
+        DiagnosticCode.MAX_DRAWDOWN -> R.string.health_drawdown_title
     },
 )
 
@@ -362,6 +396,14 @@ private fun findingDescription(finding: DiagnosticFinding): String {
                 finding.count ?: 0,
                 value,
                 finding.secondaryValue?.formatFinancial(scale = 0) ?: stringResource(R.string.health_value_unavailable),
+            )
+        DiagnosticCode.MAX_DRAWDOWN ->
+            stringResource(
+                R.string.health_drawdown_desc,
+                value,
+                finding.secondaryValue.pct(),
+                threshold,
+                finding.count ?: 0,
             )
     }
 }

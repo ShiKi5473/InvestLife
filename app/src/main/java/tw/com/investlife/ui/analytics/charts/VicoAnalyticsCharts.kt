@@ -37,6 +37,9 @@ import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLine
 import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLineCartesianLayer
 import com.patrykandpatrick.vico.compose.cartesian.marker.rememberDefaultCartesianMarker
 import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
+import com.patrykandpatrick.vico.compose.cartesian.rememberVicoScrollState
+import com.patrykandpatrick.vico.compose.cartesian.rememberVicoZoomState
+import com.patrykandpatrick.vico.core.cartesian.Zoom
 import com.patrykandpatrick.vico.compose.common.component.rememberLineComponent
 import com.patrykandpatrick.vico.compose.common.component.rememberShapeComponent
 import com.patrykandpatrick.vico.compose.common.component.rememberTextComponent
@@ -322,8 +325,14 @@ fun AnalyticsAreaLineChart(
     primaryColor: Color = InvestLifeTheme.colors.brandAccent,
     secondaryColor: Color = InvestLifeTheme.colors.profit,
     modifier: Modifier = Modifier,
+    fitToWidth: Boolean = false,
 ) {
     val colors = InvestLifeTheme.colors
+    // fitToWidth：每日資料點多，整段縮放進圖寬、不可捲動；其餘維持 Vico 預設捲動與縮放
+    val defaultScrollState = rememberVicoScrollState()
+    val defaultZoomState = rememberVicoZoomState()
+    val fitScrollState = rememberVicoScrollState(scrollEnabled = false)
+    val fitZoomState = rememberVicoZoomState(zoomEnabled = false, initialZoom = Zoom.Content)
     if (points.isEmpty()) {
         Text(
             text = stringResource(R.string.analytics_trend_no_data),
@@ -503,6 +512,8 @@ fun AnalyticsAreaLineChart(
                 markerVisibilityListener = markerListener,
             ),
             modelProducer = modelProducer,
+            scrollState = if (fitToWidth) fitScrollState else defaultScrollState,
+            zoomState = if (fitToWidth) fitZoomState else defaultZoomState,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(210.dp)

@@ -2,7 +2,7 @@
 
 > 最後更新：2026-11-30  
 > 套件名稱：`tw.com.investlife` · Target / Compile / Min SDK：**API 36 (Android 16)**  
-> 資料庫版本：**Room `version = 3`**（`exportSchema = true`，Schema 位於 `app/schemas/`）  
+> 資料庫版本：**Room `version = 4`**（`exportSchema = true`，Schema 位於 `app/schemas/`）  
 > 備份格式：**JSON Schema v2**（向下相容 v1）
 
 ---
@@ -45,13 +45,13 @@
 ├── InvestLifeApplication.kt       # Hilt + HiltWorkerFactory 入口
 ├── MainActivity.kt                # Fail-closed 生物辨識鎖、多工毛玻璃隱私遮罩、Edge-to-Edge
 ├── di/
-│   ├── DatabaseModule.kt          # Room DB（invest_life.db + MIGRATION_2_3）與 10 個 DAO
+│   ├── DatabaseModule.kt          # Room DB（invest_life.db + MIGRATION_2_3、MIGRATION_3_4）與 10 個 DAO
 │   ├── DataStoreModule.kt         # Preferences DataStore 與 UserPreferencesRepository
 │   ├── NetworkModule.kt           # Ktor HttpClient (OkHttp) + kotlinx.serialization Json
 │   └── RepositoryModule.kt        # 介面與 Repository 實作 + DatabaseTransactionRunner 綁定
 ├── data/
 │   ├── local/
-│   │   ├── InvestLifeDatabase.kt  # version = 3，共 12 張 Entity 資料表
+│   │   ├── InvestLifeDatabase.kt  # version = 4，共 12 張 Entity 資料表
 │   │   ├── RoomTransactionRunner.kt
 │   │   ├── converter/RoomConverters.kt
 │   │   ├── migration/Migrations.kt
@@ -95,7 +95,7 @@
 
 ---
 
-## 4. 資料庫模型（Room v3，共 12 張資料表）
+## 4. 資料庫模型（Room v4，共 12 張資料表）
 
 | 資料表 | Entity 類別 | 說明與關鍵欄位 |
 |---|---|---|
@@ -106,7 +106,7 @@
 | `trade_lot_matches` | `TradeLotMatchEntity` | 賣出或回補沖銷時產生之逐筆批次配對損益明細 |
 | `dividends` | `DividendEntity` | 除權息紀錄（現金／股票股利、二代健保、匯費）；`stockDividendTxId` 關聯 0 成本配股交易與批次 |
 | `stock_splits` | `StockSplitEntity` | 正向分割／反分割（`numerator / denominator`、`effectiveDate`），動態還原歷史持股與質押擔保股數 |
-| `daily_snapshots` | `DailySnapshotEntity` | 複合主鍵 `(date, accountId)`；收盤後寫入之帳戶庫存市值、股票成本基礎與現金餘額快照 |
+| `daily_snapshots` | `DailySnapshotEntity` | 複合主鍵 `(date, accountId)`；收盤後寫入之帳戶庫存市值、股票成本基礎與現金餘額快照；v4 起另存 `netAssetValue`、`totalLiabilities`（可為 NULL，v4 前的舊快照不回填），供投資健檢計算時間加權最大回撤 |
 | `stock_quote_cache` | `StockQuoteCacheEntity` | 全市場 TWSE / TPEx 最新收盤報價與手動殖利率快取 |
 | `pledge_loans` | `PledgeLoanEntity` | 質押借款主檔（`accountId` CASCADE、`lender`、`loanType`、`annualRate`、`warningRatio` 預設 `150`、`callRatio` 預設 `130`、`startDate`、`maturityDate?`、`status`） |
 | `pledge_collaterals` | `PledgeCollateralEntity` | 質押擔保品（`loanId` CASCADE、`source`：`ACCOUNT_INVENTORY` / `EXTERNAL`、`sourceAccountId?`、`pledgedDate`、`releasedDate?`） |

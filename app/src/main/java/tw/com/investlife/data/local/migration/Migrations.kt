@@ -50,4 +50,15 @@ object Migrations {
             )
         }
     }
+
+    /**
+     * v4：daily_snapshots 新增淨資產與總負債欄位，供投資健檢計算最大回撤。
+     * 舊快照維持 NULL，不以推估值回填，避免回撤計算混入不正確的歷史淨值。
+     */
+    val MIGRATION_3_4 = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `daily_snapshots` ADD COLUMN `netAssetValue` TEXT")
+            db.execSQL("ALTER TABLE `daily_snapshots` ADD COLUMN `totalLiabilities` TEXT")
+        }
+    }
 }

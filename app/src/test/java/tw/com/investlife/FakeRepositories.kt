@@ -563,6 +563,10 @@ class FakeUserPreferencesRepository(
         state.value = state.value.copy(autoRefreshQuotesEnabled = enabled)
     }
 
+    override suspend fun setDiagnosticThresholds(thresholds: tw.com.investlife.domain.analytics.DiagnosticThresholds) {
+        state.value = state.value.copy(diagnosticThresholds = thresholds)
+    }
+
     override suspend fun getLastAutoImportedModifiedMillis(): Long = lastAutoImportedModifiedMillis
 
     override suspend fun setLastAutoImportedModifiedMillis(millis: Long) {

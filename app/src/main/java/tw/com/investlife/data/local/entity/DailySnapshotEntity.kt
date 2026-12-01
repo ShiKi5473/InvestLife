@@ -25,4 +25,7 @@ data class DailySnapshotEntity(
     val totalMarketValue: BigDecimal,
     val totalCost: BigDecimal,
     val cashBalance: BigDecimal,
+    // v4：淨資產與總負債（舊資料為 NULL，不回填推估值）
+    val netAssetValue: BigDecimal? = null,
+    val totalLiabilities: BigDecimal? = null,
 )

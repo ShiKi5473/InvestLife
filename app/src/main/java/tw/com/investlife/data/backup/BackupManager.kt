@@ -226,6 +226,10 @@ class BackupManager @Inject constructor(
             userPreferencesRepository.setFeeRoundingMode(prefs.feeRoundingMode)
             userPreferencesRepository.setManualLotSelectionEnabled(prefs.manualLotSelectionEnabled)
             userPreferencesRepository.setShowHomeAnnualizedReturn(prefs.showHomeAnnualizedReturn)
+            // 備份內的門檻組合不合理時略過，維持目前設定
+            prefs.diagnosticThresholds?.toDomain()
+                ?.takeIf { it.isValid() }
+                ?.let { userPreferencesRepository.setDiagnosticThresholds(it) }
         }
     }
 

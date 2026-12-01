@@ -19,6 +19,7 @@ import tw.com.investlife.data.local.entity.StockSplitEntity
 import tw.com.investlife.data.local.entity.TradeLotMatchEntity
 import tw.com.investlife.data.local.entity.TransactionEntity
 import tw.com.investlife.data.remote.serializer.BigDecimalSerializer
+import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.model.FeeRoundingMode
@@ -180,6 +181,9 @@ data class DailySnapshotBackupDto(
     @Serializable(with = BigDecimalSerializer::class) val totalMarketValue: BigDecimal,
     @Serializable(with = BigDecimalSerializer::class) val totalCost: BigDecimal,
     @Serializable(with = BigDecimalSerializer::class) val cashBalance: BigDecimal,
+    // Room v4 新增；舊版備份檔沒有這兩個欄位，還原為 null
+    @Serializable(with = BigDecimalSerializer::class) val netAssetValue: BigDecimal? = null,
+    @Serializable(with = BigDecimalSerializer::class) val totalLiabilities: BigDecimal? = null,
 )
 
 data class ValidatedBackup(
@@ -252,11 +256,11 @@ fun StockSplitEntity.toBackupDto() = StockSplitBackupDto(id, stockSymbol, effect
 fun StockSplitBackupDto.toEntity() = StockSplitEntity(id, stockSymbol, effectiveDate, numerator, denominator)
 
 fun DailySnapshotEntity.toBackupDto() = DailySnapshotBackupDto(
-    date, accountId, totalMarketValue, totalCost, cashBalance,
+    date, accountId, totalMarketValue, totalCost, cashBalance, netAssetValue, totalLiabilities,
 )
 
 fun DailySnapshotBackupDto.toEntity() = DailySnapshotEntity(
-    date, accountId, totalMarketValue, totalCost, cashBalance,
+    date, accountId, totalMarketValue, totalCost, cashBalance, netAssetValue, totalLiabilities,
 )
 
 @Serializable
@@ -306,6 +310,51 @@ data class PreferencesBackupDto(
     val feeRoundingMode: FeeRoundingMode = FeeRoundingMode.FLOOR,
     val manualLotSelectionEnabled: Boolean = false,
     val showHomeAnnualizedReturn: Boolean = true,
+    // 投資健檢門檻；舊版備份檔沒有此欄位，還原時維持目前設定
+    val diagnosticThresholds: DiagnosticThresholdsBackupDto? = null,
+)
+
+@Serializable
+data class DiagnosticThresholdsBackupDto(
+    @Serializable(with = BigDecimalSerializer::class) val singleStockWarningPercent: BigDecimal,
+    @Serializable(with = BigDecimalSerializer::class) val singleStockDangerPercent: BigDecimal,
+    @Serializable(with = BigDecimalSerializer::class) val top3WarningPercent: BigDecimal,
+    @Serializable(with = BigDecimalSerializer::class) val leverageWarningPercent: BigDecimal,
+    @Serializable(with = BigDecimalSerializer::class) val leverageDangerPercent: BigDecimal,
+    @Serializable(with = BigDecimalSerializer::class) val pledgeStressWarningDropPercent: BigDecimal,
+    @Serializable(with = BigDecimalSerializer::class) val pledgeStressDangerDropPercent: BigDecimal,
+    @Serializable(with = BigDecimalSerializer::class) val incomeCoverageWarningRatio: BigDecimal,
+    @Serializable(with = BigDecimalSerializer::class) val incomeCoverageDangerRatio: BigDecimal,
+    @Serializable(with = BigDecimalSerializer::class) val drawdownWarningPercent: BigDecimal,
+    @Serializable(with = BigDecimalSerializer::class) val drawdownDangerPercent: BigDecimal,
+)
+
+fun DiagnosticThresholds.toBackupDto() = DiagnosticThresholdsBackupDto(
+    singleStockWarningPercent = singleStockWarningPercent,
+    singleStockDangerPercent = singleStockDangerPercent,
+    top3WarningPercent = top3WarningPercent,
+    leverageWarningPercent = leverageWarningPercent,
+    leverageDangerPercent = leverageDangerPercent,
+    pledgeStressWarningDropPercent = pledgeStressWarningDropPercent,
+    pledgeStressDangerDropPercent = pledgeStressDangerDropPercent,
+    incomeCoverageWarningRatio = incomeCoverageWarningRatio,
+    incomeCoverageDangerRatio = incomeCoverageDangerRatio,
+    drawdownWarningPercent = drawdownWarningPercent,
+    drawdownDangerPercent = drawdownDangerPercent,
+)
+
+fun DiagnosticThresholdsBackupDto.toDomain() = DiagnosticThresholds(
+    singleStockWarningPercent = singleStockWarningPercent,
+    singleStockDangerPercent = singleStockDangerPercent,
+    top3WarningPercent = top3WarningPercent,
+    leverageWarningPercent = leverageWarningPercent,
+    leverageDangerPercent = leverageDangerPercent,
+    pledgeStressWarningDropPercent = pledgeStressWarningDropPercent,
+    pledgeStressDangerDropPercent = pledgeStressDangerDropPercent,
+    incomeCoverageWarningRatio = incomeCoverageWarningRatio,
+    incomeCoverageDangerRatio = incomeCoverageDangerRatio,
+    drawdownWarningPercent = drawdownWarningPercent,
+    drawdownDangerPercent = drawdownDangerPercent,
 )
 
 fun PledgeLoanEntity.toBackupDto() = PledgeLoanBackupDto(
@@ -343,4 +392,5 @@ fun AppPreferences.toBackupDto() = PreferencesBackupDto(
     feeRoundingMode = feeRoundingMode,
     manualLotSelectionEnabled = manualLotSelectionEnabled,
     showHomeAnnualizedReturn = showHomeAnnualizedReturn,
+    diagnosticThresholds = diagnosticThresholds.toBackupDto(),
 )

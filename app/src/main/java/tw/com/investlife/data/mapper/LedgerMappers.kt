@@ -239,6 +239,8 @@ fun DailySnapshotEntity.toDomain(): DailySnapshot = DailySnapshot(
     totalMarketValue = totalMarketValue,
     totalCost = totalCost,
     cashBalance = cashBalance,
+    netAssetValue = netAssetValue,
+    totalLiabilities = totalLiabilities,
 )
 
 fun DailySnapshot.toEntity(): DailySnapshotEntity = DailySnapshotEntity(
@@ -247,6 +249,8 @@ fun DailySnapshot.toEntity(): DailySnapshotEntity = DailySnapshotEntity(
     totalMarketValue = totalMarketValue,
     totalCost = totalCost,
     cashBalance = cashBalance,
+    netAssetValue = netAssetValue,
+    totalLiabilities = totalLiabilities,
 )
 
 fun StockQuoteCacheEntity.toDomain(): StockQuote = StockQuote(

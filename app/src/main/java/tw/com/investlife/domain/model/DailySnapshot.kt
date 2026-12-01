@@ -14,4 +14,8 @@ data class DailySnapshot(
     val totalMarketValue: BigDecimal,
     val totalCost: BigDecimal,
     val cashBalance: BigDecimal,
+    /** 帳戶淨資產（帳戶現值 − 總負債）；Room v4 之前寫入的舊快照為 null */
+    val netAssetValue: BigDecimal? = null,
+    /** 總負債（質押＋融資未償）；Room v4 之前寫入的舊快照為 null */
+    val totalLiabilities: BigDecimal? = null,
 )

@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
 import tw.com.investlife.domain.analytics.AnalyticsPeriod
 import tw.com.investlife.domain.analytics.CapitalActivityLevel
+import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.analytics.DonutDimension
 import tw.com.investlife.domain.analytics.FundsAnalyticsReport
 import tw.com.investlife.domain.analytics.HoldingTrendScope
@@ -100,10 +101,28 @@ fun AnalyticsScreen(
     onSelectDonutDimension: (DonutDimension) -> Unit,
     onRetry: () -> Unit = {},
     modifier: Modifier = Modifier,
+    onSaveThresholds: (DiagnosticThresholds) -> Unit = {},
+    onResetThresholds: () -> Unit = {},
 ) {
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
     var accountDropdownOpen by remember { mutableStateOf(false) }
+    var showThresholdsSheet by rememberSaveable { mutableStateOf(false) }
+
+    if (showThresholdsSheet) {
+        HealthThresholdsSheet(
+            current = uiState.diagnosticThresholds,
+            onDismissRequest = { showThresholdsSheet = false },
+            onSave = { thresholds ->
+                onSaveThresholds(thresholds)
+                showThresholdsSheet = false
+            },
+            onReset = {
+                onResetThresholds()
+                showThresholdsSheet = false
+            },
+        )
+    }
 
     val allAccountsLabel = stringResource(R.string.analytics_all_accounts)
     val selectedAccountName = remember(uiState.selectedAccountId, uiState.accounts, allAccountsLabel) {
@@ -294,7 +313,10 @@ fun AnalyticsScreen(
                     val facts = uiState.portfolioFacts
                     if (facts != null) {
                         item(key = "health_summary_card", contentType = "HealthSummary") {
-                            HealthSummaryCard(facts = facts)
+                            HealthSummaryCard(
+                                facts = facts,
+                                onEditThresholds = { showThresholdsSheet = true },
+                            )
                         }
                         item(key = "health_overview_card", contentType = "HealthOverview") {
                             HealthOverviewCard(facts = facts, isPrivacyMode = uiState.isPrivacyMode)
@@ -372,6 +394,13 @@ fun AnalyticsScreen(
                                     ),
                                 )
                             }
+                        }
+                        item(key = "holdings_daily_mv_card", contentType = "HoldingsDailyMv") {
+                            DailyMarketValueCard(
+                                points = uiState.dailyValues,
+                                isPrivacyMode = uiState.isPrivacyMode,
+                                selectionKey = uiState.selectedAccountId,
+                            )
                         }
                         item(key = "holdings_donut_chart", contentType = "HoldingsDonutChart") {
                             MetricCard(title = stringResource(R.string.analytics_holdings_donut_title)) {
