@@ -1,5 +1,9 @@
 package tw.com.investlife
 
+import androidx.work.WorkInfo
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -7,12 +11,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import tw.com.investlife.data.history.HistoricalMarketValueBackfillService
 import tw.com.investlife.data.history.HistoricalPriceParser
+import tw.com.investlife.data.history.SnapshotRebuildService
+import tw.com.investlife.data.history.SnapshotWriteLock
 import tw.com.investlife.domain.analytics.AnalyticsPeriod
 import tw.com.investlife.domain.analytics.DonutDimension
 import tw.com.investlife.domain.analytics.HoldingTrendScope
 import tw.com.investlife.domain.analytics.HistoricalSnapshotBuilder
 import tw.com.investlife.domain.analytics.PortfolioAnalyticsCalculator
 import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.HistoricalClose
 import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.PledgeLoan
@@ -23,11 +30,23 @@ import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
+import tw.com.investlife.domain.repository.DirtyMark
+import tw.com.investlife.domain.repository.SnapshotInvalidator
+import tw.com.investlife.domain.usecase.AllocateDividendUseCase
+import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
+import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
+import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
+import tw.com.investlife.ui.analytics.AnalyticsViewModel
+import tw.com.investlife.ui.analytics.HistoryBackfillPhase
+import tw.com.investlife.ui.analytics.HistoryBackfillUiState
+import tw.com.investlife.ui.analytics.SymbolBackfillProgress
 import tw.com.investlife.worker.HistoricalBackfillWorker
 import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZonedDateTime
+import java.util.UUID
 
 class HistoricalBackfillTest {
 
@@ -451,6 +470,299 @@ class HistoricalBackfillTest {
         assertEquals(5, calc.bucketCount(AnalyticsPeriod.YEAR, today, earliest))
         assertEquals(6, calc.bucketCount(AnalyticsPeriod.MONTH, today, null))
         assertEquals(60, calc.bucketCount(AnalyticsPeriod.MONTH, today, LocalDate.of(2010, 1, 1)))
+    }
+
+    // ---------- 排隊／等待續傳時的進度估算 ----------
+
+    @Test
+    fun estimateProgress_emptyOrFutureOnlyTransactions_returnsZero() {
+        val now = ZonedDateTime.of(2025, 1, 15, 12, 0, 0, 0, WorkScheduler.TAIPEI_ZONE)
+        assertEquals(
+            HistoricalMarketValueBackfillService.EstimatedProgress(0, 0),
+            HistoricalMarketValueBackfillService.estimateProgress(emptyList(), emptyList(), emptyMap(), now),
+        )
+        val todayTx = tx(id = 1L, type = TradeType.BUY_CASH, date = LocalDate.of(2025, 1, 15), shares = "100", price = "500", net = "50000")
+        assertEquals(
+            HistoricalMarketValueBackfillService.EstimatedProgress(0, 0),
+            HistoricalMarketValueBackfillService.estimateProgress(listOf(todayTx), emptyList(), emptyMap(), now),
+        )
+    }
+
+    @Test
+    fun estimateProgress_countsCompletedAndPendingMonthsAcrossHeldAndSoldSymbols() {
+        val now = ZonedDateTime.of(2025, 1, 15, 12, 0, 0, 0, WorkScheduler.TAIPEI_ZONE)
+        val nowMillis = now.toInstant().toEpochMilli()
+        val hourMs = 60 * 60 * 1000L
+
+        val txHeld = Transaction(
+            id = 1L,
+            accountId = 1L,
+            stockSymbol = "2330",
+            stockName = "台積電",
+            tradeType = TradeType.BUY_CASH,
+            shares = BigDecimal("1000"),
+            price = BigDecimal("900"),
+            fee = BigDecimal.ZERO,
+            tax = BigDecimal.ZERO,
+            netAmount = BigDecimal("900000"),
+            date = LocalDate.of(2024, 10, 2),
+        )
+        val txSoldBuy = Transaction(
+            id = 2L,
+            accountId = 1L,
+            stockSymbol = "0050",
+            stockName = "元大台灣50",
+            tradeType = TradeType.BUY_CASH,
+            shares = BigDecimal("500"),
+            price = BigDecimal("180"),
+            fee = BigDecimal.ZERO,
+            tax = BigDecimal.ZERO,
+            netAmount = BigDecimal("90000"),
+            date = LocalDate.of(2024, 10, 5),
+        )
+        val txSoldClose = Transaction(
+            id = 3L,
+            accountId = 1L,
+            stockSymbol = "0050",
+            stockName = "元大台灣50",
+            tradeType = TradeType.SELL_CASH,
+            shares = BigDecimal("500"),
+            price = BigDecimal("190"),
+            fee = BigDecimal.ZERO,
+            tax = BigDecimal.ZERO,
+            netAmount = BigDecimal("95000"),
+            date = LocalDate.of(2024, 11, 20),
+        )
+        val lots = listOf(
+            InventoryLot(
+                id = 1L,
+                accountId = 1L,
+                stockSymbol = "2330",
+                buyTxId = 1L,
+                originalShares = BigDecimal("1000"),
+                remainingShares = BigDecimal("1000"),
+                unitCost = BigDecimal("900"),
+                buyDate = LocalDate.of(2024, 10, 2),
+            ),
+            InventoryLot(
+                id = 2L,
+                accountId = 1L,
+                stockSymbol = "0050",
+                buyTxId = 2L,
+                originalShares = BigDecimal("500"),
+                remainingShares = BigDecimal.ZERO,
+                unitCost = BigDecimal("180"),
+                buyDate = LocalDate.of(2024, 10, 5),
+            ),
+        )
+
+        val dec20 = ZonedDateTime.of(2024, 12, 20, 15, 0, 0, 0, WorkScheduler.TAIPEI_ZONE).toInstant().toEpochMilli()
+        val fetchLog = mapOf(
+            // 2330 持有至今（到 endDate 2025-01-14）共需 4 個月：10、11、12、1
+            ("2330" to YearMonth.of(2024, 10)) to nowMillis, // 月底後下載 -> 完成
+            ("2330" to YearMonth.of(2024, 11)) to nowMillis, // 月底後下載 -> 完成
+            ("2330" to YearMonth.of(2024, 12)) to dec20,     // 月中下載且已超過 6 小時 -> 待補
+            ("2330" to YearMonth.of(2025, 1)) to (nowMillis - hourMs), // 當月 1 小時前剛抓 -> 暫視為完成
+            // 0050 已清倉，只需要 10、11 共 2 個月（僅 10 月已抓取）
+            ("0050" to YearMonth.of(2024, 10)) to nowMillis,
+        )
+
+        val estimated = HistoricalMarketValueBackfillService.estimateProgress(
+            transactions = listOf(txHeld, txSoldBuy, txSoldClose),
+            lots = lots,
+            fetchLog = fetchLog,
+            now = now,
+        )
+
+        assertEquals(4, estimated.completedMonths)
+        assertEquals(6, estimated.totalMonths)
+        assertEquals(
+            mapOf("0050" to (1 to 2), "2330" to (3 to 4)),
+            estimated.symbolProgress,
+        )
+    }
+
+    @Test
+    fun estimateProgress_serviceReadsFromRepositories() = runTest {
+        val store = InMemoryLedgerStore()
+        val txRunner = FakeDatabaseTransactionRunner(store)
+        val accountRepo = FakeAccountRepository(store)
+        val txRepo = FakeTransactionRepository(store)
+        val lotRepo = FakeInventoryLotRepository(store)
+        val matchRepo = FakeTradeLotMatchRepository(store)
+        val cashFlowRepo = FakeCashFlowRepository(store)
+        val dividendRepo = FakeDividendRepository(store)
+        val pledgeRepo = FakePledgeRepository(store)
+        val splitRepo = FakeStockSplitRepository(store)
+        val quoteRepo = FakeStockQuoteRepository()
+        val snapshotRepo = FakeDailySnapshotRepository(store)
+        val priceHistoryRepo = FakeStockPriceHistoryRepository()
+        val prefsRepo = FakeUserPreferencesRepository(AppPreferences())
+        val applySplit = ApplyStockSplitUseCase()
+        val calcCost = CalculateTradeCostUseCase()
+        val invalidator = object : SnapshotInvalidator {
+            override suspend fun markDirty(fromDate: LocalDate) = Unit
+            override suspend fun peek(): DirtyMark? = null
+            override suspend fun clearIfUnchanged(mark: DirtyMark) = Unit
+        }
+        val rebuildService = SnapshotRebuildService(
+            accountRepository = accountRepo,
+            transactionRepository = txRepo,
+            inventoryLotRepository = lotRepo,
+            tradeLotMatchRepository = matchRepo,
+            cashFlowRepository = cashFlowRepo,
+            dividendRepository = dividendRepo,
+            pledgeRepository = pledgeRepo,
+            stockSplitRepository = splitRepo,
+            stockQuoteRepository = quoteRepo,
+            dailySnapshotRepository = snapshotRepo,
+            stockPriceHistoryRepository = priceHistoryRepo,
+            calculateAccountMetricsUseCase = CalculateAccountMetricsUseCase(
+                accountRepository = accountRepo,
+                cashFlowRepository = cashFlowRepo,
+                transactionRepository = txRepo,
+                inventoryLotRepository = lotRepo,
+                dividendRepository = dividendRepo,
+                stockSplitRepository = splitRepo,
+                userPreferencesRepository = prefsRepo,
+                applyStockSplitUseCase = applySplit,
+                calculateTradeCostUseCase = calcCost,
+                allocateDividendUseCase = AllocateDividendUseCase(applySplit),
+                pledgeRepository = pledgeRepo,
+            ),
+            transactionRunner = txRunner,
+            snapshotBuilder = HistoricalSnapshotBuilder(),
+            snapshotInvalidator = invalidator,
+            snapshotWriteLock = SnapshotWriteLock(),
+        )
+        val httpClient = HttpClient(OkHttp)
+        try {
+            val service = HistoricalMarketValueBackfillService(
+                httpClient = httpClient,
+                accountRepository = accountRepo,
+                transactionRepository = txRepo,
+                inventoryLotRepository = lotRepo,
+                stockQuoteRepository = quoteRepo,
+                dailySnapshotRepository = snapshotRepo,
+                stockPriceHistoryRepository = priceHistoryRepo,
+                snapshotRebuildService = rebuildService,
+            )
+
+            accountRepo.upsertAccount(account)
+            txRepo.insert(
+                Transaction(
+                    accountId = 1L,
+                    stockSymbol = "2330",
+                    stockName = "台積電",
+                    tradeType = TradeType.BUY_CASH,
+                    shares = BigDecimal("100"),
+                    price = BigDecimal("900"),
+                    fee = BigDecimal.ZERO,
+                    tax = BigDecimal.ZERO,
+                    netAmount = BigDecimal("90000"),
+                    date = LocalDate.of(2024, 11, 1),
+                ),
+            )
+            lotRepo.insert(
+                InventoryLot(
+                    accountId = 1L,
+                    stockSymbol = "2330",
+                    buyTxId = 1L,
+                    originalShares = BigDecimal("100"),
+                    remainingShares = BigDecimal("100"),
+                    unitCost = BigDecimal("900"),
+                    buyDate = LocalDate.of(2024, 11, 1),
+                ),
+            )
+            val now = ZonedDateTime.of(2025, 1, 10, 12, 0, 0, 0, WorkScheduler.TAIPEI_ZONE)
+            priceHistoryRepo.markFetched("2330", YearMonth.of(2024, 11), now.toInstant().toEpochMilli())
+
+            val estimated = service.estimateProgress(now)
+            assertEquals(1, estimated.completedMonths)
+            assertEquals(3, estimated.totalMonths)
+            assertEquals(mapOf("2330" to (1 to 3)), estimated.symbolProgress)
+        } finally {
+            httpClient.close()
+        }
+    }
+
+    @Test
+    fun toBackfillUiState_enqueuedWaitingRetryWithoutPrevious_usesEstimatedProgress() {
+        val nextRunAt = 1_800_000_000_000L
+        val workInfo = WorkInfo(
+            id = UUID.randomUUID(),
+            state = WorkInfo.State.ENQUEUED,
+            tags = setOf("${HistoricalBackfillWorker.TAG_CONTINUATION_PREFIX}2:${HistoricalBackfillWorker.REASON_BLOCKED}"),
+            nextScheduleTimeMillis = nextRunAt,
+        )
+        val estimated = HistoricalMarketValueBackfillService.EstimatedProgress(
+            completedMonths = 4,
+            totalMonths = 10,
+            symbolProgress = mapOf("2330" to (4 to 10)),
+        )
+
+        val state = AnalyticsViewModel.toBackfillUiState(workInfo, HistoryBackfillUiState(), estimated)
+
+        assertEquals(HistoryBackfillPhase.WAITING_RETRY, state.phase)
+        assertEquals(2, state.attempt)
+        assertTrue(state.waitingBecauseBlocked)
+        assertEquals(nextRunAt, state.nextRunAtMillis)
+        assertEquals(4, state.fetchedMonths)
+        assertEquals(10, state.totalMonths)
+        assertEquals(0.4f, state.overallFraction!!, 0.0001f)
+        assertEquals(listOf(SymbolBackfillProgress("2330", 4, 10)), state.symbolProgress)
+    }
+
+    @Test
+    fun toBackfillUiState_enqueuedQueuedWithoutPrevious_usesEstimatedProgress() {
+        val workInfo = WorkInfo(
+            id = UUID.randomUUID(),
+            state = WorkInfo.State.ENQUEUED,
+            tags = emptySet(),
+            runAttemptCount = 0,
+        )
+        val estimated = HistoricalMarketValueBackfillService.EstimatedProgress(
+            completedMonths = 3,
+            totalMonths = 6,
+            symbolProgress = mapOf("0050" to (2 to 2), "2330" to (1 to 4)),
+        )
+
+        val withEstimate = AnalyticsViewModel.toBackfillUiState(workInfo, HistoryBackfillUiState(), estimated)
+        assertEquals(HistoryBackfillPhase.QUEUED, withEstimate.phase)
+        assertEquals(0.5f, withEstimate.overallFraction!!, 0.0001f)
+        assertEquals(
+            listOf(SymbolBackfillProgress("0050", 2, 2), SymbolBackfillProgress("2330", 1, 4)),
+            withEstimate.symbolProgress,
+        )
+
+        val withoutEstimate = AnalyticsViewModel.toBackfillUiState(
+            workInfo,
+            HistoryBackfillUiState(),
+            HistoricalMarketValueBackfillService.EstimatedProgress(0, 0),
+        )
+        assertEquals(HistoryBackfillPhase.QUEUED, withoutEstimate.phase)
+        assertNull(withoutEstimate.overallFraction)
+    }
+
+    @Test
+    fun toBackfillUiState_enqueuedWithPreviousProgress_preservesPrevious() {
+        val workInfo = WorkInfo(
+            id = UUID.randomUUID(),
+            state = WorkInfo.State.ENQUEUED,
+            tags = setOf("${HistoricalBackfillWorker.TAG_CONTINUATION_PREFIX}1:${HistoricalBackfillWorker.REASON_BUDGET}"),
+        )
+        val previous = HistoryBackfillUiState(
+            phase = HistoryBackfillPhase.DOWNLOADING,
+            fetchedMonths = 7,
+            totalMonths = 10,
+            symbolProgress = listOf(SymbolBackfillProgress("2330", 7, 10)),
+        )
+
+        val state = AnalyticsViewModel.toBackfillUiState(workInfo, previous, estimated = null)
+        assertEquals(HistoryBackfillPhase.WAITING_RETRY, state.phase)
+        assertFalse(state.waitingBecauseBlocked)
+        assertEquals(0.7f, state.overallFraction!!, 0.0001f)
+        assertEquals(listOf(SymbolBackfillProgress("2330", 7, 10)), state.symbolProgress)
     }
 
     // ---------- helpers ----------

@@ -10,6 +10,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import tw.com.investlife.domain.analytics.HistoricalSnapshotBuilder
 import tw.com.investlife.domain.model.HistoricalClose
+import tw.com.investlife.domain.model.InventoryLot
+import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.DailySnapshotRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
@@ -72,6 +74,31 @@ class HistoricalMarketValueBackfillService @Inject constructor(
         val isComplete: Boolean get() = pendingMonths == 0
     }
 
+    /**
+     * 從本機資料庫估算目前整體回補進度（唯讀，不需等待下載鎖），
+     * 供背景工作在排隊或等待續傳、記憶體內尚未累積進度時顯示百分比。
+     */
+    data class EstimatedProgress(
+        val completedMonths: Int,
+        val totalMonths: Int,
+        val symbolProgress: Map<String, Pair<Int, Int>> = emptyMap(),
+    )
+
+    suspend fun estimateProgress(
+        now: ZonedDateTime = ZonedDateTime.now(WorkScheduler.TAIPEI_ZONE),
+    ): EstimatedProgress {
+        val transactions = transactionRepository.observeAll().first()
+        if (transactions.isEmpty()) return EstimatedProgress(0, 0)
+        val lots = inventoryLotRepository.getAllLots()
+        val fetchLog = stockPriceHistoryRepository.getFetchLog()
+        return Companion.estimateProgress(
+            transactions = transactions,
+            lots = lots,
+            fetchLog = fetchLog,
+            now = now,
+        )
+    }
+
     suspend fun run(
         now: ZonedDateTime = ZonedDateTime.now(WorkScheduler.TAIPEI_ZONE),
         timeBudgetMillis: Long = DEFAULT_TIME_BUDGET_MS,
@@ -108,16 +135,7 @@ class HistoricalMarketValueBackfillService @Inject constructor(
         val marketBySymbol = stockQuoteRepository.getSymbolMarkets()
 
         // 1. 決定每檔股票需要的月份：第一筆交易月份 → 仍持有則到 endDate，否則到最後一筆交易月份
-        val heldNow = lots.filter { it.remainingShares.signum() > 0 }
-            .map { HistoricalSnapshotBuilder.normalize(it.stockSymbol) }
-            .toSet()
-        val neededMonths: List<Pair<String, YearMonth>> = transactions
-            .groupBy { HistoricalSnapshotBuilder.normalize(it.stockSymbol) }
-            .flatMap { (symbol, txs) ->
-                val first = YearMonth.from(txs.minOf { it.date })
-                val last = if (symbol in heldNow) YearMonth.from(endDate) else YearMonth.from(txs.maxOf { it.date })
-                monthsBetween(first, minOf(last, YearMonth.from(endDate))).map { symbol to it }
-            }
+        val neededMonths = computeNeededMonths(transactions, lots, endDate)
 
         // 2. 下載尚未完整的月份
         val fetchLog = stockPriceHistoryRepository.getFetchLog()
@@ -255,6 +273,51 @@ class HistoricalMarketValueBackfillService @Inject constructor(
 
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"
+
+        internal fun computeNeededMonths(
+            transactions: List<Transaction>,
+            lots: List<InventoryLot>,
+            endDate: LocalDate,
+        ): List<Pair<String, YearMonth>> {
+            val endMonth = YearMonth.from(endDate)
+            val heldNow = lots.filter { it.remainingShares.signum() > 0 }
+                .map { HistoricalSnapshotBuilder.normalize(it.stockSymbol) }
+                .toSet()
+            return transactions
+                .groupBy { HistoricalSnapshotBuilder.normalize(it.stockSymbol) }
+                .flatMap { (symbol, txs) ->
+                    val first = YearMonth.from(txs.minOf { it.date })
+                    val last = if (symbol in heldNow) endMonth else YearMonth.from(txs.maxOf { it.date })
+                    monthsBetween(first, minOf(last, endMonth)).map { symbol to it }
+                }
+        }
+
+        internal fun estimateProgress(
+            transactions: List<Transaction>,
+            lots: List<InventoryLot>,
+            fetchLog: Map<Pair<String, YearMonth>, Long>,
+            now: ZonedDateTime,
+        ): EstimatedProgress {
+            val endDate = now.toLocalDate().minusDays(1)
+            if (transactions.isEmpty() || transactions.minOf { it.date }.isAfter(endDate)) {
+                return EstimatedProgress(0, 0)
+            }
+            val neededMonths = computeNeededMonths(transactions, lots, endDate)
+            if (neededMonths.isEmpty()) return EstimatedProgress(0, 0)
+
+            val nowMillis = now.toInstant().toEpochMilli()
+            val pendingMonths = neededMonths.filter { key -> needsFetch(fetchLog[key], key.second, nowMillis) }
+            val neededBySymbol = neededMonths.groupingBy { it.first }.eachCount()
+            val pendingBySymbol = pendingMonths.groupingBy { it.first }.eachCount()
+            val symbolProgress = neededBySymbol.toSortedMap().mapValues { (symbol, total) ->
+                (total - (pendingBySymbol[symbol] ?: 0)) to total
+            }
+            return EstimatedProgress(
+                completedMonths = neededMonths.size - pendingMonths.size,
+                totalMonths = neededMonths.size,
+                symbolProgress = symbolProgress,
+            )
+        }
 
         internal fun monthsBetween(first: YearMonth, last: YearMonth): List<YearMonth> {
             if (first.isAfter(last)) return emptyList()

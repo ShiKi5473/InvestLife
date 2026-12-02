@@ -35,7 +35,7 @@
    - Room 透過 `RoomConverters` 將 `BigDecimal` 以 `toPlainString()` 存入 `TEXT` 欄位，確保毫釐不失真。
 3. **日期與列舉儲存**：`LocalDate` 以 `epochDay`（`Long`）儲存；Enum 以 `.name` 字串儲存（ProGuard 已保留 `domain.model.**`、`domain.analytics.**` 與序列化 DTO）。
 4. **多表原子寫入**：凡涉及跨表寫入或刪除（如下單撮合、配股寫入、盈餘優先拆筆提領、質押借款連同擔保品與初始撥款建立、備份還原），一律包在 `DatabaseTransactionRunner`（`RoomTransactionRunner`）之單一資料庫交易內執行。
-5. **資料庫遷移鐵律**：**絕對禁止使用 `fallbackToDestructiveMigration`**。每次升級 DB 版本都必須遞增 `@Database(version = ...)`、匯出新版本 `schemas/<v>.json`、撰寫具體 `Migration`（如 `Migrations.MIGRATION_2_3`）並通過 `MigrationTest` 驗證舊資料無損。
+5. **資料庫遷移鐵律**：**絕對禁止使用 `fallbackToDestructiveMigration`**。每次升級 DB 版本都必須遞增 `@Database(version = ...)`、匯出新版本 `schemas/<v>.json`、撰寫具體 `Migration`（如 `Migrations.MIGRATION_2_3`）並通過 `MigrationTest` 驗證舊資料無損。注意：`v1 → v2` 沒有定義 `Migration`，因此不支援從 v1 升級；支援的正式遷移鏈自 **v2** 起（`2 → 3 → 4 → 5`），並由 `MigrationTest` 驗證單步與鏈式升級。
 
 ---
 

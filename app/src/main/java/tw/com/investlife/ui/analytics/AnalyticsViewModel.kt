@@ -86,12 +86,25 @@ class AnalyticsViewModel @Inject constructor(
     private val calculatePledgeStatusUseCase: CalculatePledgeStatusUseCase,
     private val portfolioDiagnosticsUseCase: PortfolioDiagnosticsUseCase,
     private val historicalBackfillScheduler: HistoricalBackfillScheduler,
+    private val historicalMarketValueBackfillService: HistoricalMarketValueBackfillService,
     private val stockPriceHistoryRepository: StockPriceHistoryRepository,
 ) : ViewModel() {
 
     /** 歷史市值回補進度獨立成 StateFlow，避免每次進度更新都重算整份分析報表 */
     val backfillState: StateFlow<HistoryBackfillUiState> = historicalBackfillScheduler.observe()
-        .scan(HistoryBackfillUiState()) { previous, info -> info.toBackfillUiState(previous) }
+        .scan(HistoryBackfillUiState()) { previous, info ->
+            val estimated = if (
+                info != null &&
+                (info.state == WorkInfo.State.ENQUEUED || info.state == WorkInfo.State.BLOCKED) &&
+                previous.overallFraction == null
+            ) {
+                runSuspendCatching { historicalMarketValueBackfillService.estimateProgress() }.getOrNull()
+            } else {
+                null
+            }
+            toBackfillUiState(info, previous, estimated)
+        }
+        .flowOn(Dispatchers.Default)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000L),
@@ -370,62 +383,6 @@ class AnalyticsViewModel @Inject constructor(
         val matches: List<TradeLotMatch>,
     )
 
-    /**
-     * 將 WorkInfo 轉成畫面狀態。等待重試時 WorkManager 不保留進度，沿用上一次執行中的各股票進度。
-     */
-    private fun WorkInfo?.toBackfillUiState(previous: HistoryBackfillUiState): HistoryBackfillUiState {
-        if (this == null) return HistoryBackfillUiState()
-        return when (state) {
-            WorkInfo.State.RUNNING -> {
-                val fetched = progress.getInt(HistoricalBackfillWorker.KEY_FETCHED_MONTHS, 0)
-                val total = progress.getInt(HistoricalBackfillWorker.KEY_TOTAL_MONTHS, 0)
-                val phase = if (progress.getString(HistoricalBackfillWorker.KEY_PHASE) == "REBUILDING") {
-                    HistoryBackfillPhase.REBUILDING
-                } else {
-                    HistoryBackfillPhase.DOWNLOADING
-                }
-                val symbols = HistoricalBackfillWorker
-                    .decodeSymbolProgress(progress.getString(HistoricalBackfillWorker.KEY_SYMBOL_PROGRESS))
-                    .map { (symbol, done, totalMonths) -> SymbolBackfillProgress(symbol, done, totalMonths) }
-                HistoryBackfillUiState(
-                    phase = phase,
-                    fetchedMonths = fetched,
-                    totalMonths = total,
-                    currentSymbol = progress.getString(HistoricalBackfillWorker.KEY_CURRENT_SYMBOL),
-                    currentMonth = progress.getString(HistoricalBackfillWorker.KEY_CURRENT_MONTH)
-                        ?.let { runCatching { YearMonth.parse(it) }.getOrNull() },
-                    symbolProgress = symbols.ifEmpty { previous.symbolProgress },
-                    attempt = (HistoricalBackfillWorker.parseContinuationTag(tags)?.first ?: 0) + 1,
-                    etaSeconds = if (phase == HistoryBackfillPhase.DOWNLOADING) {
-                        val averageIntervalMs = HistoricalMarketValueBackfillService.REQUEST_INTERVAL_MS +
-                            HistoricalMarketValueBackfillService.REQUEST_JITTER_MS / 2
-                        (total - fetched).coerceAtLeast(0) * averageIntervalMs / 1000
-                    } else {
-                        null
-                    },
-                )
-            }
-            WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> {
-                val continuation = HistoricalBackfillWorker.parseContinuationTag(tags)
-                if (continuation == null && runAttemptCount == 0) {
-                    HistoryBackfillUiState(phase = HistoryBackfillPhase.QUEUED)
-                } else {
-                    previous.copy(
-                        phase = HistoryBackfillPhase.WAITING_RETRY,
-                        currentSymbol = null,
-                        currentMonth = null,
-                        etaSeconds = null,
-                        attempt = continuation?.first ?: runAttemptCount,
-                        waitingBecauseBlocked = continuation?.second != HistoricalBackfillWorker.REASON_BUDGET,
-                        nextRunAtMillis = nextScheduleTimeMillis.takeIf { it in 1 until Long.MAX_VALUE },
-                    )
-                }
-            }
-            WorkInfo.State.FAILED -> previous.copy(phase = HistoryBackfillPhase.FAILED, etaSeconds = null)
-            WorkInfo.State.SUCCEEDED, WorkInfo.State.CANCELLED -> HistoryBackfillUiState()
-        }
-    }
-
     private data class AnalyticsPledgeBundle(
         val loans: List<PledgeLoan>,
         val collaterals: List<PledgeCollateral>,
@@ -439,4 +396,95 @@ class AnalyticsViewModel @Inject constructor(
         val quotes: List<StockQuote>,
         val prefs: AppPreferences,
     )
+
+    companion object {
+        /**
+         * 將 WorkInfo 轉成畫面狀態。等待重試或排隊時 WorkManager 不保留進度，
+         * 優先沿用記憶體內既有進度，否則以本機資料庫估算的進度補上百分比與各股明細。
+         */
+        internal fun toBackfillUiState(
+            workInfo: WorkInfo?,
+            previous: HistoryBackfillUiState,
+            estimated: HistoricalMarketValueBackfillService.EstimatedProgress? = null,
+        ): HistoryBackfillUiState {
+            if (workInfo == null) return HistoryBackfillUiState()
+            return when (workInfo.state) {
+                WorkInfo.State.RUNNING -> {
+                    val progress = workInfo.progress
+                    val fetched = progress.getInt(HistoricalBackfillWorker.KEY_FETCHED_MONTHS, 0)
+                    val total = progress.getInt(HistoricalBackfillWorker.KEY_TOTAL_MONTHS, 0)
+                    val phase = if (progress.getString(HistoricalBackfillWorker.KEY_PHASE) == "REBUILDING") {
+                        HistoryBackfillPhase.REBUILDING
+                    } else {
+                        HistoryBackfillPhase.DOWNLOADING
+                    }
+                    val symbols = HistoricalBackfillWorker
+                        .decodeSymbolProgress(progress.getString(HistoricalBackfillWorker.KEY_SYMBOL_PROGRESS))
+                        .map { (symbol, done, totalMonths) -> SymbolBackfillProgress(symbol, done, totalMonths) }
+                    HistoryBackfillUiState(
+                        phase = phase,
+                        fetchedMonths = fetched,
+                        totalMonths = total,
+                        currentSymbol = progress.getString(HistoricalBackfillWorker.KEY_CURRENT_SYMBOL),
+                        currentMonth = progress.getString(HistoricalBackfillWorker.KEY_CURRENT_MONTH)
+                            ?.let { runCatching { YearMonth.parse(it) }.getOrNull() },
+                        symbolProgress = symbols.ifEmpty { previous.symbolProgress },
+                        attempt = (HistoricalBackfillWorker.parseContinuationTag(workInfo.tags)?.first ?: 0) + 1,
+                        etaSeconds = if (phase == HistoryBackfillPhase.DOWNLOADING) {
+                            val averageIntervalMs = HistoricalMarketValueBackfillService.REQUEST_INTERVAL_MS +
+                                HistoricalMarketValueBackfillService.REQUEST_JITTER_MS / 2
+                            (total - fetched).coerceAtLeast(0) * averageIntervalMs / 1000
+                        } else {
+                            null
+                        },
+                    )
+                }
+                WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> {
+                    val continuation = HistoricalBackfillWorker.parseContinuationTag(workInfo.tags)
+                    val hasPrevious = previous.overallFraction != null
+                    val validEstimate = estimated?.takeIf { it.totalMonths > 0 }
+                    val resolvedSymbols = when {
+                        previous.symbolProgress.isNotEmpty() -> previous.symbolProgress
+                        validEstimate != null -> validEstimate.symbolProgress.entries
+                            .sortedBy { it.key }
+                            .map { (symbol, counts) -> SymbolBackfillProgress(symbol, counts.first, counts.second) }
+                        else -> emptyList()
+                    }
+                    val resolvedFetched = when {
+                        hasPrevious -> previous.fetchedMonths
+                        validEstimate != null -> validEstimate.completedMonths
+                        else -> 0
+                    }
+                    val resolvedTotal = when {
+                        hasPrevious -> previous.totalMonths
+                        validEstimate != null -> validEstimate.totalMonths
+                        else -> 0
+                    }
+                    if (continuation == null && workInfo.runAttemptCount == 0) {
+                        HistoryBackfillUiState(
+                            phase = HistoryBackfillPhase.QUEUED,
+                            fetchedMonths = resolvedFetched,
+                            totalMonths = resolvedTotal,
+                            symbolProgress = resolvedSymbols,
+                        )
+                    } else {
+                        previous.copy(
+                            phase = HistoryBackfillPhase.WAITING_RETRY,
+                            fetchedMonths = resolvedFetched,
+                            totalMonths = resolvedTotal,
+                            symbolProgress = resolvedSymbols,
+                            currentSymbol = null,
+                            currentMonth = null,
+                            etaSeconds = null,
+                            attempt = continuation?.first ?: workInfo.runAttemptCount,
+                            waitingBecauseBlocked = continuation?.second != HistoricalBackfillWorker.REASON_BUDGET,
+                            nextRunAtMillis = workInfo.nextScheduleTimeMillis.takeIf { it in 1 until Long.MAX_VALUE },
+                        )
+                    }
+                }
+                WorkInfo.State.FAILED -> previous.copy(phase = HistoryBackfillPhase.FAILED, etaSeconds = null)
+                WorkInfo.State.SUCCEEDED, WorkInfo.State.CANCELLED -> HistoryBackfillUiState()
+            }
+        }
+    }
 }
