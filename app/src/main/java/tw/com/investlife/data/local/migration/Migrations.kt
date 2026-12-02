@@ -127,4 +127,24 @@ object Migrations {
             )
         }
     }
+
+    /**
+     * v8：共用定期排程引擎（recurring_schedules、recurring_occurrences）。
+     */
+    val MIGRATION_7_8 = object : Migration(7, 8) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `recurring_schedules` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `scheduleType` TEXT NOT NULL, `targetId` INTEGER NOT NULL, `stockSymbol` TEXT, `amount` TEXT, `shares` TEXT, `fundSource` TEXT NOT NULL DEFAULT 'EXTERNAL_FUNDS', `frequencyType` TEXT NOT NULL, `daysSpec` TEXT NOT NULL, `holidayPolicy` TEXT NOT NULL DEFAULT 'NEXT_TRADING_DAY', `executionMode` TEXT NOT NULL DEFAULT 'PENDING_CONFIRMATION', `startDate` INTEGER NOT NULL, `endDate` INTEGER, `isEnabled` INTEGER NOT NULL DEFAULT 1, `lastProcessedDate` INTEGER, `note` TEXT NOT NULL DEFAULT '')",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_recurring_schedules_scheduleType_targetId_isEnabled` ON `recurring_schedules` (`scheduleType`, `targetId`, `isEnabled`)",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `recurring_occurrences` (`scheduleId` INTEGER NOT NULL, `dueDate` INTEGER NOT NULL, `scheduledFor` INTEGER NOT NULL, `status` TEXT NOT NULL DEFAULT 'PENDING', `resultRefId` INTEGER, `calendarConfirmed` INTEGER NOT NULL DEFAULT 0, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`scheduleId`, `dueDate`), FOREIGN KEY(`scheduleId`) REFERENCES `recurring_schedules`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_recurring_occurrences_status_scheduledFor` ON `recurring_occurrences` (`status`, `scheduledFor`)",
+            )
+        }
+    }
 }

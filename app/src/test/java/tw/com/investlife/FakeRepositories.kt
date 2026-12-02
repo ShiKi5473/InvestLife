@@ -801,3 +801,100 @@ class FakeCreditLoanRepository : tw.com.investlife.domain.repository.CreditLoanR
         emitAll()
     }
 }
+
+class FakeRecurringScheduleRepository : tw.com.investlife.domain.repository.RecurringScheduleRepository {
+    private val schedules = linkedMapOf<Long, tw.com.investlife.domain.model.RecurringSchedule>()
+    private val occurrences = linkedMapOf<Pair<Long, LocalDate>, tw.com.investlife.domain.model.RecurringOccurrence>()
+    private var nextScheduleId = 1L
+
+    private val schedulesFlow = MutableStateFlow<List<tw.com.investlife.domain.model.RecurringSchedule>>(emptyList())
+    private val occurrencesFlow = MutableStateFlow<List<tw.com.investlife.domain.model.RecurringOccurrence>>(emptyList())
+
+    private fun emitAll() {
+        schedulesFlow.value = schedules.values.toList()
+        occurrencesFlow.value = occurrences.values.toList()
+    }
+
+    override fun observeAllSchedules(): Flow<List<tw.com.investlife.domain.model.RecurringSchedule>> = schedulesFlow
+
+    override suspend fun getAllSchedules(): List<tw.com.investlife.domain.model.RecurringSchedule> =
+        schedules.values.toList()
+
+    override suspend fun getEnabledSchedules(): List<tw.com.investlife.domain.model.RecurringSchedule> =
+        schedules.values.filter { it.isEnabled }
+
+    override suspend fun getScheduleById(id: Long): tw.com.investlife.domain.model.RecurringSchedule? = schedules[id]
+
+    override suspend fun upsertSchedule(schedule: tw.com.investlife.domain.model.RecurringSchedule): Long {
+        val resolvedId = if (schedule.id > 0L) schedule.id else nextScheduleId++
+        schedules[resolvedId] = schedule.copy(id = resolvedId)
+        emitAll()
+        return resolvedId
+    }
+
+    override suspend fun updateLastProcessedDate(scheduleId: Long, lastProcessedDate: LocalDate) {
+        val current = schedules[scheduleId] ?: return
+        schedules[scheduleId] = current.copy(lastProcessedDate = lastProcessedDate)
+        emitAll()
+    }
+
+    override suspend fun setScheduleEnabled(scheduleId: Long, isEnabled: Boolean) {
+        val current = schedules[scheduleId] ?: return
+        schedules[scheduleId] = current.copy(isEnabled = isEnabled)
+        emitAll()
+    }
+
+    override suspend fun deleteScheduleById(id: Long) {
+        schedules.remove(id)
+        occurrences.entries.removeAll { it.key.first == id }
+        emitAll()
+    }
+
+    override fun observeAllOccurrences(): Flow<List<tw.com.investlife.domain.model.RecurringOccurrence>> = occurrencesFlow
+
+    override fun observePendingOccurrences(): Flow<List<tw.com.investlife.domain.model.RecurringOccurrence>> =
+        occurrencesFlow.map { list ->
+            list.filter { it.status == tw.com.investlife.domain.model.RecurringOccurrenceStatus.PENDING }
+        }
+
+    override suspend fun getAllOccurrences(): List<tw.com.investlife.domain.model.RecurringOccurrence> =
+        occurrences.values.toList()
+
+    override suspend fun getOccurrence(
+        scheduleId: Long,
+        dueDate: LocalDate,
+    ): tw.com.investlife.domain.model.RecurringOccurrence? = occurrences[scheduleId to dueDate]
+
+    override suspend fun getPendingOccurrencesForScheduleUpTo(
+        scheduleId: Long,
+        today: LocalDate,
+    ): List<tw.com.investlife.domain.model.RecurringOccurrence> = occurrences.values
+        .filter {
+            it.scheduleId == scheduleId &&
+                it.status == tw.com.investlife.domain.model.RecurringOccurrenceStatus.PENDING &&
+                !it.scheduledFor.isAfter(today)
+        }
+        .sortedBy { it.dueDate }
+
+    override suspend fun insertOccurrenceIgnore(
+        occurrence: tw.com.investlife.domain.model.RecurringOccurrence,
+    ): Boolean {
+        val key = occurrence.scheduleId to occurrence.dueDate
+        if (key in occurrences) return false
+        occurrences[key] = occurrence
+        emitAll()
+        return true
+    }
+
+    override suspend fun updateOccurrenceStatus(
+        scheduleId: Long,
+        dueDate: LocalDate,
+        status: tw.com.investlife.domain.model.RecurringOccurrenceStatus,
+        resultRefId: Long?,
+    ) {
+        val key = scheduleId to dueDate
+        val current = occurrences[key] ?: return
+        occurrences[key] = current.copy(status = status, resultRefId = resultRefId)
+        emitAll()
+    }
+}

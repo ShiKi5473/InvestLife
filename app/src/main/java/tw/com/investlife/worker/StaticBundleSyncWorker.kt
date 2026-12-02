@@ -10,6 +10,8 @@ import dagger.assisted.AssistedInject
 import tw.com.investlife.data.remote.StaticBundleSyncService
 import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
+import tw.com.investlife.domain.usecase.RecurringScheduleProcessor
+import tw.com.investlife.util.runSuspendCatching
 import javax.inject.Inject
 
 /**
@@ -23,6 +25,7 @@ class StaticBundleSyncWorker @AssistedInject constructor(
     private val userPreferencesRepository: UserPreferencesRepository,
     private val marketBundleRepository: MarketBundleRepository,
     private val workScheduler: WorkScheduler,
+    private val recurringScheduleProcessor: RecurringScheduleProcessor,
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
@@ -35,7 +38,10 @@ class StaticBundleSyncWorker @AssistedInject constructor(
         } else {
             val outcome = staticBundleSyncService.sync()
             when {
-                outcome.success -> Result.success()
+                outcome.success -> {
+                    runSuspendCatching { recurringScheduleProcessor.processDue(isPostClose = true) }
+                    Result.success()
+                }
                 runAttemptCount < MAX_RETRY_ATTEMPTS -> Result.retry()
                 else -> Result.failure()
             }

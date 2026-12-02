@@ -11,12 +11,14 @@ import tw.com.investlife.data.local.dao.DividendDao
 import tw.com.investlife.data.local.dao.InventoryLotDao
 import tw.com.investlife.data.local.dao.MarketBundleDao
 import tw.com.investlife.data.local.dao.PledgeDao
+import tw.com.investlife.data.local.dao.RecurringScheduleDao
 import tw.com.investlife.data.local.dao.StockPriceHistoryDao
 import tw.com.investlife.data.local.dao.StockSplitDao
 import tw.com.investlife.data.local.dao.TradeLotMatchDao
 import tw.com.investlife.data.local.dao.TransactionDao
 import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CreditLoanFundSource
+import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.UserPreferencesRepository
 import java.math.BigDecimal
@@ -47,6 +49,7 @@ class BackupManager @Inject constructor(
     private val stockPriceHistoryDao: StockPriceHistoryDao,
     private val marketBundleDao: MarketBundleDao,
     private val creditLoanDao: CreditLoanDao,
+    private val recurringScheduleDao: RecurringScheduleDao,
 ) {
     private val backupMutex = Mutex()
     private val backupJson = Json {
@@ -85,6 +88,8 @@ class BackupManager @Inject constructor(
                     creditLoans = creditLoanDao.getAllLoans().map { it.toBackupDto() },
                     creditLoanRateTiers = creditLoanDao.getAllRateTiers().map { it.toBackupDto() },
                     creditLoanPayments = creditLoanDao.getAllPayments().map { it.toBackupDto() },
+                    recurringSchedules = recurringScheduleDao.getAllSchedules().map { it.toBackupDto() },
+                    recurringOccurrences = recurringScheduleDao.getAllOccurrences().map { it.toBackupDto() },
                 )
                 backupJson.encodeToString(payload)
             }
@@ -139,6 +144,14 @@ class BackupManager @Inject constructor(
         }
         require(payload.creditLoanPayments.map { it.id }.distinct().size == payload.creditLoanPayments.size) {
             "備份檔案包含重複的信貸還款 ID"
+        }
+        val recurringScheduleIds = payload.recurringSchedules.map { it.id }.toSet()
+        require(recurringScheduleIds.size == payload.recurringSchedules.size) { "備份檔案包含重複的定期排程 ID" }
+        require(
+            payload.recurringOccurrences.map { it.scheduleId to it.dueDate }.distinct().size ==
+                payload.recurringOccurrences.size,
+        ) {
+            "備份檔案定期排程紀錄包含重複的複合主鍵"
         }
 
         require(payload.cashFlows.all { it.amount > BigDecimal.ZERO }) {
@@ -288,6 +301,32 @@ class BackupManager @Inject constructor(
         ) {
             "備份檔案信貸還款紀錄包含不合法的金額或扣款來源"
         }
+        require(
+            payload.recurringSchedules.all { schedule ->
+                val dateOrderOk = schedule.endDate == null || !schedule.endDate.isBefore(schedule.startDate)
+                val targetOk = when (schedule.scheduleType) {
+                    RecurringScheduleType.STOCK_DCA -> {
+                        val hasAmountXorShares = (schedule.amount != null) xor (schedule.shares != null)
+                        val positiveQty = (schedule.amount == null || schedule.amount > BigDecimal.ZERO) &&
+                            (schedule.shares == null || schedule.shares > BigDecimal.ZERO)
+                        schedule.targetId in accountIds &&
+                            !schedule.stockSymbol.isNullOrBlank() &&
+                            hasAmountXorShares &&
+                            positiveQty
+                    }
+                    RecurringScheduleType.CREDIT_LOAN_REPAYMENT -> {
+                        val loan = creditLoanMap[schedule.targetId] ?: return@all false
+                        schedule.fundSource != CreditLoanFundSource.ACCOUNT_CASH || loan.depositAccountId != null
+                    }
+                }
+                dateOrderOk && targetOk && schedule.daysSpec.isNotBlank()
+            },
+        ) {
+            "備份檔案定期排程包含無效的標的參照、金額／股數設定或起訖日期"
+        }
+        require(payload.recurringOccurrences.all { it.scheduleId in recurringScheduleIds }) {
+            "備份檔案定期排程執行紀錄包含無效的排程參照"
+        }
 
         ValidatedBackup(
             schemaVersion = payload.schemaVersion,
@@ -359,6 +398,12 @@ class BackupManager @Inject constructor(
             if (payload.creditLoanPayments.isNotEmpty()) {
                 creditLoanDao.insertAllPayments(payload.creditLoanPayments.map { it.toEntity() })
             }
+            if (payload.recurringSchedules.isNotEmpty()) {
+                recurringScheduleDao.insertAllSchedules(payload.recurringSchedules.map { it.toEntity() })
+            }
+            if (payload.recurringOccurrences.isNotEmpty()) {
+                recurringScheduleDao.insertAllOccurrences(payload.recurringOccurrences.map { it.toEntity() })
+            }
         }
         payload.preferences?.let { prefs ->
             userPreferencesRepository.setAdjustCostWithDividendInventory(prefs.adjustCostWithDividendInventory)
@@ -383,6 +428,8 @@ class BackupManager @Inject constructor(
     }
 
     private suspend fun clearAllTablesInOrder() {
+        recurringScheduleDao.deleteAllOccurrences()
+        recurringScheduleDao.deleteAllSchedules()
         creditLoanDao.deleteAllPayments()
         creditLoanDao.deleteAllRateTiers()
         creditLoanDao.deleteAllLoans()

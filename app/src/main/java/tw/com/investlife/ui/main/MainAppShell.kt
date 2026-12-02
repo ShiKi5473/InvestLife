@@ -10,6 +10,7 @@ import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.model.ThemeMode
 import tw.com.investlife.ui.account.detail.AccountDetailScreen
 import tw.com.investlife.ui.account.detail.AccountDetailTab
@@ -25,6 +26,8 @@ import tw.com.investlife.ui.home.HomeViewModel
 import tw.com.investlife.ui.navigation.AppDestination
 import tw.com.investlife.ui.pledge.PledgeOverviewScreen
 import tw.com.investlife.ui.pledge.PledgeOverviewViewModel
+import tw.com.investlife.ui.recurring.RecurringScheduleScreen
+import tw.com.investlife.ui.recurring.RecurringScheduleViewModel
 import tw.com.investlife.ui.tools.calculator.ProfitCalculatorScreen
 import tw.com.investlife.ui.tools.calculator.ProfitCalculatorViewModel
 import tw.com.investlife.ui.tools.settings.SettingsScreen
@@ -84,6 +87,22 @@ fun MainAppShell(
                 },
                 onOpenCreditLoans = {
                     navController.navigate(AppDestination.CreditLoanManage)
+                },
+                onOpenRecurringSchedules = {
+                    navController.navigate(AppDestination.RecurringSchedules())
+                },
+                onConfirmPendingDca = { item ->
+                    navController.navigate(
+                        AppDestination.AccountDetail(
+                            accountId = item.accountId,
+                            initialTab = AccountDetailTab.INVENTORY.name,
+                            pendingDcaScheduleId = item.scheduleId,
+                            pendingDcaDueEpochDay = item.dueDate.toEpochDay(),
+                        ),
+                    )
+                },
+                onSkipPendingDca = { item ->
+                    viewModel.skipPendingDca(item.scheduleId, item.dueDate)
                 },
                 onOpenAnalysis = {
                     navController.navigate(AppDestination.InvestmentAnalysis)
@@ -165,6 +184,17 @@ fun MainAppShell(
                 onDeletePledgeEvent = viewModel::deletePledgeLoanEvent,
                 onAddPledgeCollateral = viewModel::addPledgeCollateral,
                 onReleasePledgeCollateral = viewModel::releasePledgeCollateral,
+                onOpenRecurringSchedules = {
+                    navController.navigate(
+                        AppDestination.RecurringSchedules(
+                            initialType = RecurringScheduleType.STOCK_DCA.name,
+                            initialTargetId = uiState.account?.id ?: -1L,
+                        ),
+                    )
+                },
+                onConfirmPendingDcaTrade = viewModel::executeTradeConfirmingPendingDca,
+                onSkipPendingDca = viewModel::skipPendingDca,
+                onConsumeAutoOpenPendingDca = viewModel::consumeAutoOpenPendingDca,
             )
         }
 
@@ -198,6 +228,27 @@ fun MainAppShell(
                 onDeleteLoan = viewModel::deleteLoan,
                 onSavePayment = viewModel::savePayment,
                 onDeletePayment = viewModel::deletePayment,
+                onClearError = viewModel::clearError,
+                onOpenRecurring = {
+                    navController.navigate(
+                        AppDestination.RecurringSchedules(
+                            initialType = RecurringScheduleType.CREDIT_LOAN_REPAYMENT.name,
+                        ),
+                    )
+                },
+            )
+        }
+
+        composable<AppDestination.RecurringSchedules> {
+            val viewModel: RecurringScheduleViewModel = hiltViewModel()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+            RecurringScheduleScreen(
+                uiState = uiState,
+                onNavigateBack = dropUnlessResumed { navController.popBackStack() },
+                onSaveSchedule = viewModel::saveSchedule,
+                onToggleEnabled = viewModel::toggleEnabled,
+                onDeleteSchedule = viewModel::deleteSchedule,
                 onClearError = viewModel::clearError,
             )
         }

@@ -828,7 +828,120 @@ class MigrationTest {
         migratedDb.close()
     }
 
+    @Test
+    fun migrate7To8_addsRecurringTablesAndIgnoreIdempotency() {
+        helper.createDatabase(TEST_DB_V8, 7).apply {
+            execSQL(
+                """
+                INSERT INTO accounts (
+                    id, name, note, initialCapital, initialDate,
+                    feeDiscount, minFeeRegular, minFeeOddLot,
+                    marginRate, shortRate, shortFeeRate,
+                    marginLoanRatio, shortDepositRatio,
+                    includeInSummary, sortOrder
+                ) VALUES (
+                    1, '國泰證券', '', '500000', 20089,
+                    '0.28', '20', '1',
+                    '0.0625', '0.002', '0.0008',
+                    '0.6', '0.9',
+                    1, 0
+                )
+                """.trimIndent(),
+            )
+            close()
+        }
+
+        val migratedDb = helper.runMigrationsAndValidate(
+            TEST_DB_V8,
+            8,
+            true,
+            Migrations.MIGRATION_7_8,
+        )
+
+        migratedDb.execSQL("PRAGMA foreign_keys=ON")
+        migratedDb.execSQL(
+            """
+            INSERT INTO recurring_schedules (
+                id, scheduleType, targetId, stockSymbol, amount, shares, fundSource,
+                frequencyType, daysSpec, holidayPolicy, executionMode, startDate, endDate,
+                isEnabled, lastProcessedDate, note
+            ) VALUES (
+                1, 'STOCK_DCA', 1, '0050', '5000', NULL, 'ACCOUNT_CASH',
+                'MONTHLY_DAYS', '6,16,26', 'NEXT_TRADING_DAY', 'PENDING_CONFIRMATION', 20420, NULL,
+                1, NULL, ''
+            )
+            """.trimIndent(),
+        )
+        migratedDb.execSQL(
+            """
+            INSERT OR IGNORE INTO recurring_occurrences (
+                scheduleId, dueDate, scheduledFor, status, resultRefId, calendarConfirmed, createdAt
+            ) VALUES (1, 20428, 20428, 'PENDING', NULL, 1, 1730000000000)
+            """.trimIndent(),
+        )
+        migratedDb.execSQL(
+            """
+            INSERT OR IGNORE INTO recurring_occurrences (
+                scheduleId, dueDate, scheduledFor, status, resultRefId, calendarConfirmed, createdAt
+            ) VALUES (1, 20428, 20428, 'DONE', 99, 1, 1730000000001)
+            """.trimIndent(),
+        )
+        migratedDb.query("SELECT status, resultRefId FROM recurring_occurrences WHERE scheduleId = 1 AND dueDate = 20428")
+            .use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("PENDING", cursor.getString(0))
+                assertTrue(cursor.isNull(1))
+            }
+        migratedDb.close()
+    }
+
+    @Test
+    fun migrate2To8_chainedMigrationPreservesAllTables() {
+        helper.createDatabase(TEST_DB_CHAIN_2_TO_8, 2).apply {
+            execSQL(
+                """
+                INSERT INTO accounts (
+                    id, name, note, initialCapital, initialDate,
+                    feeDiscount, minFeeRegular, minFeeOddLot,
+                    marginRate, shortRate, shortFeeRate,
+                    includeInSummary, sortOrder
+                ) VALUES (1, '國泰證券', '主力戶', '500000.50', 20089, '0.28', '20', '1', '0.0625', '0.002', '0.0008', 1, 0)
+                """.trimIndent(),
+            )
+            close()
+        }
+
+        val migratedDb = helper.runMigrationsAndValidate(
+            TEST_DB_CHAIN_2_TO_8,
+            8,
+            true,
+            Migrations.MIGRATION_2_3,
+            Migrations.MIGRATION_3_4,
+            Migrations.MIGRATION_4_5,
+            Migrations.MIGRATION_5_6,
+            Migrations.MIGRATION_6_7,
+            Migrations.MIGRATION_7_8,
+        )
+
+        val addedTables = listOf(
+            "credit_loans",
+            "credit_loan_rate_tiers",
+            "credit_loan_payments",
+            "recurring_schedules",
+            "recurring_occurrences",
+        )
+        migratedDb.query(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN (${addedTables.joinToString(",") { "'$it'" }})",
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(addedTables.size, cursor.getInt(0))
+        }
+        migratedDb.close()
+    }
+
     companion object {
+        private const val TEST_DB_CHAIN_2_TO_8 = "investlife-migration-test-2-to-8"
+        private const val TEST_DB_V8 = "investlife-migration-test-v8"
         private const val TEST_DB_CHAIN_2_TO_7 = "investlife-migration-test-2-to-7"
         private const val TEST_DB_V7 = "investlife-migration-test-v7"
         private const val TEST_DB_CHAIN_2_TO_6 = "investlife-migration-test-2-to-6"

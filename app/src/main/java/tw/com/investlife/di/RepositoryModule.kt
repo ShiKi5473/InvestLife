@@ -14,6 +14,7 @@ import tw.com.investlife.data.repository.DividendRepositoryImpl
 import tw.com.investlife.data.repository.InventoryLotRepositoryImpl
 import tw.com.investlife.data.repository.MarketBundleRepositoryImpl
 import tw.com.investlife.data.repository.PledgeRepositoryImpl
+import tw.com.investlife.data.repository.RecurringScheduleRepositoryImpl
 import tw.com.investlife.data.repository.StockPriceHistoryRepositoryImpl
 import tw.com.investlife.data.repository.StockQuoteRepositoryImpl
 import tw.com.investlife.data.repository.StockSplitRepositoryImpl
@@ -29,6 +30,8 @@ import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
 import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.PledgeRepository
+import tw.com.investlife.domain.repository.RecurringNotificationDispatcher
+import tw.com.investlife.domain.repository.RecurringScheduleRepository
 import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.SnapshotRebuildScheduler
 import tw.com.investlife.domain.repository.StockPriceHistoryRepository
@@ -37,6 +40,7 @@ import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TradeLotMatchRepository
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
+import tw.com.investlife.worker.RecurringNotifier
 import tw.com.investlife.worker.WorkManagerSnapshotRebuildScheduler
 import javax.inject.Singleton
 
@@ -115,6 +119,18 @@ abstract class RepositoryModule {
     abstract fun bindCreditLoanRepository(
         impl: CreditLoanRepositoryImpl,
     ): CreditLoanRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindRecurringScheduleRepository(
+        impl: RecurringScheduleRepositoryImpl,
+    ): RecurringScheduleRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindRecurringNotificationDispatcher(
+        impl: RecurringNotifier,
+    ): RecurringNotificationDispatcher
 
     @Binds
     @Singleton

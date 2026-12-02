@@ -5,8 +5,22 @@ import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AccountMetrics
 import tw.com.investlife.domain.model.ThemeMode
 import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.domain.usecase.PendingDcaItem
 import java.math.BigDecimal
 import java.time.LocalDate
+
+@Immutable
+sealed interface HomeLiabilityRoute {
+    data object None : HomeLiabilityRoute
+    data object PledgeOverview : HomeLiabilityRoute
+    data object CreditLoanManage : HomeLiabilityRoute
+    data class AccountMargin(val accountId: Long) : HomeLiabilityRoute
+    data class Mixed(
+        val hasPledge: Boolean,
+        val hasCredit: Boolean,
+        val marginAccountId: Long?,
+    ) : HomeLiabilityRoute
+}
 
 @Immutable
 data class HomeSummaryUiModel(
@@ -14,6 +28,7 @@ data class HomeSummaryUiModel(
     val totalPresentValue: BigDecimal = BigDecimal.ZERO,
     val totalInvestedCapital: BigDecimal = BigDecimal.ZERO,
     val totalLiabilities: BigDecimal = BigDecimal.ZERO,
+    val liabilityRoute: HomeLiabilityRoute = HomeLiabilityRoute.None,
     val todayPnl: BigDecimal = BigDecimal.ZERO,
     val todayPnlPercent: BigDecimal = BigDecimal.ZERO,
     val totalPnl: BigDecimal = BigDecimal.ZERO,
@@ -35,6 +50,7 @@ data class MonthlyDividendEstimateUiModel(
     val recordCount: Int = 0,
     val estimatedCashTotal: BigDecimal = BigDecimal.ZERO,
     val estimatedStockSharesTotal: BigDecimal = BigDecimal.ZERO,
+    val primaryAccountId: Long? = null,
 )
 
 @Immutable
@@ -58,6 +74,7 @@ data class HomeUiState(
     val accounts: List<AccountCardUiModel> = emptyList(),
     val monthlyDividend: MonthlyDividendEstimateUiModel = MonthlyDividendEstimateUiModel(),
     val recentTransactions: List<RecentTransactionUiModel> = emptyList(),
+    val pendingDcaItems: List<PendingDcaItem> = emptyList(),
     val isPrivacyMode: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.DARK,
     val isRefreshingQuotes: Boolean = false,

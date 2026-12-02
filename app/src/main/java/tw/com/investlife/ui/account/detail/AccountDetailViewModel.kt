@@ -33,6 +33,9 @@ import tw.com.investlife.domain.model.PledgeLoanEventType
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.PledgeLoanType
 import tw.com.investlife.domain.model.PledgeRiskLevel
+import tw.com.investlife.domain.model.RecurringOccurrence
+import tw.com.investlife.domain.model.RecurringOccurrenceStatus
+import tw.com.investlife.domain.model.RecurringSchedule
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeLotMatch
@@ -44,8 +47,10 @@ import tw.com.investlife.domain.repository.CashFlowRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.NoOpRecurringScheduleRepository
 import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
 import tw.com.investlife.domain.repository.PledgeRepository
+import tw.com.investlife.domain.repository.RecurringScheduleRepository
 import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
@@ -61,12 +66,15 @@ import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
 import tw.com.investlife.domain.usecase.CashFlowInputMode
 import tw.com.investlife.domain.usecase.CashFlowPreview
 import tw.com.investlife.domain.usecase.DividendCalculationResult
+import tw.com.investlife.domain.usecase.EnsureStockQuoteCachedUseCase
 import tw.com.investlife.domain.usecase.ExecuteTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
 import tw.com.investlife.domain.usecase.LiabilityMath
 import tw.com.investlife.domain.usecase.LotAllocation
+import tw.com.investlife.domain.usecase.PendingDcaItem
 import tw.com.investlife.domain.usecase.RecordCashFlowUseCase
 import tw.com.investlife.domain.usecase.RecordStockDividendUseCase
+import tw.com.investlife.domain.usecase.RecurringScheduleCalculator
 import tw.com.investlife.domain.usecase.StockSymbolClassifier
 import tw.com.investlife.domain.usecase.TradeCostBreakdown
 import tw.com.investlife.ui.navigation.AppDestination
@@ -80,6 +88,8 @@ import javax.inject.Inject
 class AccountDetailViewModel private constructor(
     private val accountId: Long,
     initialTabName: String?,
+    initialPendingDcaScheduleId: Long = -1L,
+    initialPendingDcaDueEpochDay: Long = -1L,
     private val accountRepository: AccountRepository,
     private val cashFlowRepository: CashFlowRepository,
     private val transactionRepository: TransactionRepository,
@@ -102,6 +112,9 @@ class AccountDetailViewModel private constructor(
     private val calculatePledgeStatusUseCase: CalculatePledgeStatusUseCase,
     private val twseClosingSyncService: TwseClosingSyncService?,
     private val snapshotInvalidator: SnapshotInvalidator,
+    private val ensureStockQuoteCachedUseCase: EnsureStockQuoteCachedUseCase = EnsureStockQuoteCachedUseCase(stockQuoteRepository),
+    private val recurringScheduleRepository: RecurringScheduleRepository = NoOpRecurringScheduleRepository,
+    private val recurringScheduleCalculator: RecurringScheduleCalculator = RecurringScheduleCalculator(),
 ) : ViewModel() {
 
     @Inject
@@ -117,6 +130,7 @@ class AccountDetailViewModel private constructor(
         stockQuoteRepository: StockQuoteRepository,
         userPreferencesRepository: UserPreferencesRepository,
         pledgeRepository: PledgeRepository,
+        recurringScheduleRepository: RecurringScheduleRepository,
         transactionRunner: DatabaseTransactionRunner,
         calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
         calculateTradeCostUseCase: CalculateTradeCostUseCase,
@@ -127,11 +141,15 @@ class AccountDetailViewModel private constructor(
         recordStockDividendUseCase: RecordStockDividendUseCase,
         calculateDividendNhiUseCase: CalculateDividendNhiUseCase,
         calculatePledgeStatusUseCase: CalculatePledgeStatusUseCase,
+        recurringScheduleCalculator: RecurringScheduleCalculator,
         twseClosingSyncService: TwseClosingSyncService,
         snapshotInvalidator: SnapshotInvalidator,
+        ensureStockQuoteCachedUseCase: EnsureStockQuoteCachedUseCase,
     ) : this(
         accountId = savedStateHandle.toRoute<AppDestination.AccountDetail>().accountId,
         initialTabName = savedStateHandle.toRoute<AppDestination.AccountDetail>().initialTab,
+        initialPendingDcaScheduleId = savedStateHandle.toRoute<AppDestination.AccountDetail>().pendingDcaScheduleId,
+        initialPendingDcaDueEpochDay = savedStateHandle.toRoute<AppDestination.AccountDetail>().pendingDcaDueEpochDay,
         accountRepository = accountRepository,
         cashFlowRepository = cashFlowRepository,
         transactionRepository = transactionRepository,
@@ -154,6 +172,9 @@ class AccountDetailViewModel private constructor(
         calculatePledgeStatusUseCase = calculatePledgeStatusUseCase,
         twseClosingSyncService = twseClosingSyncService,
         snapshotInvalidator = snapshotInvalidator,
+        ensureStockQuoteCachedUseCase = ensureStockQuoteCachedUseCase,
+        recurringScheduleRepository = recurringScheduleRepository,
+        recurringScheduleCalculator = recurringScheduleCalculator,
     )
 
     internal constructor(
@@ -179,6 +200,8 @@ class AccountDetailViewModel private constructor(
         calculateDividendNhiUseCase: CalculateDividendNhiUseCase,
         calculatePledgeStatusUseCase: CalculatePledgeStatusUseCase,
         snapshotInvalidator: SnapshotInvalidator = NoOpSnapshotInvalidator,
+        recurringScheduleRepository: RecurringScheduleRepository = NoOpRecurringScheduleRepository,
+        recurringScheduleCalculator: RecurringScheduleCalculator = RecurringScheduleCalculator(),
     ) : this(
         accountId = accountIdForTest,
         initialTabName = null,
@@ -204,6 +227,8 @@ class AccountDetailViewModel private constructor(
         calculatePledgeStatusUseCase = calculatePledgeStatusUseCase,
         twseClosingSyncService = null,
         snapshotInvalidator = snapshotInvalidator,
+        recurringScheduleRepository = recurringScheduleRepository,
+        recurringScheduleCalculator = recurringScheduleCalculator,
     )
 
     private val controlState = MutableStateFlow(
@@ -215,6 +240,13 @@ class AccountDetailViewModel private constructor(
     )
     private val errorState = MutableStateFlow<String?>(null)
     private val isUserRefreshingState = MutableStateFlow(false)
+    private val autoOpenPendingDcaTarget = MutableStateFlow(
+        if (initialPendingDcaScheduleId > 0L && initialPendingDcaDueEpochDay > 0L) {
+            initialPendingDcaScheduleId to LocalDate.ofEpochDay(initialPendingDcaDueEpochDay)
+        } else {
+            null
+        },
+    )
 
     init {
         if (twseClosingSyncService != null) {
@@ -302,14 +334,32 @@ class AccountDetailViewModel private constructor(
         isUserRefreshingState,
     ) { ctrl, err, userRefreshing -> Triple(ctrl, err, userRefreshing) }
 
+    private val recurringBundleFlow: Flow<Triple<List<RecurringSchedule>, List<RecurringOccurrence>, Pair<Long, LocalDate>?>> =
+        combine(
+            recurringScheduleRepository.observeAllSchedules(),
+            recurringScheduleRepository.observePendingOccurrences(),
+            autoOpenPendingDcaTarget,
+        ) { schedules, pendingOccurrences, autoOpenTarget ->
+            Triple(schedules, pendingOccurrences, autoOpenTarget)
+        }
+
     val uiState: StateFlow<AccountDetailUiState> = combine(
         ledgerBundleFlow,
         marketBundleFlow,
-        pledgeBundleFlow,
+        combine(pledgeBundleFlow, recurringBundleFlow) { pledge, recurring -> pledge to recurring },
         baseStockDirectoryFlow,
         controlBundleFlow,
-    ) { ledger, market, pledgeBundle, baseDirectory, (ctrl, err, isUserRefreshing) ->
-        buildUiState(ledger, market, pledgeBundle, baseDirectory, ctrl, err, isUserRefreshing)
+    ) { ledger, market, (pledgeBundle, recurringBundle), baseDirectory, (ctrl, err, isUserRefreshing) ->
+        buildUiState(
+            ledger = ledger,
+            market = market,
+            pledgeBundle = pledgeBundle,
+            recurringBundle = recurringBundle,
+            baseDirectory = baseDirectory,
+            ctrl = ctrl,
+            err = err,
+            isUserRefreshing = isUserRefreshing,
+        )
     }.flowOn(Dispatchers.Default)
         .catch { e ->
             if (e is CancellationException) throw e
@@ -329,6 +379,7 @@ class AccountDetailViewModel private constructor(
         ledger: AccountLedgerBundle,
         market: MarketAndConfigBundle,
         pledgeBundle: AccountPledgeBundle,
+        recurringBundle: Triple<List<RecurringSchedule>, List<RecurringOccurrence>, Pair<Long, LocalDate>?>,
         baseDirectory: List<StockSuggestionUiModel>,
         ctrl: DetailControlState,
         err: String?,
@@ -611,6 +662,19 @@ class AccountDetailViewModel private constructor(
             BigDecimal.ZERO
         }
 
+        val upperQuotesForDca = market.quotes.associateBy { it.symbol.trim().uppercase() }
+        val accountPendingDcaItems = recurringScheduleCalculator.buildPendingDcaItems(
+            schedules = recurringBundle.first.filter { it.targetId == account.id },
+            occurrences = recurringBundle.second,
+            accountsById = mapOf(account.id to account),
+            quotesBySymbol = upperQuotesForDca,
+            feeRoundingMode = market.prefs.feeRoundingMode,
+            today = today,
+        )
+        val autoOpenPendingDca = recurringBundle.third?.let { (schedId, dueDate) ->
+            accountPendingDcaItems.firstOrNull { it.scheduleId == schedId && it.dueDate == dueDate }
+        }
+
         val inventoryTab = InventoryTabState(
             pinSummaryBar = prefs.pinInventorySummaryBar,
             todayPnl = invTodayPnl,
@@ -626,6 +690,7 @@ class AccountDetailViewModel private constructor(
             lastQuoteUpdatedMillis = market.quoteRefresh.lastUpdatedEpochMillis
                 ?: market.quotes.maxOfOrNull { it.updatedAtEpochMillis }?.takeIf { it > 0L },
             isIntradayQuote = market.quoteRefresh.isIntradaySource,
+            pendingDcaItems = accountPendingDcaItems,
         )
 
         // 分頁 C：實現損益（M3 股利依發放日篩選並避免與庫存重複扣減）
@@ -919,6 +984,7 @@ class AccountDetailViewModel private constructor(
             pledgeTab = pledgeTab,
             unfilteredLongHoldings = rawHoldings,
             pledgeableHoldings = pledgeableHoldings,
+            autoOpenPendingDca = autoOpenPendingDca,
             isRefreshingQuotes = market.quoteRefresh.isRefreshing,
             errorMessage = err,
         )
@@ -1063,21 +1129,58 @@ class AccountDetailViewModel private constructor(
                     ),
                 )
                 // 若尚無該股報價快取，寫入成交價作為預設即時價基準，並保留上市／上櫃市場別
-                val symbol = stockSymbol.trim().uppercase()
-                if (stockQuoteRepository.getQuoteBySymbol(symbol) == null) {
-                    stockQuoteRepository.upsertQuotes(
-                        listOf(
-                            StockQuote(
-                                symbol = symbol,
-                                name = stockName.trim().ifBlank { symbol },
-                                market = resolveMarketCode(symbol),
-                                lastPrice = price,
-                                previousClose = price,
-                                changeAmount = BigDecimal.ZERO,
-                                changePercent = BigDecimal.ZERO,
-                                updatedAtEpochMillis = System.currentTimeMillis(),
-                            ),
+                ensureStockQuoteCachedUseCase(
+                    stockSymbol = stockSymbol,
+                    stockName = stockName,
+                    price = price,
+                )
+                onSuccess()
+            } finally {
+                onComplete()
+            }
+        }
+    }
+
+    fun executeTradeConfirmingPendingDca(
+        scheduleId: Long,
+        dueDate: LocalDate,
+        stockSymbol: String,
+        stockName: String,
+        tradeType: TradeType,
+        shares: BigDecimal,
+        price: BigDecimal,
+        date: LocalDate,
+        note: String = "",
+        selectedLotAllocations: List<LotAllocation>? = null,
+        onSuccess: () -> Unit = {},
+        onComplete: () -> Unit = {},
+    ) {
+        launchCatching("定期定額記帳失敗") {
+            try {
+                transactionRunner {
+                    val result = executeTradeUseCase(
+                        ExecuteTradeRequest(
+                            accountId = accountId,
+                            stockSymbol = stockSymbol.trim().uppercase(),
+                            stockName = stockName.trim().ifBlank { stockSymbol.trim().uppercase() },
+                            tradeType = tradeType,
+                            shares = shares,
+                            price = price,
+                            date = date,
+                            note = note.trim(),
+                            selectedLotAllocations = selectedLotAllocations,
                         ),
+                    )
+                    ensureStockQuoteCachedUseCase(
+                        stockSymbol = stockSymbol,
+                        stockName = stockName,
+                        price = price,
+                    )
+                    recurringScheduleRepository.updateOccurrenceStatus(
+                        scheduleId = scheduleId,
+                        dueDate = dueDate,
+                        status = RecurringOccurrenceStatus.DONE,
+                        resultRefId = result.transaction.id,
                     )
                 }
                 onSuccess()
@@ -1085,6 +1188,21 @@ class AccountDetailViewModel private constructor(
                 onComplete()
             }
         }
+    }
+
+    fun skipPendingDca(scheduleId: Long, dueDate: LocalDate) {
+        launchCatching("略過定期定額失敗") {
+            recurringScheduleRepository.updateOccurrenceStatus(
+                scheduleId = scheduleId,
+                dueDate = dueDate,
+                status = RecurringOccurrenceStatus.SKIPPED,
+                resultRefId = null,
+            )
+        }
+    }
+
+    fun consumeAutoOpenPendingDca() {
+        autoOpenPendingDcaTarget.value = null
     }
 
     fun updateStockQuotePrice(

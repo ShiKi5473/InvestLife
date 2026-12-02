@@ -17,6 +17,8 @@ sealed interface AppDestination {
     data class AccountDetail(
         val accountId: Long,
         val initialTab: String? = null,
+        val pendingDcaScheduleId: Long = -1L,
+        val pendingDcaDueEpochDay: Long = -1L,
     ) : AppDestination
 
     @Serializable
@@ -24,6 +26,12 @@ sealed interface AppDestination {
 
     @Serializable
     data object CreditLoanManage : AppDestination
+
+    @Serializable
+    data class RecurringSchedules(
+        val initialType: String? = null,
+        val initialTargetId: Long = -1L,
+    ) : AppDestination
 
     @Serializable
     data object InvestmentAnalysis : AppDestination

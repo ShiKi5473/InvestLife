@@ -22,6 +22,7 @@ import tw.com.investlife.data.local.dao.DividendDao
 import tw.com.investlife.data.local.dao.InventoryLotDao
 import tw.com.investlife.data.local.dao.MarketBundleDao
 import tw.com.investlife.data.local.dao.PledgeDao
+import tw.com.investlife.data.local.dao.RecurringScheduleDao
 import tw.com.investlife.data.local.dao.StockPriceHistoryDao
 import tw.com.investlife.data.local.dao.StockSplitDao
 import tw.com.investlife.data.local.dao.TradeLotMatchDao
@@ -43,6 +44,8 @@ import tw.com.investlife.data.local.entity.PledgeCollateralEntity
 import tw.com.investlife.data.local.entity.PledgeLoanEntity
 import tw.com.investlife.data.local.entity.PledgeLoanEventEntity
 import tw.com.investlife.data.local.entity.PriceHistoryFetchLogEntity
+import tw.com.investlife.data.local.entity.RecurringOccurrenceEntity
+import tw.com.investlife.data.local.entity.RecurringScheduleEntity
 import tw.com.investlife.data.local.entity.StockPriceHistoryEntity
 import tw.com.investlife.data.local.entity.StockSplitEntity
 import tw.com.investlife.data.local.entity.TradeLotMatchEntity
@@ -68,6 +71,11 @@ import tw.com.investlife.domain.model.PledgeCollateralSource
 import tw.com.investlife.domain.model.PledgeLoanEventType
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.PledgeLoanType
+import tw.com.investlife.domain.model.RecurringExecutionMode
+import tw.com.investlife.domain.model.RecurringFrequencyType
+import tw.com.investlife.domain.model.RecurringHolidayPolicy
+import tw.com.investlife.domain.model.RecurringOccurrenceStatus
+import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
@@ -130,6 +138,7 @@ class Phase4BackupAndAnalyticsTest {
             stockPriceHistoryDao = priceHistoryDao,
             marketBundleDao = marketBundleDao,
             creditLoanDao = FakeCreditLoanDao(),
+            recurringScheduleDao = FakeRecurringScheduleDao(),
         )
 
         val defaultName = manager.defaultBackupFileName(LocalDateTime.of(2026, 11, 26, 15, 30))
@@ -546,6 +555,7 @@ class Phase4BackupAndAnalyticsTest {
             stockPriceHistoryDao = FakeStockPriceHistoryDao(),
             marketBundleDao = FakeMarketBundleDao(),
             creditLoanDao = creditLoanDao,
+            recurringScheduleDao = FakeRecurringScheduleDao(),
         )
 
         accountDao.insertAll(
@@ -609,6 +619,111 @@ class Phase4BackupAndAnalyticsTest {
         assertTrue(manager.validateBackupJson(json.replace("\"fromPeriod\": 1,", "\"fromPeriod\": 2,")).isFailure)
         assertTrue(manager.validateBackupJson(json.replace("\"fromPeriod\": 13,", "\"fromPeriod\": 0,")).isFailure)
         assertTrue(manager.validateBackupJson(json.replace("\"depositAccountId\": 1", "\"depositAccountId\": null")).isFailure)
+    }
+
+    @Test
+    fun recurringBackup_roundTripsAndRejectsInvalidPayloads() = runTest {
+        val accountDao = FakeAccountDao()
+        val creditLoanDao = FakeCreditLoanDao()
+        val recurringDao = FakeRecurringScheduleDao()
+        val manager = BackupManager(
+            transactionRunner = object : DatabaseTransactionRunner {
+                override suspend fun <T> invoke(block: suspend () -> T): T = block()
+            },
+            accountDao = accountDao,
+            cashFlowDao = FakeCashFlowDao(),
+            transactionDao = FakeTransactionDao(),
+            inventoryLotDao = FakeInventoryLotDao(),
+            tradeLotMatchDao = FakeTradeLotMatchDao(),
+            dividendDao = FakeDividendDao(),
+            stockSplitDao = FakeStockSplitDao(),
+            dailySnapshotDao = FakeDailySnapshotDao(),
+            pledgeDao = FakePledgeDao(),
+            userPreferencesRepository = FakeUserPreferencesRepository(),
+            stockPriceHistoryDao = FakeStockPriceHistoryDao(),
+            marketBundleDao = FakeMarketBundleDao(),
+            creditLoanDao = creditLoanDao,
+            recurringScheduleDao = recurringDao,
+        )
+
+        accountDao.insertAll(
+            listOf(AccountEntity(id = 1L, name = "定期定額戶", initialCapital = BigDecimal("100000"), initialDate = LocalDate.of(2026, 1, 1))),
+        )
+        creditLoanDao.insertAllLoans(
+            listOf(
+                CreditLoanEntity(
+                    id = 20L,
+                    name = "信貸A",
+                    bank = "台新",
+                    principal = BigDecimal("300000"),
+                    startDate = LocalDate.of(2026, 1, 5),
+                    termMonths = 24,
+                    paymentDay = 5,
+                    depositAccountId = 1L,
+                ),
+            ),
+        )
+        creditLoanDao.insertAllRateTiers(
+            listOf(CreditLoanRateTierEntity(loanId = 20L, fromPeriod = 1, annualRate = BigDecimal("0.025"))),
+        )
+        recurringDao.insertAllSchedules(
+            listOf(
+                RecurringScheduleEntity(
+                    id = 1L,
+                    scheduleType = RecurringScheduleType.STOCK_DCA,
+                    targetId = 1L,
+                    stockSymbol = "0050",
+                    amount = BigDecimal("5000"),
+                    frequencyType = RecurringFrequencyType.MONTHLY_DAYS,
+                    daysSpec = "6,16,26",
+                    holidayPolicy = RecurringHolidayPolicy.NEXT_TRADING_DAY,
+                    executionMode = RecurringExecutionMode.PENDING_CONFIRMATION,
+                    startDate = LocalDate.of(2026, 1, 1),
+                    note = "核心ETF",
+                ),
+                RecurringScheduleEntity(
+                    id = 2L,
+                    scheduleType = RecurringScheduleType.CREDIT_LOAN_REPAYMENT,
+                    targetId = 20L,
+                    fundSource = CreditLoanFundSource.ACCOUNT_CASH,
+                    frequencyType = RecurringFrequencyType.MONTHLY_DAYS,
+                    daysSpec = "5",
+                    holidayPolicy = RecurringHolidayPolicy.NEXT_TRADING_DAY,
+                    startDate = LocalDate.of(2026, 2, 5),
+                    lastProcessedDate = LocalDate.of(2026, 3, 5),
+                ),
+            ),
+        )
+        recurringDao.insertAllOccurrences(
+            listOf(
+                RecurringOccurrenceEntity(
+                    scheduleId = 1L,
+                    dueDate = LocalDate.of(2026, 2, 6),
+                    scheduledFor = LocalDate.of(2026, 2, 6),
+                    status = RecurringOccurrenceStatus.DONE,
+                    resultRefId = 99L,
+                    calendarConfirmed = true,
+                    createdAt = 1_770_000_000_000L,
+                ),
+            ),
+        )
+
+        val json = manager.exportBackupJson(LocalDateTime.of(2026, 4, 1, 9, 0))
+        val validated = manager.validateBackupJson(json).getOrThrow()
+
+        manager.wipeAllAccountData()
+        assertTrue(recurringDao.getAllSchedules().isEmpty())
+        assertTrue(recurringDao.getAllOccurrences().isEmpty())
+
+        manager.restoreValidatedBackup(validated)
+        assertEquals(2, recurringDao.getAllSchedules().size)
+        assertEquals(1, recurringDao.getAllOccurrences().size)
+        assertEquals(0, BigDecimal("5000").compareTo(recurringDao.getScheduleById(1L)?.amount))
+
+        // 驗證非法排程阻擋：金額 <= 0、無效目標信貸 ID、孤立 occurrence
+        assertTrue(manager.validateBackupJson(json.replace("\"amount\": \"5000\"", "\"amount\": \"0\"")).isFailure)
+        assertTrue(manager.validateBackupJson(json.replace("\"daysSpec\": \"5\"", "\"daysSpec\": \"\"")).isFailure)
+        assertTrue(manager.validateBackupJson(json.replace("\"scheduleId\": 1", "\"scheduleId\": 999")).isFailure)
     }
 }
 
@@ -901,4 +1016,66 @@ private class FakeCreditLoanDao : CreditLoanDao {
     }
     override suspend fun deletePaymentById(id: Long) { payments.removeAll { it.id == id } }
     override suspend fun deleteAllPayments() { payments.clear() }
+}
+
+private class FakeRecurringScheduleDao : RecurringScheduleDao {
+    private val schedules = mutableListOf<RecurringScheduleEntity>()
+    private val occurrences = mutableListOf<RecurringOccurrenceEntity>()
+
+    override fun observeAllSchedules(): Flow<List<RecurringScheduleEntity>> = MutableStateFlow(schedules.toList())
+    override suspend fun getAllSchedules(): List<RecurringScheduleEntity> = schedules.toList()
+    override suspend fun getEnabledSchedules(): List<RecurringScheduleEntity> = schedules.filter { it.isEnabled }
+    override suspend fun getScheduleById(id: Long): RecurringScheduleEntity? = schedules.firstOrNull { it.id == id }
+    override suspend fun upsertSchedule(schedule: RecurringScheduleEntity): Long {
+        schedules.removeAll { it.id == schedule.id }
+        schedules.add(schedule)
+        return schedule.id
+    }
+    override suspend fun insertAllSchedules(items: List<RecurringScheduleEntity>) { schedules.addAll(items) }
+    override suspend fun updateLastProcessedDate(scheduleId: Long, lastProcessedDate: LocalDate) {
+        val idx = schedules.indexOfFirst { it.id == scheduleId }
+        if (idx >= 0) schedules[idx] = schedules[idx].copy(lastProcessedDate = lastProcessedDate)
+    }
+    override suspend fun setScheduleEnabled(scheduleId: Long, isEnabled: Boolean) {
+        val idx = schedules.indexOfFirst { it.id == scheduleId }
+        if (idx >= 0) schedules[idx] = schedules[idx].copy(isEnabled = isEnabled)
+    }
+    override suspend fun deleteScheduleById(id: Long) {
+        schedules.removeAll { it.id == id }
+        occurrences.removeAll { it.scheduleId == id }
+    }
+    override suspend fun deleteAllSchedules() { schedules.clear() }
+
+    override fun observeAllOccurrences(): Flow<List<RecurringOccurrenceEntity>> = MutableStateFlow(occurrences.toList())
+    override fun observePendingOccurrences(): Flow<List<RecurringOccurrenceEntity>> =
+        MutableStateFlow(occurrences.filter { it.status == RecurringOccurrenceStatus.PENDING })
+    override suspend fun getAllOccurrences(): List<RecurringOccurrenceEntity> = occurrences.toList()
+    override suspend fun getOccurrence(scheduleId: Long, dueDate: LocalDate): RecurringOccurrenceEntity? =
+        occurrences.firstOrNull { it.scheduleId == scheduleId && it.dueDate == dueDate }
+    override suspend fun getPendingOccurrencesForScheduleUpTo(
+        scheduleId: Long,
+        today: LocalDate,
+    ): List<RecurringOccurrenceEntity> = occurrences.filter {
+        it.scheduleId == scheduleId &&
+            it.status == RecurringOccurrenceStatus.PENDING &&
+            !it.scheduledFor.isAfter(today)
+    }
+    override suspend fun insertOccurrenceIgnore(occurrence: RecurringOccurrenceEntity): Long {
+        if (occurrences.any { it.scheduleId == occurrence.scheduleId && it.dueDate == occurrence.dueDate }) {
+            return -1L
+        }
+        occurrences.add(occurrence)
+        return 1L
+    }
+    override suspend fun insertAllOccurrences(items: List<RecurringOccurrenceEntity>) { occurrences.addAll(items) }
+    override suspend fun updateOccurrenceStatus(
+        scheduleId: Long,
+        dueDate: LocalDate,
+        status: RecurringOccurrenceStatus,
+        resultRefId: Long?,
+    ) {
+        val idx = occurrences.indexOfFirst { it.scheduleId == scheduleId && it.dueDate == dueDate }
+        if (idx >= 0) occurrences[idx] = occurrences[idx].copy(status = status, resultRefId = resultRefId)
+    }
+    override suspend fun deleteAllOccurrences() { occurrences.clear() }
 }

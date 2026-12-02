@@ -12,6 +12,7 @@ import tw.com.investlife.domain.model.PledgeLoanEvent
 import tw.com.investlife.domain.model.PledgeRiskLevel
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeLotMatch
+import tw.com.investlife.domain.usecase.PendingDcaItem
 import tw.com.investlife.domain.usecase.PledgeLoanStatusSummary
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -148,6 +149,7 @@ data class InventoryTabState(
     val isUserRefreshing: Boolean = false,
     val lastQuoteUpdatedMillis: Long? = null,
     val isIntradayQuote: Boolean = false,
+    val pendingDcaItems: List<PendingDcaItem> = emptyList(),
 )
 
 @Immutable
@@ -256,6 +258,7 @@ data class AccountDetailUiState(
     val pledgeTab: PledgeTabState = PledgeTabState(),
     val unfilteredLongHoldings: List<InventoryHoldingUiModel> = emptyList(),
     val pledgeableHoldings: List<PledgeableHoldingOption> = emptyList(),
+    val autoOpenPendingDca: PendingDcaItem? = null,
     val isRefreshingQuotes: Boolean = false,
     val errorMessage: String? = null,
 )

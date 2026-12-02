@@ -19,6 +19,8 @@ import tw.com.investlife.data.local.entity.PledgeCollateralEntity
 import tw.com.investlife.data.local.entity.PledgeLoanEntity
 import tw.com.investlife.data.local.entity.PledgeLoanEventEntity
 import tw.com.investlife.data.local.entity.PriceHistoryFetchLogEntity
+import tw.com.investlife.data.local.entity.RecurringOccurrenceEntity
+import tw.com.investlife.data.local.entity.RecurringScheduleEntity
 import tw.com.investlife.data.local.entity.StockPriceHistoryEntity
 import tw.com.investlife.data.local.entity.StockSplitEntity
 import tw.com.investlife.data.local.entity.TradeLotMatchEntity
@@ -37,6 +39,11 @@ import tw.com.investlife.domain.model.PledgeCollateralSource
 import tw.com.investlife.domain.model.PledgeLoanEventType
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.PledgeLoanType
+import tw.com.investlife.domain.model.RecurringExecutionMode
+import tw.com.investlife.domain.model.RecurringFrequencyType
+import tw.com.investlife.domain.model.RecurringHolidayPolicy
+import tw.com.investlife.domain.model.RecurringOccurrenceStatus
+import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.model.TradeType
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -80,6 +87,9 @@ data class BackupPayload(
     val creditLoans: List<CreditLoanBackupDto> = emptyList(),
     val creditLoanRateTiers: List<CreditLoanRateTierBackupDto> = emptyList(),
     val creditLoanPayments: List<CreditLoanPaymentBackupDto> = emptyList(),
+    // 共用定期排程（Room v8）；舊版備份沒有此欄位時預設為空
+    val recurringSchedules: List<RecurringScheduleBackupDto> = emptyList(),
+    val recurringOccurrences: List<RecurringOccurrenceBackupDto> = emptyList(),
 )
 
 @Serializable
@@ -483,6 +493,95 @@ fun CreditLoanPaymentBackupDto.toEntity() = CreditLoanPaymentEntity(
     fee = fee,
     fundSource = fundSource,
     note = note,
+)
+
+@Serializable
+data class RecurringScheduleBackupDto(
+    val id: Long,
+    val scheduleType: RecurringScheduleType,
+    val targetId: Long,
+    val stockSymbol: String? = null,
+    @Serializable(with = BigDecimalSerializer::class) val amount: BigDecimal? = null,
+    @Serializable(with = BigDecimalSerializer::class) val shares: BigDecimal? = null,
+    val fundSource: CreditLoanFundSource = CreditLoanFundSource.EXTERNAL_FUNDS,
+    val frequencyType: RecurringFrequencyType,
+    val daysSpec: String,
+    val holidayPolicy: RecurringHolidayPolicy = RecurringHolidayPolicy.NEXT_TRADING_DAY,
+    val executionMode: RecurringExecutionMode = RecurringExecutionMode.PENDING_CONFIRMATION,
+    @Serializable(with = LocalDateIsoSerializer::class) val startDate: LocalDate,
+    @Serializable(with = LocalDateIsoSerializer::class) val endDate: LocalDate? = null,
+    val isEnabled: Boolean = true,
+    @Serializable(with = LocalDateIsoSerializer::class) val lastProcessedDate: LocalDate? = null,
+    val note: String = "",
+)
+
+@Serializable
+data class RecurringOccurrenceBackupDto(
+    val scheduleId: Long,
+    @Serializable(with = LocalDateIsoSerializer::class) val dueDate: LocalDate,
+    @Serializable(with = LocalDateIsoSerializer::class) val scheduledFor: LocalDate,
+    val status: RecurringOccurrenceStatus = RecurringOccurrenceStatus.PENDING,
+    val resultRefId: Long? = null,
+    val calendarConfirmed: Boolean = false,
+    val createdAt: Long = 0L,
+)
+
+fun RecurringScheduleEntity.toBackupDto() = RecurringScheduleBackupDto(
+    id = id,
+    scheduleType = scheduleType,
+    targetId = targetId,
+    stockSymbol = stockSymbol,
+    amount = amount,
+    shares = shares,
+    fundSource = fundSource,
+    frequencyType = frequencyType,
+    daysSpec = daysSpec,
+    holidayPolicy = holidayPolicy,
+    executionMode = executionMode,
+    startDate = startDate,
+    endDate = endDate,
+    isEnabled = isEnabled,
+    lastProcessedDate = lastProcessedDate,
+    note = note,
+)
+
+fun RecurringScheduleBackupDto.toEntity() = RecurringScheduleEntity(
+    id = id,
+    scheduleType = scheduleType,
+    targetId = targetId,
+    stockSymbol = stockSymbol?.trim()?.uppercase()?.takeIf { it.isNotEmpty() },
+    amount = amount,
+    shares = shares,
+    fundSource = fundSource,
+    frequencyType = frequencyType,
+    daysSpec = daysSpec.trim(),
+    holidayPolicy = holidayPolicy,
+    executionMode = executionMode,
+    startDate = startDate,
+    endDate = endDate,
+    isEnabled = isEnabled,
+    lastProcessedDate = lastProcessedDate,
+    note = note,
+)
+
+fun RecurringOccurrenceEntity.toBackupDto() = RecurringOccurrenceBackupDto(
+    scheduleId = scheduleId,
+    dueDate = dueDate,
+    scheduledFor = scheduledFor,
+    status = status,
+    resultRefId = resultRefId,
+    calendarConfirmed = calendarConfirmed,
+    createdAt = createdAt,
+)
+
+fun RecurringOccurrenceBackupDto.toEntity() = RecurringOccurrenceEntity(
+    scheduleId = scheduleId,
+    dueDate = dueDate,
+    scheduledFor = scheduledFor,
+    status = status,
+    resultRefId = resultRefId,
+    calendarConfirmed = calendarConfirmed,
+    createdAt = createdAt,
 )
 
 @Serializable

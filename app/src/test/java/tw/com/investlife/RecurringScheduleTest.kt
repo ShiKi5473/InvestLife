@@ -1,0 +1,481 @@
+package tw.com.investlife
+
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.BundleFileState
+import tw.com.investlife.domain.model.CashFlow
+import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.CreditLoan
+import tw.com.investlife.domain.model.CreditLoanFundSource
+import tw.com.investlife.domain.model.CreditLoanRateTier
+import tw.com.investlife.domain.model.EtfSectorWeight
+import tw.com.investlife.domain.model.EtfTopHolding
+import tw.com.investlife.domain.model.FeeRoundingMode
+import tw.com.investlife.domain.model.HistoricalClose
+import tw.com.investlife.domain.model.HolidayTradingCalendar
+import tw.com.investlife.domain.model.LedgerDraft
+import tw.com.investlife.domain.model.MarketHoliday
+import tw.com.investlife.domain.model.MarketMetadata
+import tw.com.investlife.domain.model.RecurringExecutionMode
+import tw.com.investlife.domain.model.RecurringFrequencyType
+import tw.com.investlife.domain.model.RecurringHolidayPolicy
+import tw.com.investlife.domain.model.RecurringOccurrenceStatus
+import tw.com.investlife.domain.model.RecurringSchedule
+import tw.com.investlife.domain.model.RecurringScheduleType
+import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.domain.model.TradingCalendar
+import tw.com.investlife.domain.model.UserMetadataOverride
+import tw.com.investlife.domain.model.WeekendOnlyTradingCalendar
+import tw.com.investlife.domain.repository.MarketBundleRepository
+import tw.com.investlife.domain.repository.RecurringNotificationDispatcher
+import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
+import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
+import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
+import tw.com.investlife.domain.usecase.CreditLoanScheduleCalculator
+import tw.com.investlife.domain.usecase.EnsureStockQuoteCachedUseCase
+import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
+import tw.com.investlife.domain.usecase.RecurringScheduleCalculator
+import tw.com.investlife.domain.usecase.RecurringScheduleProcessor
+import java.math.BigDecimal
+import java.time.LocalDate
+
+class RecurringScheduleTest {
+
+    private val calculator = RecurringScheduleCalculator()
+    private val costCalculator = CalculateTradeCostUseCase()
+
+    @Test
+    fun expandDueDates_day31ClampingHolidayPolicyAndCrossYear() {
+        // 2025/12/31 假設為連假休市，2026/01/01 元旦休市，2026/01/02 開盤；2026/02/28 為週六，2026/02/27 週五開盤
+        val holidays = setOf(
+            LocalDate.of(2025, 12, 31),
+            LocalDate.of(2026, 1, 1),
+        )
+        val calendar = HolidayTradingCalendar(holidays)
+
+        val nextPolicySchedule = RecurringSchedule(
+            id = 1L,
+            scheduleType = RecurringScheduleType.STOCK_DCA,
+            targetId = 1L,
+            stockSymbol = "0050",
+            amount = BigDecimal("5000"),
+            frequencyType = RecurringFrequencyType.MONTHLY_DAYS,
+            daysSpec = "31",
+            holidayPolicy = RecurringHolidayPolicy.NEXT_TRADING_DAY,
+            startDate = LocalDate.of(2025, 12, 1),
+        )
+
+        val dueNext = calculator.expandDueDates(
+            schedule = nextPolicySchedule,
+            fromDate = LocalDate.of(2025, 12, 1),
+            today = LocalDate.of(2026, 4, 30),
+            calendar = calendar,
+        )
+
+        // 2025/12/31 -> 跨年至 2026/01/02（週五開盤）；2026/01/31（週六）-> 2026/02/02；
+        // 2026/02/28（非閏年 clamp 至 28 日且週六）-> 2026/03/02；2026/03/31（週二）-> 2026/03/31；
+        // 2026/04/30（4月小月 clamp 至 30 日，週四）-> 2026/04/30
+        assertEquals(
+            listOf(
+                LocalDate.of(2025, 12, 31) to LocalDate.of(2026, 1, 2),
+                LocalDate.of(2026, 1, 31) to LocalDate.of(2026, 2, 2),
+                LocalDate.of(2026, 2, 28) to LocalDate.of(2026, 3, 2),
+                LocalDate.of(2026, 3, 31) to LocalDate.of(2026, 3, 31),
+                LocalDate.of(2026, 4, 30) to LocalDate.of(2026, 4, 30),
+            ),
+            dueNext.map { it.dueDate to it.scheduledFor },
+        )
+        assertTrue(dueNext.all { it.calendarConfirmed })
+
+        // 閏年 2024/02 應 clamp 至 2024/02/29，遇到國定假日 2/28 不影響 2/29 週四；
+        // 若採 PREVIOUS_TRADING_DAY 搭配 2026/01/01 當月 1 日遇休市則退至跨年 2025/12/30
+        val prevPolicySchedule = nextPolicySchedule.copy(
+            daysSpec = "1",
+            holidayPolicy = RecurringHolidayPolicy.PREVIOUS_TRADING_DAY,
+            startDate = LocalDate.of(2025, 12, 15),
+        )
+        val duePrev = calculator.expandDueDates(
+            schedule = prevPolicySchedule,
+            fromDate = LocalDate.of(2025, 12, 15),
+            today = LocalDate.of(2026, 1, 10),
+            calendar = calendar,
+        )
+        assertEquals(
+            listOf(LocalDate.of(2026, 1, 1) to LocalDate.of(2025, 12, 30)),
+            duePrev.map { it.dueDate to it.scheduledFor },
+        )
+
+        val leapFeb = calculator.expandDueDates(
+            schedule = nextPolicySchedule.copy(startDate = LocalDate.of(2024, 2, 1)),
+            fromDate = LocalDate.of(2024, 2, 1),
+            today = LocalDate.of(2024, 2, 29),
+            calendar = HolidayTradingCalendar(setOf(LocalDate.of(2024, 2, 28))),
+        )
+        assertEquals(listOf(LocalDate.of(2024, 2, 29)), leapFeb.map { it.dueDate })
+    }
+
+    @Test
+    fun expandDueDates_unconfirmedCalendarFallsBackToWeekdaysOnly() {
+        val schedule = RecurringSchedule(
+            id = 2L,
+            scheduleType = RecurringScheduleType.STOCK_DCA,
+            targetId = 1L,
+            stockSymbol = "0050",
+            amount = BigDecimal("3000"),
+            frequencyType = RecurringFrequencyType.MONTHLY_DAYS,
+            daysSpec = "1,4,5",
+            holidayPolicy = RecurringHolidayPolicy.NEXT_TRADING_DAY,
+            startDate = LocalDate.of(2026, 4, 1),
+        )
+
+        // 2026/04/04 週六、2026/04/05 週日，WeekendOnlyTradingCalendar 應跳至 2026/04/06 並標記 calendarConfirmed = false
+        val due = calculator.expandDueDates(
+            schedule = schedule,
+            fromDate = LocalDate.of(2026, 4, 1),
+            today = LocalDate.of(2026, 4, 10),
+            calendar = WeekendOnlyTradingCalendar,
+        )
+
+        assertEquals(3, due.size)
+        assertTrue(due.none { it.calendarConfirmed })
+        assertEquals(LocalDate.of(2026, 4, 1), due[0].scheduledFor)
+        assertEquals(LocalDate.of(2026, 4, 6), due[1].scheduledFor)
+        assertEquals(LocalDate.of(2026, 4, 6), due[2].scheduledFor)
+    }
+
+    @Test
+    fun processor_processDue_isIdempotentForCreditAndDca() = runTest {
+        val env = TestRecurringEnv()
+        env.accountRepo.upsertAccount(
+            Account(id = 1L, name = "主帳戶", initialCapital = BigDecimal("100000"), initialDate = LocalDate.of(2026, 1, 1)),
+        )
+        env.creditRepo.saveLoanWithTiers(
+            loan = CreditLoan(
+                id = 10L,
+                name = "日常信貸",
+                bank = "富邦",
+                principal = BigDecimal("120000"),
+                startDate = LocalDate.of(2026, 1, 5),
+                termMonths = 12,
+                paymentDay = 5,
+                depositAccountId = 1L,
+            ),
+            tiers = listOf(CreditLoanRateTier(loanId = 10L, fromPeriod = 1, annualRate = BigDecimal("0.024"))),
+        )
+        env.recurringRepo.upsertSchedule(
+            RecurringSchedule(
+                id = 1L,
+                scheduleType = RecurringScheduleType.CREDIT_LOAN_REPAYMENT,
+                targetId = 10L,
+                fundSource = CreditLoanFundSource.ACCOUNT_CASH,
+                frequencyType = RecurringFrequencyType.MONTHLY_DAYS,
+                daysSpec = "5",
+                holidayPolicy = RecurringHolidayPolicy.CALENDAR_DAY,
+                startDate = LocalDate.of(2026, 2, 5),
+            ),
+        )
+
+        val today = LocalDate.of(2026, 3, 5)
+        val firstRun = env.processor.processDue(today = today, isPostClose = false, nowMillis = 1000L)
+        assertEquals(2, firstRun.createdOccurrences)
+        assertEquals(2, firstRun.creditPaymentsCreated)
+        assertEquals(2, env.creditRepo.getPaymentsByLoan(10L).size)
+        assertEquals(2, env.notifications.creditNotices.size)
+
+        val secondRun = env.processor.processDue(today = today, isPostClose = false, nowMillis = 2000L)
+        assertEquals(0, secondRun.createdOccurrences)
+        assertEquals(0, secondRun.creditPaymentsCreated)
+        assertEquals(2, env.creditRepo.getPaymentsByLoan(10L).size)
+        assertEquals(2, env.notifications.creditNotices.size)
+    }
+
+    @Test
+    fun calculateDcaShares_respectsOddVsRegularMinFeeAndSmallBudgetReturnsZero() {
+        val account = Account(
+            id = 1L,
+            name = "折扣戶",
+            initialCapital = BigDecimal("500000"),
+            initialDate = LocalDate.of(2026, 1, 1),
+            feeDiscount = BigDecimal("0.6"),
+            minFeeRegular = BigDecimal("20"),
+            minFeeOddLot = BigDecimal("1"),
+        )
+        val price = BigDecimal("50")
+        val tradeDate = LocalDate.of(2026, 4, 7)
+
+        // 零股預算：10,000 元買 50 元，零股低消 1 元，手續費為 round(shares*50*0.001425*0.6) -> 約 8 元，應可買 199 股（9950+8=9958 <= 10000）
+        val oddShares = calculator.calculateDcaShares(
+            budget = BigDecimal("10000"),
+            price = price,
+            account = account,
+            stockSymbol = "0050",
+            feeRoundingMode = FeeRoundingMode.FLOOR,
+            tradeDate = tradeDate,
+            costCalculator = costCalculator,
+        )
+        assertEquals(0, BigDecimal("199").compareTo(oddShares))
+
+        // 整股邊界：預算 50,025 元買 50 元 -> 1000 股原手續費 50000*0.001425*0.6=42 元（總交割 50042 > 50025）；
+        // 999 股為零股適用 minFeeOddLot = 1 元，49950+42=49992 <= 50025，不應錯誤套用整股低消
+        val nearLotShares = calculator.calculateDcaShares(
+            budget = BigDecimal("50025"),
+            price = price,
+            account = account.copy(minFeeRegular = BigDecimal("50")),
+            stockSymbol = "0050",
+            feeRoundingMode = FeeRoundingMode.FLOOR,
+            tradeDate = tradeDate,
+            costCalculator = costCalculator,
+        )
+        assertEquals(0, BigDecimal("999").compareTo(nearLotShares))
+
+        // 預算足夠整股含整股低消：50,050 元買 50 元（minFeeRegular=50），總 50050 <= 50050 -> 剛好 1000 股
+        val exactLotShares = calculator.calculateDcaShares(
+            budget = BigDecimal("50050"),
+            price = price,
+            account = account.copy(minFeeRegular = BigDecimal("50")),
+            stockSymbol = "0050",
+            feeRoundingMode = FeeRoundingMode.FLOOR,
+            tradeDate = tradeDate,
+            costCalculator = costCalculator,
+        )
+        assertEquals(0, BigDecimal("1000").compareTo(exactLotShares))
+
+        // 預算不足 1 股含最低手續費（50 元股價 + 1 元零股低消 = 51 元；給 50 元）-> 回傳 0
+        val tooSmallShares = calculator.calculateDcaShares(
+            budget = BigDecimal("50"),
+            price = price,
+            account = account,
+            stockSymbol = "0050",
+            feeRoundingMode = FeeRoundingMode.FLOOR,
+            tradeDate = tradeDate,
+            costCalculator = costCalculator,
+        )
+        assertEquals(0, BigDecimal.ZERO.compareTo(tooSmallShares))
+    }
+
+    @Test
+    fun processor_autoExecuteDca_handlesPreCloseInsufficientCashAndSuccess() = runTest {
+        val today = LocalDate.of(2026, 4, 6)
+        val env = TestRecurringEnv(holidays = emptySet())
+        env.accountRepo.upsertAccount(
+            Account(id = 1L, name = "交割戶", initialCapital = BigDecimal("1000"), initialDate = LocalDate.of(2026, 1, 1)),
+        )
+        env.priceHistoryRepo.upsertCloses(
+            listOf(HistoricalClose(symbol = "0050", date = today, close = BigDecimal("100"))),
+        )
+        env.recurringRepo.upsertSchedule(
+            RecurringSchedule(
+                id = 5L,
+                scheduleType = RecurringScheduleType.STOCK_DCA,
+                targetId = 1L,
+                stockSymbol = "0050",
+                shares = BigDecimal("50"), // 需要 ~5,007 元，帳戶僅 1,000 元
+                frequencyType = RecurringFrequencyType.MONTHLY_DAYS,
+                daysSpec = "6",
+                holidayPolicy = RecurringHolidayPolicy.CALENDAR_DAY,
+                executionMode = RecurringExecutionMode.AUTO_EXECUTE,
+                startDate = LocalDate.of(2026, 4, 1),
+            ),
+        )
+
+        // 1. App 啟動 (isPostClose = false) 只建立 PENDING，不自動下單
+        val preClose = env.processor.processDue(today = today, isPostClose = false)
+        assertEquals(1, preClose.createdOccurrences)
+        assertEquals(0, preClose.dcaAutoExecuted)
+        assertEquals(0, env.store.transactions.size)
+        assertEquals(RecurringOccurrenceStatus.PENDING, env.recurringRepo.getOccurrence(5L, today)?.status)
+
+        // 2. 收盤同步後 (isPostClose = true) 現金不足 -> INSUFFICIENT_CASH + 通知 + 不寫交易
+        val insufficient = env.processor.processDue(today = today, isPostClose = true)
+        assertEquals(1, insufficient.dcaInsufficientCash)
+        assertEquals(0, env.store.transactions.size)
+        assertEquals(RecurringOccurrenceStatus.INSUFFICIENT_CASH, env.recurringRepo.getOccurrence(5L, today)?.status)
+        assertEquals(1, env.notifications.dcaInsufficientNotices.size)
+
+        // 3. 補入金並重設新排程至同日執行 -> 寫入 BUY_CASH、補快取報價、標記 DONE 與通知
+        env.store.cashFlows[1L] = CashFlow(
+            id = 1L,
+            accountId = 1L,
+            groupId = 1L,
+            type = CashFlowType.ADD_CAPITAL,
+            amount = BigDecimal("20000"),
+            date = today,
+        )
+        env.recurringRepo.upsertSchedule(
+            RecurringSchedule(
+                id = 6L,
+                scheduleType = RecurringScheduleType.STOCK_DCA,
+                targetId = 1L,
+                stockSymbol = "006208",
+                amount = BigDecimal("5000"),
+                frequencyType = RecurringFrequencyType.MONTHLY_DAYS,
+                daysSpec = "6",
+                holidayPolicy = RecurringHolidayPolicy.CALENDAR_DAY,
+                executionMode = RecurringExecutionMode.AUTO_EXECUTE,
+                startDate = LocalDate.of(2026, 4, 1),
+            ),
+        )
+        env.priceHistoryRepo.upsertCloses(
+            listOf(HistoricalClose(symbol = "006208", date = today, close = BigDecimal("100"))),
+        )
+
+        val success = env.processor.processDue(today = today, isPostClose = true)
+        assertEquals(1, success.dcaAutoExecuted)
+        val occ6 = env.recurringRepo.getOccurrence(6L, today)
+        assertEquals(RecurringOccurrenceStatus.DONE, occ6?.status)
+        assertNotNull(occ6?.resultRefId)
+        val tx = env.store.transactions[occ6?.resultRefId]
+        assertNotNull(tx)
+        assertEquals(TradeType.BUY_CASH, tx?.tradeType)
+        assertEquals("006208", env.quoteRepo.getQuoteBySymbol("006208")?.symbol)
+        assertEquals(1, env.notifications.dcaDoneNotices.size)
+    }
+
+    @Test
+    fun tradeDraft_rejectsDayTradeShortSell() {
+        try {
+            LedgerDraft.TradeDraft(
+                stockSymbol = "2330",
+                tradeType = TradeType.DAY_TRADE_SHORT_SELL,
+            )
+            fail("Expected IllegalArgumentException for DAY_TRADE_SHORT_SELL")
+        } catch (expected: IllegalArgumentException) {
+            assertFalse(expected.message.isNullOrBlank())
+        }
+    }
+
+    private class RecordingNotifier : RecurringNotificationDispatcher {
+        val creditNotices = mutableListOf<String>()
+        val dcaInsufficientNotices = mutableListOf<String>()
+        val dcaDoneNotices = mutableListOf<String>()
+
+        override fun notifyCreditPaymentCreated(
+            loanName: String,
+            dueDate: LocalDate,
+            principal: BigDecimal,
+            interest: BigDecimal,
+        ) {
+            creditNotices += "$loanName@$dueDate"
+        }
+
+        override fun notifyDcaInsufficientCash(
+            accountName: String,
+            stockSymbol: String,
+            requiredAmount: BigDecimal,
+            availableCash: BigDecimal,
+        ) {
+            dcaInsufficientNotices += "$accountName:$stockSymbol"
+        }
+
+        override fun notifyDcaExecuted(
+            accountName: String,
+            stockSymbol: String,
+            shares: BigDecimal,
+            price: BigDecimal,
+        ) {
+            dcaDoneNotices += "$accountName:$stockSymbol:$shares"
+        }
+    }
+
+    private class FakeCalendarBundleRepo(
+        private val holidayDates: Set<LocalDate>,
+    ) : MarketBundleRepository {
+        override suspend fun getAllMetadata(): List<MarketMetadata> = emptyList()
+        override suspend fun getMetadataBySymbols(symbols: Collection<String>): List<MarketMetadata> = emptyList()
+        override suspend fun replaceAllMetadata(
+            metadata: List<MarketMetadata>,
+            sectorWeights: List<EtfSectorWeight>,
+            topHoldings: List<EtfTopHolding>,
+        ) = Unit
+        override suspend fun getAllSectorWeights(): List<EtfSectorWeight> = emptyList()
+        override suspend fun getAllTopHoldings(): List<EtfTopHolding> = emptyList()
+        override suspend fun getAllUserOverrides(): List<UserMetadataOverride> = emptyList()
+        override suspend fun upsertUserOverride(override: UserMetadataOverride) = Unit
+        override suspend fun deleteUserOverride(symbol: String) = Unit
+        override suspend fun getAllHolidays(): List<MarketHoliday> =
+            holidayDates.map { MarketHoliday(date = it, name = "Holiday") }
+        override fun observeAllHolidays(): Flow<List<MarketHoliday>> =
+            MutableStateFlow(holidayDates.map { MarketHoliday(date = it, name = "Holiday") })
+        override suspend fun upsertHolidays(holidays: List<MarketHoliday>) = Unit
+        override suspend fun getAllFileStates(): Map<String, BundleFileState> = emptyMap()
+        override suspend fun upsertFileState(state: BundleFileState) = Unit
+        override suspend fun loadTradingCalendar(): TradingCalendar =
+            if (holidayDates.isEmpty()) HolidayTradingCalendar(emptySet()) else HolidayTradingCalendar(holidayDates)
+    }
+
+    private class TestRecurringEnv(
+        holidays: Set<LocalDate> = emptySet(),
+    ) {
+        val store = InMemoryLedgerStore()
+        val txRunner = FakeDatabaseTransactionRunner(store)
+        val accountRepo = FakeAccountRepository(store)
+        val cashFlowRepo = FakeCashFlowRepository(store)
+        val txRepo = FakeTransactionRepository(store)
+        val lotRepo = FakeInventoryLotRepository(store)
+        val matchRepo = FakeTradeLotMatchRepository(store)
+        val dividendRepo = FakeDividendRepository(store)
+        val splitRepo = FakeStockSplitRepository(store)
+        val pledgeRepo = FakePledgeRepository(store)
+        val creditRepo = FakeCreditLoanRepository()
+        val recurringRepo = FakeRecurringScheduleRepository()
+        val priceHistoryRepo = FakeStockPriceHistoryRepository()
+        val quoteRepo = FakeStockQuoteRepository()
+        val prefsRepo = FakeUserPreferencesRepository()
+        val bundleRepo = FakeCalendarBundleRepo(holidays)
+        val notifications = RecordingNotifier()
+
+        val costCalculator = CalculateTradeCostUseCase()
+        val splitUseCase = ApplyStockSplitUseCase()
+        val metricsUseCase = CalculateAccountMetricsUseCase(
+            accountRepository = accountRepo,
+            cashFlowRepository = cashFlowRepo,
+            transactionRepository = txRepo,
+            inventoryLotRepository = lotRepo,
+            dividendRepository = dividendRepo,
+            stockSplitRepository = splitRepo,
+            userPreferencesRepository = prefsRepo,
+            applyStockSplitUseCase = splitUseCase,
+            calculateTradeCostUseCase = costCalculator,
+            pledgeRepository = pledgeRepo,
+            creditLoanRepository = creditRepo,
+        )
+        val executeTradeUseCase = ExecuteTradeUseCase(
+            accountRepository = accountRepo,
+            transactionRepository = txRepo,
+            inventoryLotRepository = lotRepo,
+            tradeLotMatchRepository = matchRepo,
+            stockSplitRepository = splitRepo,
+            userPreferencesRepository = prefsRepo,
+            pledgeRepository = pledgeRepo,
+            transactionRunner = txRunner,
+            calculateTradeCostUseCase = costCalculator,
+            applyStockSplitUseCase = splitUseCase,
+        )
+
+        val processor = RecurringScheduleProcessor(
+            recurringScheduleRepository = recurringRepo,
+            creditLoanRepository = creditRepo,
+            accountRepository = accountRepo,
+            marketBundleRepository = bundleRepo,
+            stockPriceHistoryRepository = priceHistoryRepo,
+            stockQuoteRepository = quoteRepo,
+            userPreferencesRepository = prefsRepo,
+            scheduleCalculator = RecurringScheduleCalculator(),
+            creditScheduleCalculator = CreditLoanScheduleCalculator(),
+            calculateAccountMetricsUseCase = metricsUseCase,
+            calculateTradeCostUseCase = costCalculator,
+            executeTradeUseCase = executeTradeUseCase,
+            ensureStockQuoteCachedUseCase = EnsureStockQuoteCachedUseCase(quoteRepo),
+            transactionRunner = txRunner,
+            notificationDispatcher = notifications,
+        )
+    }
+}

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Paid
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -82,6 +83,7 @@ import tw.com.investlife.domain.usecase.CashFlowInputMode
 import tw.com.investlife.domain.usecase.CashFlowPreview
 import tw.com.investlife.domain.usecase.DividendCalculationResult
 import tw.com.investlife.domain.usecase.LotAllocation
+import tw.com.investlife.domain.usecase.PendingDcaItem
 import tw.com.investlife.domain.usecase.TradeCostBreakdown
 import tw.com.investlife.ui.account.detail.tabs.AccountDividendTab
 import tw.com.investlife.ui.account.detail.tabs.AccountFundsTab
@@ -178,6 +180,23 @@ fun AccountDetailScreen(
         onComplete: () -> Unit,
     ) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onReleasePledgeCollateral: (PledgeCollateral) -> Unit = {},
+    onOpenRecurringSchedules: () -> Unit = {},
+    onConfirmPendingDcaTrade: (
+        scheduleId: Long,
+        dueDate: LocalDate,
+        stockSymbol: String,
+        stockName: String,
+        tradeType: TradeType,
+        shares: BigDecimal,
+        price: BigDecimal,
+        date: LocalDate,
+        note: String,
+        selectedLotAllocations: List<LotAllocation>?,
+        onSuccess: () -> Unit,
+        onComplete: () -> Unit,
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onSkipPendingDca: (Long, LocalDate) -> Unit = { _, _ -> },
+    onConsumeAutoOpenPendingDca: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -196,6 +215,13 @@ fun AccountDetailScreen(
     var quickBuyTarget by remember { mutableStateOf<InventoryHoldingUiModel?>(null) }
     var quickSellTarget by remember { mutableStateOf<InventoryHoldingUiModel?>(null) }
     var quickDividendTarget by remember { mutableStateOf<InventoryHoldingUiModel?>(null) }
+    var confirmingDcaItem by remember { mutableStateOf<PendingDcaItem?>(null) }
+
+    LaunchedEffect(uiState.autoOpenPendingDca) {
+        val autoItem = uiState.autoOpenPendingDca ?: return@LaunchedEffect
+        confirmingDcaItem = autoItem
+        onConsumeAutoOpenPendingDca()
+    }
 
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
@@ -229,6 +255,13 @@ fun AccountDetailScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
                 actions = {
+                    IconButton(onClick = onOpenRecurringSchedules) {
+                        Icon(
+                            imageVector = Icons.Rounded.Repeat,
+                            contentDescription = stringResource(R.string.recurring_shortcut_button),
+                            tint = colors.textSecondary,
+                        )
+                    }
                     IconButton(
                         onClick = onRefreshQuotes,
                         enabled = !uiState.isRefreshingQuotes,
@@ -401,6 +434,9 @@ fun AccountDetailScreen(
                         onQuickBuy = { quickBuyTarget = it },
                         onQuickSell = { quickSellTarget = it },
                         onQuickDividend = { quickDividendTarget = it },
+                        pendingDcaItems = uiState.inventoryTab.pendingDcaItems,
+                        onConfirmPendingDca = { confirmingDcaItem = it },
+                        onSkipPendingDca = { onSkipPendingDca(it.scheduleId, it.dueDate) },
                         modifier = Modifier.weight(1f),
                     )
 
@@ -562,6 +598,35 @@ fun AccountDetailScreen(
             onPreviewCost = onPreviewTradeCost,
             onSubmitTrade = { symbol, name, type, shares, price, date, note, onSuccess, onComplete ->
                 onExecuteTrade(symbol, name, type, shares, price, date, note, null, onSuccess, onComplete)
+            },
+        )
+    }
+
+    confirmingDcaItem?.let { item ->
+        AddBuyTradeBottomSheet(
+            recentTenStocks = uiState.recentTenStocks,
+            stockDirectory = uiState.stockDirectory,
+            initialDraft = item.draft,
+            onDismissRequest = { confirmingDcaItem = null },
+            onPreviewCost = onPreviewTradeCost,
+            onSubmitTrade = { symbol, name, type, shares, price, date, note, onSuccess, onComplete ->
+                onConfirmPendingDcaTrade(
+                    item.scheduleId,
+                    item.dueDate,
+                    symbol,
+                    name,
+                    type,
+                    shares,
+                    price,
+                    date,
+                    note,
+                    null,
+                    {
+                        confirmingDcaItem = null
+                        onSuccess()
+                    },
+                    onComplete,
+                )
             },
         )
     }

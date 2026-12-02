@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -85,6 +86,7 @@ import tw.com.investlife.R
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.ThemeMode
 import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.domain.usecase.PendingDcaItem
 import tw.com.investlife.ui.account.detail.AccountDetailTab
 import tw.com.investlife.ui.components.BadgeTone
 import tw.com.investlife.ui.components.BrandLogoBadge
@@ -92,6 +94,7 @@ import tw.com.investlife.ui.components.FinancialText
 import tw.com.investlife.ui.components.SHORT_PRIVACY_MASK
 import tw.com.investlife.ui.components.LoadingStateCard
 import tw.com.investlife.ui.components.MetricCard
+import tw.com.investlife.ui.components.PendingDcaSectionCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
 import tw.com.investlife.ui.theme.InvestLifeTheme
@@ -113,6 +116,9 @@ fun HomeScreen(
     onOpenAccountDetail: (Long) -> Unit,
     onOpenPledgeOverview: () -> Unit = {},
     onOpenCreditLoans: () -> Unit = {},
+    onOpenRecurringSchedules: () -> Unit = {},
+    onConfirmPendingDca: (PendingDcaItem) -> Unit = {},
+    onSkipPendingDca: (PendingDcaItem) -> Unit = {},
     onOpenAnalysis: () -> Unit,
     onOpenProfitCalculator: () -> Unit,
     onOpenStockSplitManage: () -> Unit,
@@ -126,6 +132,7 @@ fun HomeScreen(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var pendingDeleteAccount by remember { mutableStateOf<Account?>(null) }
+    var mixedLiabilityTarget by remember { mutableStateOf<HomeLiabilityRoute.Mixed?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(uiState.errorMessage) {
@@ -185,6 +192,16 @@ fun HomeScreen(
                     onClick = {
                         scope.launch { drawerState.close() }
                         onOpenCreditLoans()
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.recurring_drawer_item)) },
+                    selected = false,
+                    icon = { Icon(Icons.Rounded.Repeat, contentDescription = null) },
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onOpenRecurringSchedules()
                     },
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
@@ -356,21 +373,46 @@ fun HomeScreen(
                         }
                     } else {
                         item(key = "home_hero_summary", contentType = "HeroSummary") {
+                            val onLiabilityClick: () -> Unit = when (val route = uiState.summary.liabilityRoute) {
+                                HomeLiabilityRoute.PledgeOverview -> onOpenPledgeOverview
+                                HomeLiabilityRoute.CreditLoanManage -> onOpenCreditLoans
+                                is HomeLiabilityRoute.AccountMargin -> {
+                                    { onOpenAccountDetailWithTab(route.accountId, AccountDetailTab.FUNDS) }
+                                }
+                                is HomeLiabilityRoute.Mixed -> {
+                                    { mixedLiabilityTarget = route }
+                                }
+                                HomeLiabilityRoute.None -> onOpenPledgeOverview
+                            }
                             HomeHeroSummaryCard(
                                 summary = uiState.summary,
                                 isRefreshingQuotes = uiState.isRefreshingQuotes,
                                 lastQuoteUpdatedMillis = uiState.lastQuoteUpdatedMillis,
                                 isIntradayQuote = uiState.isIntradayQuote,
-                                onOpenPledgeOverview = onOpenPledgeOverview,
+                                onOpenPledgeOverview = onLiabilityClick,
                             )
                         }
 
+                        if (uiState.pendingDcaItems.isNotEmpty()) {
+                            item(key = "home_pending_dca", contentType = "PendingDcaSection") {
+                                PendingDcaSectionCard(
+                                    items = uiState.pendingDcaItems,
+                                    showAccountName = true,
+                                    isPrivacyMode = uiState.isPrivacyMode,
+                                    onConfirm = onConfirmPendingDca,
+                                    onSkip = onSkipPendingDca,
+                                )
+                            }
+                        }
+
                         item(key = "home_quick_cards", contentType = "QuickCards") {
-                            val primaryDividendAccountId = uiState.accounts
+                            val fallbackDividendAccountId = uiState.accounts
                                 .firstOrNull { it.account.includeInSummary }
                                 ?.account
                                 ?.id
                                 ?: uiState.accounts.firstOrNull()?.account?.id
+                            val primaryDividendAccountId = uiState.monthlyDividend.primaryAccountId
+                                ?: fallbackDividendAccountId
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
@@ -565,6 +607,55 @@ fun HomeScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeleteAccount = null }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
+
+    mixedLiabilityTarget?.let { mixed ->
+        AlertDialog(
+            onDismissRequest = { mixedLiabilityTarget = null },
+            title = { Text(stringResource(R.string.home_liabilities_mixed_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (mixed.hasPledge) {
+                        TextButton(
+                            onClick = {
+                                mixedLiabilityTarget = null
+                                onOpenPledgeOverview()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.home_liabilities_mixed_pledge))
+                        }
+                    }
+                    if (mixed.hasCredit) {
+                        TextButton(
+                            onClick = {
+                                mixedLiabilityTarget = null
+                                onOpenCreditLoans()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.home_liabilities_mixed_credit))
+                        }
+                    }
+                    mixed.marginAccountId?.let { marginAccId ->
+                        TextButton(
+                            onClick = {
+                                mixedLiabilityTarget = null
+                                onOpenAccountDetailWithTab(marginAccId, AccountDetailTab.FUNDS)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.home_liabilities_mixed_margin))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { mixedLiabilityTarget = null }) {
                     Text(stringResource(R.string.common_cancel))
                 }
             },

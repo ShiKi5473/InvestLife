@@ -9,6 +9,11 @@ import tw.com.investlife.domain.model.PledgeCollateralSource
 import tw.com.investlife.domain.model.PledgeLoanEventType
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.PledgeLoanType
+import tw.com.investlife.domain.model.RecurringExecutionMode
+import tw.com.investlife.domain.model.RecurringFrequencyType
+import tw.com.investlife.domain.model.RecurringHolidayPolicy
+import tw.com.investlife.domain.model.RecurringOccurrenceStatus
+import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.model.TradeType
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -95,4 +100,39 @@ class RoomConverters {
     @TypeConverter
     fun toCreditLoanFundSource(raw: String?): CreditLoanFundSource? =
         raw?.let { name -> CreditLoanFundSource.entries.firstOrNull { it.name == name } }
+
+    @TypeConverter
+    fun fromRecurringScheduleType(value: RecurringScheduleType?): String? = value?.name
+
+    @TypeConverter
+    fun toRecurringScheduleType(raw: String?): RecurringScheduleType? =
+        raw?.let { name -> RecurringScheduleType.entries.firstOrNull { it.name == name } }
+
+    @TypeConverter
+    fun fromRecurringFrequencyType(value: RecurringFrequencyType?): String? = value?.name
+
+    @TypeConverter
+    fun toRecurringFrequencyType(raw: String?): RecurringFrequencyType? =
+        raw?.let { name -> RecurringFrequencyType.entries.firstOrNull { it.name == name } }
+
+    @TypeConverter
+    fun fromRecurringHolidayPolicy(value: RecurringHolidayPolicy?): String? = value?.name
+
+    @TypeConverter
+    fun toRecurringHolidayPolicy(raw: String?): RecurringHolidayPolicy? =
+        raw?.let { name -> RecurringHolidayPolicy.entries.firstOrNull { it.name == name } }
+
+    @TypeConverter
+    fun fromRecurringExecutionMode(value: RecurringExecutionMode?): String? = value?.name
+
+    @TypeConverter
+    fun toRecurringExecutionMode(raw: String?): RecurringExecutionMode? =
+        raw?.let { name -> RecurringExecutionMode.entries.firstOrNull { it.name == name } }
+
+    @TypeConverter
+    fun fromRecurringOccurrenceStatus(value: RecurringOccurrenceStatus?): String? = value?.name
+
+    @TypeConverter
+    fun toRecurringOccurrenceStatus(raw: String?): RecurringOccurrenceStatus? =
+        raw?.let { name -> RecurringOccurrenceStatus.entries.firstOrNull { it.name == name } }
 }

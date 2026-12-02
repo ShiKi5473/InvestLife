@@ -16,6 +16,7 @@ import tw.com.investlife.data.local.dao.DividendDao
 import tw.com.investlife.data.local.dao.InventoryLotDao
 import tw.com.investlife.data.local.dao.MarketBundleDao
 import tw.com.investlife.data.local.dao.PledgeDao
+import tw.com.investlife.data.local.dao.RecurringScheduleDao
 import tw.com.investlife.data.local.dao.StockPriceHistoryDao
 import tw.com.investlife.data.local.dao.StockQuoteCacheDao
 import tw.com.investlife.data.local.dao.StockSplitDao
@@ -43,6 +44,7 @@ object DatabaseModule {
             Migrations.MIGRATION_4_5,
             Migrations.MIGRATION_5_6,
             Migrations.MIGRATION_6_7,
+            Migrations.MIGRATION_7_8,
         )
         .build()
 
@@ -91,4 +93,8 @@ object DatabaseModule {
     @Provides
     fun provideCreditLoanDao(database: InvestLifeDatabase): CreditLoanDao =
         database.creditLoanDao()
+
+    @Provides
+    fun provideRecurringScheduleDao(database: InvestLifeDatabase): RecurringScheduleDao =
+        database.recurringScheduleDao()
 }

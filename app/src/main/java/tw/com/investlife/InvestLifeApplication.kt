@@ -15,6 +15,7 @@ import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.SnapshotRebuildScheduler
 import tw.com.investlife.domain.repository.UserPreferencesRepository
+import tw.com.investlife.domain.usecase.RecurringScheduleProcessor
 import tw.com.investlife.util.runSuspendCatching
 import tw.com.investlife.worker.WorkScheduler
 import javax.inject.Inject
@@ -52,6 +53,9 @@ class InvestLifeApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var marketBundleRepository: MarketBundleRepository
 
+    @Inject
+    lateinit var recurringScheduleProcessor: RecurringScheduleProcessor
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override val workManagerConfiguration: Configuration
@@ -63,6 +67,7 @@ class InvestLifeApplication : Application(), Configuration.Provider {
         super.onCreate()
         applicationScope.launch {
             autoImportStartupRunner.importPendingExternalBackupIfPresent()
+            runSuspendCatching { recurringScheduleProcessor.processDue(isPostClose = false) }
             if (snapshotInvalidator.peek() != null) {
                 snapshotRebuildScheduler.scheduleImmediate(keepExisting = true)
             }

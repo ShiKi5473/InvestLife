@@ -11,6 +11,8 @@ import tw.com.investlife.data.local.entity.InventoryLotEntity
 import tw.com.investlife.data.local.entity.PledgeCollateralEntity
 import tw.com.investlife.data.local.entity.PledgeLoanEntity
 import tw.com.investlife.data.local.entity.PledgeLoanEventEntity
+import tw.com.investlife.data.local.entity.RecurringOccurrenceEntity
+import tw.com.investlife.data.local.entity.RecurringScheduleEntity
 import tw.com.investlife.data.local.entity.StockQuoteCacheEntity
 import tw.com.investlife.data.local.entity.StockSplitEntity
 import tw.com.investlife.data.local.entity.TradeLotMatchEntity
@@ -26,6 +28,8 @@ import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.PledgeCollateral
 import tw.com.investlife.domain.model.PledgeLoan
 import tw.com.investlife.domain.model.PledgeLoanEvent
+import tw.com.investlife.domain.model.RecurringOccurrence
+import tw.com.investlife.domain.model.RecurringSchedule
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeLotMatch
@@ -429,4 +433,62 @@ fun CreditLoanPayment.toEntity(): CreditLoanPaymentEntity = CreditLoanPaymentEnt
     fee = fee,
     fundSource = fundSource,
     note = note,
+)
+
+fun RecurringScheduleEntity.toDomain(): RecurringSchedule = RecurringSchedule(
+    id = id,
+    scheduleType = scheduleType,
+    targetId = targetId,
+    stockSymbol = stockSymbol,
+    amount = amount,
+    shares = shares,
+    fundSource = fundSource,
+    frequencyType = frequencyType,
+    daysSpec = daysSpec,
+    holidayPolicy = holidayPolicy,
+    executionMode = executionMode,
+    startDate = startDate,
+    endDate = endDate,
+    isEnabled = isEnabled,
+    lastProcessedDate = lastProcessedDate,
+    note = note,
+)
+
+fun RecurringSchedule.toEntity(): RecurringScheduleEntity = RecurringScheduleEntity(
+    id = id,
+    scheduleType = scheduleType,
+    targetId = targetId,
+    stockSymbol = stockSymbol,
+    amount = amount,
+    shares = shares,
+    fundSource = fundSource,
+    frequencyType = frequencyType,
+    daysSpec = daysSpec,
+    holidayPolicy = holidayPolicy,
+    executionMode = executionMode,
+    startDate = startDate,
+    endDate = endDate,
+    isEnabled = isEnabled,
+    lastProcessedDate = lastProcessedDate,
+    note = note,
+)
+
+fun RecurringOccurrenceEntity.toDomain(): RecurringOccurrence = RecurringOccurrence(
+    scheduleId = scheduleId,
+    dueDate = dueDate,
+    scheduledFor = scheduledFor,
+    status = status,
+    resultRefId = resultRefId,
+    calendarConfirmed = calendarConfirmed,
+    createdAt = createdAt,
+)
+
+fun RecurringOccurrence.toEntity(): RecurringOccurrenceEntity = RecurringOccurrenceEntity(
+    scheduleId = scheduleId,
+    dueDate = dueDate,
+    scheduledFor = scheduledFor,
+    status = status,
+    resultRefId = resultRefId,
+    calendarConfirmed = calendarConfirmed,
+    createdAt = createdAt,
 )

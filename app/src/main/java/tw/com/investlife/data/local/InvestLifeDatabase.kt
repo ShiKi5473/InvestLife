@@ -12,6 +12,7 @@ import tw.com.investlife.data.local.dao.DividendDao
 import tw.com.investlife.data.local.dao.InventoryLotDao
 import tw.com.investlife.data.local.dao.MarketBundleDao
 import tw.com.investlife.data.local.dao.PledgeDao
+import tw.com.investlife.data.local.dao.RecurringScheduleDao
 import tw.com.investlife.data.local.dao.StockPriceHistoryDao
 import tw.com.investlife.data.local.dao.StockQuoteCacheDao
 import tw.com.investlife.data.local.dao.StockSplitDao
@@ -34,6 +35,8 @@ import tw.com.investlife.data.local.entity.PledgeCollateralEntity
 import tw.com.investlife.data.local.entity.PledgeLoanEntity
 import tw.com.investlife.data.local.entity.PledgeLoanEventEntity
 import tw.com.investlife.data.local.entity.PriceHistoryFetchLogEntity
+import tw.com.investlife.data.local.entity.RecurringOccurrenceEntity
+import tw.com.investlife.data.local.entity.RecurringScheduleEntity
 import tw.com.investlife.data.local.entity.StockPriceHistoryEntity
 import tw.com.investlife.data.local.entity.StockQuoteCacheEntity
 import tw.com.investlife.data.local.entity.StockSplitEntity
@@ -66,8 +69,10 @@ import tw.com.investlife.data.local.entity.UserMetadataOverrideEntity
         CreditLoanEntity::class,
         CreditLoanRateTierEntity::class,
         CreditLoanPaymentEntity::class,
+        RecurringScheduleEntity::class,
+        RecurringOccurrenceEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -85,4 +90,5 @@ abstract class InvestLifeDatabase : RoomDatabase() {
     abstract fun stockPriceHistoryDao(): StockPriceHistoryDao
     abstract fun marketBundleDao(): MarketBundleDao
     abstract fun creditLoanDao(): CreditLoanDao
+    abstract fun recurringScheduleDao(): RecurringScheduleDao
 }

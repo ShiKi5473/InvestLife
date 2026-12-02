@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
@@ -108,6 +109,7 @@ fun CreditLoanScreen(
     onDeletePayment: (Long) -> Unit,
     onClearError: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenRecurring: () -> Unit = {},
 ) {
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
@@ -188,6 +190,15 @@ fun CreditLoanScreen(
             InvestLifeTopAppBar(
                 title = stringResource(R.string.credit_loan_screen_title),
                 onNavigateBack = onNavigateBack,
+                actions = {
+                    IconButton(onClick = onOpenRecurring) {
+                        Icon(
+                            imageVector = Icons.Rounded.Repeat,
+                            contentDescription = stringResource(R.string.recurring_shortcut_button),
+                            tint = colors.textSecondary,
+                        )
+                    }
+                },
             )
         },
         floatingActionButton = {

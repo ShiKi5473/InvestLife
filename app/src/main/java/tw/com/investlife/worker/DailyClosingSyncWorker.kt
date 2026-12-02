@@ -9,6 +9,7 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import tw.com.investlife.data.remote.TwseClosingSyncService
 import tw.com.investlife.domain.repository.MarketBundleRepository
+import tw.com.investlife.domain.usecase.RecurringScheduleProcessor
 import tw.com.investlife.util.runSuspendCatching
 
 /**
@@ -21,6 +22,7 @@ class DailyClosingSyncWorker @AssistedInject constructor(
     private val closingSyncService: TwseClosingSyncService,
     private val workScheduler: WorkScheduler,
     private val marketBundleRepository: MarketBundleRepository,
+    private val recurringScheduleProcessor: RecurringScheduleProcessor,
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
@@ -32,6 +34,10 @@ class DailyClosingSyncWorker @AssistedInject constructor(
             closingSyncService.syncClosingPricesAndWriteSnapshots(
                 valuationDate = valuationDate,
                 isFinalAttempt = isFinalAttempt,
+            )
+            recurringScheduleProcessor.processDue(
+                today = valuationDate,
+                isPostClose = true,
             )
         }.fold(
             onSuccess = { Result.success() },

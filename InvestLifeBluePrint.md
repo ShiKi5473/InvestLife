@@ -2,7 +2,7 @@
 
 > 最後更新：2026-12-02  
 > 套件名稱：`tw.com.investlife` · Target / Compile / Min SDK：**API 36 (Android 16)**  
-> 資料庫版本：**Room `version = 7`**（`exportSchema = true`，Schema 位於 `app/schemas/`）  
+> 資料庫版本：**Room `version = 8`**（`exportSchema = true`，Schema 位於 `app/schemas/`）  
 > 備份格式：**JSON Schema v2**（向下相容 v1）
 
 ---
@@ -35,7 +35,7 @@
    - Room 透過 `RoomConverters` 將 `BigDecimal` 以 `toPlainString()` 存入 `TEXT` 欄位，確保毫釐不失真。
 3. **日期與列舉儲存**：`LocalDate` 以 `epochDay`（`Long`）儲存；Enum 以 `.name` 字串儲存（ProGuard 已保留 `domain.model.**`、`domain.analytics.**` 與序列化 DTO）。
 4. **多表原子寫入**：凡涉及跨表寫入或刪除（如下單撮合、配股寫入、盈餘優先拆筆提領、質押借款連同擔保品與初始撥款建立、備份還原），一律包在 `DatabaseTransactionRunner`（`RoomTransactionRunner`）之單一資料庫交易內執行。
-5. **資料庫遷移鐵律**：**絕對禁止使用 `fallbackToDestructiveMigration`**。每次升級 DB 版本都必須遞增 `@Database(version = ...)`、匯出新版本 `schemas/<v>.json`、撰寫具體 `Migration`（如 `Migrations.MIGRATION_2_3`）並通過 `MigrationTest` 驗證舊資料無損。注意：`v1 → v2` 沒有定義 `Migration`，因此不支援從 v1 升級；支援的正式遷移鏈自 **v2** 起（`2 → 3 → 4 → 5 → 6 → 7`），並由 `MigrationTest` 驗證單步與鏈式升級。
+5. **資料庫遷移鐵律**：**絕對禁止使用 `fallbackToDestructiveMigration`**。每次升級 DB 版本都必須遞增 `@Database(version = ...)`、匯出新版本 `schemas/<v>.json`、撰寫具體 `Migration`（如 `Migrations.MIGRATION_2_3`）並通過 `MigrationTest` 驗證舊資料無損。注意：`v1 → v2` 沒有定義 `Migration`，因此不支援從 v1 升級；支援的正式遷移鏈自 **v2** 起（`2 → 3 → 4 → 5 → 6 → 7 → 8`），並由 `MigrationTest` 驗證單步與鏈式升級。
 
 ---
 
@@ -45,21 +45,21 @@
 ├── InvestLifeApplication.kt       # Hilt + HiltWorkerFactory 入口
 ├── MainActivity.kt                # Fail-closed 生物辨識鎖、多工毛玻璃隱私遮罩、Edge-to-Edge
 ├── di/
-│   ├── DatabaseModule.kt          # Room DB（invest_life.db + MIGRATION_2_3..MIGRATION_6_7）與 13 個 DAO
+│   ├── DatabaseModule.kt          # Room DB（invest_life.db + MIGRATION_2_3..MIGRATION_7_8）與 15 個 DAO
 │   ├── DataStoreModule.kt         # Preferences DataStore 與 UserPreferencesRepository
 │   ├── NetworkModule.kt           # Ktor HttpClient (OkHttp) + kotlinx.serialization Json
 │   └── RepositoryModule.kt        # 介面與 Repository 實作 + DatabaseTransactionRunner 綁定
 ├── data/
 │   ├── local/
-│   │   ├── InvestLifeDatabase.kt  # version = 7，共 23 張 Entity 資料表
+│   │   ├── InvestLifeDatabase.kt  # version = 8，共 25 張 Entity 資料表
 │   │   ├── RoomTransactionRunner.kt
 │   │   ├── converter/RoomConverters.kt
 │   │   ├── migration/Migrations.kt
 │   │   ├── datastore/UserPreferencesDataSource.kt
-│   │   ├── entity/                # 23 個 Room Entity
-│   │   └── dao/                   # 13 個 DAO
+│   │   ├── entity/                # 25 個 Room Entity
+│   │   └── dao/                   # 15 個 DAO
 │   ├── mapper/LedgerMappers.kt    # Entity <-> Domain 雙向映射
-│   ├── repository/                # 13 個 RepositoryImpl
+│   ├── repository/                # 15 個 RepositoryImpl
 │   ├── remote/                    # TwseClosingSyncService（TWSE + TPEx OpenAPI 同步；14:30 收盤同步時將持股當日收盤價寫入 stock_price_history）
 │   ├── backup/                    # BackupModels / BackupManager (v2，含逐日收盤價與下載紀錄) / AutoImportStartupRunner
 │   └── history/                   # HistoricalPriceParser（證交所／櫃買月資料）、HistoricalMarketValueBackfillService（歷史市值回補）
@@ -89,6 +89,7 @@
     │   └── detail/                # AccountDetailScreen / ViewModel / Models（5 大分頁）
     │       └── tabs/              # Funds / Inventory / Realized / Dividend / Pledge
     ├── pledge/                    # PledgeOverviewScreen / PledgeOverviewViewModel（跨帳戶彙總）
+    ├── recurring/                 # RecurringScheduleScreen / ViewModel（共用定期排程管理）
     ├── analytics/                 # AnalyticsScreen / ViewModel / UiState + charts (Vico / Donut)
     ├── tools/SideToolsScreens.kt  # SettingsScreen / ProfitCalculatorScreen / StockSplitManageScreen
     ├── components/                # AppBottomSheet, MetricCard, FinancialText, PrivacyMaskableText, ProfitLossBadge
@@ -97,7 +98,7 @@
 
 ---
 
-## 4. 資料庫模型（Room v7，共 23 張資料表）
+## 4. 資料庫模型（Room v8，共 25 張資料表）
 
 | 資料表 | Entity 類別 | 說明與關鍵欄位 |
 |---|---|---|
@@ -124,6 +125,8 @@
 | `credit_loans` | `CreditLoanEntity` | v7：信用貸款主檔（`depositAccountId?` `SET_NULL` FK、`principal`、`originationFee`、`feeDeductedFromProceeds`、`amortization`、`gracePeriodMonths`、`termMonths`、`paymentDay`、`lockInEndDate?`、`status`） |
 | `credit_loan_rate_tiers` | `CreditLoanRateTierEntity` | v7：複合主鍵 `(loanId, fromPeriod)`，CASCADE FK，分段年利率 |
 | `credit_loan_payments` | `CreditLoanPaymentEntity` | v7：信貸還款紀錄（`loanId` CASCADE FK、`paidDate`、`principal`、`interest`、`penalty`、`fee`、`fundSource`） |
+| `recurring_schedules` | `RecurringScheduleEntity` | v8：共用定期排程（`scheduleType`: `CREDIT_LOAN_REPAYMENT` / `STOCK_DCA`、`targetId`、`daysSpec`、`holidayPolicy`、`executionMode`、`isEnabled`、`lastProcessedDate`） |
+| `recurring_occurrences` | `RecurringOccurrenceEntity` | v8：複合主鍵 `(scheduleId, dueDate)`，`CASCADE` FK，`INSERT OR IGNORE` 冪等防重；含 `scheduledFor`、`status`、`resultRefId`、`calendarConfirmed` |
 
 ---
 
