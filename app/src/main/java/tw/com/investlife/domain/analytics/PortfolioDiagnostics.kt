@@ -60,6 +60,18 @@ enum class DiagnosticCode {
 
     /** 近 12 個月最大回撤（時間加權，已排除出入金） */
     MAX_DRAWDOWN,
+
+    /** 實質市場曝險倍數 */
+    EXPOSURE_MULTIPLIER,
+
+    /** 單一穿透產業占比 */
+    SECTOR_CONCENTRATION,
+
+    /** 重疊權值股對單一公司的實質曝險 */
+    OVERLAP_EXPOSURE,
+
+    /** 部分 ETF 缺乏公開成分資料 */
+    METADATA_MISSING,
 }
 
 /**
@@ -83,7 +95,7 @@ data class DiagnosticFinding(
 )
 
 /**
- * 健檢門檻值（百分比以 0–100 表示）。
+ * 健檢門檻值（百分比以 0–100 表示；倍數以小數倍表示）。
  */
 @Immutable
 data class DiagnosticThresholds(
@@ -104,9 +116,21 @@ data class DiagnosticThresholds(
     val drawdownWarningPercent: BigDecimal = BigDecimal("15"),
     /** 近 12 個月最大回撤大於等於此值 → DANGER */
     val drawdownDangerPercent: BigDecimal = BigDecimal("30"),
+    /** 實質市場曝險倍數大於等於此值 → WARNING */
+    val exposureMultiplierWarning: BigDecimal = BigDecimal("1.5"),
+    /** 實質市場曝險倍數大於等於此值 → DANGER */
+    val exposureMultiplierDanger: BigDecimal = BigDecimal("2.0"),
+    /** 單一穿透產業占多單總曝險大於等於此值 → WARNING */
+    val sectorConcentrationWarningPercent: BigDecimal = BigDecimal("40"),
+    /** 單一穿透產業占多單總曝險大於等於此值 → DANGER */
+    val sectorConcentrationDangerPercent: BigDecimal = BigDecimal("60"),
+    /** 單一公司重疊實質曝險占淨資產大於等於此值 → WARNING */
+    val overlapExposureWarningPercent: BigDecimal = BigDecimal("35"),
+    /** 單一公司重疊實質曝險占淨資產大於等於此值 → DANGER */
+    val overlapExposureDangerPercent: BigDecimal = BigDecimal("50"),
 ) {
     /**
-     * 門檻是否合理：全部大於 0、百分比不超過 100，
+     * 門檻是否合理：全部大於 0、百分比類（不含負債比與倍數）不超過 100，
      * 且「越高越危險」的指標留意 < 高風險，「越低越危險」的指標高風險 < 留意。
      */
     fun isValid(): Boolean {
@@ -116,17 +140,25 @@ data class DiagnosticThresholds(
             pledgeStressWarningDropPercent, pledgeStressDangerDropPercent,
             incomeCoverageWarningRatio, incomeCoverageDangerRatio,
             drawdownWarningPercent, drawdownDangerPercent,
+            exposureMultiplierWarning, exposureMultiplierDanger,
+            sectorConcentrationWarningPercent, sectorConcentrationDangerPercent,
+            overlapExposureWarningPercent, overlapExposureDangerPercent,
         )
         if (all.any { it.signum() <= 0 }) return false
         val percents = listOf(
             singleStockWarningPercent, singleStockDangerPercent, top3WarningPercent,
             pledgeStressWarningDropPercent, pledgeStressDangerDropPercent,
             drawdownWarningPercent, drawdownDangerPercent,
+            sectorConcentrationWarningPercent, sectorConcentrationDangerPercent,
+            overlapExposureWarningPercent, overlapExposureDangerPercent,
         )
         if (percents.any { it > FinancialConstants.HUNDRED }) return false
         return singleStockWarningPercent < singleStockDangerPercent &&
             leverageWarningPercent < leverageDangerPercent &&
             drawdownWarningPercent < drawdownDangerPercent &&
+            exposureMultiplierWarning < exposureMultiplierDanger &&
+            sectorConcentrationWarningPercent < sectorConcentrationDangerPercent &&
+            overlapExposureWarningPercent < overlapExposureDangerPercent &&
             pledgeStressDangerDropPercent < pledgeStressWarningDropPercent &&
             incomeCoverageDangerRatio < incomeCoverageWarningRatio
     }
@@ -164,6 +196,40 @@ data class PledgeStressResult(
 )
 
 /**
+ * 健檢引擎使用的部位輸入（可為多單或空單）。
+ */
+@Immutable
+data class PortfolioPosition(
+    val symbol: String,
+    val name: String = "",
+    val marketValue: BigDecimal,
+    val isShort: Boolean = false,
+)
+
+/**
+ * 單一穿透產業之多單曝險彙總。
+ */
+@Immutable
+data class SectorExposureItem(
+    val sector: String,
+    val amount: BigDecimal,
+    val ratioPercent: BigDecimal,
+)
+
+/**
+ * 單一公司重疊實質曝險明細（直接持股＋各檔 ETF 穿透權重×倍數）。
+ */
+@Immutable
+data class OverlapExposureItem(
+    val symbol: String,
+    val name: String,
+    val directExposure: BigDecimal,
+    val etfExposure: BigDecimal,
+    val totalExposure: BigDecimal,
+    val ratioOfNavPercent: BigDecimal?,
+)
+
+/**
  * 投資健檢事實與判定結果（所有數值皆由 BigDecimal 規則計算，不含任何推論或預測）。
  */
 @Immutable
@@ -190,6 +256,18 @@ data class PortfolioFacts(
     val currentDrawdownPercent: BigDecimal? = null,
     /** 近 12 個月內含淨資產的快照日數 */
     val navSampleDays: Int = 0,
+    /** 實質市場曝險倍數（(Σ 多單×乘數 − Σ 空單×乘數) ÷ 淨資產）；淨資產 ≤ 0 或無部位時為 null */
+    val effectiveExposureMultiplier: BigDecimal? = null,
+    /** 穿透產業分布之多單正曝險總額（不含反向避險部位） */
+    val totalLongSectorExposure: BigDecimal = BigDecimal.ZERO,
+    /** 穿透產業曝險分布（依金額由大到小） */
+    val sectorExposures: List<SectorExposureItem> = emptyList(),
+    /** 反向避險 ETF 之名目曝險金額（正值顯示） */
+    val inverseHedgeAmount: BigDecimal = BigDecimal.ZERO,
+    /** 重疊權值股實質曝險前三大 */
+    val topOverlapExposures: List<OverlapExposureItem> = emptyList(),
+    /** 缺乏成分資料的 ETF 檔數 */
+    val missingMetadataEtfCount: Int = 0,
     val findings: List<DiagnosticFinding>,
 )
 
@@ -200,17 +278,21 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
 
     /**
      * @param accountMetrics 目標帳戶與其指標（成對傳入，避免順序錯位）
+     * @param positions 多單與空單部位明細（提供時用於計算穿透產業、重疊權值股、實質曝險倍數與排除寬基 ETF 的集中度）
+     * @param profileResolver 資產屬性與 ETF 成分解析器
      */
     operator fun invoke(
         asOfDate: LocalDate,
         accountMetrics: List<Pair<Account, AccountMetrics>>,
-        concentration: ConcentrationSnapshot,
+        concentration: ConcentrationSnapshot = ConcentrationSnapshot(0, null, null, BigDecimal.ZERO, BigDecimal.ZERO),
         pledgeSummaries: List<PledgeLoanStatusSummary>,
         dividends: List<Dividend>,
         matches: List<TradeLotMatch>,
         snapshots: List<DailySnapshot> = emptyList(),
         cashFlows: List<CashFlow> = emptyList(),
         thresholds: DiagnosticThresholds = DiagnosticThresholds(),
+        positions: List<PortfolioPosition> = emptyList(),
+        profileResolver: AssetProfileResolver = AssetProfileResolver(),
     ): PortfolioFacts {
         val metrics = accountMetrics.map { it.second }
         val netAssetValue = metrics.sumOf { it.netAssetValue }
@@ -282,27 +364,43 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
             pledgeSummaries = pledgeSummaries,
         )
 
+        val lookThrough = computeLookThrough(
+            positions = positions,
+            netAssetValue = netAssetValue,
+            fallbackConcentration = concentration,
+            profileResolver = profileResolver,
+        )
+
         val findings = buildList {
-            addConcentrationFindings(concentration, thresholds)
+            addConcentrationFindings(lookThrough.concentration, thresholds)
+            addExposureMultiplierFinding(lookThrough.hasPositions, lookThrough.effectiveExposureMultiplier, thresholds)
+            addSectorConcentrationFinding(lookThrough.sectorExposures, lookThrough.totalLongSectorExposure, thresholds)
+            addOverlapExposureFinding(lookThrough.topOverlapExposures, thresholds)
+            if (lookThrough.missingMetadataEtfCount > 0) {
+                add(
+                    DiagnosticFinding(
+                        code = DiagnosticCode.METADATA_MISSING,
+                        severity = DiagnosticSeverity.INFO,
+                        value = null,
+                        count = lookThrough.missingMetadataEtfCount,
+                    ),
+                )
+            }
             addLeverageFinding(leverageRatioPercent, thresholds)
             addPledgeFindings(activeSummaries, pledgeStress, thresholds)
             addIncomeCoverageFinding(incomeCoverageRatio, thresholds)
             drawdown.maxDrawdownPercent?.let { maxDd ->
-                val severity = when {
-                    maxDd >= thresholds.drawdownDangerPercent -> DiagnosticSeverity.DANGER
-                    maxDd >= thresholds.drawdownWarningPercent -> DiagnosticSeverity.WARNING
-                    else -> DiagnosticSeverity.GOOD
-                }
+                val (severity, threshold) = classifyHigherRiskier(
+                    maxDd,
+                    thresholds.drawdownWarningPercent,
+                    thresholds.drawdownDangerPercent,
+                )
                 add(
                     DiagnosticFinding(
                         code = DiagnosticCode.MAX_DRAWDOWN,
                         severity = severity,
                         value = maxDd,
-                        threshold = if (severity == DiagnosticSeverity.DANGER) {
-                            thresholds.drawdownDangerPercent
-                        } else {
-                            thresholds.drawdownWarningPercent
-                        },
+                        threshold = threshold,
                         secondaryValue = drawdown.currentDrawdownPercent,
                         count = drawdown.sampleDays,
                     ),
@@ -339,7 +437,7 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
             totalReturnRatePercent = totalReturnRatePercent,
             unrealizedPnl = unrealizedPnl,
             realizedPnl = realizedPnl,
-            concentration = concentration,
+            concentration = lookThrough.concentration,
             ttmDividendIncome = ttmDividendIncome,
             estimatedAnnualInterest = estimatedAnnualInterest,
             incomeCoverageRatio = incomeCoverageRatio,
@@ -350,8 +448,240 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
             maxDrawdownPercent = drawdown.maxDrawdownPercent,
             currentDrawdownPercent = drawdown.currentDrawdownPercent,
             navSampleDays = drawdown.sampleDays,
+            effectiveExposureMultiplier = lookThrough.effectiveExposureMultiplier,
+            totalLongSectorExposure = lookThrough.totalLongSectorExposure,
+            sectorExposures = lookThrough.sectorExposures,
+            inverseHedgeAmount = lookThrough.inverseHedgeAmount,
+            topOverlapExposures = lookThrough.topOverlapExposures,
+            missingMetadataEtfCount = lookThrough.missingMetadataEtfCount,
             findings = findings,
         )
+    }
+
+    private data class LookThroughResult(
+        val hasPositions: Boolean,
+        val concentration: ConcentrationSnapshot,
+        val effectiveExposureMultiplier: BigDecimal?,
+        val totalLongSectorExposure: BigDecimal,
+        val sectorExposures: List<SectorExposureItem>,
+        val inverseHedgeAmount: BigDecimal,
+        val topOverlapExposures: List<OverlapExposureItem>,
+        val missingMetadataEtfCount: Int,
+    )
+
+    private fun computeLookThrough(
+        positions: List<PortfolioPosition>,
+        netAssetValue: BigDecimal,
+        fallbackConcentration: ConcentrationSnapshot,
+        profileResolver: AssetProfileResolver,
+    ): LookThroughResult {
+        val positive = positions.filter { it.marketValue.signum() > 0 }
+        if (positive.isEmpty()) {
+            return LookThroughResult(
+                hasPositions = false,
+                concentration = fallbackConcentration,
+                effectiveExposureMultiplier = null,
+                totalLongSectorExposure = BigDecimal.ZERO,
+                sectorExposures = emptyList(),
+                inverseHedgeAmount = BigDecimal.ZERO,
+                topOverlapExposures = emptyList(),
+                missingMetadataEtfCount = 0,
+            )
+        }
+
+        val displayNames = linkedMapOf<String, String>()
+        val aggregated = positive
+            .groupBy { AssetProfileResolver.normalize(it.symbol) to it.isShort }
+            .map { (key, list) ->
+                val (norm, isShort) = key
+                val name = list.firstNotNullOfOrNull { it.name.trim().takeIf(String::isNotEmpty) }
+                    ?: profileResolver.displayNameOrNull(norm)
+                    ?: ""
+                if (name.isNotEmpty()) displayNames.putIfAbsent(norm, name)
+                PortfolioPosition(
+                    symbol = norm,
+                    name = name,
+                    marketValue = list.fold(BigDecimal.ZERO) { acc, p -> acc.add(p.marketValue) },
+                    isShort = isShort,
+                )
+            }
+
+        val profiles = aggregated.map { it.symbol }.distinct().associateWith { profileResolver.resolve(it) }
+        profiles.forEach { (sym, p) ->
+            if (p.name.isNotEmpty()) displayNames.putIfAbsent(sym, p.name)
+        }
+
+        val missingMetadataEtfCount = profiles.values.count {
+            it.assetType == ResolvedAssetType.ETF && it.isDataInsufficient
+        }
+
+        // 1. 排除寬基 ETF 後之個股／主題集中度（分母維持多單總市值）
+        val longPositions = aggregated.filter { !it.isShort }
+        val totalLongMv = longPositions.fold(BigDecimal.ZERO) { acc, p -> acc.add(p.marketValue) }
+        val concentration = if (longPositions.isNotEmpty() && totalLongMv.signum() > 0) {
+            val nonBroadLongs = longPositions
+                .filter { profiles.getValue(it.symbol).etfScope != EtfScope.BROAD_EQUITY }
+                .sortedByDescending { it.marketValue }
+            val top1 = nonBroadLongs.firstOrNull()
+            val top1Ratio = top1?.marketValue
+                ?.multiply(FinancialConstants.HUNDRED)
+                ?.divide(totalLongMv, 2, RoundingMode.HALF_UP)
+                ?: BigDecimal.ZERO
+            val top3Mv = nonBroadLongs.take(3).fold(BigDecimal.ZERO) { acc, p -> acc.add(p.marketValue) }
+            val top3Ratio = top3Mv.multiply(FinancialConstants.HUNDRED)
+                .divide(totalLongMv, 2, RoundingMode.HALF_UP)
+            ConcentrationSnapshot(
+                holdingCount = longPositions.size,
+                top1Symbol = top1?.symbol,
+                top1Name = top1?.name,
+                top1RatioPercent = top1Ratio,
+                top3RatioPercent = top3Ratio,
+            )
+        } else {
+            ConcentrationSnapshot(0, null, null, BigDecimal.ZERO, BigDecimal.ZERO)
+        }
+
+        // 2. 穿透產業分布（僅計多單；反向 ETF 單獨列為反向避險，不併入產業）
+        val sectorRaw = linkedMapOf<String, BigDecimal>()
+        var totalLongSectorExposure = BigDecimal.ZERO
+        var inverseHedgeRaw = BigDecimal.ZERO
+        fun addSector(sector: String, amount: BigDecimal) {
+            if (amount.signum() > 0) {
+                sectorRaw[sector] = (sectorRaw[sector] ?: BigDecimal.ZERO).add(amount)
+            }
+        }
+
+        for (pos in longPositions) {
+            val profile = profiles.getValue(pos.symbol)
+            val multSign = profile.exposureMultiplier.signum()
+            if (multSign < 0) {
+                inverseHedgeRaw = inverseHedgeRaw.add(
+                    pos.marketValue.multiply(profile.exposureMultiplier.abs()),
+                )
+            } else if (multSign > 0) {
+                val expMv = pos.marketValue.multiply(profile.exposureMultiplier.abs())
+                totalLongSectorExposure = totalLongSectorExposure.add(expMv)
+                if (profile.assetType == ResolvedAssetType.STOCK) {
+                    addSector(profile.industryName ?: AssetProfileResolver.UNCLASSIFIED_SECTOR, expMv)
+                } else {
+                    when (profile.etfScope) {
+                        EtfScope.BOND -> addSector(AssetProfileResolver.BOND_SECTOR, expMv)
+                        EtfScope.COMMODITY -> addSector(AssetProfileResolver.COMMODITY_SECTOR, expMv)
+                        else -> {
+                            val weights = profile.sectorWeights
+                            val weightSum = weights.fold(BigDecimal.ZERO) { acc, w -> acc.add(w.weight) }
+                            if (weights.isEmpty() || weightSum.signum() <= 0) {
+                                addSector(AssetProfileResolver.UNCLASSIFIED_SECTOR, expMv)
+                            } else if (weightSum > BigDecimal.ONE) {
+                                weights.forEach { w ->
+                                    val share = expMv.multiply(w.weight)
+                                        .divide(weightSum, FinancialConstants.DIVISION_CONTEXT)
+                                    addSector(w.sector, share)
+                                }
+                            } else {
+                                weights.forEach { w -> addSector(w.sector, expMv.multiply(w.weight)) }
+                                val residual = BigDecimal.ONE.subtract(weightSum)
+                                if (residual > RESIDUAL_WEIGHT_EPSILON) {
+                                    addSector(AssetProfileResolver.UNCLASSIFIED_SECTOR, expMv.multiply(residual))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val sectorExposures = if (totalLongSectorExposure.signum() > 0) {
+            sectorRaw.entries
+                .map { (sector, rawAmount) ->
+                    SectorExposureItem(
+                        sector = sector,
+                        amount = rawAmount.setScale(0, RoundingMode.HALF_UP),
+                        ratioPercent = rawAmount.multiply(FinancialConstants.HUNDRED)
+                            .divide(totalLongSectorExposure, 2, RoundingMode.HALF_UP),
+                    )
+                }
+                .sortedByDescending { it.amount }
+        } else {
+            emptyList()
+        }
+
+        // 3. 重疊權值股實質曝險與 4. 實質市場曝險倍數（計入多單與空單）
+        val directExp = linkedMapOf<String, BigDecimal>()
+        val etfExp = linkedMapOf<String, BigDecimal>()
+        var netExposure = BigDecimal.ZERO
+
+        for (pos in aggregated) {
+            val profile = profiles.getValue(pos.symbol)
+            val dir = if (pos.isShort) BigDecimal.ONE.negate() else BigDecimal.ONE
+            val signedExp = pos.marketValue.multiply(profile.exposureMultiplier).multiply(dir)
+            netExposure = netExposure.add(signedExp)
+
+            if (profile.assetType == ResolvedAssetType.STOCK) {
+                directExp[pos.symbol] = (directExp[pos.symbol] ?: BigDecimal.ZERO).add(signedExp)
+            } else {
+                profile.topHoldings.forEach { holding ->
+                    val hSym = AssetProfileResolver.normalize(holding.holdingSymbol)
+                    val part = signedExp.multiply(holding.weight)
+                    etfExp[hSym] = (etfExp[hSym] ?: BigDecimal.ZERO).add(part)
+                }
+            }
+        }
+
+        val topOverlapExposures = if (etfExp.isNotEmpty()) {
+            etfExp.keys
+                .mapNotNull { sym ->
+                    val direct = directExp[sym] ?: BigDecimal.ZERO
+                    val etf = etfExp[sym] ?: BigDecimal.ZERO
+                    val total = direct.add(etf)
+                    if (total.signum() == 0) return@mapNotNull null
+                    val ratioOfNav = if (netAssetValue.signum() > 0) {
+                        total.abs().multiply(FinancialConstants.HUNDRED)
+                            .divide(netAssetValue, 2, RoundingMode.HALF_UP)
+                    } else {
+                        null
+                    }
+                    OverlapExposureItem(
+                        symbol = sym,
+                        name = displayNames[sym] ?: profileResolver.displayNameOrNull(sym) ?: "",
+                        directExposure = direct.setScale(0, RoundingMode.HALF_UP),
+                        etfExposure = etf.setScale(0, RoundingMode.HALF_UP),
+                        totalExposure = total.setScale(0, RoundingMode.HALF_UP),
+                        ratioOfNavPercent = ratioOfNav,
+                    )
+                }
+                .sortedByDescending { it.totalExposure.abs() }
+                .take(TOP_OVERLAP_COUNT)
+        } else {
+            emptyList()
+        }
+
+        val effectiveMultiplier = if (netAssetValue.signum() > 0) {
+            netExposure.divide(netAssetValue, 2, RoundingMode.HALF_UP)
+        } else {
+            null
+        }
+
+        return LookThroughResult(
+            hasPositions = true,
+            concentration = concentration,
+            effectiveExposureMultiplier = effectiveMultiplier,
+            totalLongSectorExposure = totalLongSectorExposure.setScale(0, RoundingMode.HALF_UP),
+            sectorExposures = sectorExposures,
+            inverseHedgeAmount = inverseHedgeRaw.setScale(0, RoundingMode.HALF_UP),
+            topOverlapExposures = topOverlapExposures,
+            missingMetadataEtfCount = missingMetadataEtfCount,
+        )
+    }
+
+    private fun classifyHigherRiskier(
+        value: BigDecimal,
+        warning: BigDecimal,
+        danger: BigDecimal,
+    ): Pair<DiagnosticSeverity, BigDecimal> = when {
+        value >= danger -> DiagnosticSeverity.DANGER to danger
+        value >= warning -> DiagnosticSeverity.WARNING to warning
+        else -> DiagnosticSeverity.GOOD to warning
     }
 
     private data class DrawdownResult(
@@ -465,24 +795,23 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
         thresholds: DiagnosticThresholds,
     ) {
         if (concentration.holdingCount == 0) return
-        val top1 = concentration.top1RatioPercent
-        val singleSeverity = when {
-            top1 >= thresholds.singleStockDangerPercent -> DiagnosticSeverity.DANGER
-            top1 >= thresholds.singleStockWarningPercent -> DiagnosticSeverity.WARNING
-            else -> DiagnosticSeverity.GOOD
+        if (concentration.top1Symbol != null) {
+            val top1 = concentration.top1RatioPercent
+            val (singleSeverity, threshold) = classifyHigherRiskier(
+                top1,
+                thresholds.singleStockWarningPercent,
+                thresholds.singleStockDangerPercent,
+            )
+            add(
+                DiagnosticFinding(
+                    code = DiagnosticCode.SINGLE_STOCK_CONCENTRATION,
+                    severity = singleSeverity,
+                    value = top1,
+                    threshold = threshold,
+                    subject = concentration.top1Symbol,
+                ),
+            )
         }
-        add(
-            DiagnosticFinding(
-                code = DiagnosticCode.SINGLE_STOCK_CONCENTRATION,
-                severity = singleSeverity,
-                value = top1,
-                threshold = when (singleSeverity) {
-                    DiagnosticSeverity.DANGER -> thresholds.singleStockDangerPercent
-                    else -> thresholds.singleStockWarningPercent
-                },
-                subject = concentration.top1Symbol,
-            ),
-        )
         // 持股不超過 3 檔時前三大必然為 100%，不另行判定
         if (concentration.holdingCount > 3 && concentration.top3RatioPercent >= thresholds.top3WarningPercent) {
             add(
@@ -496,26 +825,101 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
         }
     }
 
+    private fun MutableList<DiagnosticFinding>.addExposureMultiplierFinding(
+        hasPositions: Boolean,
+        effectiveExposureMultiplier: BigDecimal?,
+        thresholds: DiagnosticThresholds,
+    ) {
+        if (!hasPositions) return
+        if (effectiveExposureMultiplier == null) {
+            add(
+                DiagnosticFinding(
+                    code = DiagnosticCode.EXPOSURE_MULTIPLIER,
+                    severity = DiagnosticSeverity.DANGER,
+                    value = null,
+                    threshold = thresholds.exposureMultiplierDanger,
+                ),
+            )
+            return
+        }
+        val (severity, threshold) = classifyHigherRiskier(
+            effectiveExposureMultiplier.abs(),
+            thresholds.exposureMultiplierWarning,
+            thresholds.exposureMultiplierDanger,
+        )
+        add(
+            DiagnosticFinding(
+                code = DiagnosticCode.EXPOSURE_MULTIPLIER,
+                severity = severity,
+                value = effectiveExposureMultiplier,
+                threshold = threshold,
+            ),
+        )
+    }
+
+    private fun MutableList<DiagnosticFinding>.addSectorConcentrationFinding(
+        sectorExposures: List<SectorExposureItem>,
+        totalLongSectorExposure: BigDecimal,
+        thresholds: DiagnosticThresholds,
+    ) {
+        if (totalLongSectorExposure.signum() <= 0) return
+        val topClassified = sectorExposures.firstOrNull {
+            it.sector != AssetProfileResolver.UNCLASSIFIED_SECTOR
+        } ?: return
+        val (severity, threshold) = classifyHigherRiskier(
+            topClassified.ratioPercent,
+            thresholds.sectorConcentrationWarningPercent,
+            thresholds.sectorConcentrationDangerPercent,
+        )
+        add(
+            DiagnosticFinding(
+                code = DiagnosticCode.SECTOR_CONCENTRATION,
+                severity = severity,
+                value = topClassified.ratioPercent,
+                threshold = threshold,
+                subject = topClassified.sector,
+            ),
+        )
+    }
+
+    private fun MutableList<DiagnosticFinding>.addOverlapExposureFinding(
+        topOverlapExposures: List<OverlapExposureItem>,
+        thresholds: DiagnosticThresholds,
+    ) {
+        val top = topOverlapExposures.firstOrNull() ?: return
+        val ratio = top.ratioOfNavPercent ?: return
+        val (severity, threshold) = classifyHigherRiskier(
+            ratio,
+            thresholds.overlapExposureWarningPercent,
+            thresholds.overlapExposureDangerPercent,
+        )
+        add(
+            DiagnosticFinding(
+                code = DiagnosticCode.OVERLAP_EXPOSURE,
+                severity = severity,
+                value = ratio,
+                threshold = threshold,
+                subject = "${top.symbol} ${top.name}".trim(),
+            ),
+        )
+    }
+
     private fun MutableList<DiagnosticFinding>.addLeverageFinding(
         leverageRatioPercent: BigDecimal?,
         thresholds: DiagnosticThresholds,
     ) {
         if (leverageRatioPercent == null) return
-        val severity = when {
-            leverageRatioPercent >= thresholds.leverageDangerPercent -> DiagnosticSeverity.DANGER
-            leverageRatioPercent >= thresholds.leverageWarningPercent -> DiagnosticSeverity.WARNING
-            else -> DiagnosticSeverity.GOOD
-        }
+        val (severity, threshold) = classifyHigherRiskier(
+            leverageRatioPercent,
+            thresholds.leverageWarningPercent,
+            thresholds.leverageDangerPercent,
+        )
         add(
             DiagnosticFinding(
                 code = DiagnosticCode.LEVERAGE,
                 severity = severity,
                 value = leverageRatioPercent,
-                threshold = if (severity == DiagnosticSeverity.DANGER) {
-                    thresholds.leverageDangerPercent
-                } else {
-                    thresholds.leverageWarningPercent
-                },
+                threshold = threshold,
             ),
         )
     }
@@ -610,6 +1014,11 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
     companion object {
         /** 計算最大回撤所需的最少淨值快照日數（約一個月交易日） */
         const val MIN_DRAWDOWN_SAMPLES: Int = 20
+
+        /** 重疊權值股實質曝險顯示上限 */
+        const val TOP_OVERLAP_COUNT: Int = 3
+
+        private val RESIDUAL_WEIGHT_EPSILON = BigDecimal("0.0001")
 
         /** 壓力測試情境跌幅（%） */
         val STRESS_DROPS_PERCENT: List<BigDecimal> = listOf(

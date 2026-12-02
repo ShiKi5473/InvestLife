@@ -1,6 +1,7 @@
 package tw.com.investlife.domain.repository
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import tw.com.investlife.domain.model.BundleFileState
 import tw.com.investlife.domain.model.EtfSectorWeight
 import tw.com.investlife.domain.model.EtfTopHolding
@@ -33,6 +34,8 @@ interface MarketBundleRepository {
 
     suspend fun getAllFileStates(): Map<String, BundleFileState>
     suspend fun upsertFileState(state: BundleFileState)
+
+    fun observeBundleRevision(): Flow<Long> = flowOf(0L)
 
     suspend fun loadTradingCalendar(): TradingCalendar {
         val holidays = getAllHolidays()

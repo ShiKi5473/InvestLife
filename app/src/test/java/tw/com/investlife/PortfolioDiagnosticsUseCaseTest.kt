@@ -5,19 +5,30 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tw.com.investlife.domain.analytics.AssetProfileResolver
 import tw.com.investlife.domain.analytics.ConcentrationSnapshot
 import tw.com.investlife.domain.analytics.DiagnosticCode
 import tw.com.investlife.domain.analytics.DiagnosticFinding
 import tw.com.investlife.domain.analytics.DiagnosticSeverity
 import tw.com.investlife.domain.analytics.DiagnosticThresholds
+import tw.com.investlife.domain.analytics.DonutDimension
+import tw.com.investlife.domain.analytics.EtfScope
+import tw.com.investlife.domain.analytics.HoldingTrendScope
+import tw.com.investlife.domain.analytics.AnalyticsPeriod
+import tw.com.investlife.domain.analytics.PortfolioAnalyticsCalculator
 import tw.com.investlife.domain.analytics.PortfolioDiagnosticsUseCase
 import tw.com.investlife.domain.analytics.PortfolioFacts
+import tw.com.investlife.domain.analytics.PortfolioPosition
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AccountMetrics
+import tw.com.investlife.domain.model.AdjustedHoldingSummary
 import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.model.DailySnapshot
 import tw.com.investlife.domain.model.Dividend
+import tw.com.investlife.domain.model.EtfSectorWeight
+import tw.com.investlife.domain.model.EtfTopHolding
+import tw.com.investlife.domain.model.MarketMetadata
 import tw.com.investlife.domain.model.PledgeCollateral
 import tw.com.investlife.domain.model.PledgeCollateralSource
 import tw.com.investlife.domain.model.PledgeLoan
@@ -26,6 +37,7 @@ import tw.com.investlife.domain.model.PledgeLoanEventType
 import tw.com.investlife.domain.model.PledgeLoanType
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.TradeLotMatch
+import tw.com.investlife.domain.model.UserMetadataOverride
 import tw.com.investlife.domain.usecase.CalculatePledgeStatusUseCase
 import tw.com.investlife.domain.usecase.PledgeLoanStatusSummary
 import java.math.BigDecimal
@@ -357,7 +369,289 @@ class PortfolioDiagnosticsUseCaseTest {
         )
         assertFalse(DiagnosticThresholds(incomeCoverageDangerRatio = BigDecimal.ZERO).isValid())
         assertFalse(DiagnosticThresholds(drawdownDangerPercent = BigDecimal("120")).isValid())
+        // 曝險倍數不受 100 上限限制；穿透產業與重疊曝險仍受 100% 限制
+        assertTrue(
+            DiagnosticThresholds(
+                exposureMultiplierWarning = BigDecimal("2.5"),
+                exposureMultiplierDanger = BigDecimal("150"),
+            ).isValid(),
+        )
+        assertFalse(DiagnosticThresholds(exposureMultiplierWarning = BigDecimal("2.5"), exposureMultiplierDanger = BigDecimal("2.0")).isValid())
+        assertFalse(DiagnosticThresholds(sectorConcentrationDangerPercent = BigDecimal("105")).isValid())
+        assertFalse(DiagnosticThresholds(overlapExposureDangerPercent = BigDecimal("110")).isValid())
     }
+
+    // ---------- 穿透式健檢與實質曝險倍數 ----------
+
+    @Test
+    fun exposureMultiplier_leveragedEtfWithCashAndFullLeverage_calculatesCorrectly() {
+        val resolver = baseResolver()
+        // 50% 正 2（00685L，乘數 2，市值 500,000）+ 50% 現金（淨資產 1,000,000）→ 1.00 倍 GOOD
+        val halfCash = runWithPositions(
+            nav = "1000000",
+            positions = listOf(PortfolioPosition("00685L", "群益臺灣加權正2", BigDecimal("500000"))),
+            resolver = resolver,
+        )
+        assertEquals(0, BigDecimal("1.00").compareTo(halfCash.effectiveExposureMultiplier))
+        assertEquals(DiagnosticSeverity.GOOD, halfCash.finding(DiagnosticCode.EXPOSURE_MULTIPLIER).severity)
+
+        // 100% 正 2（市值 1,000,000 / 淨資產 1,000,000 × 2）→ 2.00 倍 DANGER
+        val fullPos2 = runWithPositions(
+            nav = "1000000",
+            positions = listOf(PortfolioPosition("00685L", "群益臺灣加權正2", BigDecimal("1000000"))),
+            resolver = resolver,
+        )
+        assertEquals(0, BigDecimal("2.00").compareTo(fullPos2.effectiveExposureMultiplier))
+        assertEquals(DiagnosticSeverity.DANGER, fullPos2.finding(DiagnosticCode.EXPOSURE_MULTIPLIER).severity)
+    }
+
+    @Test
+    fun exposureMultiplier_withMarginShortAndZeroNav_usesNetAssetValueDenominator() {
+        val resolver = baseResolver()
+        // 融資情境：2330 市值 1,600,000、負債 600,000、淨資產 1,000,000 → 1,600,000 / 1,000,000 = 1.60 倍 WARNING
+        val marginFacts = runWithPositions(
+            nav = "1000000",
+            liabilities = "600000",
+            marginOutstanding = "600000",
+            positions = listOf(PortfolioPosition("2330", "台積電", BigDecimal("1600000"))),
+            resolver = resolver,
+        )
+        assertEquals(0, BigDecimal("1.60").compareTo(marginFacts.effectiveExposureMultiplier))
+        assertEquals(DiagnosticSeverity.WARNING, marginFacts.finding(DiagnosticCode.EXPOSURE_MULTIPLIER).severity)
+
+        // 含空單扣減：(1,000,000 - 300,000) / 1,000,000 = 0.70 倍
+        val longShortFacts = runWithPositions(
+            nav = "1000000",
+            positions = listOf(
+                PortfolioPosition("2330", "台積電", BigDecimal("1000000"), isShort = false),
+                PortfolioPosition("2317", "鴻海", BigDecimal("300000"), isShort = true),
+            ),
+            resolver = resolver,
+        )
+        assertEquals(0, BigDecimal("0.70").compareTo(longShortFacts.effectiveExposureMultiplier))
+
+        // 淨資產 ≤ 0 且持有部位 → 倍數為 null 且直接列為 DANGER
+        val zeroNavFacts = runWithPositions(
+            nav = "0",
+            liabilities = "500000",
+            positions = listOf(PortfolioPosition("2330", "台積電", BigDecimal("500000"))),
+            resolver = resolver,
+        )
+        assertNull(zeroNavFacts.effectiveExposureMultiplier)
+        val finding = zeroNavFacts.finding(DiagnosticCode.EXPOSURE_MULTIPLIER)
+        assertEquals(DiagnosticSeverity.DANGER, finding.severity)
+        assertNull(finding.value)
+    }
+
+    @Test
+    fun overlapExposure_combinesDirect2330And0050TopHoldingsUsingNavDenominator() {
+        val resolver = baseResolver()
+        // 淨資產 1,000,000：0050 市值 600,000（含 2330 50%、2317 10%、2454 5%）+ 直接持有 2330 200,000
+        // 2330 實質曝險 = 200,000 + 300,000 = 500,000 → 占淨資產 50.00% → DANGER
+        val facts = runWithPositions(
+            nav = "1000000",
+            positions = listOf(
+                PortfolioPosition("0050", "元大台灣50", BigDecimal("600000")),
+                PortfolioPosition("2330", "台積電", BigDecimal("200000")),
+            ),
+            resolver = resolver,
+        )
+
+        assertEquals(3, facts.topOverlapExposures.size)
+        val top1 = facts.topOverlapExposures.first()
+        assertEquals("2330", top1.symbol)
+        assertEquals(0, BigDecimal("200000").compareTo(top1.directExposure))
+        assertEquals(0, BigDecimal("300000").compareTo(top1.etfExposure))
+        assertEquals(0, BigDecimal("500000").compareTo(top1.totalExposure))
+        assertEquals(0, BigDecimal("50.00").compareTo(top1.ratioOfNavPercent))
+        assertEquals(DiagnosticSeverity.DANGER, facts.finding(DiagnosticCode.OVERLAP_EXPOSURE).severity)
+    }
+
+    @Test
+    fun proxyCycle_isTreatedAsNoProxy_andChainStopsAtOneHop() {
+        val resolver = AssetProfileResolver(
+            metadata = listOf(
+                meta("00901A", "ETF A", "ETF", etfScope = "OTHER", proxySymbol = "00902B"),
+                meta("00902B", "ETF B", "ETF", etfScope = "OTHER", proxySymbol = "00901A"),
+                meta("00903S", "Self", "ETF", etfScope = "OTHER", proxySymbol = "00903S"),
+                meta("00904X", "Hop1", "ETF", etfScope = "OTHER", proxySymbol = "00905Y"),
+                meta("00905Y", "Hop2", "ETF", etfScope = "BROAD_EQUITY", proxySymbol = "00906Z"),
+                meta("00906Z", "Hop3", "ETF", etfScope = "COMMODITY"),
+            ),
+            sectorWeights = listOf(
+                EtfSectorWeight("00905Y", "半導體", BigDecimal("1.0")),
+                EtfSectorWeight("00906Z", "黃金", BigDecimal("1.0")),
+            ),
+        )
+
+        val cycleA = resolver.resolve("00901A")
+        val selfLoop = resolver.resolve("00903S")
+        assertNull(cycleA.proxySymbol)
+        assertNull(selfLoop.proxySymbol)
+
+        // A → B → C 只解析一層（X → Y），不追蹤到 Z
+        val hop1 = resolver.resolve("00904X")
+        assertEquals("00905Y", hop1.proxySymbol)
+        assertEquals(EtfScope.BROAD_EQUITY, hop1.etfScope)
+        assertEquals("半導體", hop1.sectorWeights.single().sector)
+    }
+
+    @Test
+    fun missingMetadataEtf_fallsBackConservativelyToThematicSectorAndEmitsInfo() {
+        val resolver = baseResolver()
+        // 00999 無任何 metadata 與成分：etfScope 保守為 THEMATIC_SECTOR，計入集中度並歸入未分類
+        val facts = runWithPositions(
+            nav = "1000000",
+            positions = listOf(
+                PortfolioPosition("00999", "未知ETF", BigDecimal("600000")),
+                PortfolioPosition("2330", "台積電", BigDecimal("400000")),
+            ),
+            resolver = resolver,
+        )
+
+        assertEquals(1, facts.missingMetadataEtfCount)
+        assertEquals("00999", facts.concentration.top1Symbol)
+        assertEquals(0, BigDecimal("60.00").compareTo(facts.concentration.top1RatioPercent))
+        val info = facts.finding(DiagnosticCode.METADATA_MISSING)
+        assertEquals(DiagnosticSeverity.INFO, info.severity)
+        assertEquals(1, info.count)
+        val sectors = facts.sectorExposures.associateBy { it.sector }
+        assertEquals(0, BigDecimal("60.00").compareTo(sectors.getValue(AssetProfileResolver.UNCLASSIFIED_SECTOR).ratioPercent))
+    }
+
+    @Test
+    fun inverseEtf_excludedFromSectorBreakdownAndListedAsInverseHedge() {
+        val resolver = baseResolver()
+        val facts = runWithPositions(
+            nav = "1000000",
+            positions = listOf(
+                PortfolioPosition("2330", "台積電", BigDecimal("800000")),
+                PortfolioPosition("00632R", "元大台灣50反1", BigDecimal("200000")),
+            ),
+            resolver = resolver,
+        )
+
+        assertEquals(0, BigDecimal("200000").compareTo(facts.inverseHedgeAmount))
+        assertEquals(0, BigDecimal("800000").compareTo(facts.totalLongSectorExposure))
+        assertEquals(1, facts.sectorExposures.size)
+        assertEquals("半導體", facts.sectorExposures.single().sector)
+        assertEquals(0, BigDecimal("100.00").compareTo(facts.sectorExposures.single().ratioPercent))
+        // 實質曝險：(800,000×1 + 200,000×(-1)) ÷ 1,000,000 = 0.60
+        assertEquals(0, BigDecimal("0.60").compareTo(facts.effectiveExposureMultiplier))
+    }
+
+    @Test
+    fun concentration_excludesBroadEquityAndProxyBroadEtf_fromNumeratorButKeepsTotalLongDenominator() {
+        val resolver = baseResolver()
+        val facts = runWithPositions(
+            nav = "1000000",
+            positions = listOf(
+                PortfolioPosition("0050", "元大台灣50", BigDecimal("500000")),
+                PortfolioPosition("00685L", "群益臺灣加權正2", BigDecimal("200000")),
+                PortfolioPosition("2330", "台積電", BigDecimal("300000")),
+            ),
+            resolver = resolver,
+        )
+
+        // 0050 與代理為 0050 之 00685L 皆排除於集中度分子，分母維持多單總市值 1,000,000
+        assertEquals("2330", facts.concentration.top1Symbol)
+        assertEquals(0, BigDecimal("30.00").compareTo(facts.concentration.top1RatioPercent))
+        assertEquals(DiagnosticSeverity.WARNING, facts.finding(DiagnosticCode.SINGLE_STOCK_CONCENTRATION).severity)
+    }
+
+    @Test
+    fun userOverride_beatsMetadata_andDrivesHoldingsIndustryDonut() {
+        val resolver = AssetProfileResolver(
+            metadata = listOf(meta("2330", "台積電", "STOCK", industryName = "半導體")),
+            overrides = listOf(UserMetadataOverride(symbol = "2330", industryName = "晶圓代工")),
+        )
+        val holdings = listOf(
+            AdjustedHoldingSummary("2330", BigDecimal("1000"), BigDecimal("500"), BigDecimal("500000"), emptyList()),
+        )
+        val quotes = mapOf(
+            "2330" to StockQuote("2330", "台積電", "TSE", BigDecimal("600"), BigDecimal("600"), BigDecimal.ZERO, BigDecimal.ZERO),
+        )
+        val report = PortfolioAnalyticsCalculator().computeHoldingsAnalytics(
+            holdings = holdings,
+            transactions = emptyList(),
+            matches = emptyList(),
+            snapshots = emptyList(),
+            quotes = quotes,
+            trendScope = HoldingTrendScope.CURRENT_HELD,
+            selectedTrendSymbol = null,
+            trendPeriod = AnalyticsPeriod.MONTH,
+            donutDimension = DonutDimension.INDUSTRY,
+            today = today,
+            profileResolver = resolver,
+        )
+        assertEquals("晶圓代工", report.industryDistribution.single().label)
+        assertEquals("晶圓代工", report.donutSlices.single().symbol)
+        assertEquals(0, BigDecimal("600000").compareTo(report.donutTotal))
+    }
+
+    private fun baseResolver() = AssetProfileResolver(
+        metadata = listOf(
+            meta("2330", "台積電", "STOCK", industryName = "半導體"),
+            meta("2317", "鴻海", "STOCK", industryName = "AI與電子代工"),
+            meta("2454", "聯發科", "STOCK", industryName = "半導體"),
+            meta("0050", "元大台灣50", "ETF", etfScope = "BROAD_EQUITY"),
+            meta("00685L", "群益臺灣加權正2", "ETF", etfScope = "OTHER", multiplier = "2", proxySymbol = "0050"),
+            meta("00632R", "元大台灣50反1", "ETF", etfScope = "OTHER", multiplier = "-1", proxySymbol = "0050"),
+        ),
+        sectorWeights = listOf(
+            EtfSectorWeight("0050", "半導體", BigDecimal("0.60")),
+            EtfSectorWeight("0050", "AI與電子代工", BigDecimal("0.20")),
+            EtfSectorWeight("0050", "金融保險", BigDecimal("0.20")),
+        ),
+        topHoldings = listOf(
+            EtfTopHolding("0050", "2330", BigDecimal("0.50")),
+            EtfTopHolding("0050", "2317", BigDecimal("0.10")),
+            EtfTopHolding("0050", "2454", BigDecimal("0.05")),
+        ),
+    )
+
+    private fun meta(
+        symbol: String,
+        name: String,
+        assetType: String,
+        industryName: String? = null,
+        etfScope: String? = null,
+        multiplier: String = "1",
+        proxySymbol: String? = null,
+    ) = MarketMetadata(
+        symbol = symbol,
+        name = name,
+        exchange = "TSE",
+        assetType = assetType,
+        industryName = industryName,
+        etfScope = etfScope,
+        exposureMultiplier = BigDecimal(multiplier),
+        proxySymbol = proxySymbol,
+        updatedAtEpochMillis = 1_000L,
+    )
+
+    private fun runWithPositions(
+        nav: String,
+        liabilities: String = "0",
+        marginOutstanding: String = "0",
+        positions: List<PortfolioPosition>,
+        resolver: AssetProfileResolver,
+    ): PortfolioFacts = diagnose(
+        asOfDate = today,
+        accountMetrics = listOf(
+            account to metrics(
+                nav = nav,
+                invested = nav,
+                liabilities = liabilities,
+                marginOutstanding = marginOutstanding,
+            ),
+        ),
+        pledgeSummaries = emptyList(),
+        dividends = emptyList(),
+        matches = emptyList(),
+        positions = positions,
+        profileResolver = resolver,
+    )
 
     // ---------- helpers ----------
 

@@ -259,11 +259,14 @@ class CalculateAccountMetricsUseCase @Inject constructor(
         }
 
         var stockMarketValue = BigDecimal.ZERO
+        var longMarketValue = BigDecimal.ZERO
+        var shortMarketValue = BigDecimal.ZERO
         var unrealizedPnl = BigDecimal.ZERO
 
         for (holding in longHoldings) {
             val price = currentPrices[holding.stockSymbol] ?: holding.averageUnitCost.max(BigDecimal.ZERO)
             val marketValue = holding.totalShares.multiply(price).setScale(0, RoundingMode.HALF_UP)
+            longMarketValue = longMarketValue.add(marketValue)
             stockMarketValue = stockMarketValue.add(marketValue)
 
             val estCloseCost = if (holding.totalShares > BigDecimal.ZERO && price > BigDecimal.ZERO) {
@@ -289,6 +292,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
         for (shortHolding in shortHoldings) {
             val price = currentPrices[shortHolding.stockSymbol] ?: shortHolding.averageUnitCost.max(BigDecimal.ZERO)
             val shortLiability = shortHolding.totalShares.multiply(price).setScale(0, RoundingMode.HALF_UP)
+            shortMarketValue = shortMarketValue.add(shortLiability)
             stockMarketValue = stockMarketValue.subtract(shortLiability)
 
             val estCoverCost = if (shortHolding.totalShares > BigDecimal.ZERO && price > BigDecimal.ZERO) {
@@ -374,6 +378,8 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             totalLiabilities = totalLiabilities,
             loanInterestPaid = loanInterestPaid,
             netAssetValue = netAssetValue,
+            longMarketValue = longMarketValue,
+            shortMarketValue = shortMarketValue,
         )
     }
 }

@@ -337,6 +337,16 @@ fun AnalyticsScreen(
                         item(key = "health_overview_card", contentType = "HealthOverview") {
                             HealthOverviewCard(facts = facts, isPrivacyMode = uiState.isPrivacyMode)
                         }
+                        if (facts.sectorExposures.isNotEmpty() || facts.inverseHedgeAmount.signum() > 0) {
+                            item(key = "health_lookthrough_sector_card", contentType = "HealthLookThroughSector") {
+                                LookThroughSectorCard(facts = facts, isPrivacyMode = uiState.isPrivacyMode)
+                            }
+                        }
+                        if (facts.topOverlapExposures.isNotEmpty()) {
+                            item(key = "health_overlap_exposure_card", contentType = "HealthOverlapExposure") {
+                                OverlapExposureCard(facts = facts, isPrivacyMode = uiState.isPrivacyMode)
+                            }
+                        }
                         if (facts.pledgeStress.isNotEmpty()) {
                             item(key = "health_pledge_stress_card", contentType = "HealthPledgeStress") {
                                 PledgeStressCard(

@@ -705,6 +705,9 @@ private class FakeMarketBundleDao : MarketBundleDao {
     private val fileStates = linkedMapOf<String, BundleFileStateEntity>()
 
     override suspend fun getAllMetadata(): List<MarketMetadataEntity> = metadata.values.toList()
+    override fun observeMetadataRevision(): Flow<Long> = MutableStateFlow(0L)
+    override fun observeUserOverrides(): Flow<List<UserMetadataOverrideEntity>> =
+        MutableStateFlow(overrides.values.toList())
     override suspend fun getMetadataBySymbols(symbols: List<String>): List<MarketMetadataEntity> =
         symbols.mapNotNull { metadata[it] }
     override suspend fun upsertMetadata(items: List<MarketMetadataEntity>) {

@@ -60,6 +60,7 @@ enum class DonutDimension(val label: String) {
     COST("成本"),
     PROFIT("獲利"),
     LOSS("虧損"),
+    INDUSTRY("產業"),
 }
 
 @Immutable
@@ -163,9 +164,9 @@ object TaiwanAssetClassifier {
     }
 
     /**
-     * 台股個股產業分類（自動排除 ETF 與債券）
+     * 舊版寫死個股產業對照表（供未同步外部資料包時退回使用；未命中回傳 null）
      */
-    fun classifyIndustry(stockSymbol: String): String? {
+    internal fun legacyIndustryOrNull(stockSymbol: String): String? {
         if (classifyCategory(stockSymbol) != AssetCategory.STOCK) return null
         return when (stockSymbol.trim().uppercase()) {
             "2330", "2303", "2454", "3711", "3034", "2379", "5347", "6488", "3443" -> "半導體"
@@ -175,8 +176,16 @@ object TaiwanAssetClassifier {
             "2603", "2609", "2615", "2618", "2610" -> "航運交通"
             "1301", "1303", "1326", "2002", "1101", "1216" -> "傳產權值"
             "2412", "3045", "4904" -> "電信網路"
-            else -> "其他個股"
+            else -> null
         }
+    }
+
+    /**
+     * 台股個股產業分類（自動排除 ETF 與債券）
+     */
+    fun classifyIndustry(stockSymbol: String): String? {
+        if (classifyCategory(stockSymbol) != AssetCategory.STOCK) return null
+        return legacyIndustryOrNull(stockSymbol) ?: "其他個股"
     }
 }
 
@@ -346,6 +355,7 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
         allLots: List<InventoryLot> = emptyList(),
         splits: List<StockSplit> = emptyList(),
         historicalCloses: List<HistoricalClose> = emptyList(),
+        profileResolver: AssetProfileResolver = AssetProfileResolver(),
     ): HoldingsAnalyticsReport {
         val nameBySymbol = buildMap<String, String> {
             transactions.forEach { put(it.stockSymbol, it.stockName) }
@@ -370,11 +380,16 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
             val marketValue = summary.totalShares.multiply(price).setScale(0, RoundingMode.HALF_UP)
             val pnl = marketValue.subtract(summary.totalCostBasis)
             val todayPnl = summary.totalShares.multiply(dailyChange).setScale(0, RoundingMode.HALF_UP)
+            val profile = profileResolver.resolve(summary.stockSymbol)
             HoldingEval(
                 symbol = summary.stockSymbol,
                 name = nameBySymbol[summary.stockSymbol].orEmpty(),
-                category = TaiwanAssetClassifier.classifyCategory(summary.stockSymbol),
-                industry = TaiwanAssetClassifier.classifyIndustry(summary.stockSymbol),
+                category = profile.toAssetCategory(),
+                industry = if (profile.assetType == ResolvedAssetType.STOCK) {
+                    profile.industryName ?: "其他個股"
+                } else {
+                    null
+                },
                 marketValue = marketValue,
                 costBasis = summary.totalCostBasis,
                 unrealizedPnl = pnl,
@@ -467,6 +482,8 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
                 .map { Triple(it.symbol, it.name, it.unrealizedPnl) }
             DonutDimension.LOSS -> evals.filter { it.unrealizedPnl < BigDecimal.ZERO }
                 .map { Triple(it.symbol, it.name, it.unrealizedPnl.abs()) }
+            DonutDimension.INDUSTRY -> industryDistribution.filter { it.amount > BigDecimal.ZERO }
+                .map { Triple(it.label, "", it.amount) }
         }.sortedByDescending { it.third }
 
         val donutTotal = rawSlices.fold(BigDecimal.ZERO) { acc, item -> acc.add(item.third) }

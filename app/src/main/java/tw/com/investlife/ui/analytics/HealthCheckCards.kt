@@ -31,13 +31,16 @@ import tw.com.investlife.domain.analytics.ConcentrationSnapshot
 import tw.com.investlife.domain.analytics.DiagnosticCode
 import tw.com.investlife.domain.analytics.DiagnosticFinding
 import tw.com.investlife.domain.analytics.DiagnosticSeverity
+import tw.com.investlife.domain.analytics.DonutSliceData
 import tw.com.investlife.domain.analytics.PledgeStressResult
 import tw.com.investlife.domain.analytics.PortfolioDiagnosticsUseCase
 import tw.com.investlife.domain.analytics.PortfolioFacts
+import tw.com.investlife.ui.analytics.charts.HoldingsDonutChart
 import tw.com.investlife.ui.components.BadgeTone
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
+import tw.com.investlife.ui.components.SHORT_PRIVACY_MASK
 import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.math.BigDecimal
@@ -152,6 +155,11 @@ internal fun HealthOverviewCard(
             value = facts.leverageRatioPercent?.let { "${it.formatFinancial(scale = 1)}%" }
                 ?: stringResource(R.string.health_value_unavailable),
         )
+        ValueRow(
+            label = stringResource(R.string.health_overview_exposure_multiplier),
+            value = facts.effectiveExposureMultiplier?.let { "${it.formatFinancial(scale = 2)} ×" }
+                ?: stringResource(R.string.health_value_unavailable),
+        )
         AmountRow(stringResource(R.string.health_overview_unrealized), facts.unrealizedPnl, isPrivacyMode, trend = true)
         AmountRow(stringResource(R.string.health_overview_realized), facts.realizedPnl, isPrivacyMode, trend = true)
         ValueRow(
@@ -247,6 +255,118 @@ internal fun IncomeCoverageCard(
             value = facts.incomeCoverageRatio?.let { "${it.formatFinancial(scale = 2)} ×" }
                 ?: stringResource(R.string.health_value_unavailable),
         )
+    }
+}
+
+/**
+ * 穿透產業曝險分布卡：將直接持股與 ETF 成分依槓桿乘數加權拆解為產業占比，反向避險另行標示。
+ */
+@Composable
+internal fun LookThroughSectorCard(
+    facts: PortfolioFacts,
+    isPrivacyMode: Boolean,
+) {
+    val colors = InvestLifeTheme.colors
+    val slices = remember(facts.sectorExposures) {
+        facts.sectorExposures.mapIndexed { idx, item ->
+            DonutSliceData(
+                symbol = item.sector,
+                name = "",
+                value = item.amount,
+                ratioPercent = item.ratioPercent,
+                colorIndex = idx,
+            )
+        }
+    }
+    MetricCard(title = stringResource(R.string.health_lookthrough_sector_card_title)) {
+        Text(
+            text = stringResource(R.string.health_lookthrough_sector_note),
+            style = InvestLifeTheme.financialTypography.secondaryLabel,
+            color = colors.textSecondary,
+        )
+        if (slices.isNotEmpty() && facts.totalLongSectorExposure.signum() > 0) {
+            HoldingsDonutChart(
+                slices = slices,
+                totalAmount = facts.totalLongSectorExposure,
+                dimensionLabel = stringResource(R.string.health_lookthrough_total_exposure),
+                isPrivacyMode = isPrivacyMode,
+                selectionKey = facts.asOfDate,
+            )
+        }
+        if (facts.inverseHedgeAmount.signum() > 0) {
+            HorizontalDivider(color = colors.cardBorder)
+            AmountRow(
+                label = stringResource(R.string.health_lookthrough_inverse_hedge),
+                amount = facts.inverseHedgeAmount,
+                isPrivacyMode = isPrivacyMode,
+            )
+        }
+    }
+}
+
+/**
+ * 重疊權值股實質曝險卡：顯示直接持股與各檔 ETF 穿透合計曝險前三大。
+ */
+@Composable
+internal fun OverlapExposureCard(
+    facts: PortfolioFacts,
+    isPrivacyMode: Boolean,
+) {
+    val colors = InvestLifeTheme.colors
+    MetricCard(title = stringResource(R.string.health_overlap_card_title)) {
+        Text(
+            text = stringResource(R.string.health_lookthrough_sector_note),
+            style = InvestLifeTheme.financialTypography.secondaryLabel,
+            color = colors.textSecondary,
+        )
+        facts.topOverlapExposures.forEachIndexed { index, item ->
+            if (index > 0) HorizontalDivider(color = colors.cardBorder)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${index + 1}. ${item.symbol} ${item.name}".trim(),
+                    style = InvestLifeTheme.financialTypography.listValue,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                PrivacyMaskableText(
+                    amount = item.totalExposure,
+                    style = InvestLifeTheme.financialTypography.listValue,
+                    isMasked = isPrivacyMode,
+                    prefix = "NT$ ",
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val directStr = if (isPrivacyMode) SHORT_PRIVACY_MASK else "NT$ ${item.directExposure.formatFinancial()}"
+                val etfStr = if (isPrivacyMode) SHORT_PRIVACY_MASK else "NT$ ${item.etfExposure.formatFinancial()}"
+                Text(
+                    text = stringResource(R.string.health_overlap_direct_label, directStr) +
+                        " · " +
+                        stringResource(R.string.health_overlap_etf_label, etfStr),
+                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = item.ratioOfNavPercent?.let {
+                        stringResource(R.string.health_overlap_nav_ratio, it.formatFinancial(scale = 1))
+                    } ?: stringResource(R.string.health_value_unavailable),
+                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                    color = colors.textPrimary,
+                )
+            }
+        }
     }
 }
 
@@ -355,6 +475,10 @@ private fun findingTitle(code: DiagnosticCode): String = stringResource(
         DiagnosticCode.TOTAL_RETURN -> R.string.health_total_return_title
         DiagnosticCode.TRADING_BEHAVIOR -> R.string.health_trading_title
         DiagnosticCode.MAX_DRAWDOWN -> R.string.health_drawdown_title
+        DiagnosticCode.EXPOSURE_MULTIPLIER -> R.string.health_exposure_multiplier_title
+        DiagnosticCode.SECTOR_CONCENTRATION -> R.string.health_sector_concentration_title
+        DiagnosticCode.OVERLAP_EXPOSURE -> R.string.health_overlap_exposure_title
+        DiagnosticCode.METADATA_MISSING -> R.string.health_metadata_missing_title
     },
 )
 
@@ -405,6 +529,22 @@ private fun findingDescription(finding: DiagnosticFinding): String {
                 threshold,
                 finding.count ?: 0,
             )
+        DiagnosticCode.EXPOSURE_MULTIPLIER ->
+            if (finding.value == null) {
+                stringResource(R.string.health_exposure_multiplier_invalid_nav_desc)
+            } else {
+                stringResource(
+                    R.string.health_exposure_multiplier_desc,
+                    finding.value.formatFinancial(scale = 2),
+                    finding.threshold?.formatFinancial(scale = 1).orEmpty(),
+                )
+            }
+        DiagnosticCode.SECTOR_CONCENTRATION ->
+            stringResource(R.string.health_sector_concentration_desc, subject, value, threshold)
+        DiagnosticCode.OVERLAP_EXPOSURE ->
+            stringResource(R.string.health_overlap_exposure_desc, subject, value, threshold)
+        DiagnosticCode.METADATA_MISSING ->
+            stringResource(R.string.health_metadata_missing_desc, finding.count ?: 0)
     }
 }
 

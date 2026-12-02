@@ -281,6 +281,8 @@ class CalculateAccountMetricsUseCaseTest {
         assertEquals(BigDecimal("459961"), openMetrics.cashBalance)
         assertEquals(BigDecimal("60000"), openMetrics.marginLoanOutstanding)
         assertEquals(BigDecimal("499961"), openMetrics.netAssetValue)
+        assertEquals(BigDecimal("100000"), openMetrics.longMarketValue)
+        assertEquals(BigDecimal.ZERO, openMetrics.shortMarketValue)
 
         // 100 天後融資賣出 @ 120 -> fee=47, tax=360, sellNet=119,593, 還款=60,000, 利息=floor(60000*0.0625*100/365)=1027
         val sellResult = executeTrade(
@@ -343,6 +345,8 @@ class CalculateAccountMetricsUseCaseTest {
         assertEquals(BigDecimal("189661"), openMetrics.shortCollateralReceivable)
         // M6: 空單市值為 -95,000，stockCostBasis 為 -99,661（兩者差額 = +4,661 未含回補費用之未實現獲利）
         assertEquals(BigDecimal("-95000"), openMetrics.stockMarketValue)
+        assertEquals(BigDecimal.ZERO, openMetrics.longMarketValue)
+        assertEquals(BigDecimal("95000"), openMetrics.shortMarketValue)
         assertEquals(BigDecimal("-99661"), openMetrics.stockCostBasis)
         assertEquals(BigDecimal("4661"), openMetrics.stockMarketValue.subtract(openMetrics.stockCostBasis))
 

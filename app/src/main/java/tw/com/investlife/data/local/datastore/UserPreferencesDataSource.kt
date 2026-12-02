@@ -11,9 +11,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.model.AppPreferences
-import java.math.BigDecimal
 import tw.com.investlife.domain.model.FeeRoundingMode
+import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.ThemeMode
+import java.math.BigDecimal
 import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -62,32 +63,104 @@ class UserPreferencesDataSource @Inject constructor(
         val DIAG_INCOME_COVERAGE_DANGER = stringPreferencesKey("diag_income_coverage_danger")
         val DIAG_DRAWDOWN_WARNING = stringPreferencesKey("diag_drawdown_warning")
         val DIAG_DRAWDOWN_DANGER = stringPreferencesKey("diag_drawdown_danger")
+        val DIAG_EXPOSURE_MULTIPLIER_WARNING = stringPreferencesKey("diag_exposure_multiplier_warning")
+        val DIAG_EXPOSURE_MULTIPLIER_DANGER = stringPreferencesKey("diag_exposure_multiplier_danger")
+        val DIAG_SECTOR_CONCENTRATION_WARNING = stringPreferencesKey("diag_sector_concentration_warning")
+        val DIAG_SECTOR_CONCENTRATION_DANGER = stringPreferencesKey("diag_sector_concentration_danger")
+        val DIAG_OVERLAP_EXPOSURE_WARNING = stringPreferencesKey("diag_overlap_exposure_warning")
+        val DIAG_OVERLAP_EXPOSURE_DANGER = stringPreferencesKey("diag_overlap_exposure_danger")
+    }
+
+    private fun readPair(
+        prefs: Preferences,
+        warnKey: Preferences.Key<String>,
+        dangerKey: Preferences.Key<String>,
+        defaultWarn: BigDecimal,
+        defaultDanger: BigDecimal,
+        higherIsRiskier: Boolean,
+        maxValue: BigDecimal? = null,
+    ): Pair<BigDecimal, BigDecimal> {
+        val warn = prefs[warnKey]?.toBigDecimalOrNull() ?: defaultWarn
+        val danger = prefs[dangerKey]?.toBigDecimalOrNull() ?: defaultDanger
+        val positiveOk = warn.signum() > 0 && danger.signum() > 0
+        val capOk = maxValue == null || (warn <= maxValue && danger <= maxValue)
+        val orderOk = if (higherIsRiskier) warn < danger else danger < warn
+        return if (positiveOk && capOk && orderOk) warn to danger else defaultWarn to defaultDanger
+    }
+
+    private fun readSingle(
+        prefs: Preferences,
+        key: Preferences.Key<String>,
+        defaultVal: BigDecimal,
+        maxValue: BigDecimal? = null,
+    ): BigDecimal {
+        val value = prefs[key]?.toBigDecimalOrNull() ?: defaultVal
+        val ok = value.signum() > 0 && (maxValue == null || value <= maxValue)
+        return if (ok) value else defaultVal
     }
 
     private fun readThresholds(prefs: Preferences): DiagnosticThresholds {
-        val defaults = DiagnosticThresholds()
-        fun read(key: Preferences.Key<String>, fallback: BigDecimal): BigDecimal =
-            prefs[key]?.toBigDecimalOrNull() ?: fallback
-
-        val stored = DiagnosticThresholds(
-            singleStockWarningPercent = read(Keys.DIAG_SINGLE_STOCK_WARNING, defaults.singleStockWarningPercent),
-            singleStockDangerPercent = read(Keys.DIAG_SINGLE_STOCK_DANGER, defaults.singleStockDangerPercent),
-            top3WarningPercent = read(Keys.DIAG_TOP3_WARNING, defaults.top3WarningPercent),
-            leverageWarningPercent = read(Keys.DIAG_LEVERAGE_WARNING, defaults.leverageWarningPercent),
-            leverageDangerPercent = read(Keys.DIAG_LEVERAGE_DANGER, defaults.leverageDangerPercent),
-            pledgeStressWarningDropPercent =
-                read(Keys.DIAG_PLEDGE_STRESS_WARNING_DROP, defaults.pledgeStressWarningDropPercent),
-            pledgeStressDangerDropPercent =
-                read(Keys.DIAG_PLEDGE_STRESS_DANGER_DROP, defaults.pledgeStressDangerDropPercent),
-            incomeCoverageWarningRatio =
-                read(Keys.DIAG_INCOME_COVERAGE_WARNING, defaults.incomeCoverageWarningRatio),
-            incomeCoverageDangerRatio =
-                read(Keys.DIAG_INCOME_COVERAGE_DANGER, defaults.incomeCoverageDangerRatio),
-            drawdownWarningPercent = read(Keys.DIAG_DRAWDOWN_WARNING, defaults.drawdownWarningPercent),
-            drawdownDangerPercent = read(Keys.DIAG_DRAWDOWN_DANGER, defaults.drawdownDangerPercent),
+        val d = DiagnosticThresholds()
+        val (singleWarn, singleDanger) = readPair(
+            prefs, Keys.DIAG_SINGLE_STOCK_WARNING, Keys.DIAG_SINGLE_STOCK_DANGER,
+            d.singleStockWarningPercent, d.singleStockDangerPercent,
+            higherIsRiskier = true, maxValue = FinancialConstants.HUNDRED,
         )
-        // 儲存值組合不合理時（例如檔案被手動修改）整組退回預設值
-        return if (stored.isValid()) stored else defaults
+        val top3Warn = readSingle(prefs, Keys.DIAG_TOP3_WARNING, d.top3WarningPercent, maxValue = FinancialConstants.HUNDRED)
+        val (leverageWarn, leverageDanger) = readPair(
+            prefs, Keys.DIAG_LEVERAGE_WARNING, Keys.DIAG_LEVERAGE_DANGER,
+            d.leverageWarningPercent, d.leverageDangerPercent,
+            higherIsRiskier = true,
+        )
+        val (pledgeWarn, pledgeDanger) = readPair(
+            prefs, Keys.DIAG_PLEDGE_STRESS_WARNING_DROP, Keys.DIAG_PLEDGE_STRESS_DANGER_DROP,
+            d.pledgeStressWarningDropPercent, d.pledgeStressDangerDropPercent,
+            higherIsRiskier = false, maxValue = FinancialConstants.HUNDRED,
+        )
+        val (incomeWarn, incomeDanger) = readPair(
+            prefs, Keys.DIAG_INCOME_COVERAGE_WARNING, Keys.DIAG_INCOME_COVERAGE_DANGER,
+            d.incomeCoverageWarningRatio, d.incomeCoverageDangerRatio,
+            higherIsRiskier = false,
+        )
+        val (drawdownWarn, drawdownDanger) = readPair(
+            prefs, Keys.DIAG_DRAWDOWN_WARNING, Keys.DIAG_DRAWDOWN_DANGER,
+            d.drawdownWarningPercent, d.drawdownDangerPercent,
+            higherIsRiskier = true, maxValue = FinancialConstants.HUNDRED,
+        )
+        val (exposureWarn, exposureDanger) = readPair(
+            prefs, Keys.DIAG_EXPOSURE_MULTIPLIER_WARNING, Keys.DIAG_EXPOSURE_MULTIPLIER_DANGER,
+            d.exposureMultiplierWarning, d.exposureMultiplierDanger,
+            higherIsRiskier = true,
+        )
+        val (sectorWarn, sectorDanger) = readPair(
+            prefs, Keys.DIAG_SECTOR_CONCENTRATION_WARNING, Keys.DIAG_SECTOR_CONCENTRATION_DANGER,
+            d.sectorConcentrationWarningPercent, d.sectorConcentrationDangerPercent,
+            higherIsRiskier = true, maxValue = FinancialConstants.HUNDRED,
+        )
+        val (overlapWarn, overlapDanger) = readPair(
+            prefs, Keys.DIAG_OVERLAP_EXPOSURE_WARNING, Keys.DIAG_OVERLAP_EXPOSURE_DANGER,
+            d.overlapExposureWarningPercent, d.overlapExposureDangerPercent,
+            higherIsRiskier = true, maxValue = FinancialConstants.HUNDRED,
+        )
+        return DiagnosticThresholds(
+            singleStockWarningPercent = singleWarn,
+            singleStockDangerPercent = singleDanger,
+            top3WarningPercent = top3Warn,
+            leverageWarningPercent = leverageWarn,
+            leverageDangerPercent = leverageDanger,
+            pledgeStressWarningDropPercent = pledgeWarn,
+            pledgeStressDangerDropPercent = pledgeDanger,
+            incomeCoverageWarningRatio = incomeWarn,
+            incomeCoverageDangerRatio = incomeDanger,
+            drawdownWarningPercent = drawdownWarn,
+            drawdownDangerPercent = drawdownDanger,
+            exposureMultiplierWarning = exposureWarn,
+            exposureMultiplierDanger = exposureDanger,
+            sectorConcentrationWarningPercent = sectorWarn,
+            sectorConcentrationDangerPercent = sectorDanger,
+            overlapExposureWarningPercent = overlapWarn,
+            overlapExposureDangerPercent = overlapDanger,
+        )
     }
 
     val preferencesFlow: Flow<AppPreferences> = dataStore.data.map { prefs ->
@@ -230,6 +303,12 @@ class UserPreferencesDataSource @Inject constructor(
             prefs[Keys.DIAG_INCOME_COVERAGE_DANGER] = thresholds.incomeCoverageDangerRatio.toPlainString()
             prefs[Keys.DIAG_DRAWDOWN_WARNING] = thresholds.drawdownWarningPercent.toPlainString()
             prefs[Keys.DIAG_DRAWDOWN_DANGER] = thresholds.drawdownDangerPercent.toPlainString()
+            prefs[Keys.DIAG_EXPOSURE_MULTIPLIER_WARNING] = thresholds.exposureMultiplierWarning.toPlainString()
+            prefs[Keys.DIAG_EXPOSURE_MULTIPLIER_DANGER] = thresholds.exposureMultiplierDanger.toPlainString()
+            prefs[Keys.DIAG_SECTOR_CONCENTRATION_WARNING] = thresholds.sectorConcentrationWarningPercent.toPlainString()
+            prefs[Keys.DIAG_SECTOR_CONCENTRATION_DANGER] = thresholds.sectorConcentrationDangerPercent.toPlainString()
+            prefs[Keys.DIAG_OVERLAP_EXPOSURE_WARNING] = thresholds.overlapExposureWarningPercent.toPlainString()
+            prefs[Keys.DIAG_OVERLAP_EXPOSURE_DANGER] = thresholds.overlapExposureDangerPercent.toPlainString()
         }
     }
 

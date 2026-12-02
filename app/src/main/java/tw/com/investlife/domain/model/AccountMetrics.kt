@@ -46,4 +46,8 @@ data class AccountMetrics(
     val loanInterestPaid: BigDecimal = BigDecimal.ZERO,
     /** 19. 帳戶淨資產（帳戶現值 − 總負債） */
     val netAssetValue: BigDecimal = accountPresentValue,
+    /** 20. 多單股票總市值（不含空單相抵） */
+    val longMarketValue: BigDecimal = stockMarketValue.max(BigDecimal.ZERO),
+    /** 21. 空單股票總市值（正值表示名目空頭部位市值） */
+    val shortMarketValue: BigDecimal = BigDecimal.ZERO,
 )

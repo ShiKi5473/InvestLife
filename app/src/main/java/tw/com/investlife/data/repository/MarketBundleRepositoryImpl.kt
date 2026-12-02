@@ -1,6 +1,7 @@
 package tw.com.investlife.data.repository
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import tw.com.investlife.data.local.dao.MarketBundleDao
 import tw.com.investlife.data.local.entity.BundleFileStateEntity
@@ -98,6 +99,11 @@ class MarketBundleRepositoryImpl @Inject constructor(
     override suspend fun upsertFileState(state: BundleFileState) {
         dao.upsertFileState(BundleFileStateEntity(state.path, state.sha256, state.appliedAtEpochMillis))
     }
+
+    override fun observeBundleRevision(): Flow<Long> =
+        combine(dao.observeMetadataRevision(), dao.observeUserOverrides()) { metaRev, overrides ->
+            metaRev * 31L + overrides.hashCode().toLong()
+        }
 
     private fun MarketMetadataEntity.toDomain() = MarketMetadata(
         symbol = symbol,

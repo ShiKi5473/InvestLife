@@ -1,6 +1,8 @@
 package tw.com.investlife
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -180,6 +182,80 @@ class DailyValueAndThresholdPersistenceTest {
 
         val legacy = json.decodeFromString(PreferencesBackupDto.serializer(), """{"manualLotSelectionEnabled":true}""")
         assertNull(legacy.diagnosticThresholds)
+
+        // 僅含舊版 11 個門檻欄位的備份也能正常解碼並補上新版 6 欄預設值
+        val legacyElevenFieldsJson = """
+            {
+              "diagnosticThresholds": {
+                "singleStockWarningPercent": "25",
+                "singleStockDangerPercent": "45",
+                "top3WarningPercent": "65",
+                "leverageWarningPercent": "30",
+                "leverageDangerPercent": "60",
+                "pledgeStressWarningDropPercent": "30",
+                "pledgeStressDangerDropPercent": "15",
+                "incomeCoverageWarningRatio": "1.5",
+                "incomeCoverageDangerRatio": "1",
+                "drawdownWarningPercent": "15",
+                "drawdownDangerPercent": "30"
+              }
+            }
+        """.trimIndent()
+        val decodedLegacyThresholds = json.decodeFromString(
+            PreferencesBackupDto.serializer(),
+            legacyElevenFieldsJson,
+        ).diagnosticThresholds!!.toDomain()
+        assertEquals(0, BigDecimal("25").compareTo(decodedLegacyThresholds.singleStockWarningPercent))
+        assertEquals(0, BigDecimal("1.5").compareTo(decodedLegacyThresholds.exposureMultiplierWarning))
+        assertEquals(0, BigDecimal("2.0").compareTo(decodedLegacyThresholds.exposureMultiplierDanger))
+        assertEquals(0, BigDecimal("40").compareTo(decodedLegacyThresholds.sectorConcentrationWarningPercent))
+        assertEquals(0, BigDecimal("60").compareTo(decodedLegacyThresholds.sectorConcentrationDangerPercent))
+        assertEquals(0, BigDecimal("35").compareTo(decodedLegacyThresholds.overlapExposureWarningPercent))
+        assertEquals(0, BigDecimal("50").compareTo(decodedLegacyThresholds.overlapExposureDangerPercent))
+        assertTrue(decodedLegacyThresholds.isValid())
+    }
+
+    @Test
+    fun diagnosticThresholds_perGroupValidation_resetsOnlyInvalidGroup() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val dataStore = PreferenceDataStoreFactory.create(
+                scope = scope,
+                produceFile = { File(tempFolder.root, "per_group_thresholds.preferences_pb") },
+            )
+            dataStore.edit { prefs ->
+                // 合理自訂群組（應保留）
+                prefs[stringPreferencesKey("diag_single_stock_warning")] = "25"
+                prefs[stringPreferencesKey("diag_single_stock_danger")] = "45"
+                prefs[stringPreferencesKey("diag_top3_warning")] = "65"
+                prefs[stringPreferencesKey("diag_sector_concentration_warning")] = "30"
+                prefs[stringPreferencesKey("diag_sector_concentration_danger")] = "55"
+                // 不合理群組（留意 >= 高風險、超過 100）：僅這兩組應退回預設值
+                prefs[stringPreferencesKey("diag_exposure_multiplier_warning")] = "3.0"
+                prefs[stringPreferencesKey("diag_exposure_multiplier_danger")] = "1.5"
+                prefs[stringPreferencesKey("diag_overlap_exposure_warning")] = "20"
+                prefs[stringPreferencesKey("diag_overlap_exposure_danger")] = "120"
+            }
+
+            val repository = UserPreferencesRepositoryImpl(UserPreferencesDataSource(dataStore))
+            val resolved = repository.getSnapshot().diagnosticThresholds
+
+            assertEquals(0, BigDecimal("25").compareTo(resolved.singleStockWarningPercent))
+            assertEquals(0, BigDecimal("45").compareTo(resolved.singleStockDangerPercent))
+            assertEquals(0, BigDecimal("65").compareTo(resolved.top3WarningPercent))
+            assertEquals(0, BigDecimal("30").compareTo(resolved.sectorConcentrationWarningPercent))
+            assertEquals(0, BigDecimal("55").compareTo(resolved.sectorConcentrationDangerPercent))
+
+            // 僅不合理的群組退回預設值
+            val defaults = DiagnosticThresholds()
+            assertEquals(0, defaults.exposureMultiplierWarning.compareTo(resolved.exposureMultiplierWarning))
+            assertEquals(0, defaults.exposureMultiplierDanger.compareTo(resolved.exposureMultiplierDanger))
+            assertEquals(0, defaults.overlapExposureWarningPercent.compareTo(resolved.overlapExposureWarningPercent))
+            assertEquals(0, defaults.overlapExposureDangerPercent.compareTo(resolved.overlapExposureDangerPercent))
+            assertTrue(resolved.isValid())
+        } finally {
+            scope.cancel()
+        }
     }
 
     private fun snap(

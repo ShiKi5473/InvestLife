@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import tw.com.investlife.domain.analytics.AnalyticsPeriod
+import tw.com.investlife.domain.analytics.AssetProfileResolver
 import tw.com.investlife.domain.analytics.ConcentrationSnapshot
 import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.analytics.DonutDimension
@@ -29,7 +30,9 @@ import tw.com.investlife.domain.analytics.HoldingHistory
 import tw.com.investlife.domain.analytics.HoldingTrendScope
 import tw.com.investlife.domain.analytics.PortfolioAnalyticsCalculator
 import tw.com.investlife.domain.analytics.PortfolioDiagnosticsUseCase
+import tw.com.investlife.domain.analytics.PortfolioPosition
 import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.AdjustedHoldingSummary
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.DailySnapshot
@@ -47,6 +50,7 @@ import tw.com.investlife.domain.repository.CashFlowRepository
 import tw.com.investlife.domain.repository.DailySnapshotRepository
 import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.PledgeRepository
 import tw.com.investlife.domain.repository.StockPriceHistoryRepository
 import tw.com.investlife.domain.repository.StockQuoteRepository
@@ -64,6 +68,7 @@ import tw.com.investlife.worker.HistoricalBackfillWorker
 import tw.com.investlife.worker.WorkScheduler
 import androidx.work.WorkInfo
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.LocalDate
 import javax.inject.Inject
 
@@ -89,6 +94,7 @@ class AnalyticsViewModel @Inject constructor(
     private val historicalBackfillScheduler: HistoricalBackfillScheduler,
     private val historicalMarketValueBackfillService: HistoricalMarketValueBackfillService,
     private val stockPriceHistoryRepository: StockPriceHistoryRepository,
+    private val marketBundleRepository: MarketBundleRepository,
     private val workScheduler: WorkScheduler,
 ) : ViewModel() {
 
@@ -155,6 +161,11 @@ class AnalyticsViewModel @Inject constructor(
         retryTrigger.update { it + 1 }
     }
 
+    private val marketRevisionFlow: Flow<Pair<Int, Long>> = combine(
+        stockPriceHistoryRepository.observeCloseCount(),
+        marketBundleRepository.observeBundleRevision(),
+    ) { closeCount, bundleRev -> closeCount to bundleRev }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val uiState: StateFlow<AnalyticsUiState> = retryTrigger.flatMapLatest {
         combine(
@@ -162,7 +173,7 @@ class AnalyticsViewModel @Inject constructor(
             marketBundleFlow,
             pledgeBundleFlow,
             controls,
-            stockPriceHistoryRepository.observeCloseCount(),
+            marketRevisionFlow,
         ) { ledger, market, pledge, ctrl, _ ->
             runSuspendCatching {
                 val today = LocalDate.now()
@@ -200,7 +211,7 @@ class AnalyticsViewModel @Inject constructor(
                 )
 
                 val filteredTxById = filteredTxs.associateBy { it.id }
-                val (longFilteredLots, _) = ApplyStockSplitUseCase.partitionLongShort(filteredLots, filteredTxById)
+                val (longFilteredLots, shortFilteredLots) = ApplyStockSplitUseCase.partitionLongShort(filteredLots, filteredTxById)
                 val divAllocation = allocateDividendUseCase(
                     dividends = filteredDividends,
                     longOpenLots = longFilteredLots,
@@ -214,6 +225,23 @@ class AnalyticsViewModel @Inject constructor(
                     receivedDividendsBySymbol = divAllocation.inventoryPortionBySymbol,
                     adjustCostWithDividendInventory = market.prefs.adjustCostWithDividendInventory,
                 )
+                val adjustedShortHoldings = applyStockSplitUseCase.adjustHoldings(
+                    lots = shortFilteredLots,
+                    allSplits = market.splits,
+                    asOfDate = today,
+                    adjustCostWithDividendInventory = false,
+                )
+
+                val profileResolver = if (ctrl.mode == AnalyticsMode.HOLDINGS || ctrl.mode == AnalyticsMode.HEALTH) {
+                    AssetProfileResolver(
+                        metadata = marketBundleRepository.getAllMetadata(),
+                        overrides = marketBundleRepository.getAllUserOverrides(),
+                        sectorWeights = marketBundleRepository.getAllSectorWeights(),
+                        topHoldings = marketBundleRepository.getAllTopHoldings(),
+                    )
+                } else {
+                    AssetProfileResolver()
+                }
 
                 // 持股走勢需要逐日收盤價（單一股票／目前持有的歷史市值、「日」週期的交易日）
                 val historicalCloses = if (ctrl.mode == AnalyticsMode.HOLDINGS && filteredTxs.isNotEmpty()) {
@@ -240,6 +268,7 @@ class AnalyticsViewModel @Inject constructor(
                     allLots = filteredLots,
                     splits = market.splits,
                     historicalCloses = historicalCloses,
+                    profileResolver = profileResolver,
                 )
 
                 // 投資健檢僅在健檢分頁計算，避免其他分頁多做質押與規則運算
@@ -258,6 +287,25 @@ class AnalyticsViewModel @Inject constructor(
                                 asOfDate = today,
                             )
                         }
+                    val nameBySymbol = buildMap<String, String> {
+                        filteredTxs.forEach { put(it.stockSymbol.trim().uppercase(), it.stockName) }
+                        quoteMap.values.forEach { if (it.name.isNotBlank()) putIfAbsent(it.symbol.trim().uppercase(), it.name) }
+                    }
+                    fun toPortfolioPosition(summary: AdjustedHoldingSummary, isShort: Boolean): PortfolioPosition? {
+                        if (summary.totalShares.signum() <= 0) return null
+                        val norm = summary.stockSymbol.trim().uppercase()
+                        val price = quoteMap[norm]?.lastPrice ?: summary.averageUnitCost.max(BigDecimal.ZERO)
+                        val mv = summary.totalShares.multiply(price).setScale(0, RoundingMode.HALF_UP)
+                        if (mv.signum() <= 0) return null
+                        return PortfolioPosition(
+                            symbol = norm,
+                            name = nameBySymbol[norm].orEmpty(),
+                            marketValue = mv,
+                            isShort = isShort,
+                        )
+                    }
+                    val positions = adjustedHoldings.mapNotNull { toPortfolioPosition(it, isShort = false) } +
+                        adjustedShortHoldings.mapNotNull { toPortfolioPosition(it, isShort = true) }
                     val top1 = holdingsReport.topMarketValue.firstOrNull()
                     portfolioDiagnosticsUseCase(
                         asOfDate = today,
@@ -275,6 +323,8 @@ class AnalyticsViewModel @Inject constructor(
                         snapshots = filteredSnapshots,
                         cashFlows = filteredCashFlows,
                         thresholds = market.prefs.diagnosticThresholds,
+                        positions = positions,
+                        profileResolver = profileResolver,
                     )
                 } else {
                     null

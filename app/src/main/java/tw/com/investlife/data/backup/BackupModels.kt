@@ -376,17 +376,23 @@ data class PreferencesBackupDto(
 
 @Serializable
 data class DiagnosticThresholdsBackupDto(
-    @Serializable(with = BigDecimalSerializer::class) val singleStockWarningPercent: BigDecimal,
-    @Serializable(with = BigDecimalSerializer::class) val singleStockDangerPercent: BigDecimal,
-    @Serializable(with = BigDecimalSerializer::class) val top3WarningPercent: BigDecimal,
-    @Serializable(with = BigDecimalSerializer::class) val leverageWarningPercent: BigDecimal,
-    @Serializable(with = BigDecimalSerializer::class) val leverageDangerPercent: BigDecimal,
-    @Serializable(with = BigDecimalSerializer::class) val pledgeStressWarningDropPercent: BigDecimal,
-    @Serializable(with = BigDecimalSerializer::class) val pledgeStressDangerDropPercent: BigDecimal,
-    @Serializable(with = BigDecimalSerializer::class) val incomeCoverageWarningRatio: BigDecimal,
-    @Serializable(with = BigDecimalSerializer::class) val incomeCoverageDangerRatio: BigDecimal,
-    @Serializable(with = BigDecimalSerializer::class) val drawdownWarningPercent: BigDecimal,
-    @Serializable(with = BigDecimalSerializer::class) val drawdownDangerPercent: BigDecimal,
+    @Serializable(with = BigDecimalSerializer::class) val singleStockWarningPercent: BigDecimal = BigDecimal("30"),
+    @Serializable(with = BigDecimalSerializer::class) val singleStockDangerPercent: BigDecimal = BigDecimal("50"),
+    @Serializable(with = BigDecimalSerializer::class) val top3WarningPercent: BigDecimal = BigDecimal("70"),
+    @Serializable(with = BigDecimalSerializer::class) val leverageWarningPercent: BigDecimal = BigDecimal("30"),
+    @Serializable(with = BigDecimalSerializer::class) val leverageDangerPercent: BigDecimal = BigDecimal("60"),
+    @Serializable(with = BigDecimalSerializer::class) val pledgeStressWarningDropPercent: BigDecimal = BigDecimal("30"),
+    @Serializable(with = BigDecimalSerializer::class) val pledgeStressDangerDropPercent: BigDecimal = BigDecimal("15"),
+    @Serializable(with = BigDecimalSerializer::class) val incomeCoverageWarningRatio: BigDecimal = BigDecimal("1.5"),
+    @Serializable(with = BigDecimalSerializer::class) val incomeCoverageDangerRatio: BigDecimal = BigDecimal("1"),
+    @Serializable(with = BigDecimalSerializer::class) val drawdownWarningPercent: BigDecimal = BigDecimal("15"),
+    @Serializable(with = BigDecimalSerializer::class) val drawdownDangerPercent: BigDecimal = BigDecimal("30"),
+    @Serializable(with = BigDecimalSerializer::class) val exposureMultiplierWarning: BigDecimal = BigDecimal("1.5"),
+    @Serializable(with = BigDecimalSerializer::class) val exposureMultiplierDanger: BigDecimal = BigDecimal("2.0"),
+    @Serializable(with = BigDecimalSerializer::class) val sectorConcentrationWarningPercent: BigDecimal = BigDecimal("40"),
+    @Serializable(with = BigDecimalSerializer::class) val sectorConcentrationDangerPercent: BigDecimal = BigDecimal("60"),
+    @Serializable(with = BigDecimalSerializer::class) val overlapExposureWarningPercent: BigDecimal = BigDecimal("35"),
+    @Serializable(with = BigDecimalSerializer::class) val overlapExposureDangerPercent: BigDecimal = BigDecimal("50"),
 )
 
 fun DiagnosticThresholds.toBackupDto() = DiagnosticThresholdsBackupDto(
@@ -401,6 +407,12 @@ fun DiagnosticThresholds.toBackupDto() = DiagnosticThresholdsBackupDto(
     incomeCoverageDangerRatio = incomeCoverageDangerRatio,
     drawdownWarningPercent = drawdownWarningPercent,
     drawdownDangerPercent = drawdownDangerPercent,
+    exposureMultiplierWarning = exposureMultiplierWarning,
+    exposureMultiplierDanger = exposureMultiplierDanger,
+    sectorConcentrationWarningPercent = sectorConcentrationWarningPercent,
+    sectorConcentrationDangerPercent = sectorConcentrationDangerPercent,
+    overlapExposureWarningPercent = overlapExposureWarningPercent,
+    overlapExposureDangerPercent = overlapExposureDangerPercent,
 )
 
 fun DiagnosticThresholdsBackupDto.toDomain() = DiagnosticThresholds(
@@ -415,6 +427,12 @@ fun DiagnosticThresholdsBackupDto.toDomain() = DiagnosticThresholds(
     incomeCoverageDangerRatio = incomeCoverageDangerRatio,
     drawdownWarningPercent = drawdownWarningPercent,
     drawdownDangerPercent = drawdownDangerPercent,
+    exposureMultiplierWarning = exposureMultiplierWarning,
+    exposureMultiplierDanger = exposureMultiplierDanger,
+    sectorConcentrationWarningPercent = sectorConcentrationWarningPercent,
+    sectorConcentrationDangerPercent = sectorConcentrationDangerPercent,
+    overlapExposureWarningPercent = overlapExposureWarningPercent,
+    overlapExposureDangerPercent = overlapExposureDangerPercent,
 )
 
 fun PledgeLoanEntity.toBackupDto() = PledgeLoanBackupDto(

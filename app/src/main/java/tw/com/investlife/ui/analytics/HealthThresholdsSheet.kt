@@ -1,5 +1,6 @@
 package tw.com.investlife.ui.analytics
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -25,12 +27,182 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
 import tw.com.investlife.domain.analytics.DiagnosticThresholds
+import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.ui.components.AppBottomSheet
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.toDecimalInputOrNull
+import java.math.BigDecimal
+
+private enum class ThresholdDirection {
+    HIGHER_IS_RISKIER,
+    LOWER_IS_RISKIER,
+}
+
+private data class ThresholdSpec(
+    val key: String,
+    @param:StringRes val titleRes: Int,
+    val unit: String,
+    val direction: ThresholdDirection,
+    val isPercent: Boolean = false,
+    val getWarning: (DiagnosticThresholds) -> BigDecimal,
+    val getDanger: ((DiagnosticThresholds) -> BigDecimal)? = null,
+    val setWarning: (DiagnosticThresholds, BigDecimal) -> DiagnosticThresholds,
+    val setDanger: ((DiagnosticThresholds, BigDecimal) -> DiagnosticThresholds)? = null,
+) {
+    fun warningKey(): String = "$key:warning"
+    fun dangerKey(): String = "$key:danger"
+    val hasDanger: Boolean get() = getDanger != null && setDanger != null
+}
+
+private val THRESHOLD_SPECS: List<ThresholdSpec> = listOf(
+    ThresholdSpec(
+        key = "single_stock",
+        titleRes = R.string.health_thresholds_single_stock,
+        unit = "%",
+        direction = ThresholdDirection.HIGHER_IS_RISKIER,
+        isPercent = true,
+        getWarning = { it.singleStockWarningPercent },
+        getDanger = { it.singleStockDangerPercent },
+        setWarning = { t, v -> t.copy(singleStockWarningPercent = v) },
+        setDanger = { t, v -> t.copy(singleStockDangerPercent = v) },
+    ),
+    ThresholdSpec(
+        key = "top3",
+        titleRes = R.string.health_thresholds_top3,
+        unit = "%",
+        direction = ThresholdDirection.HIGHER_IS_RISKIER,
+        isPercent = true,
+        getWarning = { it.top3WarningPercent },
+        setWarning = { t, v -> t.copy(top3WarningPercent = v) },
+    ),
+    ThresholdSpec(
+        key = "leverage",
+        titleRes = R.string.health_thresholds_leverage,
+        unit = "%",
+        direction = ThresholdDirection.HIGHER_IS_RISKIER,
+        getWarning = { it.leverageWarningPercent },
+        getDanger = { it.leverageDangerPercent },
+        setWarning = { t, v -> t.copy(leverageWarningPercent = v) },
+        setDanger = { t, v -> t.copy(leverageDangerPercent = v) },
+    ),
+    ThresholdSpec(
+        key = "pledge_stress",
+        titleRes = R.string.health_thresholds_pledge_stress,
+        unit = "%",
+        direction = ThresholdDirection.LOWER_IS_RISKIER,
+        isPercent = true,
+        getWarning = { it.pledgeStressWarningDropPercent },
+        getDanger = { it.pledgeStressDangerDropPercent },
+        setWarning = { t, v -> t.copy(pledgeStressWarningDropPercent = v) },
+        setDanger = { t, v -> t.copy(pledgeStressDangerDropPercent = v) },
+    ),
+    ThresholdSpec(
+        key = "income_coverage",
+        titleRes = R.string.health_thresholds_income_coverage,
+        unit = "倍",
+        direction = ThresholdDirection.LOWER_IS_RISKIER,
+        getWarning = { it.incomeCoverageWarningRatio },
+        getDanger = { it.incomeCoverageDangerRatio },
+        setWarning = { t, v -> t.copy(incomeCoverageWarningRatio = v) },
+        setDanger = { t, v -> t.copy(incomeCoverageDangerRatio = v) },
+    ),
+    ThresholdSpec(
+        key = "drawdown",
+        titleRes = R.string.health_thresholds_drawdown,
+        unit = "%",
+        direction = ThresholdDirection.HIGHER_IS_RISKIER,
+        isPercent = true,
+        getWarning = { it.drawdownWarningPercent },
+        getDanger = { it.drawdownDangerPercent },
+        setWarning = { t, v -> t.copy(drawdownWarningPercent = v) },
+        setDanger = { t, v -> t.copy(drawdownDangerPercent = v) },
+    ),
+    ThresholdSpec(
+        key = "exposure_multiplier",
+        titleRes = R.string.health_thresholds_exposure_multiplier,
+        unit = "倍",
+        direction = ThresholdDirection.HIGHER_IS_RISKIER,
+        getWarning = { it.exposureMultiplierWarning },
+        getDanger = { it.exposureMultiplierDanger },
+        setWarning = { t, v -> t.copy(exposureMultiplierWarning = v) },
+        setDanger = { t, v -> t.copy(exposureMultiplierDanger = v) },
+    ),
+    ThresholdSpec(
+        key = "sector_concentration",
+        titleRes = R.string.health_thresholds_sector_concentration,
+        unit = "%",
+        direction = ThresholdDirection.HIGHER_IS_RISKIER,
+        isPercent = true,
+        getWarning = { it.sectorConcentrationWarningPercent },
+        getDanger = { it.sectorConcentrationDangerPercent },
+        setWarning = { t, v -> t.copy(sectorConcentrationWarningPercent = v) },
+        setDanger = { t, v -> t.copy(sectorConcentrationDangerPercent = v) },
+    ),
+    ThresholdSpec(
+        key = "overlap_exposure",
+        titleRes = R.string.health_thresholds_overlap_exposure,
+        unit = "%",
+        direction = ThresholdDirection.HIGHER_IS_RISKIER,
+        isPercent = true,
+        getWarning = { it.overlapExposureWarningPercent },
+        getDanger = { it.overlapExposureDangerPercent },
+        setWarning = { t, v -> t.copy(overlapExposureWarningPercent = v) },
+        setDanger = { t, v -> t.copy(overlapExposureDangerPercent = v) },
+    ),
+)
+
+private val ThresholdInputMapSaver = Saver<Map<String, String>, List<String>>(
+    save = { map -> map.entries.flatMap { listOf(it.key, it.value) } },
+    restore = { flat ->
+        buildMap {
+            var i = 0
+            while (i + 1 < flat.size) {
+                put(flat[i], flat[i + 1])
+                i += 2
+            }
+        }
+    },
+)
+
+private fun buildInitialThresholdInputs(thresholds: DiagnosticThresholds): Map<String, String> =
+    buildMap {
+        THRESHOLD_SPECS.forEach { spec ->
+            put(spec.warningKey(), spec.getWarning(thresholds).toPlainString())
+            spec.getDanger?.let { getDanger ->
+                put(spec.dangerKey(), getDanger(thresholds).toPlainString())
+            }
+        }
+    }
+
+private fun parseThresholdsFromInputs(
+    base: DiagnosticThresholds,
+    inputs: Map<String, String>,
+): DiagnosticThresholds? {
+    var acc = base
+    for (spec in THRESHOLD_SPECS) {
+        val warn = inputs[spec.warningKey()]?.toDecimalInputOrNull() ?: return null
+        acc = spec.setWarning(acc, warn)
+        val setDanger = spec.setDanger
+        if (spec.hasDanger && setDanger != null) {
+            val danger = inputs[spec.dangerKey()]?.toDecimalInputOrNull() ?: return null
+            acc = setDanger(acc, danger)
+        }
+    }
+    return acc.takeIf { it.isValid() }
+}
+
+private fun isFieldValidForSpec(
+    spec: ThresholdSpec,
+    rawValue: String,
+): Boolean {
+    val parsed = rawValue.toDecimalInputOrNull() ?: return false
+    if (parsed.signum() <= 0) return false
+    if (spec.isPercent && parsed > FinancialConstants.HUNDRED) return false
+    return true
+}
 
 /**
- * 投資健檢門檻編輯面板：每項門檻一列（留意／高風險），儲存前以 [DiagnosticThresholds.isValid] 驗證。
+ * 投資健檢門檻編輯面板：由 [THRESHOLD_SPECS] 資料驅動，儲存前以 [DiagnosticThresholds.isValid] 驗證。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -43,92 +215,30 @@ internal fun HealthThresholdsSheet(
     val colors = InvestLifeTheme.colors
     val focusManager = LocalFocusManager.current
 
-    var singleWarning by rememberSaveable { mutableStateOf(current.singleStockWarningPercent.toPlainString()) }
-    var singleDanger by rememberSaveable { mutableStateOf(current.singleStockDangerPercent.toPlainString()) }
-    var top3Warning by rememberSaveable { mutableStateOf(current.top3WarningPercent.toPlainString()) }
-    var leverageWarning by rememberSaveable { mutableStateOf(current.leverageWarningPercent.toPlainString()) }
-    var leverageDanger by rememberSaveable { mutableStateOf(current.leverageDangerPercent.toPlainString()) }
-    var stressWarning by rememberSaveable { mutableStateOf(current.pledgeStressWarningDropPercent.toPlainString()) }
-    var stressDanger by rememberSaveable { mutableStateOf(current.pledgeStressDangerDropPercent.toPlainString()) }
-    var incomeWarning by rememberSaveable { mutableStateOf(current.incomeCoverageWarningRatio.toPlainString()) }
-    var incomeDanger by rememberSaveable { mutableStateOf(current.incomeCoverageDangerRatio.toPlainString()) }
-    var drawdownWarning by rememberSaveable { mutableStateOf(current.drawdownWarningPercent.toPlainString()) }
-    var drawdownDanger by rememberSaveable { mutableStateOf(current.drawdownDangerPercent.toPlainString()) }
-
-    val parsed: DiagnosticThresholds? = run {
-        val values = listOf(
-            singleWarning, singleDanger, top3Warning, leverageWarning, leverageDanger,
-            stressWarning, stressDanger, incomeWarning, incomeDanger, drawdownWarning, drawdownDanger,
-        ).map { it.toDecimalInputOrNull() }
-        if (values.any { it == null }) {
-            null
-        } else {
-            val v = values.map { it!! }
-            DiagnosticThresholds(
-                singleStockWarningPercent = v[0],
-                singleStockDangerPercent = v[1],
-                top3WarningPercent = v[2],
-                leverageWarningPercent = v[3],
-                leverageDangerPercent = v[4],
-                pledgeStressWarningDropPercent = v[5],
-                pledgeStressDangerDropPercent = v[6],
-                incomeCoverageWarningRatio = v[7],
-                incomeCoverageDangerRatio = v[8],
-                drawdownWarningPercent = v[9],
-                drawdownDangerPercent = v[10],
-            ).takeIf { it.isValid() }
-        }
+    var inputs by rememberSaveable(current, stateSaver = ThresholdInputMapSaver) {
+        mutableStateOf(buildInitialThresholdInputs(current))
     }
+
+    val parsed = parseThresholdsFromInputs(current, inputs)
 
     AppBottomSheet(
         onDismissRequest = onDismissRequest,
         title = stringResource(R.string.health_thresholds_title),
         subtitle = stringResource(R.string.health_thresholds_subtitle),
     ) {
-        ThresholdPairRow(
-            label = stringResource(R.string.health_thresholds_single_stock),
-            warning = singleWarning,
-            onWarningChange = { singleWarning = it },
-            danger = singleDanger,
-            onDangerChange = { singleDanger = it },
-        )
-        ThresholdPairRow(
-            label = stringResource(R.string.health_thresholds_top3),
-            warning = top3Warning,
-            onWarningChange = { top3Warning = it },
-            danger = null,
-            onDangerChange = {},
-        )
-        ThresholdPairRow(
-            label = stringResource(R.string.health_thresholds_leverage),
-            warning = leverageWarning,
-            onWarningChange = { leverageWarning = it },
-            danger = leverageDanger,
-            onDangerChange = { leverageDanger = it },
-        )
-        ThresholdPairRow(
-            label = stringResource(R.string.health_thresholds_pledge_stress),
-            warning = stressWarning,
-            onWarningChange = { stressWarning = it },
-            danger = stressDanger,
-            onDangerChange = { stressDanger = it },
-        )
-        ThresholdPairRow(
-            label = stringResource(R.string.health_thresholds_income_coverage),
-            warning = incomeWarning,
-            onWarningChange = { incomeWarning = it },
-            danger = incomeDanger,
-            onDangerChange = { incomeDanger = it },
-        )
-        ThresholdPairRow(
-            label = stringResource(R.string.health_thresholds_drawdown),
-            warning = drawdownWarning,
-            onWarningChange = { drawdownWarning = it },
-            danger = drawdownDanger,
-            onDangerChange = { drawdownDanger = it },
-            isLast = true,
-            onDone = { focusManager.clearFocus() },
-        )
+        THRESHOLD_SPECS.forEachIndexed { idx, spec ->
+            val warnText = inputs[spec.warningKey()].orEmpty()
+            val dangerText = if (spec.hasDanger) inputs[spec.dangerKey()].orEmpty() else null
+            ThresholdPairRow(
+                spec = spec,
+                warning = warnText,
+                onWarningChange = { value -> inputs = inputs + (spec.warningKey() to value) },
+                danger = dangerText,
+                onDangerChange = { value -> inputs = inputs + (spec.dangerKey() to value) },
+                isLast = idx == THRESHOLD_SPECS.lastIndex,
+                onDone = { focusManager.clearFocus() },
+            )
+        }
 
         if (parsed == null) {
             Text(
@@ -161,7 +271,7 @@ internal fun HealthThresholdsSheet(
 
 @Composable
 private fun ThresholdPairRow(
-    label: String,
+    spec: ThresholdSpec,
     warning: String,
     onWarningChange: (String) -> Unit,
     danger: String?,
@@ -170,9 +280,20 @@ private fun ThresholdPairRow(
     onDone: () -> Unit = {},
 ) {
     val colors = InvestLifeTheme.colors
+    val warnNum = warning.toDecimalInputOrNull()
+    val dangerNum = danger?.toDecimalInputOrNull()
+    val pairOrderInvalid = if (warnNum != null && dangerNum != null) {
+        when (spec.direction) {
+            ThresholdDirection.HIGHER_IS_RISKIER -> warnNum >= dangerNum
+            ThresholdDirection.LOWER_IS_RISKIER -> dangerNum >= warnNum
+        }
+    } else {
+        false
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
-            text = label,
+            text = stringResource(spec.titleRes),
             style = InvestLifeTheme.financialTypography.secondaryLabel,
             color = colors.textSecondary,
         )
@@ -182,7 +303,9 @@ private fun ThresholdPairRow(
         ) {
             ThresholdField(
                 label = stringResource(R.string.health_thresholds_warning_label),
+                unit = spec.unit,
                 value = warning,
+                isError = !isFieldValidForSpec(spec, warning) || pairOrderInvalid,
                 onValueChange = onWarningChange,
                 imeAction = if (isLast && danger == null) ImeAction.Done else ImeAction.Next,
                 onDone = onDone,
@@ -191,7 +314,9 @@ private fun ThresholdPairRow(
             if (danger != null) {
                 ThresholdField(
                     label = stringResource(R.string.health_thresholds_danger_label),
+                    unit = spec.unit,
                     value = danger,
+                    isError = !isFieldValidForSpec(spec, danger) || pairOrderInvalid,
                     onValueChange = onDangerChange,
                     imeAction = if (isLast) ImeAction.Done else ImeAction.Next,
                     onDone = onDone,
@@ -207,17 +332,23 @@ private fun ThresholdPairRow(
 @Composable
 private fun ThresholdField(
     label: String,
+    unit: String,
     value: String,
+    isError: Boolean,
     onValueChange: (String) -> Unit,
     imeAction: ImeAction,
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isError = value.toDecimalInputOrNull()?.let { it.signum() <= 0 } ?: true
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
+        suffix = if (unit.isNotBlank()) {
+            { Text(unit) }
+        } else {
+            null
+        },
         singleLine = true,
         isError = isError,
         keyboardOptions = KeyboardOptions(

@@ -16,6 +16,12 @@ interface MarketBundleDao {
     @Query("SELECT * FROM market_metadata ORDER BY symbol ASC")
     suspend fun getAllMetadata(): List<MarketMetadataEntity>
 
+    @Query("SELECT COALESCE(MAX(updatedAtEpochMillis), 0) + COUNT(*) FROM market_metadata")
+    fun observeMetadataRevision(): Flow<Long>
+
+    @Query("SELECT * FROM user_metadata_override ORDER BY symbol ASC")
+    fun observeUserOverrides(): Flow<List<UserMetadataOverrideEntity>>
+
     @Query("SELECT * FROM market_metadata WHERE symbol IN (:symbols)")
     suspend fun getMetadataBySymbols(symbols: List<String>): List<MarketMetadataEntity>
 
