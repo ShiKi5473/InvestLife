@@ -12,6 +12,7 @@ import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.analytics.HoldingsAnalyticsReport
 import tw.com.investlife.domain.analytics.PortfolioFacts
 import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.IncomeCoverageBasis
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -101,6 +102,7 @@ data class AnalyticsUiState(
     val holdingsReport: HoldingsAnalyticsReport? = null,
     val portfolioFacts: PortfolioFacts? = null,
     val diagnosticThresholds: DiagnosticThresholds = DiagnosticThresholds(),
+    val incomeCoverageBasis: IncomeCoverageBasis = IncomeCoverageBasis.INTEREST_ONLY,
     val dailyValues: List<DailyValuePoint> = emptyList(),
     /** 目前帳戶範圍內最早一筆交易日（判斷是否需要回補歷史市值） */
     val firstTransactionDate: LocalDate? = null,

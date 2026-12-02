@@ -1,5 +1,8 @@
 package tw.com.investlife.domain.usecase
 
+import tw.com.investlife.domain.model.CreditLoan
+import tw.com.investlife.domain.model.CreditLoanFundSource
+import tw.com.investlife.domain.model.CreditLoanPayment
 import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.PledgeLoanEvent
@@ -38,6 +41,90 @@ object LiabilityMath {
                 }
                 acc.add(draws.subtract(repays).max(BigDecimal.ZERO))
             }
+
+    /**
+     * 計算指定信貸清單的未償本金總和：Σ max(principal − Σ 已登錄還款本金, 0)。
+     * 若提供 [asOfDate]，僅計入撥款日小於等於該日之信貸與還款日小於等於該日之付款。
+     */
+    fun creditLoanOutstanding(
+        loans: List<CreditLoan>,
+        payments: List<CreditLoanPayment>,
+        asOfDate: LocalDate? = null,
+    ): BigDecimal {
+        if (loans.isEmpty()) return BigDecimal.ZERO
+        val paidByLoan = payments
+            .asSequence()
+            .filter { asOfDate == null || !it.paidDate.isAfter(asOfDate) }
+            .groupBy { it.loanId }
+        return loans.fold(BigDecimal.ZERO) { acc, loan ->
+            if (asOfDate != null && asOfDate.isBefore(loan.startDate)) {
+                acc
+            } else {
+                val repaid = paidByLoan[loan.id]
+                    .orEmpty()
+                    .fold(BigDecimal.ZERO) { sum, p -> sum.add(p.principal) }
+                acc.add(loan.principal.subtract(repaid).max(BigDecimal.ZERO))
+            }
+        }
+    }
+
+    /**
+     * 計算撥入指定帳戶之信貸在現金餘額上的累計淨影響（撥款＋扣開辦費 − ACCOUNT_CASH 還款總支出）。
+     */
+    fun creditLoanAccountCashImpact(
+        loans: List<CreditLoan>,
+        payments: List<CreditLoanPayment>,
+        accountId: Long,
+        asOfDate: LocalDate? = null,
+    ): BigDecimal {
+        val depositedLoans = loans.filter {
+            it.depositAccountId == accountId && (asOfDate == null || !asOfDate.isBefore(it.startDate))
+        }
+        if (depositedLoans.isEmpty()) return BigDecimal.ZERO
+        val loanIds = depositedLoans.map { it.id }.toSet()
+        var cash = BigDecimal.ZERO
+        for (loan in depositedLoans) {
+            cash = cash.add(loan.principal)
+            if (loan.feeDeductedFromProceeds) {
+                cash = cash.subtract(loan.originationFee)
+            }
+        }
+        for (payment in payments) {
+            if (payment.loanId !in loanIds) continue
+            if (payment.fundSource != CreditLoanFundSource.ACCOUNT_CASH) continue
+            if (asOfDate != null && payment.paidDate.isAfter(asOfDate)) continue
+            cash = cash.subtract(payment.totalCashOutflow)
+        }
+        return cash
+    }
+
+    /**
+     * 計算撥入指定帳戶之信貸累計融資成本（內扣開辦費 ＋ 已登錄利息／違約金／手續費）。
+     */
+    fun creditLoanInterestAndFees(
+        loans: List<CreditLoan>,
+        payments: List<CreditLoanPayment>,
+        accountId: Long,
+        asOfDate: LocalDate? = null,
+    ): BigDecimal {
+        val depositedLoans = loans.filter {
+            it.depositAccountId == accountId && (asOfDate == null || !asOfDate.isBefore(it.startDate))
+        }
+        if (depositedLoans.isEmpty()) return BigDecimal.ZERO
+        val loanIds = depositedLoans.map { it.id }.toSet()
+        var cost = BigDecimal.ZERO
+        for (loan in depositedLoans) {
+            if (loan.feeDeductedFromProceeds) {
+                cost = cost.add(loan.originationFee)
+            }
+        }
+        for (payment in payments) {
+            if (payment.loanId !in loanIds) continue
+            if (asOfDate != null && payment.paidDate.isAfter(asOfDate)) continue
+            cost = cost.add(payment.interest).add(payment.penalty).add(payment.fee)
+        }
+        return cost
+    }
 
     /**
      * 計算單筆融資批次的未償融資金額（HALF_UP 取到整數）。

@@ -2,6 +2,9 @@ package tw.com.investlife.data.local.converter
 
 import androidx.room.TypeConverter
 import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.CreditLoanAmortization
+import tw.com.investlife.domain.model.CreditLoanFundSource
+import tw.com.investlife.domain.model.CreditLoanStatus
 import tw.com.investlife.domain.model.PledgeCollateralSource
 import tw.com.investlife.domain.model.PledgeLoanEventType
 import tw.com.investlife.domain.model.PledgeLoanStatus
@@ -71,4 +74,25 @@ class RoomConverters {
     @TypeConverter
     fun toPledgeLoanEventType(raw: String?): PledgeLoanEventType? =
         raw?.let { name -> PledgeLoanEventType.entries.firstOrNull { it.name == name } }
+
+    @TypeConverter
+    fun fromCreditLoanAmortization(value: CreditLoanAmortization?): String? = value?.name
+
+    @TypeConverter
+    fun toCreditLoanAmortization(raw: String?): CreditLoanAmortization? =
+        raw?.let { name -> CreditLoanAmortization.entries.firstOrNull { it.name == name } }
+
+    @TypeConverter
+    fun fromCreditLoanStatus(value: CreditLoanStatus?): String? = value?.name
+
+    @TypeConverter
+    fun toCreditLoanStatus(raw: String?): CreditLoanStatus? =
+        raw?.let { name -> CreditLoanStatus.entries.firstOrNull { it.name == name } }
+
+    @TypeConverter
+    fun fromCreditLoanFundSource(value: CreditLoanFundSource?): String? = value?.name
+
+    @TypeConverter
+    fun toCreditLoanFundSource(raw: String?): CreditLoanFundSource? =
+        raw?.let { name -> CreditLoanFundSource.entries.firstOrNull { it.name == name } }
 }

@@ -3,6 +3,8 @@ package tw.com.investlife.domain.analytics
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.CreditLoan
+import tw.com.investlife.domain.model.CreditLoanPayment
 import tw.com.investlife.domain.model.DailySnapshot
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.HistoricalClose
@@ -47,6 +49,8 @@ class HistoricalSnapshotBuilder @Inject constructor() {
         val dividends: List<Dividend>,
         val pledgeLoans: List<PledgeLoan>,
         val pledgeEvents: List<PledgeLoanEvent>,
+        val creditLoans: List<CreditLoan> = emptyList(),
+        val creditPayments: List<CreditLoanPayment> = emptyList(),
     )
 
     fun build(
@@ -83,6 +87,9 @@ class HistoricalSnapshotBuilder @Inject constructor() {
 
         val loanIds = ledger.pledgeLoans.filter { it.accountId == account.id }.map { it.id }.toSet()
         val pledgeEvents = ledger.pledgeEvents.filter { it.loanId in loanIds }
+        val accountCreditLoans = ledger.creditLoans.filter { it.depositAccountId == account.id }
+        val accountCreditLoanIds = accountCreditLoans.map { it.id }.toSet()
+        val accountCreditPayments = ledger.creditPayments.filter { it.loanId in accountCreditLoanIds }
 
         val history = HoldingHistory(
             transactions = ledger.transactions,
@@ -109,10 +116,21 @@ class HistoricalSnapshotBuilder @Inject constructor() {
                 .fold(BigDecimal.ZERO) { acc, v -> acc.add(v.costBasis) }
                 .setScale(0, RoundingMode.HALF_UP)
 
-            // 3. 現金、質押／融資負債與融券擔保應收
-            val cashBalance = cashBalanceOn(ledger, pledgeEvents, date)
+            // 3. 現金、質押／信貸／融資負債與融券擔保應收
+            val cashBalance = cashBalanceOn(
+                ledger = ledger,
+                pledgeEvents = pledgeEvents,
+                creditLoans = accountCreditLoans,
+                creditPayments = accountCreditPayments,
+                date = date,
+            )
             val pledgeOutstanding = LiabilityMath.pledgeOutstanding(
                 pledgeEvents.filter { !it.date.isAfter(date) },
+            )
+            val creditOutstanding = LiabilityMath.creditLoanOutstanding(
+                loans = accountCreditLoans,
+                payments = accountCreditPayments,
+                asOfDate = date,
             )
             var marginOutstanding = BigDecimal.ZERO
             var shortCollateral = BigDecimal.ZERO
@@ -130,7 +148,9 @@ class HistoricalSnapshotBuilder @Inject constructor() {
                     LiabilityMath.shortCollateralLeft(state.openTx, remaining, state.lot.originalShares),
                 )
             }
-            val totalLiabilities = pledgeOutstanding.add(marginOutstanding)
+            val totalLiabilities = pledgeOutstanding
+                .add(marginOutstanding)
+                .add(creditOutstanding)
             val netAssetValue = cashBalance
                 .add(marketValue)
                 .add(shortCollateral)
@@ -152,6 +172,8 @@ class HistoricalSnapshotBuilder @Inject constructor() {
     private fun cashBalanceOn(
         ledger: AccountLedger,
         pledgeEvents: List<PledgeLoanEvent>,
+        creditLoans: List<CreditLoan>,
+        creditPayments: List<CreditLoanPayment>,
         date: LocalDate,
     ): BigDecimal {
         var cash = ledger.account.initialCapital
@@ -169,6 +191,14 @@ class HistoricalSnapshotBuilder @Inject constructor() {
                     cash.subtract(event.amount)
             }
         }
+        cash = cash.add(
+            LiabilityMath.creditLoanAccountCashImpact(
+                loans = creditLoans,
+                payments = creditPayments,
+                accountId = ledger.account.id,
+                asOfDate = date,
+            ),
+        )
         ledger.dividends.filter { !it.payDate.isAfter(date) }.forEach { dividend -> cash = cash.add(dividend.netCash) }
         return cash
     }

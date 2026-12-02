@@ -84,8 +84,9 @@ val StockFlatLightContainer = StockFlatLight.copy(alpha = 0.12f)
 // 系統狀態與危險操作語意色（與台股紅漲綠跌分離，避免「綠＝斷頭／危險＝獲利」混淆）
 // =============================================================================
 val StatusDangerDark = Color(0xFFE5484D)
+val OnStatusDangerDark = Color(0xFF1C0406)
 val StatusDangerDarkContainer = StatusDangerDark.copy(alpha = 0.14f)
-val StatusDangerLight = Color(0xFFC62828)
+val StatusDangerLight = Color(0xFFB3261E)
 val StatusDangerLightContainer = StatusDangerLight.copy(alpha = 0.12f)
 
 val StatusSafeDark = Color(0xFF2ECC8B)

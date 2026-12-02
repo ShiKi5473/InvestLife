@@ -4,6 +4,9 @@ import tw.com.investlife.domain.math.DatedCashFlow
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.CreditLoan
+import tw.com.investlife.domain.model.CreditLoanFundSource
+import tw.com.investlife.domain.model.CreditLoanPayment
 import tw.com.investlife.domain.model.PledgeLoanEvent
 import tw.com.investlife.domain.model.PledgeLoanEventType
 import java.math.BigDecimal
@@ -39,6 +42,8 @@ object ExternalCashFlowBuilder {
         cashFlows: List<CashFlow>,
         pledgeEvents: List<PledgeLoanEvent>,
         accountLoanIds: Set<Long>? = null,
+        creditLoans: List<CreditLoan> = emptyList(),
+        creditPayments: List<CreditLoanPayment> = emptyList(),
     ): List<AccountExternalFlow> = buildList {
         if (account.initialCapital.signum() != 0) {
             add(
@@ -79,6 +84,23 @@ object ExternalCashFlowBuilder {
                     ),
                 )
             }
+        }
+        val depositedCreditLoanIds = creditLoans
+            .asSequence()
+            .filter { it.depositAccountId == account.id }
+            .map { it.id }
+            .toSet()
+        for (payment in creditPayments) {
+            if (payment.loanId !in depositedCreditLoanIds) continue
+            if (payment.fundSource != CreditLoanFundSource.EXTERNAL_FUNDS) continue
+            if (payment.principal.signum() <= 0) continue
+            add(
+                AccountExternalFlow(
+                    accountId = account.id,
+                    date = payment.paidDate,
+                    investorSignedAmount = payment.principal.negate(),
+                ),
+            )
         }
     }
 }

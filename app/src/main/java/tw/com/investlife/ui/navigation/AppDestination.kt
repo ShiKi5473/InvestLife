@@ -23,6 +23,9 @@ sealed interface AppDestination {
     data object PledgeOverview : AppDestination
 
     @Serializable
+    data object CreditLoanManage : AppDestination
+
+    @Serializable
     data object InvestmentAnalysis : AppDestination
 
     @Serializable

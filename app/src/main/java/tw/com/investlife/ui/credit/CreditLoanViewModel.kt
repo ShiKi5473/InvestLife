@@ -1,0 +1,263 @@
+package tw.com.investlife.ui.credit
+
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.stateIn
+import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.CreditLoan
+import tw.com.investlife.domain.model.CreditLoanFundSource
+import tw.com.investlife.domain.model.CreditLoanPayment
+import tw.com.investlife.domain.model.CreditLoanRateTier
+import tw.com.investlife.domain.model.FinancialConstants
+import tw.com.investlife.domain.repository.AccountRepository
+import tw.com.investlife.domain.repository.CreditLoanRepository
+import tw.com.investlife.domain.repository.DatabaseTransactionRunner
+import tw.com.investlife.domain.repository.SnapshotInvalidator
+import tw.com.investlife.domain.repository.SnapshotRebuildScheduler
+import tw.com.investlife.domain.repository.UserPreferencesRepository
+import tw.com.investlife.domain.usecase.CreditLoanScheduleCalculator
+import tw.com.investlife.domain.usecase.CreditLoanSchedulePeriod
+import tw.com.investlife.domain.usecase.LiabilityMath
+import tw.com.investlife.util.launchCatching
+import java.math.BigDecimal
+import java.time.LocalDate
+import javax.inject.Inject
+
+@Immutable
+data class CreditLoanCardUiModel(
+    val loan: CreditLoan,
+    val rateTiers: List<CreditLoanRateTier>,
+    val payments: List<CreditLoanPayment>,
+    val schedule: List<CreditLoanSchedulePeriod>,
+    val outstandingPrincipal: BigDecimal,
+    val currentAnnualRatePercent: BigDecimal,
+    val depositAccountName: String?,
+    val nextPeriod: CreditLoanSchedulePeriod?,
+)
+
+@Immutable
+data class CreditLoanUiState(
+    val isLoading: Boolean = true,
+    val isPrivacyMode: Boolean = false,
+    val loans: List<CreditLoanCardUiModel> = emptyList(),
+    val accounts: List<Account> = emptyList(),
+    val totalOutstanding: BigDecimal = BigDecimal.ZERO,
+    val errorMessage: String? = null,
+)
+
+@HiltViewModel
+class CreditLoanViewModel @Inject constructor(
+    private val creditLoanRepository: CreditLoanRepository,
+    private val accountRepository: AccountRepository,
+    private val userPreferencesRepository: UserPreferencesRepository,
+    private val scheduleCalculator: CreditLoanScheduleCalculator,
+    private val transactionRunner: DatabaseTransactionRunner,
+    private val snapshotInvalidator: SnapshotInvalidator,
+    private val snapshotRebuildScheduler: SnapshotRebuildScheduler,
+) : ViewModel() {
+
+    private val errorState = MutableStateFlow<String?>(null)
+
+    private val dataFlow = combine(
+        creditLoanRepository.observeAllLoans(),
+        creditLoanRepository.observeAllRateTiers(),
+        creditLoanRepository.observeAllPayments(),
+        accountRepository.observeAccounts(),
+        userPreferencesRepository.preferencesFlow,
+    ) { loans, tiers, payments, accounts, prefs ->
+        DataSnapshot(loans, tiers, payments, accounts, prefs.privacyMaskEnabled)
+    }
+
+    val uiState: StateFlow<CreditLoanUiState> = combine(
+        dataFlow,
+        errorState,
+    ) { data, err ->
+        val today = LocalDate.now()
+        val accountMap = data.accounts.associateBy { it.id }
+        val tiersByLoan = data.tiers.groupBy { it.loanId }
+        val paymentsByLoan = data.payments.groupBy { it.loanId }
+
+        val cards = data.loans.map { loan ->
+            val loanTiers = tiersByLoan[loan.id].orEmpty().sortedBy { it.fromPeriod }
+            val loanPayments = paymentsByLoan[loan.id].orEmpty()
+                .sortedWith(compareByDescending<CreditLoanPayment> { it.paidDate }.thenByDescending { it.id })
+            val schedule = scheduleCalculator.generateSchedule(loan, loanTiers)
+            val outstanding = LiabilityMath.creditLoanOutstanding(
+                loans = listOf(loan),
+                payments = loanPayments,
+                asOfDate = today,
+            )
+            val activeApr = scheduleCalculator.activeAnnualRate(loan, loanTiers, today)
+            val paidPeriodNos = loanPayments.mapNotNull { it.periodNo }.toSet()
+            val nextPeriod = schedule.firstOrNull { it.periodNo !in paidPeriodNos } ?: schedule.lastOrNull()
+
+            CreditLoanCardUiModel(
+                loan = loan,
+                rateTiers = loanTiers,
+                payments = loanPayments,
+                schedule = schedule,
+                outstandingPrincipal = outstanding,
+                currentAnnualRatePercent = activeApr.multiply(FinancialConstants.HUNDRED),
+                depositAccountName = loan.depositAccountId?.let { accountMap[it]?.name },
+                nextPeriod = nextPeriod,
+            )
+        }
+
+        CreditLoanUiState(
+            isLoading = false,
+            isPrivacyMode = data.isPrivacyMode,
+            loans = cards,
+            accounts = data.accounts,
+            totalOutstanding = cards.fold(BigDecimal.ZERO) { acc, card -> acc.add(card.outstandingPrincipal) },
+            errorMessage = err,
+        )
+    }.flowOn(Dispatchers.Default)
+        .catch { e ->
+            if (e is CancellationException) throw e
+            emit(CreditLoanUiState(isLoading = false, errorMessage = e.message))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = CreditLoanUiState(),
+        )
+
+    fun saveLoan(
+        loan: CreditLoan,
+        tiers: List<CreditLoanRateTier>,
+        onSuccess: () -> Unit = {},
+    ) {
+        viewModelScope.launchCatching(onError = { errorState.value = it.message }) {
+            require(loan.name.isNotBlank()) { "請輸入貸款名稱" }
+            require(loan.bank.isNotBlank()) { "請輸入銀行名稱" }
+            require(loan.principal.signum() > 0) { "核貸本金必須大於 0" }
+            require(loan.originationFee.signum() >= 0) { "開辦費不可為負數" }
+            require(loan.termMonths >= 1) { "總期數必須至少 1 期" }
+            require(loan.paymentDay in 1..31) { "每月繳款日須介於 1 到 31" }
+            require(loan.gracePeriodMonths >= 0 && loan.gracePeriodMonths < loan.termMonths) {
+                "寬限期須小於總期數且不可為負數"
+            }
+            val normalizedTiers = tiers.sortedBy { it.fromPeriod }
+            require(normalizedTiers.isNotEmpty() && normalizedTiers.first().fromPeriod == 1) {
+                "第一段利率的起始期數必須為第 1 期"
+            }
+            require(normalizedTiers.map { it.fromPeriod }.distinct().size == normalizedTiers.size) {
+                "利率分段起始期數不可重複"
+            }
+            require(
+                normalizedTiers.all {
+                    it.fromPeriod in 1..loan.termMonths && it.annualRate.signum() >= 0
+                },
+            ) {
+                "利率分段期數須介於 1 至總期數之間，且年利率不可為負數"
+            }
+
+            val existing = if (loan.id > 0L) creditLoanRepository.getLoanById(loan.id) else null
+            val existingPayments = if (loan.id > 0L) {
+                creditLoanRepository.getPaymentsByLoan(loan.id)
+            } else {
+                emptyList()
+            }
+            if (loan.depositAccountId == null && existingPayments.any { it.fundSource == CreditLoanFundSource.ACCOUNT_CASH }) {
+                throw IllegalArgumentException("此貸款已有帳戶現金還款紀錄，無法取消指定撥入帳戶")
+            }
+
+            transactionRunner {
+                creditLoanRepository.saveLoanWithTiers(loan, normalizedTiers)
+            }
+
+            if (loan.depositAccountId != null || existing?.depositAccountId != null) {
+                val earliest = listOfNotNull(
+                    existing?.startDate,
+                    loan.startDate,
+                    existingPayments.minOfOrNull { it.paidDate },
+                ).minOrNull() ?: loan.startDate
+                snapshotInvalidator.markDirty(earliest)
+                snapshotRebuildScheduler.scheduleDebounced()
+            }
+            onSuccess()
+        }
+    }
+
+    fun deleteLoan(loanId: Long) {
+        viewModelScope.launchCatching(onError = { errorState.value = it.message }) {
+            val existing = creditLoanRepository.getLoanById(loanId) ?: return@launchCatching
+            transactionRunner {
+                creditLoanRepository.deleteLoanById(loanId)
+            }
+            if (existing.depositAccountId != null) {
+                snapshotInvalidator.markDirty(existing.startDate)
+                snapshotRebuildScheduler.scheduleDebounced()
+            }
+        }
+    }
+
+    fun savePayment(
+        payment: CreditLoanPayment,
+        onSuccess: () -> Unit = {},
+    ) {
+        viewModelScope.launchCatching(onError = { errorState.value = it.message }) {
+            val loan = creditLoanRepository.getLoanById(payment.loanId)
+                ?: throw IllegalArgumentException("找不到對應的信用貸款")
+            require(payment.principal.signum() >= 0) { "還款本金不可為負數" }
+            require(payment.interest.signum() >= 0) { "利息不可為負數" }
+            require(payment.penalty.signum() >= 0) { "違約金不可為負數" }
+            require(payment.fee.signum() >= 0) { "費用不可為負數" }
+            require(payment.periodNo == null || payment.periodNo in 1..loan.termMonths) {
+                "期數必須介於 1 至 ${loan.termMonths} 期"
+            }
+            require(payment.fundSource != CreditLoanFundSource.ACCOUNT_CASH || loan.depositAccountId != null) {
+                "未指定撥入帳戶的信貸僅能以「外部資金」還款"
+            }
+
+            val previousPayment = if (payment.id > 0L) creditLoanRepository.getPaymentById(payment.id) else null
+            transactionRunner {
+                creditLoanRepository.upsertPayment(payment)
+            }
+
+            if (loan.depositAccountId != null) {
+                val dirtyDate = listOfNotNull(previousPayment?.paidDate, payment.paidDate).minOrNull()
+                    ?: payment.paidDate
+                snapshotInvalidator.markDirty(dirtyDate)
+                snapshotRebuildScheduler.scheduleDebounced()
+            }
+            onSuccess()
+        }
+    }
+
+    fun deletePayment(paymentId: Long) {
+        viewModelScope.launchCatching(onError = { errorState.value = it.message }) {
+            val payment = creditLoanRepository.getPaymentById(paymentId) ?: return@launchCatching
+            val loan = creditLoanRepository.getLoanById(payment.loanId)
+            transactionRunner {
+                creditLoanRepository.deletePaymentById(paymentId)
+            }
+            if (loan?.depositAccountId != null) {
+                snapshotInvalidator.markDirty(payment.paidDate)
+                snapshotRebuildScheduler.scheduleDebounced()
+            }
+        }
+    }
+
+    fun clearError() {
+        errorState.value = null
+    }
+
+    private data class DataSnapshot(
+        val loans: List<CreditLoan>,
+        val tiers: List<CreditLoanRateTier>,
+        val payments: List<CreditLoanPayment>,
+        val accounts: List<Account>,
+        val isPrivacyMode: Boolean,
+    )
+}

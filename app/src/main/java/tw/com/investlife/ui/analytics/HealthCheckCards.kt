@@ -35,6 +35,7 @@ import tw.com.investlife.domain.analytics.DonutSliceData
 import tw.com.investlife.domain.analytics.PledgeStressResult
 import tw.com.investlife.domain.analytics.PortfolioDiagnosticsUseCase
 import tw.com.investlife.domain.analytics.PortfolioFacts
+import tw.com.investlife.domain.model.IncomeCoverageBasis
 import tw.com.investlife.ui.analytics.charts.HoldingsDonutChart
 import tw.com.investlife.ui.components.BadgeTone
 import tw.com.investlife.ui.components.MetricCard
@@ -163,6 +164,17 @@ internal fun HealthOverviewCard(
         AmountRow(stringResource(R.string.health_overview_unrealized), facts.unrealizedPnl, isPrivacyMode, trend = true)
         AmountRow(stringResource(R.string.health_overview_realized), facts.realizedPnl, isPrivacyMode, trend = true)
         ValueRow(
+            label = stringResource(R.string.health_overview_runway),
+            value = facts.runwayMonths?.let {
+                stringResource(R.string.health_overview_runway_months, it.formatFinancial(scale = 1))
+            } ?: stringResource(R.string.health_value_unavailable),
+        )
+        ValueRow(
+            label = stringResource(R.string.health_overview_weighted_apr),
+            value = facts.weightedDebtAprPercent?.let { "${it.formatFinancial(scale = 2)}%" }
+                ?: stringResource(R.string.health_value_unavailable),
+        )
+        ValueRow(
             label = stringResource(R.string.health_overview_drawdown),
             value = facts.maxDrawdownPercent?.let { "${it.formatFinancial(scale = 1)}%" }
                 ?: stringResource(
@@ -247,9 +259,20 @@ internal fun IncomeCoverageCard(
     facts: PortfolioFacts,
     isPrivacyMode: Boolean,
 ) {
+    val basisLabel = stringResource(
+        when (facts.incomeCoverageBasis) {
+            IncomeCoverageBasis.INTEREST_ONLY -> R.string.health_coverage_basis_interest_only
+            IncomeCoverageBasis.PRINCIPAL_AND_INTEREST -> R.string.health_coverage_basis_principal_and_interest
+        },
+    )
     MetricCard(title = stringResource(R.string.health_income_card_title)) {
         AmountRow(stringResource(R.string.health_income_ttm_dividend), facts.ttmDividendIncome, isPrivacyMode)
         AmountRow(stringResource(R.string.health_income_annual_interest), facts.estimatedAnnualInterest, isPrivacyMode)
+        AmountRow(
+            label = stringResource(R.string.health_income_monthly_outflow, basisLabel),
+            amount = facts.estimatedMonthlyDebtOutflow,
+            isPrivacyMode = isPrivacyMode,
+        )
         ValueRow(
             label = stringResource(R.string.health_income_coverage_label),
             value = facts.incomeCoverageRatio?.let { "${it.formatFinancial(scale = 2)} ×" }
@@ -479,6 +502,8 @@ private fun findingTitle(code: DiagnosticCode): String = stringResource(
         DiagnosticCode.SECTOR_CONCENTRATION -> R.string.health_sector_concentration_title
         DiagnosticCode.OVERLAP_EXPOSURE -> R.string.health_overlap_exposure_title
         DiagnosticCode.METADATA_MISSING -> R.string.health_metadata_missing_title
+        DiagnosticCode.RUNWAY -> R.string.health_runway_title
+        DiagnosticCode.NEGATIVE_CARRY -> R.string.health_negative_carry_title
     },
 )
 
@@ -545,6 +570,19 @@ private fun findingDescription(finding: DiagnosticFinding): String {
             stringResource(R.string.health_overlap_exposure_desc, subject, value, threshold)
         DiagnosticCode.METADATA_MISSING ->
             stringResource(R.string.health_metadata_missing_desc, finding.count ?: 0)
+        DiagnosticCode.RUNWAY ->
+            stringResource(
+                R.string.health_runway_desc,
+                finding.value?.formatFinancial(scale = 1).orEmpty(),
+                finding.threshold?.formatFinancial(scale = 1).orEmpty(),
+            )
+        DiagnosticCode.NEGATIVE_CARRY ->
+            stringResource(
+                R.string.health_negative_carry_desc,
+                finding.value?.formatFinancial(scale = 2, showPlusSign = true).orEmpty(),
+                finding.secondaryValue?.formatFinancial(scale = 2).orEmpty(),
+                finding.threshold?.formatFinancial(scale = 1, showPlusSign = true).orEmpty(),
+            )
     }
 }
 

@@ -4,10 +4,12 @@ import kotlinx.coroutines.flow.first
 import tw.com.investlife.domain.analytics.HistoricalSnapshotBuilder
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.CashFlowRepository
+import tw.com.investlife.domain.repository.CreditLoanRepository
 import tw.com.investlife.domain.repository.DailySnapshotRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.NoOpCreditLoanRepository
 import tw.com.investlife.domain.repository.PledgeRepository
 import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.StockPriceHistoryRepository
@@ -46,6 +48,7 @@ class SnapshotRebuildService @Inject constructor(
     private val snapshotBuilder: HistoricalSnapshotBuilder,
     private val snapshotInvalidator: SnapshotInvalidator,
     private val snapshotWriteLock: SnapshotWriteLock,
+    private val creditLoanRepository: CreditLoanRepository = NoOpCreditLoanRepository,
 ) {
     data class RebuildOutcome(
         val rebuiltDays: Int,
@@ -157,6 +160,8 @@ class SnapshotRebuildService @Inject constructor(
         val dividends = dividendRepository.observeAll().first()
         val pledgeLoans = pledgeRepository.observeAllLoans().first()
         val pledgeEvents = pledgeRepository.observeAllEvents().first()
+        val creditLoans = creditLoanRepository.getAllLoans()
+        val creditPayments = creditLoanRepository.getAllPayments()
         val splits = stockSplitRepository.observeAllSplits().first()
 
         val symbols = (
@@ -202,6 +207,8 @@ class SnapshotRebuildService @Inject constructor(
                         dividends = dividends.filter { it.accountId == account.id },
                         pledgeLoans = pledgeLoans.filter { it.accountId == account.id },
                         pledgeEvents = pledgeEvents,
+                        creditLoans = creditLoans.filter { it.depositAccountId == account.id },
+                        creditPayments = creditPayments,
                     ),
                     splits = splits,
                     closes = closes,

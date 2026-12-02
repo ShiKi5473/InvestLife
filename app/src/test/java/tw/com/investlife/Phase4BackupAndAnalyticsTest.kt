@@ -16,6 +16,7 @@ import org.junit.Test
 import tw.com.investlife.data.backup.BackupManager
 import tw.com.investlife.data.local.dao.AccountDao
 import tw.com.investlife.data.local.dao.CashFlowDao
+import tw.com.investlife.data.local.dao.CreditLoanDao
 import tw.com.investlife.data.local.dao.DailySnapshotDao
 import tw.com.investlife.data.local.dao.DividendDao
 import tw.com.investlife.data.local.dao.InventoryLotDao
@@ -28,6 +29,9 @@ import tw.com.investlife.data.local.dao.TransactionDao
 import tw.com.investlife.data.local.entity.AccountEntity
 import tw.com.investlife.data.local.entity.BundleFileStateEntity
 import tw.com.investlife.data.local.entity.CashFlowEntity
+import tw.com.investlife.data.local.entity.CreditLoanEntity
+import tw.com.investlife.data.local.entity.CreditLoanPaymentEntity
+import tw.com.investlife.data.local.entity.CreditLoanRateTierEntity
 import tw.com.investlife.data.local.entity.DailySnapshotEntity
 import tw.com.investlife.data.local.entity.DividendEntity
 import tw.com.investlife.data.local.entity.EtfSectorWeightEntity
@@ -49,6 +53,7 @@ import tw.com.investlife.domain.analytics.AssetCategory
 import tw.com.investlife.domain.analytics.DonutDimension
 import tw.com.investlife.domain.analytics.HoldingTrendScope
 import tw.com.investlife.domain.analytics.PortfolioAnalyticsCalculator
+import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.analytics.TaiwanAssetClassifier
 import tw.com.investlife.domain.analytics.WithdrawalHealthStatus
 import tw.com.investlife.domain.model.Account
@@ -56,7 +61,9 @@ import tw.com.investlife.domain.model.AccountMetrics
 import tw.com.investlife.domain.model.AdjustedHoldingSummary
 import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.CreditLoanFundSource
 import tw.com.investlife.domain.model.FeeRoundingMode
+import tw.com.investlife.domain.model.IncomeCoverageBasis
 import tw.com.investlife.domain.model.PledgeCollateralSource
 import tw.com.investlife.domain.model.PledgeLoanEventType
 import tw.com.investlife.domain.model.PledgeLoanStatus
@@ -122,6 +129,7 @@ class Phase4BackupAndAnalyticsTest {
             userPreferencesRepository = prefsRepo,
             stockPriceHistoryDao = priceHistoryDao,
             marketBundleDao = marketBundleDao,
+            creditLoanDao = FakeCreditLoanDao(),
         )
 
         val defaultName = manager.defaultBackupFileName(LocalDateTime.of(2026, 11, 26, 15, 30))
@@ -505,6 +513,103 @@ class Phase4BackupAndAnalyticsTest {
             extras { it[AnalyticsPointsExtraKey] = yearPoints }
         }
     }
+
+    @Test
+    fun creditLoanBackup_roundTripsAndRejectsInvalidPayloads() = runTest {
+        val accountDao = FakeAccountDao()
+        val creditLoanDao = FakeCreditLoanDao()
+        val prefsRepo = FakeUserPreferencesRepository()
+        prefsRepo.setIncomeCoverageBasis(IncomeCoverageBasis.PRINCIPAL_AND_INTEREST)
+        prefsRepo.setDiagnosticThresholds(
+            DiagnosticThresholds(
+                runwayWarningMonths = BigDecimal("8"),
+                runwayDangerMonths = BigDecimal("4"),
+                negativeCarryEnabled = false,
+                negativeCarryTolerancePercent = BigDecimal("-1.5"),
+            ),
+        )
+
+        val manager = BackupManager(
+            transactionRunner = object : DatabaseTransactionRunner {
+                override suspend fun <T> invoke(block: suspend () -> T): T = block()
+            },
+            accountDao = accountDao,
+            cashFlowDao = FakeCashFlowDao(),
+            transactionDao = FakeTransactionDao(),
+            inventoryLotDao = FakeInventoryLotDao(),
+            tradeLotMatchDao = FakeTradeLotMatchDao(),
+            dividendDao = FakeDividendDao(),
+            stockSplitDao = FakeStockSplitDao(),
+            dailySnapshotDao = FakeDailySnapshotDao(),
+            pledgeDao = FakePledgeDao(),
+            userPreferencesRepository = prefsRepo,
+            stockPriceHistoryDao = FakeStockPriceHistoryDao(),
+            marketBundleDao = FakeMarketBundleDao(),
+            creditLoanDao = creditLoanDao,
+        )
+
+        accountDao.insertAll(
+            listOf(AccountEntity(id = 1L, name = "證券戶", initialCapital = BigDecimal("500000"), initialDate = LocalDate.of(2026, 1, 1))),
+        )
+        creditLoanDao.insertAllLoans(
+            listOf(
+                CreditLoanEntity(
+                    id = 10L,
+                    name = "一般信貸",
+                    bank = "國泰世華",
+                    principal = BigDecimal("600000"),
+                    originationFee = BigDecimal("3000"),
+                    startDate = LocalDate.of(2026, 1, 10),
+                    termMonths = 36,
+                    paymentDay = 10,
+                    depositAccountId = 1L,
+                ),
+            ),
+        )
+        creditLoanDao.insertAllRateTiers(
+            listOf(
+                CreditLoanRateTierEntity(loanId = 10L, fromPeriod = 1, annualRate = BigDecimal("0.025")),
+                CreditLoanRateTierEntity(loanId = 10L, fromPeriod = 13, annualRate = BigDecimal("0.032")),
+            ),
+        )
+        creditLoanDao.insertAllPayments(
+            listOf(
+                CreditLoanPaymentEntity(
+                    id = 100L,
+                    loanId = 10L,
+                    periodNo = 1,
+                    paidDate = LocalDate.of(2026, 2, 10),
+                    principal = BigDecimal("16000"),
+                    interest = BigDecimal("1250"),
+                    penalty = BigDecimal.ZERO,
+                    fee = BigDecimal.ZERO,
+                    fundSource = CreditLoanFundSource.ACCOUNT_CASH,
+                ),
+            ),
+        )
+
+        val json = manager.exportBackupJson(LocalDateTime.of(2026, 6, 1, 12, 0))
+        val validated = manager.validateBackupJson(json).getOrThrow()
+
+        manager.wipeAllAccountData()
+        assertTrue(creditLoanDao.getAllLoans().isEmpty())
+
+        manager.restoreValidatedBackup(validated)
+        assertEquals(1, creditLoanDao.getAllLoans().size)
+        assertEquals(2, creditLoanDao.getAllRateTiers().size)
+        assertEquals(1, creditLoanDao.getAllPayments().size)
+        val restoredPrefs = prefsRepo.getSnapshot()
+        assertEquals(IncomeCoverageBasis.PRINCIPAL_AND_INTEREST, restoredPrefs.incomeCoverageBasis)
+        assertEquals(0, BigDecimal("8").compareTo(restoredPrefs.diagnosticThresholds.runwayWarningMonths))
+        assertEquals(false, restoredPrefs.diagnosticThresholds.negativeCarryEnabled)
+        assertEquals(0, BigDecimal("-1.5").compareTo(restoredPrefs.diagnosticThresholds.negativeCarryTolerancePercent))
+
+        // 驗證非法資料阻擋：負數金額、fromPeriod < 1、第一段 != 1、未指定帳戶卻 ACCOUNT_CASH
+        assertTrue(manager.validateBackupJson(json.replace("\"interest\": \"1250\"", "\"interest\": \"-1\"")).isFailure)
+        assertTrue(manager.validateBackupJson(json.replace("\"fromPeriod\": 1,", "\"fromPeriod\": 2,")).isFailure)
+        assertTrue(manager.validateBackupJson(json.replace("\"fromPeriod\": 13,", "\"fromPeriod\": 0,")).isFailure)
+        assertTrue(manager.validateBackupJson(json.replace("\"depositAccountId\": 1", "\"depositAccountId\": null")).isFailure)
+    }
 }
 
 private class FakeAccountDao : AccountDao {
@@ -736,4 +841,64 @@ private class FakeMarketBundleDao : MarketBundleDao {
     override suspend fun getAllFileStates(): List<BundleFileStateEntity> = fileStates.values.toList()
     override suspend fun upsertFileState(item: BundleFileStateEntity) { fileStates[item.path] = item }
     override suspend fun deleteAllFileStates() { fileStates.clear() }
+}
+
+private class FakeCreditLoanDao : CreditLoanDao {
+    private val loans = mutableListOf<CreditLoanEntity>()
+    private val tiers = mutableListOf<CreditLoanRateTierEntity>()
+    private val payments = mutableListOf<CreditLoanPaymentEntity>()
+
+    override fun observeAllLoans(): Flow<List<CreditLoanEntity>> = MutableStateFlow(loans.toList())
+    override suspend fun getAllLoans(): List<CreditLoanEntity> = loans.toList()
+    override suspend fun getLoansByDepositAccount(accountId: Long): List<CreditLoanEntity> =
+        loans.filter { it.depositAccountId == accountId }
+    override suspend fun getLoanById(id: Long): CreditLoanEntity? = loans.firstOrNull { it.id == id }
+    override suspend fun upsertLoan(loan: CreditLoanEntity): Long {
+        loans.removeAll { it.id == loan.id }
+        loans.add(loan)
+        return loan.id
+    }
+    override suspend fun insertAllLoans(loans: List<CreditLoanEntity>) { this.loans.addAll(loans) }
+    override suspend fun deleteLoanById(id: Long) {
+        loans.removeAll { it.id == id }
+        tiers.removeAll { it.loanId == id }
+        payments.removeAll { it.loanId == id }
+    }
+    override suspend fun deleteAllLoans() { loans.clear() }
+
+    override fun observeAllRateTiers(): Flow<List<CreditLoanRateTierEntity>> = MutableStateFlow(tiers.toList())
+    override fun observeRateTiersByLoan(loanId: Long): Flow<List<CreditLoanRateTierEntity>> =
+        MutableStateFlow(tiers.filter { it.loanId == loanId })
+    override suspend fun getAllRateTiers(): List<CreditLoanRateTierEntity> = tiers.toList()
+    override suspend fun getRateTiersByLoan(loanId: Long): List<CreditLoanRateTierEntity> =
+        tiers.filter { it.loanId == loanId }
+    override suspend fun insertAllRateTiers(tiers: List<CreditLoanRateTierEntity>) { this.tiers.addAll(tiers) }
+    override suspend fun deleteRateTiersByLoan(loanId: Long) { tiers.removeAll { it.loanId == loanId } }
+    override suspend fun deleteAllRateTiers() { tiers.clear() }
+
+    override fun observeAllPayments(): Flow<List<CreditLoanPaymentEntity>> = MutableStateFlow(payments.toList())
+    override fun observePaymentsByLoan(loanId: Long): Flow<List<CreditLoanPaymentEntity>> =
+        MutableStateFlow(payments.filter { it.loanId == loanId })
+    override suspend fun getAllPayments(): List<CreditLoanPaymentEntity> = payments.toList()
+    override suspend fun getPaymentsByLoan(loanId: Long): List<CreditLoanPaymentEntity> =
+        payments.filter { it.loanId == loanId }
+    override suspend fun getPaymentById(id: Long): CreditLoanPaymentEntity? =
+        payments.firstOrNull { it.id == id }
+    override suspend fun getPaymentsByDepositAccountUpTo(
+        accountId: Long,
+        upToDate: LocalDate,
+    ): List<CreditLoanPaymentEntity> {
+        val ids = loans.filter { it.depositAccountId == accountId }.map { it.id }.toSet()
+        return payments.filter { it.loanId in ids && !it.paidDate.isAfter(upToDate) }
+    }
+    override suspend fun upsertPayment(payment: CreditLoanPaymentEntity): Long {
+        payments.removeAll { it.id == payment.id }
+        payments.add(payment)
+        return payment.id
+    }
+    override suspend fun insertAllPayments(payments: List<CreditLoanPaymentEntity>) {
+        this.payments.addAll(payments)
+    }
+    override suspend fun deletePaymentById(id: Long) { payments.removeAll { it.id == id } }
+    override suspend fun deleteAllPayments() { payments.clear() }
 }

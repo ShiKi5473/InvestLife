@@ -2,6 +2,9 @@ package tw.com.investlife.data.mapper
 
 import tw.com.investlife.data.local.entity.AccountEntity
 import tw.com.investlife.data.local.entity.CashFlowEntity
+import tw.com.investlife.data.local.entity.CreditLoanEntity
+import tw.com.investlife.data.local.entity.CreditLoanPaymentEntity
+import tw.com.investlife.data.local.entity.CreditLoanRateTierEntity
 import tw.com.investlife.data.local.entity.DailySnapshotEntity
 import tw.com.investlife.data.local.entity.DividendEntity
 import tw.com.investlife.data.local.entity.InventoryLotEntity
@@ -14,6 +17,9 @@ import tw.com.investlife.data.local.entity.TradeLotMatchEntity
 import tw.com.investlife.data.local.entity.TransactionEntity
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.CashFlow
+import tw.com.investlife.domain.model.CreditLoan
+import tw.com.investlife.domain.model.CreditLoanPayment
+import tw.com.investlife.domain.model.CreditLoanRateTier
 import tw.com.investlife.domain.model.DailySnapshot
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.InventoryLot
@@ -349,4 +355,78 @@ fun PledgeLoanEvent.toEntity(): PledgeLoanEventEntity = PledgeLoanEventEntity(
     date = date,
     note = note,
     affectsAccountCash = affectsAccountCash,
+)
+
+fun CreditLoanEntity.toDomain(): CreditLoan = CreditLoan(
+    id = id,
+    name = name,
+    bank = bank,
+    principal = principal,
+    originationFee = originationFee,
+    feeDeductedFromProceeds = feeDeductedFromProceeds,
+    startDate = startDate,
+    termMonths = termMonths,
+    paymentDay = paymentDay,
+    amortization = amortization,
+    gracePeriodMonths = gracePeriodMonths,
+    lockInEndDate = lockInEndDate,
+    depositAccountId = depositAccountId,
+    status = status,
+    note = note,
+)
+
+fun CreditLoan.toEntity(): CreditLoanEntity = CreditLoanEntity(
+    id = id,
+    name = name,
+    bank = bank,
+    principal = principal,
+    originationFee = originationFee,
+    feeDeductedFromProceeds = feeDeductedFromProceeds,
+    startDate = startDate,
+    termMonths = termMonths,
+    paymentDay = paymentDay,
+    amortization = amortization,
+    gracePeriodMonths = gracePeriodMonths,
+    lockInEndDate = lockInEndDate,
+    depositAccountId = depositAccountId,
+    status = status,
+    note = note,
+)
+
+fun CreditLoanRateTierEntity.toDomain(): CreditLoanRateTier = CreditLoanRateTier(
+    loanId = loanId,
+    fromPeriod = fromPeriod,
+    annualRate = annualRate,
+)
+
+fun CreditLoanRateTier.toEntity(): CreditLoanRateTierEntity = CreditLoanRateTierEntity(
+    loanId = loanId,
+    fromPeriod = fromPeriod,
+    annualRate = annualRate,
+)
+
+fun CreditLoanPaymentEntity.toDomain(): CreditLoanPayment = CreditLoanPayment(
+    id = id,
+    loanId = loanId,
+    periodNo = periodNo,
+    paidDate = paidDate,
+    principal = principal,
+    interest = interest,
+    penalty = penalty,
+    fee = fee,
+    fundSource = fundSource,
+    note = note,
+)
+
+fun CreditLoanPayment.toEntity(): CreditLoanPaymentEntity = CreditLoanPaymentEntity(
+    id = id,
+    loanId = loanId,
+    periodNo = periodNo,
+    paidDate = paidDate,
+    principal = principal,
+    interest = interest,
+    penalty = penalty,
+    fee = fee,
+    fundSource = fundSource,
+    note = note,
 )

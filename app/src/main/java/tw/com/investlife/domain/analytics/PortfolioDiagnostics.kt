@@ -4,12 +4,19 @@ import androidx.compose.runtime.Immutable
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AccountMetrics
 import tw.com.investlife.domain.model.CashFlow
+import tw.com.investlife.domain.model.CreditLoan
+import tw.com.investlife.domain.model.CreditLoanPayment
+import tw.com.investlife.domain.model.CreditLoanRateTier
+import tw.com.investlife.domain.model.CreditLoanStatus
 import tw.com.investlife.domain.model.DailySnapshot
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.FinancialConstants
+import tw.com.investlife.domain.model.IncomeCoverageBasis
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.TradeLotMatch
+import tw.com.investlife.domain.usecase.CreditLoanScheduleCalculator
 import tw.com.investlife.domain.usecase.ExternalCashFlowBuilder
+import tw.com.investlife.domain.usecase.LiabilityMath
 import tw.com.investlife.domain.usecase.PledgeLoanStatusSummary
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -72,6 +79,12 @@ enum class DiagnosticCode {
 
     /** 部分 ETF 缺乏公開成分資料 */
     METADATA_MISSING,
+
+    /** 現金防禦月數（可用正現金 ÷ 每月含本金借款支出） */
+    RUNWAY,
+
+    /** 負利差檢核（近 12 個月 TWR − 加權借款年利率） */
+    NEGATIVE_CARRY,
 }
 
 /**
@@ -128,6 +141,14 @@ data class DiagnosticThresholds(
     val overlapExposureWarningPercent: BigDecimal = BigDecimal("35"),
     /** 單一公司重疊實質曝險占淨資產大於等於此值 → DANGER */
     val overlapExposureDangerPercent: BigDecimal = BigDecimal("50"),
+    /** 現金防禦月數（Runway）低於此值 → WARNING */
+    val runwayWarningMonths: BigDecimal = BigDecimal("6"),
+    /** 現金防禦月數（Runway）低於此值 → DANGER */
+    val runwayDangerMonths: BigDecimal = BigDecimal("3"),
+    /** 是否啟用負利差檢核（12 個月 TWR − 加權借款年利率） */
+    val negativeCarryEnabled: Boolean = true,
+    /** 負利差容忍門檻（%）：TWR − APR < 此值時 → WARNING */
+    val negativeCarryTolerancePercent: BigDecimal = BigDecimal.ZERO,
 ) {
     /**
      * 門檻是否合理：全部大於 0、百分比類（不含負債比與倍數）不超過 100，
@@ -143,6 +164,7 @@ data class DiagnosticThresholds(
             exposureMultiplierWarning, exposureMultiplierDanger,
             sectorConcentrationWarningPercent, sectorConcentrationDangerPercent,
             overlapExposureWarningPercent, overlapExposureDangerPercent,
+            runwayWarningMonths, runwayDangerMonths,
         )
         if (all.any { it.signum() <= 0 }) return false
         val percents = listOf(
@@ -153,6 +175,11 @@ data class DiagnosticThresholds(
             overlapExposureWarningPercent, overlapExposureDangerPercent,
         )
         if (percents.any { it > FinancialConstants.HUNDRED }) return false
+        if (negativeCarryTolerancePercent < BigDecimal("-100") ||
+            negativeCarryTolerancePercent > FinancialConstants.HUNDRED
+        ) {
+            return false
+        }
         return singleStockWarningPercent < singleStockDangerPercent &&
             leverageWarningPercent < leverageDangerPercent &&
             drawdownWarningPercent < drawdownDangerPercent &&
@@ -160,7 +187,8 @@ data class DiagnosticThresholds(
             sectorConcentrationWarningPercent < sectorConcentrationDangerPercent &&
             overlapExposureWarningPercent < overlapExposureDangerPercent &&
             pledgeStressDangerDropPercent < pledgeStressWarningDropPercent &&
-            incomeCoverageDangerRatio < incomeCoverageWarningRatio
+            incomeCoverageDangerRatio < incomeCoverageWarningRatio &&
+            runwayDangerMonths < runwayWarningMonths
     }
 }
 
@@ -268,13 +296,28 @@ data class PortfolioFacts(
     val topOverlapExposures: List<OverlapExposureItem> = emptyList(),
     /** 缺乏成分資料的 ETF 檔數 */
     val missingMetadataEtfCount: Int = 0,
+    /** 股息覆蓋倍數口徑 */
+    val incomeCoverageBasis: IncomeCoverageBasis = IncomeCoverageBasis.INTEREST_ONLY,
+    /** 依所選口徑換算的每月借款支出 */
+    val estimatedMonthlyDebtOutflow: BigDecimal = BigDecimal.ZERO,
+    /** 現金防禦月數（可用現金 ÷ 含本金每月借款支出）；無借款支出時為 null */
+    val runwayMonths: BigDecimal? = null,
+    /** 近 12 個月時間加權報酬率（%） */
+    val twr12MonthPercent: BigDecimal? = null,
+    /** 加權借款年利率（%） */
+    val weightedDebtAprPercent: BigDecimal? = null,
+    /** 近 12 個月 TWR − 加權借款年利率（%） */
+    val negativeCarrySpreadPercent: BigDecimal? = null,
     val findings: List<DiagnosticFinding>,
 )
 
 /**
  * 規則式投資健檢引擎（純 BigDecimal，嚴禁 Double / Float；不含股價預測或買賣建議）。
  */
-class PortfolioDiagnosticsUseCase @Inject constructor() {
+class PortfolioDiagnosticsUseCase @Inject constructor(
+    private val creditScheduleCalculator: CreditLoanScheduleCalculator,
+) {
+    constructor() : this(CreditLoanScheduleCalculator())
 
     /**
      * @param accountMetrics 目標帳戶與其指標（成對傳入，避免順序錯位）
@@ -293,18 +336,40 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
         thresholds: DiagnosticThresholds = DiagnosticThresholds(),
         positions: List<PortfolioPosition> = emptyList(),
         profileResolver: AssetProfileResolver = AssetProfileResolver(),
+        creditLoans: List<CreditLoan> = emptyList(),
+        creditRateTiers: List<CreditLoanRateTier> = emptyList(),
+        creditPayments: List<CreditLoanPayment> = emptyList(),
+        incomeCoverageBasis: IncomeCoverageBasis = IncomeCoverageBasis.INTEREST_ONLY,
+        includeUnassignedCreditLoans: Boolean = true,
     ): PortfolioFacts {
         val metrics = accountMetrics.map { it.second }
-        val netAssetValue = metrics.sumOf { it.netAssetValue }
+        val includedAccountIds = accountMetrics.map { it.first.id }.toSet()
+        val eligibleCreditLoans = creditLoans.filter { loan ->
+            loan.depositAccountId in includedAccountIds ||
+                (includeUnassignedCreditLoans && loan.depositAccountId == null)
+        }
+        val unassignedCreditLoans = if (includeUnassignedCreditLoans) {
+            creditLoans.filter { it.depositAccountId == null }
+        } else {
+            emptyList()
+        }
+        val unassignedCreditOutstanding = LiabilityMath.creditLoanOutstanding(
+            loans = unassignedCreditLoans,
+            payments = creditPayments,
+            asOfDate = asOfDate,
+        )
+
+        val accountsNetAssetValue = metrics.sumOf { it.netAssetValue }
+        val netAssetValue = accountsNetAssetValue.subtract(unassignedCreditOutstanding)
         val investedCapital = metrics.sumOf { it.investedCapital }
-        val totalLiabilities = metrics.sumOf { it.totalLiabilities }
+        val totalLiabilities = metrics.sumOf { it.totalLiabilities }.add(unassignedCreditOutstanding)
         val withdrawnProfit = metrics.sumOf { it.withdrawnProfit }
         val unrealizedPnl = metrics.sumOf { it.unrealizedPnl }
         val realizedPnl = metrics.sumOf { it.realizedPnl }
 
-        // 與首頁總報酬率一致：(淨資產 + 已提領盈餘 − 投資本金) ÷ 投資本金
+        // 與首頁總報酬率一致：(帳戶淨資產 + 已提領盈餘 − 投資本金) ÷ 投資本金（未撥入帳戶之信貸不扭曲投資報酬率）
         val totalReturnRatePercent = if (investedCapital.signum() > 0) {
-            netAssetValue.add(withdrawnProfit).subtract(investedCapital)
+            accountsNetAssetValue.add(withdrawnProfit).subtract(investedCapital)
                 .multiply(FinancialConstants.HUNDRED)
                 .divide(investedCapital, 2, RoundingMode.HALF_UP)
         } else {
@@ -328,17 +393,67 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
             .filter { it.payDate.isAfter(ttmStart) && !it.payDate.isAfter(asOfDate) }
             .sumOf { it.netCash }
 
-        // 預估年利息：質押未償本金 × 年利率（小數）＋ 融資未償 × 帳戶融資利率（小數）
+        // 借款利息與每月固定支出（融資＋質押＋信貸）
         val pledgeAnnualInterest = activeSummaries.sumOf { summary ->
             summary.outstandingPrincipal.multiply(summary.loan.annualRate)
         }
         val marginAnnualInterest = accountMetrics.sumOf { (account, m) ->
             m.marginLoanOutstanding.multiply(account.marginRate)
         }
-        val estimatedAnnualInterest = pledgeAnnualInterest.add(marginAnnualInterest)
+
+        val tiersByLoan = creditRateTiers.groupBy { it.loanId }
+        val activeCreditLoans = eligibleCreditLoans.mapNotNull { loan ->
+            if (loan.status != CreditLoanStatus.ACTIVE || asOfDate.isBefore(loan.startDate)) return@mapNotNull null
+            val outstanding = LiabilityMath.creditLoanOutstanding(
+                loans = listOf(loan),
+                payments = creditPayments,
+                asOfDate = asOfDate,
+            )
+            if (outstanding.signum() <= 0) null else loan to outstanding
+        }
+
+        var creditMonthlyInterest = BigDecimal.ZERO
+        var creditMonthlyPrincipal = BigDecimal.ZERO
+        for ((loan, _) in activeCreditLoans) {
+            val period = creditScheduleCalculator.currentScheduledPeriod(
+                loan = loan,
+                rateTiers = tiersByLoan[loan.id].orEmpty(),
+                asOfDate = asOfDate,
+            )
+            if (period != null) {
+                creditMonthlyInterest = creditMonthlyInterest.add(period.scheduledInterest)
+                creditMonthlyPrincipal = creditMonthlyPrincipal.add(period.scheduledPrincipal)
+            }
+        }
+
+        val estimatedAnnualInterest = pledgeAnnualInterest
+            .add(marginAnnualInterest)
+            .add(creditMonthlyInterest.multiply(TWELVE))
             .setScale(0, RoundingMode.HALF_UP)
-        val incomeCoverageRatio = if (estimatedAnnualInterest.signum() > 0) {
-            ttmDividendIncome.divide(estimatedAnnualInterest, 2, RoundingMode.HALF_UP)
+
+        val monthlyMarginInterest = marginAnnualInterest.divide(TWELVE, FinancialConstants.DIVISION_CONTEXT)
+        val monthlyPledgeInterest = pledgeAnnualInterest.divide(TWELVE, FinancialConstants.DIVISION_CONTEXT)
+        val monthlyInterestOutflow = monthlyMarginInterest
+            .add(monthlyPledgeInterest)
+            .add(creditMonthlyInterest)
+        val monthlyFullOutflow = monthlyInterestOutflow.add(creditMonthlyPrincipal)
+
+        val selectedMonthlyOutflow = when (incomeCoverageBasis) {
+            IncomeCoverageBasis.INTEREST_ONLY -> monthlyInterestOutflow
+            IncomeCoverageBasis.PRINCIPAL_AND_INTEREST -> monthlyFullOutflow
+        }
+        val estimatedMonthlyDebtOutflow = selectedMonthlyOutflow.setScale(0, RoundingMode.HALF_UP)
+
+        val monthlyDividend = ttmDividendIncome.divide(TWELVE, FinancialConstants.DIVISION_CONTEXT)
+        val incomeCoverageRatio = if (selectedMonthlyOutflow.signum() > 0) {
+            monthlyDividend.divide(selectedMonthlyOutflow, 2, RoundingMode.HALF_UP)
+        } else {
+            null
+        }
+
+        val availableCash = metrics.sumOf { it.cashBalance.max(BigDecimal.ZERO) }
+        val runwayMonths = if (monthlyFullOutflow.signum() > 0) {
+            availableCash.divide(monthlyFullOutflow, 1, RoundingMode.HALF_UP)
         } else {
             null
         }
@@ -362,7 +477,49 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
             snapshots = snapshots,
             cashFlows = cashFlows,
             pledgeSummaries = pledgeSummaries,
+            creditLoans = creditLoans.filter { it.depositAccountId in includedAccountIds },
+            creditPayments = creditPayments,
         )
+
+        var weightedPrincipalAprSum = BigDecimal.ZERO
+        var totalDebtPrincipal = BigDecimal.ZERO
+        for (summary in activeSummaries) {
+            totalDebtPrincipal = totalDebtPrincipal.add(summary.outstandingPrincipal)
+            weightedPrincipalAprSum = weightedPrincipalAprSum.add(
+                summary.outstandingPrincipal.multiply(summary.loan.annualRate),
+            )
+        }
+        for ((account, m) in accountMetrics) {
+            if (m.marginLoanOutstanding.signum() > 0) {
+                totalDebtPrincipal = totalDebtPrincipal.add(m.marginLoanOutstanding)
+                weightedPrincipalAprSum = weightedPrincipalAprSum.add(
+                    m.marginLoanOutstanding.multiply(account.marginRate),
+                )
+            }
+        }
+        for ((loan, outstanding) in activeCreditLoans) {
+            val apr = creditScheduleCalculator.activeAnnualRate(
+                loan = loan,
+                rateTiers = tiersByLoan[loan.id].orEmpty(),
+                asOfDate = asOfDate,
+            )
+            totalDebtPrincipal = totalDebtPrincipal.add(outstanding)
+            weightedPrincipalAprSum = weightedPrincipalAprSum.add(outstanding.multiply(apr))
+        }
+        val weightedDebtAprPercent = if (totalDebtPrincipal.signum() > 0) {
+            weightedPrincipalAprSum
+                .divide(totalDebtPrincipal, FinancialConstants.DIVISION_CONTEXT)
+                .multiply(FinancialConstants.HUNDRED)
+                .setScale(2, RoundingMode.HALF_UP)
+        } else {
+            null
+        }
+        val twr12MonthPercent = drawdown.twr12MonthPercent
+        val negativeCarrySpreadPercent = if (twr12MonthPercent != null && weightedDebtAprPercent != null) {
+            twr12MonthPercent.subtract(weightedDebtAprPercent)
+        } else {
+            null
+        }
 
         val lookThrough = computeLookThrough(
             positions = positions,
@@ -389,6 +546,12 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
             addLeverageFinding(leverageRatioPercent, thresholds)
             addPledgeFindings(activeSummaries, pledgeStress, thresholds)
             addIncomeCoverageFinding(incomeCoverageRatio, thresholds)
+            addRunwayFinding(runwayMonths, thresholds)
+            addNegativeCarryFinding(
+                spreadPercent = negativeCarrySpreadPercent,
+                weightedAprPercent = weightedDebtAprPercent,
+                thresholds = thresholds,
+            )
             drawdown.maxDrawdownPercent?.let { maxDd ->
                 val (severity, threshold) = classifyHigherRiskier(
                     maxDd,
@@ -454,6 +617,12 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
             inverseHedgeAmount = lookThrough.inverseHedgeAmount,
             topOverlapExposures = lookThrough.topOverlapExposures,
             missingMetadataEtfCount = lookThrough.missingMetadataEtfCount,
+            incomeCoverageBasis = incomeCoverageBasis,
+            estimatedMonthlyDebtOutflow = estimatedMonthlyDebtOutflow,
+            runwayMonths = runwayMonths,
+            twr12MonthPercent = twr12MonthPercent,
+            weightedDebtAprPercent = weightedDebtAprPercent,
+            negativeCarrySpreadPercent = negativeCarrySpreadPercent,
             findings = findings,
         )
     }
@@ -656,15 +825,16 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
     private data class DrawdownResult(
         val maxDrawdownPercent: BigDecimal?,
         val currentDrawdownPercent: BigDecimal?,
+        val twr12MonthPercent: BigDecimal?,
         val sampleDays: Int,
     )
 
     /**
-     * 以時間加權報酬（TWR）串接近 12 個月的淨資產快照，計算最大回撤與目前回撤。
+     * 以時間加權報酬（TWR）串接近 12 個月的淨資產快照，計算最大回撤、目前回撤與近 12 個月 TWR。
      *
      * - 每段報酬只計入「前後兩個快照日都有淨資產」的帳戶，新帳戶首次出現不會被當成獲利。
      * - 外部現金流（本金存入／回補為流入，提領為流出，期初本金於建立日流入，
-     *   不入帳戶現金的質押撥款為流出、還本為流入）視為發生在區間結束日，從期末淨值扣除。
+     *   不入帳戶現金的質押撥款為流出、還本為流入，信貸外部資金還本為流入）視為發生在區間結束日，從期末淨值扣除。
      */
     private fun computeDrawdown(
         asOfDate: LocalDate,
@@ -672,6 +842,8 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
         snapshots: List<DailySnapshot>,
         cashFlows: List<CashFlow>,
         pledgeSummaries: List<PledgeLoanStatusSummary>,
+        creditLoans: List<CreditLoan> = emptyList(),
+        creditPayments: List<CreditLoanPayment> = emptyList(),
     ): DrawdownResult {
         val windowStart = asOfDate.minusDays(365)
         val targetIds = accounts.map { it.id }.toSet()
@@ -686,18 +858,24 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
             .mapValues { (_, list) -> list.associate { it.accountId to it.netAssetValue!! } }
         val dates = navByDate.keys.sorted()
         if (dates.size < MIN_DRAWDOWN_SAMPLES) {
-            return DrawdownResult(null, null, dates.size)
+            return DrawdownResult(null, null, null, dates.size)
         }
 
         val cashFlowsByAccount = cashFlows.groupBy { it.accountId }
         val pledgeEventsByAccount = pledgeSummaries
             .groupBy { it.loan.accountId }
             .mapValues { (_, list) -> list.flatMap { it.events } }
+        val creditLoansByAccount = creditLoans.filter { it.depositAccountId != null }.groupBy { it.depositAccountId!! }
+        val creditPaymentsByLoan = creditPayments.groupBy { it.loanId }
         val externalFlows = accounts.flatMap { account ->
+            val accCreditLoans = creditLoansByAccount[account.id].orEmpty()
+            val accCreditPayments = accCreditLoans.flatMap { creditPaymentsByLoan[it.id].orEmpty() }
             ExternalCashFlowBuilder.buildForAccount(
                 account = account,
                 cashFlows = cashFlowsByAccount[account.id].orEmpty(),
                 pledgeEvents = pledgeEventsByAccount[account.id].orEmpty(),
+                creditLoans = accCreditLoans,
+                creditPayments = accCreditPayments,
             )
         }
 
@@ -723,9 +901,14 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
             if (drawdown > maxDrawdown) maxDrawdown = drawdown
         }
         val current = peak.subtract(index).divide(peak, FinancialConstants.DIVISION_CONTEXT)
+        val twr12MonthPercent = index
+            .subtract(BigDecimal.ONE)
+            .multiply(FinancialConstants.HUNDRED)
+            .setScale(2, RoundingMode.HALF_UP)
         return DrawdownResult(
             maxDrawdownPercent = maxDrawdown.multiply(FinancialConstants.HUNDRED).setScale(2, RoundingMode.HALF_UP),
             currentDrawdownPercent = current.multiply(FinancialConstants.HUNDRED).setScale(2, RoundingMode.HALF_UP),
+            twr12MonthPercent = twr12MonthPercent,
             sampleDays = dates.size,
         )
     }
@@ -966,6 +1149,52 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
         )
     }
 
+    private fun MutableList<DiagnosticFinding>.addRunwayFinding(
+        runwayMonths: BigDecimal?,
+        thresholds: DiagnosticThresholds,
+    ) {
+        if (runwayMonths == null) return
+        val severity = when {
+            runwayMonths < thresholds.runwayDangerMonths -> DiagnosticSeverity.DANGER
+            runwayMonths < thresholds.runwayWarningMonths -> DiagnosticSeverity.WARNING
+            else -> DiagnosticSeverity.GOOD
+        }
+        add(
+            DiagnosticFinding(
+                code = DiagnosticCode.RUNWAY,
+                severity = severity,
+                value = runwayMonths,
+                threshold = if (severity == DiagnosticSeverity.DANGER) {
+                    thresholds.runwayDangerMonths
+                } else {
+                    thresholds.runwayWarningMonths
+                },
+            ),
+        )
+    }
+
+    private fun MutableList<DiagnosticFinding>.addNegativeCarryFinding(
+        spreadPercent: BigDecimal?,
+        weightedAprPercent: BigDecimal?,
+        thresholds: DiagnosticThresholds,
+    ) {
+        if (!thresholds.negativeCarryEnabled || spreadPercent == null || weightedAprPercent == null) return
+        val severity = if (spreadPercent < thresholds.negativeCarryTolerancePercent) {
+            DiagnosticSeverity.WARNING
+        } else {
+            DiagnosticSeverity.GOOD
+        }
+        add(
+            DiagnosticFinding(
+                code = DiagnosticCode.NEGATIVE_CARRY,
+                severity = severity,
+                value = spreadPercent,
+                threshold = thresholds.negativeCarryTolerancePercent,
+                secondaryValue = weightedAprPercent,
+            ),
+        )
+    }
+
     /**
      * 以配對成本加權的平均持有天數；無配對或成本皆為 0 時回傳 null。
      */
@@ -993,5 +1222,7 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
             BigDecimal("20"),
             BigDecimal("30"),
         )
+
+        private val TWELVE: BigDecimal = BigDecimal("12")
     }
 }

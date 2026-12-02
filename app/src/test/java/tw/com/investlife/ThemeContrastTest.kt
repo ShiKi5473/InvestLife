@@ -1,6 +1,7 @@
 package tw.com.investlife
 
 import androidx.compose.ui.graphics.Color
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tw.com.investlife.ui.theme.DarkBackground
@@ -13,6 +14,10 @@ import tw.com.investlife.ui.theme.LightCardBackground
 import tw.com.investlife.ui.theme.LightSurfaceElevated
 import tw.com.investlife.ui.theme.LightSurfaceVariant
 import tw.com.investlife.ui.theme.LightTextMuted
+import tw.com.investlife.ui.theme.OnStatusDangerDark
+import tw.com.investlife.ui.theme.StatusDangerDark
+import tw.com.investlife.ui.theme.StatusDangerLight
+import tw.com.investlife.ui.theme.StockUpLight
 import kotlin.math.pow
 
 class ThemeContrastTest {
@@ -46,8 +51,15 @@ class ThemeContrastTest {
             "LightTextMuted vs LightCardBackground" to (LightTextMuted to LightCardBackground),
             "LightTextMuted vs LightSurfaceElevated" to (LightTextMuted to LightSurfaceElevated),
             "LightTextMuted vs LightSurfaceVariant" to (LightTextMuted to LightSurfaceVariant),
+            "OnStatusDangerDark vs StatusDangerDark" to (OnStatusDangerDark to StatusDangerDark),
+            "White vs StatusDangerLight" to (Color.White to StatusDangerLight),
         )
 
+        assertNotEquals(
+            "StatusDangerLight 應與 StockUpLight 分離，避免系統危險與台股上漲混淆",
+            StockUpLight,
+            StatusDangerLight,
+        )
         pairs.forEach { (label, pair) ->
             val ratio = wcagContrastRatio(pair.first, pair.second)
             assertTrue("$label contrast ratio was $ratio (< 4.5)", ratio >= 4.5)

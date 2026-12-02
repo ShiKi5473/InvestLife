@@ -6,6 +6,7 @@ import androidx.room.TypeConverters
 import tw.com.investlife.data.local.converter.RoomConverters
 import tw.com.investlife.data.local.dao.AccountDao
 import tw.com.investlife.data.local.dao.CashFlowDao
+import tw.com.investlife.data.local.dao.CreditLoanDao
 import tw.com.investlife.data.local.dao.DailySnapshotDao
 import tw.com.investlife.data.local.dao.DividendDao
 import tw.com.investlife.data.local.dao.InventoryLotDao
@@ -19,6 +20,9 @@ import tw.com.investlife.data.local.dao.TransactionDao
 import tw.com.investlife.data.local.entity.AccountEntity
 import tw.com.investlife.data.local.entity.BundleFileStateEntity
 import tw.com.investlife.data.local.entity.CashFlowEntity
+import tw.com.investlife.data.local.entity.CreditLoanEntity
+import tw.com.investlife.data.local.entity.CreditLoanPaymentEntity
+import tw.com.investlife.data.local.entity.CreditLoanRateTierEntity
 import tw.com.investlife.data.local.entity.DailySnapshotEntity
 import tw.com.investlife.data.local.entity.DividendEntity
 import tw.com.investlife.data.local.entity.EtfSectorWeightEntity
@@ -59,8 +63,11 @@ import tw.com.investlife.data.local.entity.UserMetadataOverrideEntity
         UserMetadataOverrideEntity::class,
         MarketHolidayEntity::class,
         BundleFileStateEntity::class,
+        CreditLoanEntity::class,
+        CreditLoanRateTierEntity::class,
+        CreditLoanPaymentEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -77,4 +84,5 @@ abstract class InvestLifeDatabase : RoomDatabase() {
     abstract fun pledgeDao(): PledgeDao
     abstract fun stockPriceHistoryDao(): StockPriceHistoryDao
     abstract fun marketBundleDao(): MarketBundleDao
+    abstract fun creditLoanDao(): CreditLoanDao
 }

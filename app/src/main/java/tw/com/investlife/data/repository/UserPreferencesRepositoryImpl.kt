@@ -5,6 +5,7 @@ import tw.com.investlife.data.local.datastore.UserPreferencesDataSource
 import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.FeeRoundingMode
+import tw.com.investlife.domain.model.IncomeCoverageBasis
 import tw.com.investlife.domain.model.ThemeMode
 import tw.com.investlife.domain.repository.UserPreferencesRepository
 import java.time.LocalDate
@@ -73,6 +74,9 @@ class UserPreferencesRepositoryImpl @Inject constructor(
 
     override suspend fun setDiagnosticThresholds(thresholds: DiagnosticThresholds) =
         dataSource.setDiagnosticThresholds(thresholds)
+
+    override suspend fun setIncomeCoverageBasis(basis: IncomeCoverageBasis) =
+        dataSource.setIncomeCoverageBasis(basis)
 
     override suspend fun getLastAutoImportedModifiedMillis(): Long =
         dataSource.getLastAutoImportedModifiedMillis()

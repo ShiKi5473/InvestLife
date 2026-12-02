@@ -104,4 +104,27 @@ object Migrations {
             )
         }
     }
+
+    /**
+     * v7：信用貸款模組（credit_loans、credit_loan_rate_tiers、credit_loan_payments）。
+     */
+    val MIGRATION_6_7 = object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `credit_loans` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `bank` TEXT NOT NULL, `principal` TEXT NOT NULL, `originationFee` TEXT NOT NULL DEFAULT '0', `feeDeductedFromProceeds` INTEGER NOT NULL DEFAULT 1, `startDate` INTEGER NOT NULL, `termMonths` INTEGER NOT NULL, `paymentDay` INTEGER NOT NULL, `amortization` TEXT NOT NULL DEFAULT 'EQUAL_PAYMENT', `gracePeriodMonths` INTEGER NOT NULL DEFAULT 0, `lockInEndDate` INTEGER, `depositAccountId` INTEGER, `status` TEXT NOT NULL DEFAULT 'ACTIVE', `note` TEXT NOT NULL DEFAULT '', FOREIGN KEY(`depositAccountId`) REFERENCES `accounts`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_credit_loans_depositAccountId_status` ON `credit_loans` (`depositAccountId`, `status`)",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `credit_loan_rate_tiers` (`loanId` INTEGER NOT NULL, `fromPeriod` INTEGER NOT NULL, `annualRate` TEXT NOT NULL, PRIMARY KEY(`loanId`, `fromPeriod`), FOREIGN KEY(`loanId`) REFERENCES `credit_loans`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `credit_loan_payments` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `loanId` INTEGER NOT NULL, `periodNo` INTEGER, `paidDate` INTEGER NOT NULL, `principal` TEXT NOT NULL, `interest` TEXT NOT NULL DEFAULT '0', `penalty` TEXT NOT NULL DEFAULT '0', `fee` TEXT NOT NULL DEFAULT '0', `fundSource` TEXT NOT NULL DEFAULT 'EXTERNAL_FUNDS', `note` TEXT NOT NULL DEFAULT '', FOREIGN KEY(`loanId`) REFERENCES `credit_loans`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_credit_loan_payments_loanId_paidDate` ON `credit_loan_payments` (`loanId`, `paidDate`)",
+            )
+        }
+    }
 }

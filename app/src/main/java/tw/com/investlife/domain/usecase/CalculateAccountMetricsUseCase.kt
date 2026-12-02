@@ -7,6 +7,8 @@ import tw.com.investlife.domain.model.AccountMetrics
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.CreditLoan
+import tw.com.investlife.domain.model.CreditLoanPayment
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.InventoryLot
@@ -18,8 +20,10 @@ import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.CashFlowRepository
+import tw.com.investlife.domain.repository.CreditLoanRepository
 import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.NoOpCreditLoanRepository
 import tw.com.investlife.domain.repository.PledgeRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TransactionRepository
@@ -40,6 +44,8 @@ data class AccountLedgerData(
     val splits: List<StockSplit>,
     val pledgeLoans: List<PledgeLoan> = emptyList(),
     val pledgeEvents: List<PledgeLoanEvent> = emptyList(),
+    val creditLoans: List<CreditLoan> = emptyList(),
+    val creditPayments: List<CreditLoanPayment> = emptyList(),
 )
 
 /**
@@ -60,6 +66,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
     private val calculateTradeCostUseCase: CalculateTradeCostUseCase,
     private val allocateDividendUseCase: AllocateDividendUseCase = AllocateDividendUseCase(applyStockSplitUseCase),
     private val pledgeRepository: PledgeRepository = NoOpPledgeRepository,
+    private val creditLoanRepository: CreditLoanRepository = NoOpCreditLoanRepository,
 ) {
 
     suspend operator fun invoke(
@@ -104,6 +111,8 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             splits = stockSplitRepository.getAllSplitsUpTo(valuationDate),
             pledgeLoans = pledgeRepository.getLoansByAccount(accountId),
             pledgeEvents = pledgeRepository.getEventsByAccountUpTo(accountId, valuationDate),
+            creditLoans = creditLoanRepository.getLoansByDepositAccount(accountId),
+            creditPayments = creditLoanRepository.getPaymentsByDepositAccountUpTo(accountId, valuationDate),
         )
         return calculate(
             account = account,
@@ -133,6 +142,13 @@ class CalculateAccountMetricsUseCase @Inject constructor(
         val accountLoanIds = pledgeLoans.map { it.id }.toSet()
         val pledgeEvents = data.pledgeEvents.filter {
             it.loanId in accountLoanIds && !it.date.isAfter(valuationDate)
+        }
+        val accountCreditLoans = data.creditLoans.filter {
+            it.depositAccountId == account.id && !it.startDate.isAfter(valuationDate)
+        }
+        val accountCreditLoanIds = accountCreditLoans.map { it.id }.toSet()
+        val accountCreditPayments = data.creditPayments.filter {
+            it.loanId in accountCreditLoanIds && !it.paidDate.isAfter(valuationDate)
         }
 
         // 1. 資金異動匯總
@@ -194,7 +210,26 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             }
         }
         val pledgeLoanOutstanding = LiabilityMath.pledgeOutstanding(pledgeEvents)
-        val loanInterestPaid = pledgeInterestAndFees.add(marginInterestPaid)
+        val creditCashImpact = LiabilityMath.creditLoanAccountCashImpact(
+            loans = accountCreditLoans,
+            payments = accountCreditPayments,
+            accountId = account.id,
+            asOfDate = valuationDate,
+        )
+        val creditInterestPaid = LiabilityMath.creditLoanInterestAndFees(
+            loans = accountCreditLoans,
+            payments = accountCreditPayments,
+            accountId = account.id,
+            asOfDate = valuationDate,
+        )
+        val creditLoanOutstanding = LiabilityMath.creditLoanOutstanding(
+            loans = accountCreditLoans,
+            payments = accountCreditPayments,
+            asOfDate = valuationDate,
+        )
+        val loanInterestPaid = pledgeInterestAndFees
+            .add(marginInterestPaid)
+            .add(creditInterestPaid)
 
         val cashBalance = account.initialCapital
             .add(addCapitalSum)
@@ -203,6 +238,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             .subtract(withdrawProfitSum)
             .add(netTradeCashImpact)
             .add(pledgeCashImpact)
+            .add(creditCashImpact)
             .add(receivedCashDividend)
 
         // 4. 動態分割還原後之股票市值與未實現損益（M3 依持有比例分配股利；M5a 共用多空拆分）
@@ -319,7 +355,9 @@ class CalculateAccountMetricsUseCase @Inject constructor(
         val accountPresentValue = cashBalance
             .add(stockMarketValue)
             .add(shortCollateralReceivable)
-        val totalLiabilities = pledgeLoanOutstanding.add(marginLoanOutstanding)
+        val totalLiabilities = pledgeLoanOutstanding
+            .add(marginLoanOutstanding)
+            .add(creditLoanOutstanding)
         val netAssetValue = accountPresentValue.subtract(totalLiabilities)
 
         val totalSoldDividendPortion = dividendAllocation.soldPortionBySymbol.values
@@ -333,6 +371,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
         val withdrawableProfit = pureTradeRealizedPnl
             .add(receivedCashDividend)
             .subtract(pledgeInterestAndFees)
+            .subtract(creditInterestPaid)
             .subtract(withdrawnProfit)
             .max(BigDecimal.ZERO)
 
@@ -353,6 +392,8 @@ class CalculateAccountMetricsUseCase @Inject constructor(
                 cashFlows = cashFlows,
                 pledgeEvents = pledgeEvents,
                 accountLoanIds = accountLoanIds,
+                creditLoans = accountCreditLoans,
+                creditPayments = accountCreditPayments,
             ).forEach { add(it.toDatedCashFlow()) }
             add(DatedCashFlow(date = valuationDate, amount = netAssetValue))
         }
@@ -380,6 +421,8 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             netAssetValue = netAssetValue,
             longMarketValue = longMarketValue,
             shortMarketValue = shortMarketValue,
+            creditLoanOutstanding = creditLoanOutstanding,
+            creditInterestPaid = creditInterestPaid,
         )
     }
 }

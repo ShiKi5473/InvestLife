@@ -16,6 +16,10 @@ import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.CreditLoan
+import tw.com.investlife.domain.model.CreditLoanFundSource
+import tw.com.investlife.domain.model.CreditLoanPayment
+import tw.com.investlife.domain.model.CreditLoanRateTier
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.HistoricalClose
 import tw.com.investlife.domain.model.InventoryLot
@@ -392,6 +396,73 @@ class SnapshotParityTest {
         assertDecimalSame(mFull.netAssetValue, sFull.netAssetValue!!, "short full-close nav")
     }
 
+    @Test
+    fun parity_depositedCreditLoan_matchesLiveAndHistoricalSnapshots() = runTest {
+        val dInit = LocalDate.of(2026, 2, 1)
+        val dLoan = LocalDate.of(2026, 2, 10)
+        val dPayAcc = LocalDate.of(2026, 3, 10)
+        val dPayExt = LocalDate.of(2026, 4, 10)
+
+        val h = LedgerHarness()
+        val accId = h.accountRepo.upsertAccount(
+            Account(
+                name = "信貸戶",
+                initialCapital = BigDecimal("100000"),
+                initialDate = dInit,
+            ),
+        )
+        val loanId = h.creditLoanRepo.saveLoanWithTiers(
+            loan = CreditLoan(
+                name = "測試信貸",
+                bank = "玉山銀行",
+                principal = BigDecimal("300000"),
+                originationFee = BigDecimal("3000"),
+                feeDeductedFromProceeds = true,
+                startDate = dLoan,
+                termMonths = 36,
+                paymentDay = 10,
+                depositAccountId = accId,
+            ),
+            tiers = listOf(CreditLoanRateTier(fromPeriod = 1, annualRate = BigDecimal("0.025"))),
+        )
+        h.creditLoanRepo.upsertPayment(
+            CreditLoanPayment(
+                loanId = loanId,
+                periodNo = 1,
+                paidDate = dPayAcc,
+                principal = BigDecimal("8000"),
+                interest = BigDecimal("625"),
+                fundSource = CreditLoanFundSource.ACCOUNT_CASH,
+            ),
+        )
+        h.creditLoanRepo.upsertPayment(
+            CreditLoanPayment(
+                loanId = loanId,
+                periodNo = 2,
+                paidDate = dPayExt,
+                principal = BigDecimal("8100"),
+                interest = BigDecimal("608"),
+                fundSource = CreditLoanFundSource.EXTERNAL_FUNDS,
+            ),
+        )
+
+        val checkDates = listOf(dInit, dLoan, dPayAcc, dPayExt)
+        val snaps = snapshotBuilder.build(
+            ledger = h.ledger(accId),
+            splits = emptyList(),
+            closes = emptyList(),
+            dates = checkDates,
+        ).associateBy { it.date }
+
+        for (d in checkDates) {
+            val live = h.calculateMetrics(accId, emptyMap(), d)
+            val snap = snaps.getValue(d)
+            assertDecimalSame(live.cashBalance, snap.cashBalance, "credit cash on $d")
+            assertDecimalSame(live.totalLiabilities, snap.totalLiabilities!!, "credit liab on $d")
+            assertDecimalSame(live.netAssetValue, snap.netAssetValue!!, "credit nav on $d")
+        }
+    }
+
     // ---------- 4. 可選：以實機備份 JSON 對帳最近 30 個實際快照日 ----------
 
     @Test
@@ -476,6 +547,7 @@ class SnapshotParityTest {
         val dividendRepo = FakeDividendRepository(store)
         val splitRepo = FakeStockSplitRepository(store)
         val pledgeRepo = FakePledgeRepository(store)
+        val creditLoanRepo = FakeCreditLoanRepository()
         val prefsRepo = FakeUserPreferencesRepository(AppPreferences(adjustCostWithDividendInventory = false))
 
         private val applySplit = ApplyStockSplitUseCase()
@@ -507,6 +579,7 @@ class SnapshotParityTest {
             calculateTradeCostUseCase = calcCost,
             allocateDividendUseCase = allocateDividend,
             pledgeRepository = pledgeRepo,
+            creditLoanRepository = creditLoanRepo,
         )
 
         suspend fun ledger(accountId: Long): HistoricalSnapshotBuilder.AccountLedger {
@@ -520,6 +593,8 @@ class SnapshotParityTest {
                 dividends = dividendRepo.observeByAccount(accountId).first(),
                 pledgeLoans = pledgeRepo.getLoansByAccount(accountId),
                 pledgeEvents = pledgeRepo.getAllEvents(),
+                creditLoans = creditLoanRepo.getLoansByDepositAccount(accountId),
+                creditPayments = creditLoanRepo.getAllPayments(),
             )
         }
     }

@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.Flow
 import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.FeeRoundingMode
+import tw.com.investlife.domain.model.IncomeCoverageBasis
 import tw.com.investlife.domain.model.ThemeMode
 import java.time.LocalDate
 
@@ -33,6 +34,7 @@ interface UserPreferencesRepository {
     suspend fun setYahooFallbackEnabled(enabled: Boolean) {}
     suspend fun setBundleSyncStatus(syncEpochMillis: Long, latestEodDate: LocalDate?) {}
     suspend fun setDiagnosticThresholds(thresholds: DiagnosticThresholds) {}
+    suspend fun setIncomeCoverageBasis(basis: IncomeCoverageBasis) {}
     suspend fun getLastAutoImportedModifiedMillis(): Long = 0L
     suspend fun setLastAutoImportedModifiedMillis(millis: Long) {}
 }

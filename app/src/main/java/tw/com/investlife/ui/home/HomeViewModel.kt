@@ -19,6 +19,8 @@ import tw.com.investlife.domain.math.DatedCashFlow
 import tw.com.investlife.domain.math.XirrCalculator
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.CashFlow
+import tw.com.investlife.domain.model.CreditLoan
+import tw.com.investlife.domain.model.CreditLoanPayment
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.InventoryLot
@@ -29,8 +31,10 @@ import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.CashFlowRepository
+import tw.com.investlife.domain.repository.CreditLoanRepository
 import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.NoOpCreditLoanRepository
 import tw.com.investlife.domain.repository.PledgeRepository
 import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
@@ -41,6 +45,7 @@ import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.domain.usecase.CalculateDividendNhiUseCase
 import tw.com.investlife.domain.usecase.ExternalCashFlowBuilder
+import tw.com.investlife.domain.usecase.LiabilityMath
 import tw.com.investlife.util.launchCatching
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -65,6 +70,7 @@ class HomeViewModel private constructor(
     private val calculateDividendNhiUseCase: CalculateDividendNhiUseCase,
     private val twseClosingSyncService: TwseClosingSyncService?,
     refreshStateFlow: Flow<QuoteRefreshState>,
+    creditLoanRepository: CreditLoanRepository = NoOpCreditLoanRepository,
 ) : ViewModel() {
 
     @Inject
@@ -77,6 +83,7 @@ class HomeViewModel private constructor(
         stockSplitRepository: StockSplitRepository,
         stockQuoteRepository: StockQuoteRepository,
         pledgeRepository: PledgeRepository,
+        creditLoanRepository: CreditLoanRepository,
         userPreferencesRepository: UserPreferencesRepository,
         calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
         applyStockSplitUseCase: ApplyStockSplitUseCase,
@@ -97,6 +104,7 @@ class HomeViewModel private constructor(
         calculateDividendNhiUseCase = calculateDividendNhiUseCase,
         twseClosingSyncService = twseClosingSyncService,
         refreshStateFlow = twseClosingSyncService.refreshState,
+        creditLoanRepository = creditLoanRepository,
     )
 
     internal constructor(
@@ -113,6 +121,7 @@ class HomeViewModel private constructor(
         applyStockSplitUseCase: ApplyStockSplitUseCase,
         calculateDividendNhiUseCase: CalculateDividendNhiUseCase,
         refreshStateFlow: Flow<QuoteRefreshState> = MutableStateFlow(QuoteRefreshState()),
+        creditLoanRepository: CreditLoanRepository = NoOpCreditLoanRepository,
     ) : this(
         accountRepository = accountRepository,
         cashFlowRepository = cashFlowRepository,
@@ -128,6 +137,7 @@ class HomeViewModel private constructor(
         calculateDividendNhiUseCase = calculateDividendNhiUseCase,
         twseClosingSyncService = null,
         refreshStateFlow = refreshStateFlow,
+        creditLoanRepository = creditLoanRepository,
     )
 
     private val actionErrorState = MutableStateFlow<String?>(null)
@@ -156,7 +166,13 @@ class HomeViewModel private constructor(
                 pledgeEvents = pledgeEvents,
             )
         },
-    ) { left, right ->
+        combine(
+            creditLoanRepository.observeAllLoans(),
+            creditLoanRepository.observeAllPayments(),
+        ) { creditLoans, creditPayments ->
+            creditLoans to creditPayments
+        },
+    ) { left, right, credit ->
         HomeDataBundle(
             accounts = left.first,
             allCashFlows = left.second,
@@ -166,6 +182,8 @@ class HomeViewModel private constructor(
             allSplits = right.allSplits,
             pledgeLoans = right.pledgeLoans,
             pledgeEvents = right.pledgeEvents,
+            creditLoans = credit.first,
+            creditPayments = credit.second,
         )
     }
 
@@ -186,10 +204,14 @@ class HomeViewModel private constructor(
         val dividendsByAccount = bundle.allDividends.groupBy { it.accountId }
         val loansByAccount = bundle.pledgeLoans.groupBy { it.accountId }
         val eventsByLoan = bundle.pledgeEvents.groupBy { it.loanId }
+        val creditLoansByAccount = bundle.creditLoans.filter { it.depositAccountId != null }.groupBy { it.depositAccountId!! }
+        val creditPaymentsByLoan = bundle.creditPayments.groupBy { it.loanId }
 
         val accountCards = bundle.accounts.map { account ->
             val accountLoans = loansByAccount[account.id].orEmpty()
             val accountEvents = accountLoans.flatMap { eventsByLoan[it.id].orEmpty() }
+            val accountCreditLoans = creditLoansByAccount[account.id].orEmpty()
+            val accountCreditPayments = accountCreditLoans.flatMap { creditPaymentsByLoan[it.id].orEmpty() }
             val accountLots = lotsByAccount[account.id].orEmpty()
             val metrics = calculateAccountMetricsUseCase.calculate(
                 account = account,
@@ -201,6 +223,8 @@ class HomeViewModel private constructor(
                     splits = bundle.allSplits,
                     pledgeLoans = accountLoans,
                     pledgeEvents = accountEvents,
+                    creditLoans = accountCreditLoans,
+                    creditPayments = accountCreditPayments,
                 ),
                 currentPrices = currentPriceMap,
                 valuationDate = today,
@@ -222,12 +246,22 @@ class HomeViewModel private constructor(
         }
 
         val includedCards = accountCards.filter { it.account.includeInSummary }
-        val totalPresentValue = includedCards.fold(BigDecimal.ZERO) { acc, item ->
+        val accountsNetAssetValue = includedCards.fold(BigDecimal.ZERO) { acc, item ->
             acc.add(item.metrics.netAssetValue)
         }
-        val totalLiabilities = includedCards.fold(BigDecimal.ZERO) { acc, item ->
+        val accountsLiabilities = includedCards.fold(BigDecimal.ZERO) { acc, item ->
             acc.add(item.metrics.totalLiabilities)
         }
+        // D4：未指定撥入帳戶之信貸僅於全資產層扣除淨資產並計入總負債，不影響投資組合報酬率
+        val unassignedCreditLoans = bundle.creditLoans.filter { it.depositAccountId == null }
+        val unassignedCreditPayments = unassignedCreditLoans.flatMap { creditPaymentsByLoan[it.id].orEmpty() }
+        val unassignedCreditOutstanding = LiabilityMath.creditLoanOutstanding(
+            loans = unassignedCreditLoans,
+            payments = unassignedCreditPayments,
+            asOfDate = today,
+        )
+        val totalPresentValue = accountsNetAssetValue.subtract(unassignedCreditOutstanding)
+        val totalLiabilities = accountsLiabilities.add(unassignedCreditOutstanding)
         val totalInvestedCapital = includedCards.fold(BigDecimal.ZERO) { acc, item ->
             acc.add(item.metrics.investedCapital)
         }
@@ -240,7 +274,7 @@ class HomeViewModel private constructor(
         val totalStockValue = includedCards.fold(BigDecimal.ZERO) { acc, item ->
             acc.add(item.metrics.stockMarketValue)
         }
-        val totalPnl = totalPresentValue.add(totalWithdrawnProfit).subtract(totalInvestedCapital)
+        val totalPnl = accountsNetAssetValue.add(totalWithdrawnProfit).subtract(totalInvestedCapital)
         val totalReturnRatePercent = if (totalInvestedCapital > BigDecimal.ZERO) {
             totalPnl.multiply(FinancialConstants.HUNDRED)
                 .divide(totalInvestedCapital, 2, RoundingMode.HALF_UP)
@@ -256,7 +290,7 @@ class HomeViewModel private constructor(
         }
 
         // 彙總所有計入帳戶的外部現金流求解全體 XIRR（沿用同一份已載入資料，不查詢 DB）
-        val aggregatedXirr = if (includedCards.isNotEmpty() && totalPresentValue > BigDecimal.ZERO) {
+        val aggregatedXirr = if (includedCards.isNotEmpty() && accountsNetAssetValue > BigDecimal.ZERO) {
             val allFlows = buildList {
                 for (card in includedCards) {
                     val acc = card.account
@@ -265,6 +299,10 @@ class HomeViewModel private constructor(
                     val accEvents = accLoans
                         .flatMap { eventsByLoan[it.id].orEmpty() }
                         .filter { !it.date.isAfter(today) }
+                    val accCreditLoans = creditLoansByAccount[acc.id].orEmpty()
+                    val accCreditPayments = accCreditLoans
+                        .flatMap { creditPaymentsByLoan[it.id].orEmpty() }
+                        .filter { !it.paidDate.isAfter(today) }
                     val accCashFlows = cashFlowsByAccount[acc.id].orEmpty()
                         .filter { !it.date.isAfter(today) }
                     ExternalCashFlowBuilder.buildForAccount(
@@ -272,9 +310,11 @@ class HomeViewModel private constructor(
                         cashFlows = accCashFlows,
                         pledgeEvents = accEvents,
                         accountLoanIds = accLoanIds,
+                        creditLoans = accCreditLoans,
+                        creditPayments = accCreditPayments,
                     ).forEach { add(it.toDatedCashFlow()) }
                 }
-                add(DatedCashFlow(today, totalPresentValue))
+                add(DatedCashFlow(today, accountsNetAssetValue))
             }
             XirrCalculator.calculateXirrPercent(allFlows)
         } else {
@@ -459,6 +499,8 @@ class HomeViewModel private constructor(
         val allSplits: List<StockSplit>,
         val pledgeLoans: List<PledgeLoan>,
         val pledgeEvents: List<PledgeLoanEvent>,
+        val creditLoans: List<CreditLoan>,
+        val creditPayments: List<CreditLoanPayment>,
     )
 
     private data class HomePortfolioSnapshot(

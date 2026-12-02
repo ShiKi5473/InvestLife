@@ -697,7 +697,140 @@ class MigrationTest {
         migratedDb.close()
     }
 
+    @Test
+    fun migrate6To7_addsCreditLoanTablesWithSetNullForeignKey() {
+        helper.createDatabase(TEST_DB_V7, 6).apply {
+            execSQL(
+                """
+                INSERT INTO accounts (
+                    id, name, note, initialCapital, initialDate,
+                    feeDiscount, minFeeRegular, minFeeOddLot,
+                    marginRate, shortRate, shortFeeRate,
+                    marginLoanRatio, shortDepositRatio,
+                    includeInSummary, sortOrder
+                ) VALUES (
+                    1, '國泰證券', '', '500000', 20089,
+                    '0.28', '20', '1',
+                    '0.0625', '0.002', '0.0008',
+                    '0.6', '0.9',
+                    1, 0
+                )
+                """.trimIndent(),
+            )
+            close()
+        }
+
+        val migratedDb = helper.runMigrationsAndValidate(
+            TEST_DB_V7,
+            7,
+            true,
+            Migrations.MIGRATION_6_7,
+        )
+
+        migratedDb.execSQL("PRAGMA foreign_keys=ON")
+        migratedDb.execSQL(
+            """
+            INSERT INTO credit_loans (
+                id, name, bank, principal, originationFee, feeDeductedFromProceeds,
+                startDate, termMonths, paymentDay, amortization, gracePeriodMonths,
+                lockInEndDate, depositAccountId, status, note
+            ) VALUES (
+                10, '個人信貸', '玉山銀行', '600000', '3000', 1,
+                20420, 36, 10, 'EQUAL_PAYMENT', 0, NULL, 1, 'ACTIVE', ''
+            )
+            """.trimIndent(),
+        )
+        migratedDb.execSQL(
+            "INSERT INTO credit_loan_rate_tiers (loanId, fromPeriod, annualRate) VALUES (10, 1, '0.025')",
+        )
+        migratedDb.execSQL(
+            """
+            INSERT INTO credit_loan_payments (
+                id, loanId, periodNo, paidDate, principal, interest, penalty, fee, fundSource, note
+            ) VALUES (1, 10, 1, 20450, '16000', '1250', '0', '0', 'ACCOUNT_CASH', '')
+            """.trimIndent(),
+        )
+
+        // 刪除撥入帳戶時應保留信貸主檔並將 depositAccountId 設為 NULL（SET_NULL FK）
+        migratedDb.execSQL("DELETE FROM accounts WHERE id = 1")
+        migratedDb.query("SELECT depositAccountId, principal FROM credit_loans WHERE id = 10").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertTrue(cursor.isNull(0))
+            assertEquals("600000", cursor.getString(1))
+        }
+        migratedDb.close()
+    }
+
+    @Test
+    fun migrate2To7_chainedMigrationPreservesAllTablesAndSetsExpectedDefaults() {
+        helper.createDatabase(TEST_DB_CHAIN_2_TO_7, 2).apply {
+            execSQL(
+                """
+                INSERT INTO accounts (
+                    id, name, note, initialCapital, initialDate,
+                    feeDiscount, minFeeRegular, minFeeOddLot,
+                    marginRate, shortRate, shortFeeRate,
+                    includeInSummary, sortOrder
+                ) VALUES (1, '國泰證券', '主力戶', '500000.50', 20089, '0.28', '20', '1', '0.0625', '0.002', '0.0008', 1, 0)
+                """.trimIndent(),
+            )
+            execSQL(
+                """
+                INSERT INTO transactions (
+                    id, accountId, stockSymbol, stockName, tradeType,
+                    shares, price, fee, tax, netAmount, date, note, realizedPnl, matchedCostBasis
+                ) VALUES (1, 1, '2330', '台積電', 'BUY_CASH', '1000', '500.5', '399', '0', '500899', 20105, '分批買', NULL, NULL)
+                """.trimIndent(),
+            )
+            close()
+        }
+
+        val migratedDb = helper.runMigrationsAndValidate(
+            TEST_DB_CHAIN_2_TO_7,
+            7,
+            true,
+            Migrations.MIGRATION_2_3,
+            Migrations.MIGRATION_3_4,
+            Migrations.MIGRATION_4_5,
+            Migrations.MIGRATION_5_6,
+            Migrations.MIGRATION_6_7,
+        )
+
+        migratedDb.query("SELECT name, initialCapital, marginLoanRatio, shortDepositRatio FROM accounts WHERE id = 1").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("國泰證券", cursor.getString(0))
+            assertEquals("500000.50", cursor.getString(1))
+            assertEquals("0.6", cursor.getString(2))
+            assertEquals("0.9", cursor.getString(3))
+        }
+        val allAddedTables = listOf(
+            "pledge_loans",
+            "pledge_collaterals",
+            "pledge_loan_events",
+            "stock_price_history",
+            "price_history_fetch_log",
+            "market_metadata",
+            "etf_sector_weights",
+            "etf_top_holdings",
+            "user_metadata_override",
+            "market_holidays",
+            "bundle_file_state",
+            "credit_loans",
+            "credit_loan_rate_tiers",
+            "credit_loan_payments",
+        )
+        migratedDb.query(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN (${allAddedTables.joinToString(",") { "'$it'" }})",
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(allAddedTables.size, cursor.getInt(0))
+        }
+        migratedDb.close()
+    }
+
     companion object {
+        private const val TEST_DB_CHAIN_2_TO_7 = "investlife-migration-test-2-to-7"
+        private const val TEST_DB_V7 = "investlife-migration-test-v7"
         private const val TEST_DB_CHAIN_2_TO_6 = "investlife-migration-test-2-to-6"
         private const val TEST_DB_V6 = "investlife-migration-test-v6"
         private const val TEST_DB_CHAIN_2_TO_5 = "investlife-migration-test-2-to-5"

@@ -10,6 +10,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -28,7 +30,9 @@ import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
 import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.model.FinancialConstants
+import tw.com.investlife.domain.model.IncomeCoverageBasis
 import tw.com.investlife.ui.components.AppBottomSheet
+import tw.com.investlife.ui.components.SettingSwitchRow
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.toDecimalInputOrNull
 import java.math.BigDecimal
@@ -44,6 +48,7 @@ private data class ThresholdSpec(
     val unit: String,
     val direction: ThresholdDirection,
     val isPercent: Boolean = false,
+    val allowZeroOrNegative: Boolean = false,
     val getWarning: (DiagnosticThresholds) -> BigDecimal,
     val getDanger: ((DiagnosticThresholds) -> BigDecimal)? = null,
     val setWarning: (DiagnosticThresholds, BigDecimal) -> DiagnosticThresholds,
@@ -149,6 +154,26 @@ private val THRESHOLD_SPECS: List<ThresholdSpec> = listOf(
         setWarning = { t, v -> t.copy(overlapExposureWarningPercent = v) },
         setDanger = { t, v -> t.copy(overlapExposureDangerPercent = v) },
     ),
+    ThresholdSpec(
+        key = "runway",
+        titleRes = R.string.health_thresholds_runway,
+        unit = "月",
+        direction = ThresholdDirection.LOWER_IS_RISKIER,
+        getWarning = { it.runwayWarningMonths },
+        getDanger = { it.runwayDangerMonths },
+        setWarning = { t, v -> t.copy(runwayWarningMonths = v) },
+        setDanger = { t, v -> t.copy(runwayDangerMonths = v) },
+    ),
+    ThresholdSpec(
+        key = "negative_carry_tolerance",
+        titleRes = R.string.health_thresholds_negative_carry_tolerance,
+        unit = "%",
+        direction = ThresholdDirection.LOWER_IS_RISKIER,
+        isPercent = false,
+        allowZeroOrNegative = true,
+        getWarning = { it.negativeCarryTolerancePercent },
+        setWarning = { t, v -> t.copy(negativeCarryTolerancePercent = v) },
+    ),
 )
 
 private val ThresholdInputMapSaver = Saver<Map<String, String>, List<String>>(
@@ -176,9 +201,10 @@ private fun buildInitialThresholdInputs(thresholds: DiagnosticThresholds): Map<S
 
 private fun parseThresholdsFromInputs(
     base: DiagnosticThresholds,
+    negativeCarryEnabled: Boolean,
     inputs: Map<String, String>,
 ): DiagnosticThresholds? {
-    var acc = base
+    var acc = base.copy(negativeCarryEnabled = negativeCarryEnabled)
     for (spec in THRESHOLD_SPECS) {
         val warn = inputs[spec.warningKey()]?.toDecimalInputOrNull() ?: return null
         acc = spec.setWarning(acc, warn)
@@ -196,10 +222,15 @@ private fun isFieldValidForSpec(
     rawValue: String,
 ): Boolean {
     val parsed = rawValue.toDecimalInputOrNull() ?: return false
+    if (spec.allowZeroOrNegative) {
+        return parsed >= NEG_HUNDRED && parsed <= FinancialConstants.HUNDRED
+    }
     if (parsed.signum() <= 0) return false
     if (spec.isPercent && parsed > FinancialConstants.HUNDRED) return false
     return true
 }
+
+private val NEG_HUNDRED: BigDecimal = BigDecimal("-100")
 
 /**
  * 投資健檢門檻編輯面板：由 [THRESHOLD_SPECS] 資料驅動，儲存前以 [DiagnosticThresholds.isValid] 驗證。
@@ -208,8 +239,10 @@ private fun isFieldValidForSpec(
 @Composable
 internal fun HealthThresholdsSheet(
     current: DiagnosticThresholds,
+    incomeCoverageBasis: IncomeCoverageBasis = IncomeCoverageBasis.INTEREST_ONLY,
     onDismissRequest: () -> Unit,
     onSave: (DiagnosticThresholds) -> Unit,
+    onSaveIncomeCoverageBasis: (IncomeCoverageBasis) -> Unit = {},
     onReset: () -> Unit,
 ) {
     val colors = InvestLifeTheme.colors
@@ -218,14 +251,49 @@ internal fun HealthThresholdsSheet(
     var inputs by rememberSaveable(current, stateSaver = ThresholdInputMapSaver) {
         mutableStateOf(buildInitialThresholdInputs(current))
     }
+    var negativeCarryEnabled by rememberSaveable(current) {
+        mutableStateOf(current.negativeCarryEnabled)
+    }
+    var selectedBasisName by rememberSaveable(incomeCoverageBasis) {
+        mutableStateOf(incomeCoverageBasis.name)
+    }
+    val selectedBasis = IncomeCoverageBasis.entries.firstOrNull { it.name == selectedBasisName }
+        ?: IncomeCoverageBasis.INTEREST_ONLY
 
-    val parsed = parseThresholdsFromInputs(current, inputs)
+    val parsed = parseThresholdsFromInputs(current, negativeCarryEnabled, inputs)
 
     AppBottomSheet(
         onDismissRequest = onDismissRequest,
         title = stringResource(R.string.health_thresholds_title),
         subtitle = stringResource(R.string.health_thresholds_subtitle),
     ) {
+        Text(
+            text = stringResource(R.string.health_thresholds_coverage_basis_label),
+            style = InvestLifeTheme.financialTypography.secondaryLabel,
+            color = colors.textSecondary,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = selectedBasis == IncomeCoverageBasis.INTEREST_ONLY,
+                onClick = { selectedBasisName = IncomeCoverageBasis.INTEREST_ONLY.name },
+                label = { Text(stringResource(R.string.health_coverage_basis_interest_only)) },
+            )
+            FilterChip(
+                selected = selectedBasis == IncomeCoverageBasis.PRINCIPAL_AND_INTEREST,
+                onClick = { selectedBasisName = IncomeCoverageBasis.PRINCIPAL_AND_INTEREST.name },
+                label = { Text(stringResource(R.string.health_coverage_basis_principal_and_interest)) },
+            )
+        }
+        SettingSwitchRow(
+            title = stringResource(R.string.health_thresholds_negative_carry_enabled),
+            subtitle = stringResource(R.string.health_thresholds_negative_carry_subtitle),
+            checked = negativeCarryEnabled,
+            onCheckedChange = { negativeCarryEnabled = it },
+        )
+        HorizontalDivider(color = colors.cardBorder)
         THRESHOLD_SPECS.forEachIndexed { idx, spec ->
             val warnText = inputs[spec.warningKey()].orEmpty()
             val dangerText = if (spec.hasDanger) inputs[spec.dangerKey()].orEmpty() else null
@@ -259,7 +327,12 @@ internal fun HealthThresholdsSheet(
                 Text(stringResource(R.string.health_thresholds_reset))
             }
             Button(
-                onClick = { parsed?.let(onSave) },
+                onClick = {
+                    parsed?.let { validThresholds ->
+                        onSaveIncomeCoverageBasis(selectedBasis)
+                        onSave(validThresholds)
+                    }
+                },
                 enabled = parsed != null,
                 modifier = Modifier.weight(1f),
             ) {
@@ -309,6 +382,7 @@ private fun ThresholdPairRow(
                 onValueChange = onWarningChange,
                 imeAction = if (isLast && danger == null) ImeAction.Done else ImeAction.Next,
                 onDone = onDone,
+                allowNegative = spec.allowZeroOrNegative,
                 modifier = Modifier.weight(1f),
             )
             if (danger != null) {
@@ -320,6 +394,7 @@ private fun ThresholdPairRow(
                     onValueChange = onDangerChange,
                     imeAction = if (isLast) ImeAction.Done else ImeAction.Next,
                     onDone = onDone,
+                    allowNegative = spec.allowZeroOrNegative,
                     modifier = Modifier.weight(1f),
                 )
             } else {
@@ -339,6 +414,7 @@ private fun ThresholdField(
     imeAction: ImeAction,
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
+    allowNegative: Boolean = false,
 ) {
     OutlinedTextField(
         value = value,
@@ -352,7 +428,7 @@ private fun ThresholdField(
         singleLine = true,
         isError = isError,
         keyboardOptions = KeyboardOptions(
-            keyboardType = KeyboardType.Decimal,
+            keyboardType = if (allowNegative) KeyboardType.Text else KeyboardType.Decimal,
             imeAction = imeAction,
         ),
         keyboardActions = KeyboardActions(onDone = { onDone() }),

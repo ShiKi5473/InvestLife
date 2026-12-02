@@ -50,4 +50,8 @@ data class AccountMetrics(
     val longMarketValue: BigDecimal = stockMarketValue.max(BigDecimal.ZERO),
     /** 21. 空單股票總市值（正值表示名目空頭部位市值） */
     val shortMarketValue: BigDecimal = BigDecimal.ZERO,
+    /** 22. 撥入此帳戶之信用貸款未償本金 */
+    val creditLoanOutstanding: BigDecimal = BigDecimal.ZERO,
+    /** 23. 撥入此帳戶之信用貸款累計利息與費用 */
+    val creditInterestPaid: BigDecimal = BigDecimal.ZERO,
 )

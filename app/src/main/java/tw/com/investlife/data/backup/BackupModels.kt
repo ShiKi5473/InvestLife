@@ -9,6 +9,9 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import tw.com.investlife.data.local.entity.AccountEntity
 import tw.com.investlife.data.local.entity.CashFlowEntity
+import tw.com.investlife.data.local.entity.CreditLoanEntity
+import tw.com.investlife.data.local.entity.CreditLoanPaymentEntity
+import tw.com.investlife.data.local.entity.CreditLoanRateTierEntity
 import tw.com.investlife.data.local.entity.DailySnapshotEntity
 import tw.com.investlife.data.local.entity.DividendEntity
 import tw.com.investlife.data.local.entity.InventoryLotEntity
@@ -25,7 +28,11 @@ import tw.com.investlife.data.remote.serializer.BigDecimalSerializer
 import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.CreditLoanAmortization
+import tw.com.investlife.domain.model.CreditLoanFundSource
+import tw.com.investlife.domain.model.CreditLoanStatus
 import tw.com.investlife.domain.model.FeeRoundingMode
+import tw.com.investlife.domain.model.IncomeCoverageBasis
 import tw.com.investlife.domain.model.PledgeCollateralSource
 import tw.com.investlife.domain.model.PledgeLoanEventType
 import tw.com.investlife.domain.model.PledgeLoanStatus
@@ -69,6 +76,10 @@ data class BackupPayload(
     val priceHistoryFetchLog: List<PriceHistoryFetchLogBackupDto> = emptyList(),
     // 使用者自訂證券屬性覆寫（Room v6）；舊版備份沒有此欄位時預設為空
     val userMetadataOverrides: List<UserMetadataOverrideBackupDto> = emptyList(),
+    // 信用貸款模組（Room v7）；舊版備份沒有此欄位時預設為空
+    val creditLoans: List<CreditLoanBackupDto> = emptyList(),
+    val creditLoanRateTiers: List<CreditLoanRateTierBackupDto> = emptyList(),
+    val creditLoanPayments: List<CreditLoanPaymentBackupDto> = emptyList(),
 )
 
 @Serializable
@@ -361,6 +372,120 @@ data class PledgeLoanEventBackupDto(
 )
 
 @Serializable
+data class CreditLoanBackupDto(
+    val id: Long,
+    val name: String,
+    val bank: String,
+    @Serializable(with = BigDecimalSerializer::class) val principal: BigDecimal,
+    @Serializable(with = BigDecimalSerializer::class) val originationFee: BigDecimal = BigDecimal.ZERO,
+    val feeDeductedFromProceeds: Boolean = true,
+    @Serializable(with = LocalDateIsoSerializer::class) val startDate: LocalDate,
+    val termMonths: Int,
+    val paymentDay: Int,
+    val amortization: CreditLoanAmortization = CreditLoanAmortization.EQUAL_PAYMENT,
+    val gracePeriodMonths: Int = 0,
+    @Serializable(with = LocalDateIsoSerializer::class) val lockInEndDate: LocalDate? = null,
+    val depositAccountId: Long? = null,
+    val status: CreditLoanStatus = CreditLoanStatus.ACTIVE,
+    val note: String = "",
+)
+
+@Serializable
+data class CreditLoanRateTierBackupDto(
+    val loanId: Long,
+    val fromPeriod: Int,
+    @Serializable(with = BigDecimalSerializer::class) val annualRate: BigDecimal,
+)
+
+@Serializable
+data class CreditLoanPaymentBackupDto(
+    val id: Long,
+    val loanId: Long,
+    val periodNo: Int? = null,
+    @Serializable(with = LocalDateIsoSerializer::class) val paidDate: LocalDate,
+    @Serializable(with = BigDecimalSerializer::class) val principal: BigDecimal,
+    @Serializable(with = BigDecimalSerializer::class) val interest: BigDecimal = BigDecimal.ZERO,
+    @Serializable(with = BigDecimalSerializer::class) val penalty: BigDecimal = BigDecimal.ZERO,
+    @Serializable(with = BigDecimalSerializer::class) val fee: BigDecimal = BigDecimal.ZERO,
+    val fundSource: CreditLoanFundSource = CreditLoanFundSource.EXTERNAL_FUNDS,
+    val note: String = "",
+)
+
+fun CreditLoanEntity.toBackupDto() = CreditLoanBackupDto(
+    id = id,
+    name = name,
+    bank = bank,
+    principal = principal,
+    originationFee = originationFee,
+    feeDeductedFromProceeds = feeDeductedFromProceeds,
+    startDate = startDate,
+    termMonths = termMonths,
+    paymentDay = paymentDay,
+    amortization = amortization,
+    gracePeriodMonths = gracePeriodMonths,
+    lockInEndDate = lockInEndDate,
+    depositAccountId = depositAccountId,
+    status = status,
+    note = note,
+)
+
+fun CreditLoanBackupDto.toEntity() = CreditLoanEntity(
+    id = id,
+    name = name,
+    bank = bank,
+    principal = principal,
+    originationFee = originationFee,
+    feeDeductedFromProceeds = feeDeductedFromProceeds,
+    startDate = startDate,
+    termMonths = termMonths,
+    paymentDay = paymentDay,
+    amortization = amortization,
+    gracePeriodMonths = gracePeriodMonths,
+    lockInEndDate = lockInEndDate,
+    depositAccountId = depositAccountId,
+    status = status,
+    note = note,
+)
+
+fun CreditLoanRateTierEntity.toBackupDto() = CreditLoanRateTierBackupDto(
+    loanId = loanId,
+    fromPeriod = fromPeriod,
+    annualRate = annualRate,
+)
+
+fun CreditLoanRateTierBackupDto.toEntity() = CreditLoanRateTierEntity(
+    loanId = loanId,
+    fromPeriod = fromPeriod,
+    annualRate = annualRate,
+)
+
+fun CreditLoanPaymentEntity.toBackupDto() = CreditLoanPaymentBackupDto(
+    id = id,
+    loanId = loanId,
+    periodNo = periodNo,
+    paidDate = paidDate,
+    principal = principal,
+    interest = interest,
+    penalty = penalty,
+    fee = fee,
+    fundSource = fundSource,
+    note = note,
+)
+
+fun CreditLoanPaymentBackupDto.toEntity() = CreditLoanPaymentEntity(
+    id = id,
+    loanId = loanId,
+    periodNo = periodNo,
+    paidDate = paidDate,
+    principal = principal,
+    interest = interest,
+    penalty = penalty,
+    fee = fee,
+    fundSource = fundSource,
+    note = note,
+)
+
+@Serializable
 data class PreferencesBackupDto(
     val adjustCostWithDividendInventory: Boolean = false,
     val adjustCostWithDividendRealized: Boolean = false,
@@ -372,6 +497,8 @@ data class PreferencesBackupDto(
     val yahooFallbackEnabled: Boolean = false,
     // 投資健檢門檻；舊版備份檔沒有此欄位，還原時維持目前設定
     val diagnosticThresholds: DiagnosticThresholdsBackupDto? = null,
+    // 健檢股息覆蓋倍數口徑（Room v7／P8-6a）；舊版備份沒有此欄位時預設僅利息
+    val incomeCoverageBasis: IncomeCoverageBasis = IncomeCoverageBasis.INTEREST_ONLY,
 )
 
 @Serializable
@@ -393,6 +520,10 @@ data class DiagnosticThresholdsBackupDto(
     @Serializable(with = BigDecimalSerializer::class) val sectorConcentrationDangerPercent: BigDecimal = BigDecimal("60"),
     @Serializable(with = BigDecimalSerializer::class) val overlapExposureWarningPercent: BigDecimal = BigDecimal("35"),
     @Serializable(with = BigDecimalSerializer::class) val overlapExposureDangerPercent: BigDecimal = BigDecimal("50"),
+    @Serializable(with = BigDecimalSerializer::class) val runwayWarningMonths: BigDecimal = BigDecimal("6"),
+    @Serializable(with = BigDecimalSerializer::class) val runwayDangerMonths: BigDecimal = BigDecimal("3"),
+    val negativeCarryEnabled: Boolean = true,
+    @Serializable(with = BigDecimalSerializer::class) val negativeCarryTolerancePercent: BigDecimal = BigDecimal.ZERO,
 )
 
 fun DiagnosticThresholds.toBackupDto() = DiagnosticThresholdsBackupDto(
@@ -413,6 +544,10 @@ fun DiagnosticThresholds.toBackupDto() = DiagnosticThresholdsBackupDto(
     sectorConcentrationDangerPercent = sectorConcentrationDangerPercent,
     overlapExposureWarningPercent = overlapExposureWarningPercent,
     overlapExposureDangerPercent = overlapExposureDangerPercent,
+    runwayWarningMonths = runwayWarningMonths,
+    runwayDangerMonths = runwayDangerMonths,
+    negativeCarryEnabled = negativeCarryEnabled,
+    negativeCarryTolerancePercent = negativeCarryTolerancePercent,
 )
 
 fun DiagnosticThresholdsBackupDto.toDomain() = DiagnosticThresholds(
@@ -433,6 +568,10 @@ fun DiagnosticThresholdsBackupDto.toDomain() = DiagnosticThresholds(
     sectorConcentrationDangerPercent = sectorConcentrationDangerPercent,
     overlapExposureWarningPercent = overlapExposureWarningPercent,
     overlapExposureDangerPercent = overlapExposureDangerPercent,
+    runwayWarningMonths = runwayWarningMonths,
+    runwayDangerMonths = runwayDangerMonths,
+    negativeCarryEnabled = negativeCarryEnabled,
+    negativeCarryTolerancePercent = negativeCarryTolerancePercent,
 )
 
 fun PledgeLoanEntity.toBackupDto() = PledgeLoanBackupDto(
@@ -472,4 +611,5 @@ fun AppPreferences.toBackupDto() = PreferencesBackupDto(
     showHomeAnnualizedReturn = showHomeAnnualizedReturn,
     yahooFallbackEnabled = yahooFallbackEnabled,
     diagnosticThresholds = diagnosticThresholds.toBackupDto(),
+    incomeCoverageBasis = incomeCoverageBasis,
 )

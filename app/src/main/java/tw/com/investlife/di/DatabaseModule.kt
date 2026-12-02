@@ -10,6 +10,7 @@ import dagger.hilt.components.SingletonComponent
 import tw.com.investlife.data.local.InvestLifeDatabase
 import tw.com.investlife.data.local.dao.AccountDao
 import tw.com.investlife.data.local.dao.CashFlowDao
+import tw.com.investlife.data.local.dao.CreditLoanDao
 import tw.com.investlife.data.local.dao.DailySnapshotDao
 import tw.com.investlife.data.local.dao.DividendDao
 import tw.com.investlife.data.local.dao.InventoryLotDao
@@ -41,6 +42,7 @@ object DatabaseModule {
             Migrations.MIGRATION_3_4,
             Migrations.MIGRATION_4_5,
             Migrations.MIGRATION_5_6,
+            Migrations.MIGRATION_6_7,
         )
         .build()
 
@@ -85,4 +87,8 @@ object DatabaseModule {
     @Provides
     fun provideMarketBundleDao(database: InvestLifeDatabase): MarketBundleDao =
         database.marketBundleDao()
+
+    @Provides
+    fun provideCreditLoanDao(database: InvestLifeDatabase): CreditLoanDao =
+        database.creditLoanDao()
 }

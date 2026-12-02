@@ -5,6 +5,17 @@ import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import java.time.LocalDate
 
 /**
+ * 健檢「股息覆蓋倍數」與借款支出計算口徑
+ */
+enum class IncomeCoverageBasis {
+    /** 僅含利息（融資估算利息 + 質押估算利息 + 信貸本期表定利息） */
+    INTEREST_ONLY,
+
+    /** 含本金（再加上信貸本期表定應還本金） */
+    PRINCIPAL_AND_INTEREST,
+}
+
+/**
  * 使用者全域設定與帳務計算偏好
  */
 @Immutable
@@ -32,4 +43,6 @@ data class AppPreferences(
     val latestBundleEodDate: LocalDate? = null,
     /** 投資健檢門檻（未設定時使用預設值） */
     val diagnosticThresholds: DiagnosticThresholds = DiagnosticThresholds(),
+    /** 健檢股息覆蓋倍數口徑（僅利息／含本金） */
+    val incomeCoverageBasis: IncomeCoverageBasis = IncomeCoverageBasis.INTEREST_ONLY,
 )

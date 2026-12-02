@@ -645,6 +645,10 @@ class FakeUserPreferencesRepository(
         state.value = state.value.copy(diagnosticThresholds = thresholds)
     }
 
+    override suspend fun setIncomeCoverageBasis(basis: tw.com.investlife.domain.model.IncomeCoverageBasis) {
+        state.value = state.value.copy(incomeCoverageBasis = basis)
+    }
+
     override suspend fun getLastAutoImportedModifiedMillis(): Long = lastAutoImportedModifiedMillis
 
     override suspend fun setLastAutoImportedModifiedMillis(millis: Long) {
@@ -715,5 +719,85 @@ class FakeStockQuoteRepository(
     override suspend fun upsertQuotes(quotes: List<StockQuote>) {
         quotes.forEach { q -> quotesMap[q.symbol.trim().uppercase()] = q }
         flow.value = quotesMap.values.toList()
+    }
+}
+
+class FakeCreditLoanRepository : tw.com.investlife.domain.repository.CreditLoanRepository {
+    private val loans = linkedMapOf<Long, tw.com.investlife.domain.model.CreditLoan>()
+    private val tiers = mutableListOf<tw.com.investlife.domain.model.CreditLoanRateTier>()
+    private val payments = linkedMapOf<Long, tw.com.investlife.domain.model.CreditLoanPayment>()
+    private var nextLoanId = 1L
+    private var nextPaymentId = 1L
+
+    private val loansFlow = MutableStateFlow<List<tw.com.investlife.domain.model.CreditLoan>>(emptyList())
+    private val tiersFlow = MutableStateFlow<List<tw.com.investlife.domain.model.CreditLoanRateTier>>(emptyList())
+    private val paymentsFlow = MutableStateFlow<List<tw.com.investlife.domain.model.CreditLoanPayment>>(emptyList())
+
+    private fun emitAll() {
+        loansFlow.value = loans.values.sortedByDescending { it.startDate }
+        tiersFlow.value = tiers.sortedWith(compareBy({ it.loanId }, { it.fromPeriod }))
+        paymentsFlow.value = payments.values.sortedByDescending { it.paidDate }
+    }
+
+    override fun observeAllLoans(): Flow<List<tw.com.investlife.domain.model.CreditLoan>> = loansFlow
+    override suspend fun getAllLoans(): List<tw.com.investlife.domain.model.CreditLoan> = loans.values.toList()
+    override suspend fun getLoansByDepositAccount(accountId: Long): List<tw.com.investlife.domain.model.CreditLoan> =
+        loans.values.filter { it.depositAccountId == accountId }
+    override suspend fun getLoanById(id: Long): tw.com.investlife.domain.model.CreditLoan? = loans[id]
+
+    override suspend fun saveLoanWithTiers(
+        loan: tw.com.investlife.domain.model.CreditLoan,
+        tiers: List<tw.com.investlife.domain.model.CreditLoanRateTier>,
+    ): Long {
+        val resolvedId = if (loan.id > 0L) loan.id else nextLoanId++
+        loans[resolvedId] = loan.copy(id = resolvedId)
+        this.tiers.removeAll { it.loanId == resolvedId }
+        this.tiers.addAll(tiers.map { it.copy(loanId = resolvedId) })
+        emitAll()
+        return resolvedId
+    }
+
+    override suspend fun deleteLoanById(id: Long) {
+        loans.remove(id)
+        tiers.removeAll { it.loanId == id }
+        payments.entries.removeAll { it.value.loanId == id }
+        emitAll()
+    }
+
+    override fun observeAllRateTiers(): Flow<List<tw.com.investlife.domain.model.CreditLoanRateTier>> = tiersFlow
+    override fun observeRateTiersByLoan(loanId: Long): Flow<List<tw.com.investlife.domain.model.CreditLoanRateTier>> =
+        tiersFlow.map { list -> list.filter { it.loanId == loanId } }
+    override suspend fun getAllRateTiers(): List<tw.com.investlife.domain.model.CreditLoanRateTier> =
+        tiers.toList()
+    override suspend fun getRateTiersByLoan(loanId: Long): List<tw.com.investlife.domain.model.CreditLoanRateTier> =
+        tiers.filter { it.loanId == loanId }.sortedBy { it.fromPeriod }
+
+    override fun observeAllPayments(): Flow<List<tw.com.investlife.domain.model.CreditLoanPayment>> = paymentsFlow
+    override fun observePaymentsByLoan(loanId: Long): Flow<List<tw.com.investlife.domain.model.CreditLoanPayment>> =
+        paymentsFlow.map { list -> list.filter { it.loanId == loanId } }
+    override suspend fun getAllPayments(): List<tw.com.investlife.domain.model.CreditLoanPayment> =
+        payments.values.toList()
+    override suspend fun getPaymentsByLoan(loanId: Long): List<tw.com.investlife.domain.model.CreditLoanPayment> =
+        payments.values.filter { it.loanId == loanId }.sortedBy { it.paidDate }
+    override suspend fun getPaymentById(id: Long): tw.com.investlife.domain.model.CreditLoanPayment? = payments[id]
+    override suspend fun getPaymentsByDepositAccountUpTo(
+        accountId: Long,
+        upToDate: LocalDate,
+    ): List<tw.com.investlife.domain.model.CreditLoanPayment> {
+        val accLoanIds = loans.values.filter { it.depositAccountId == accountId }.map { it.id }.toSet()
+        return payments.values.filter { it.loanId in accLoanIds && !it.paidDate.isAfter(upToDate) }
+            .sortedBy { it.paidDate }
+    }
+
+    override suspend fun upsertPayment(payment: tw.com.investlife.domain.model.CreditLoanPayment): Long {
+        val resolvedId = if (payment.id > 0L) payment.id else nextPaymentId++
+        payments[resolvedId] = payment.copy(id = resolvedId)
+        emitAll()
+        return resolvedId
+    }
+
+    override suspend fun deletePaymentById(id: Long) {
+        payments.remove(id)
+        emitAll()
     }
 }

@@ -70,6 +70,7 @@ import tw.com.investlife.domain.analytics.HoldingTrendScope
 import tw.com.investlife.domain.analytics.HoldingsAnalyticsReport
 import tw.com.investlife.domain.analytics.RankedHoldingItem
 import tw.com.investlife.domain.analytics.WithdrawalHealthStatus
+import tw.com.investlife.domain.model.IncomeCoverageBasis
 import tw.com.investlife.ui.analytics.charts.AnalyticsAreaLineChart
 import tw.com.investlife.ui.analytics.charts.HoldingsDonutChart
 import tw.com.investlife.ui.analytics.charts.PeriodFundsColumnChart
@@ -105,6 +106,7 @@ fun AnalyticsScreen(
     onRetry: () -> Unit = {},
     modifier: Modifier = Modifier,
     onSaveThresholds: (DiagnosticThresholds) -> Unit = {},
+    onSaveIncomeCoverageBasis: (IncomeCoverageBasis) -> Unit = {},
     onResetThresholds: () -> Unit = {},
     backfillState: HistoryBackfillUiState = HistoryBackfillUiState(),
     onStartHistoryBackfill: () -> Unit = {},
@@ -117,11 +119,13 @@ fun AnalyticsScreen(
     if (showThresholdsSheet) {
         HealthThresholdsSheet(
             current = uiState.diagnosticThresholds,
+            incomeCoverageBasis = uiState.incomeCoverageBasis,
             onDismissRequest = { showThresholdsSheet = false },
             onSave = { thresholds ->
                 onSaveThresholds(thresholds)
                 showThresholdsSheet = false
             },
+            onSaveIncomeCoverageBasis = onSaveIncomeCoverageBasis,
             onReset = {
                 onResetThresholds()
                 showThresholdsSheet = false
@@ -355,7 +359,10 @@ fun AnalyticsScreen(
                                 )
                             }
                         }
-                        if (facts.ttmDividendIncome.signum() > 0 || facts.estimatedAnnualInterest.signum() > 0) {
+                        if (facts.ttmDividendIncome.signum() > 0 ||
+                            facts.estimatedAnnualInterest.signum() > 0 ||
+                            facts.estimatedMonthlyDebtOutflow.signum() > 0
+                        ) {
                             item(key = "health_income_card", contentType = "HealthIncome") {
                                 IncomeCoverageCard(facts = facts, isPrivacyMode = uiState.isPrivacyMode)
                             }

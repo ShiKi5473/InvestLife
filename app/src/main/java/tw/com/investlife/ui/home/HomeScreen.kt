@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CallSplit
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AccountBalance
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -111,6 +112,7 @@ fun HomeScreen(
     onToggleIncludeInSummary: (Account) -> Unit,
     onOpenAccountDetail: (Long) -> Unit,
     onOpenPledgeOverview: () -> Unit = {},
+    onOpenCreditLoans: () -> Unit = {},
     onOpenAnalysis: () -> Unit,
     onOpenProfitCalculator: () -> Unit,
     onOpenStockSplitManage: () -> Unit,
@@ -173,6 +175,16 @@ fun HomeScreen(
                     onClick = {
                         scope.launch { drawerState.close() }
                         onOpenPledgeOverview()
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.credit_loan_drawer_item)) },
+                    selected = false,
+                    icon = { Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = null) },
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onOpenCreditLoans()
                     },
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )

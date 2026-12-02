@@ -35,8 +35,12 @@ import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AdjustedHoldingSummary
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.CashFlow
+import tw.com.investlife.domain.model.CreditLoan
+import tw.com.investlife.domain.model.CreditLoanPayment
+import tw.com.investlife.domain.model.CreditLoanRateTier
 import tw.com.investlife.domain.model.DailySnapshot
 import tw.com.investlife.domain.model.Dividend
+import tw.com.investlife.domain.model.IncomeCoverageBasis
 import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.PledgeCollateral
 import tw.com.investlife.domain.model.PledgeLoan
@@ -47,10 +51,12 @@ import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.CashFlowRepository
+import tw.com.investlife.domain.repository.CreditLoanRepository
 import tw.com.investlife.domain.repository.DailySnapshotRepository
 import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
 import tw.com.investlife.domain.repository.MarketBundleRepository
+import tw.com.investlife.domain.repository.NoOpCreditLoanRepository
 import tw.com.investlife.domain.repository.PledgeRepository
 import tw.com.investlife.domain.repository.StockPriceHistoryRepository
 import tw.com.investlife.domain.repository.StockQuoteRepository
@@ -96,6 +102,7 @@ class AnalyticsViewModel @Inject constructor(
     private val stockPriceHistoryRepository: StockPriceHistoryRepository,
     private val marketBundleRepository: MarketBundleRepository,
     private val workScheduler: WorkScheduler,
+    creditLoanRepository: CreditLoanRepository = NoOpCreditLoanRepository,
 ) : ViewModel() {
 
     /** 歷史市值回補進度獨立成 StateFlow，避免每次進度更新都重算整份分析報表 */
@@ -153,7 +160,20 @@ class AnalyticsViewModel @Inject constructor(
         pledgeRepository.observeAllLoans(),
         pledgeRepository.observeAllCollaterals(),
         pledgeRepository.observeAllEvents(),
-    ) { loans, collaterals, events -> AnalyticsPledgeBundle(loans, collaterals, events) }
+        creditLoanRepository.observeAllLoans(),
+        creditLoanRepository.observeAllRateTiers(),
+        creditLoanRepository.observeAllPayments(),
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        AnalyticsPledgeBundle(
+            loans = values[0] as List<PledgeLoan>,
+            collaterals = values[1] as List<PledgeCollateral>,
+            events = values[2] as List<PledgeLoanEvent>,
+            creditLoans = values[3] as List<CreditLoan>,
+            creditRateTiers = values[4] as List<CreditLoanRateTier>,
+            creditPayments = values[5] as List<CreditLoanPayment>,
+        )
+    }
 
     private val retryTrigger = MutableStateFlow(0)
 
@@ -325,6 +345,11 @@ class AnalyticsViewModel @Inject constructor(
                         thresholds = market.prefs.diagnosticThresholds,
                         positions = positions,
                         profileResolver = profileResolver,
+                        creditLoans = pledge.creditLoans,
+                        creditRateTiers = pledge.creditRateTiers,
+                        creditPayments = pledge.creditPayments,
+                        incomeCoverageBasis = market.prefs.incomeCoverageBasis,
+                        includeUnassignedCreditLoans = ctrl.selectedAccountId == null,
                     )
                 } else {
                     null
@@ -351,6 +376,7 @@ class AnalyticsViewModel @Inject constructor(
                     holdingsReport = holdingsReport,
                     portfolioFacts = portfolioFacts,
                     diagnosticThresholds = market.prefs.diagnosticThresholds,
+                    incomeCoverageBasis = market.prefs.incomeCoverageBasis,
                     dailyValues = dailyValues,
                     firstTransactionDate = filteredTxs.minOfOrNull { it.date },
                     staticBundleEnabled = market.prefs.staticBundleEnabled,
@@ -416,9 +442,18 @@ class AnalyticsViewModel @Inject constructor(
         }
     }
 
+    fun saveIncomeCoverageBasis(basis: IncomeCoverageBasis) {
+        viewModelScope.launch {
+            runSuspendCatching { userPreferencesRepository.setIncomeCoverageBasis(basis) }
+        }
+    }
+
     fun resetDiagnosticThresholds() {
         viewModelScope.launch {
-            runSuspendCatching { userPreferencesRepository.setDiagnosticThresholds(DiagnosticThresholds()) }
+            runSuspendCatching {
+                userPreferencesRepository.setDiagnosticThresholds(DiagnosticThresholds())
+                userPreferencesRepository.setIncomeCoverageBasis(IncomeCoverageBasis.INTEREST_ONLY)
+            }
         }
     }
 
@@ -444,6 +479,9 @@ class AnalyticsViewModel @Inject constructor(
         val loans: List<PledgeLoan>,
         val collaterals: List<PledgeCollateral>,
         val events: List<PledgeLoanEvent>,
+        val creditLoans: List<CreditLoan>,
+        val creditRateTiers: List<CreditLoanRateTier>,
+        val creditPayments: List<CreditLoanPayment>,
     )
 
     private data class AnalyticsMarketBundle(

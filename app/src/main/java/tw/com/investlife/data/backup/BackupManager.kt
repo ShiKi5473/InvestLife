@@ -5,6 +5,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import tw.com.investlife.data.local.dao.AccountDao
 import tw.com.investlife.data.local.dao.CashFlowDao
+import tw.com.investlife.data.local.dao.CreditLoanDao
 import tw.com.investlife.data.local.dao.DailySnapshotDao
 import tw.com.investlife.data.local.dao.DividendDao
 import tw.com.investlife.data.local.dao.InventoryLotDao
@@ -15,6 +16,7 @@ import tw.com.investlife.data.local.dao.StockSplitDao
 import tw.com.investlife.data.local.dao.TradeLotMatchDao
 import tw.com.investlife.data.local.dao.TransactionDao
 import tw.com.investlife.domain.model.CashFlow
+import tw.com.investlife.domain.model.CreditLoanFundSource
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.UserPreferencesRepository
 import java.math.BigDecimal
@@ -44,6 +46,7 @@ class BackupManager @Inject constructor(
     private val userPreferencesRepository: UserPreferencesRepository,
     private val stockPriceHistoryDao: StockPriceHistoryDao,
     private val marketBundleDao: MarketBundleDao,
+    private val creditLoanDao: CreditLoanDao,
 ) {
     private val backupMutex = Mutex()
     private val backupJson = Json {
@@ -79,6 +82,9 @@ class BackupManager @Inject constructor(
                     stockPriceHistory = stockPriceHistoryDao.getAllCloses().map { it.toBackupDto() },
                     priceHistoryFetchLog = stockPriceHistoryDao.getFetchLog().map { it.toBackupDto() },
                     userMetadataOverrides = marketBundleDao.getAllUserOverrides().map { it.toBackupDto() },
+                    creditLoans = creditLoanDao.getAllLoans().map { it.toBackupDto() },
+                    creditLoanRateTiers = creditLoanDao.getAllRateTiers().map { it.toBackupDto() },
+                    creditLoanPayments = creditLoanDao.getAllPayments().map { it.toBackupDto() },
                 )
                 backupJson.encodeToString(payload)
             }
@@ -121,6 +127,18 @@ class BackupManager @Inject constructor(
         }
         require(payload.pledgeLoanEvents.map { it.id }.distinct().size == payload.pledgeLoanEvents.size) {
             "備份檔案包含重複的質押事件 ID"
+        }
+
+        val creditLoanIds = payload.creditLoans.map { it.id }.toSet()
+        require(creditLoanIds.size == payload.creditLoans.size) { "備份檔案包含重複的信貸 ID" }
+        require(
+            payload.creditLoanRateTiers.map { it.loanId to it.fromPeriod }.distinct().size ==
+                payload.creditLoanRateTiers.size,
+        ) {
+            "備份檔案信貸利率分段包含重複的主鍵"
+        }
+        require(payload.creditLoanPayments.map { it.id }.distinct().size == payload.creditLoanPayments.size) {
+            "備份檔案包含重複的信貸還款 ID"
         }
 
         require(payload.cashFlows.all { it.amount > BigDecimal.ZERO }) {
@@ -227,6 +245,49 @@ class BackupManager @Inject constructor(
         require(payload.pledgeLoanEvents.all { it.loanId in loanIds }) {
             "備份檔案質押事件包含無效的借款參照"
         }
+        require(
+            payload.creditLoans.all {
+                it.principal >= BigDecimal.ZERO &&
+                    it.originationFee >= BigDecimal.ZERO &&
+                    it.termMonths >= 1 &&
+                    it.paymentDay in 1..31 &&
+                    it.gracePeriodMonths >= 0 &&
+                    it.gracePeriodMonths <= it.termMonths &&
+                    (it.depositAccountId == null || it.depositAccountId in accountIds)
+            },
+        ) {
+            "備份檔案信貸主檔包含不合法的金額、期數或撥入帳戶參照"
+        }
+        require(
+            payload.creditLoanRateTiers.all {
+                it.loanId in creditLoanIds && it.fromPeriod >= 1 && it.annualRate >= BigDecimal.ZERO
+            },
+        ) {
+            "備份檔案信貸利率分段包含無效參照、起始期數或負利率"
+        }
+        val tiersByLoan = payload.creditLoanRateTiers.groupBy { it.loanId }
+        require(
+            payload.creditLoans.all { loan ->
+                val tiers = tiersByLoan[loan.id].orEmpty()
+                tiers.isNotEmpty() && tiers.minOf { it.fromPeriod } == 1
+            },
+        ) {
+            "備份檔案信貸缺少利率分段或第一段起始期數不為 1"
+        }
+        val creditLoanMap = payload.creditLoans.associateBy { it.id }
+        require(
+            payload.creditLoanPayments.all { payment ->
+                val loan = creditLoanMap[payment.loanId] ?: return@all false
+                payment.principal >= BigDecimal.ZERO &&
+                    payment.interest >= BigDecimal.ZERO &&
+                    payment.penalty >= BigDecimal.ZERO &&
+                    payment.fee >= BigDecimal.ZERO &&
+                    (payment.periodNo == null || payment.periodNo >= 1) &&
+                    (payment.fundSource != CreditLoanFundSource.ACCOUNT_CASH || loan.depositAccountId != null)
+            },
+        ) {
+            "備份檔案信貸還款紀錄包含不合法的金額或扣款來源"
+        }
 
         ValidatedBackup(
             schemaVersion = payload.schemaVersion,
@@ -289,6 +350,15 @@ class BackupManager @Inject constructor(
             if (payload.userMetadataOverrides.isNotEmpty()) {
                 marketBundleDao.upsertUserOverrides(payload.userMetadataOverrides.map { it.toEntity() })
             }
+            if (payload.creditLoans.isNotEmpty()) {
+                creditLoanDao.insertAllLoans(payload.creditLoans.map { it.toEntity() })
+            }
+            if (payload.creditLoanRateTiers.isNotEmpty()) {
+                creditLoanDao.insertAllRateTiers(payload.creditLoanRateTiers.map { it.toEntity() })
+            }
+            if (payload.creditLoanPayments.isNotEmpty()) {
+                creditLoanDao.insertAllPayments(payload.creditLoanPayments.map { it.toEntity() })
+            }
         }
         payload.preferences?.let { prefs ->
             userPreferencesRepository.setAdjustCostWithDividendInventory(prefs.adjustCostWithDividendInventory)
@@ -298,6 +368,7 @@ class BackupManager @Inject constructor(
             userPreferencesRepository.setManualLotSelectionEnabled(prefs.manualLotSelectionEnabled)
             userPreferencesRepository.setShowHomeAnnualizedReturn(prefs.showHomeAnnualizedReturn)
             userPreferencesRepository.setYahooFallbackEnabled(prefs.yahooFallbackEnabled)
+            userPreferencesRepository.setIncomeCoverageBasis(prefs.incomeCoverageBasis)
             // 備份內的門檻組合不合理時略過，維持目前設定
             prefs.diagnosticThresholds?.toDomain()
                 ?.takeIf { it.isValid() }
@@ -312,6 +383,9 @@ class BackupManager @Inject constructor(
     }
 
     private suspend fun clearAllTablesInOrder() {
+        creditLoanDao.deleteAllPayments()
+        creditLoanDao.deleteAllRateTiers()
+        creditLoanDao.deleteAllLoans()
         pledgeDao.deleteAllEvents()
         pledgeDao.deleteAllCollaterals()
         pledgeDao.deleteAllLoans()

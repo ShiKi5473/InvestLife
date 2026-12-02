@@ -13,6 +13,7 @@ import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.domain.model.FinancialConstants
+import tw.com.investlife.domain.model.IncomeCoverageBasis
 import tw.com.investlife.domain.model.ThemeMode
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -69,6 +70,11 @@ class UserPreferencesDataSource @Inject constructor(
         val DIAG_SECTOR_CONCENTRATION_DANGER = stringPreferencesKey("diag_sector_concentration_danger")
         val DIAG_OVERLAP_EXPOSURE_WARNING = stringPreferencesKey("diag_overlap_exposure_warning")
         val DIAG_OVERLAP_EXPOSURE_DANGER = stringPreferencesKey("diag_overlap_exposure_danger")
+        val DIAG_RUNWAY_WARNING = stringPreferencesKey("diag_runway_warning")
+        val DIAG_RUNWAY_DANGER = stringPreferencesKey("diag_runway_danger")
+        val DIAG_NEGATIVE_CARRY_ENABLED = booleanPreferencesKey("diag_negative_carry_enabled")
+        val DIAG_NEGATIVE_CARRY_TOLERANCE = stringPreferencesKey("diag_negative_carry_tolerance")
+        val DIAG_INCOME_COVERAGE_BASIS = stringPreferencesKey("diag_income_coverage_basis")
     }
 
     private fun readPair(
@@ -142,6 +148,15 @@ class UserPreferencesDataSource @Inject constructor(
             d.overlapExposureWarningPercent, d.overlapExposureDangerPercent,
             higherIsRiskier = true, maxValue = FinancialConstants.HUNDRED,
         )
+        val (runwayWarn, runwayDanger) = readPair(
+            prefs, Keys.DIAG_RUNWAY_WARNING, Keys.DIAG_RUNWAY_DANGER,
+            d.runwayWarningMonths, d.runwayDangerMonths,
+            higherIsRiskier = false,
+        )
+        val negativeCarryEnabled = prefs[Keys.DIAG_NEGATIVE_CARRY_ENABLED] ?: d.negativeCarryEnabled
+        val negativeCarryTolerance = prefs[Keys.DIAG_NEGATIVE_CARRY_TOLERANCE]?.toBigDecimalOrNull()
+            ?.takeIf { it >= BigDecimal("-100") && it <= FinancialConstants.HUNDRED }
+            ?: d.negativeCarryTolerancePercent
         return DiagnosticThresholds(
             singleStockWarningPercent = singleWarn,
             singleStockDangerPercent = singleDanger,
@@ -160,6 +175,10 @@ class UserPreferencesDataSource @Inject constructor(
             sectorConcentrationDangerPercent = sectorDanger,
             overlapExposureWarningPercent = overlapWarn,
             overlapExposureDangerPercent = overlapDanger,
+            runwayWarningMonths = runwayWarn,
+            runwayDangerMonths = runwayDanger,
+            negativeCarryEnabled = negativeCarryEnabled,
+            negativeCarryTolerancePercent = negativeCarryTolerance,
         )
     }
 
@@ -171,6 +190,10 @@ class UserPreferencesDataSource @Inject constructor(
         val rawTheme = prefs[Keys.THEME_MODE]
         val themeMode = ThemeMode.entries.firstOrNull { it.name == rawTheme }
             ?: ThemeMode.DARK
+
+        val rawCoverageBasis = prefs[Keys.DIAG_INCOME_COVERAGE_BASIS]
+        val coverageBasis = IncomeCoverageBasis.entries.firstOrNull { it.name == rawCoverageBasis }
+            ?: IncomeCoverageBasis.INTEREST_ONLY
 
         AppPreferences(
             adjustCostWithDividendInventory =
@@ -194,6 +217,7 @@ class UserPreferencesDataSource @Inject constructor(
             lastBundleSyncEpochMillis = prefs[Keys.LAST_BUNDLE_SYNC_EPOCH_MILLIS]?.takeIf { it > 0L },
             latestBundleEodDate = prefs[Keys.LATEST_BUNDLE_EOD_EPOCH_DAY]?.let { LocalDate.ofEpochDay(it) },
             diagnosticThresholds = readThresholds(prefs),
+            incomeCoverageBasis = coverageBasis,
         )
     }
 
@@ -309,7 +333,15 @@ class UserPreferencesDataSource @Inject constructor(
             prefs[Keys.DIAG_SECTOR_CONCENTRATION_DANGER] = thresholds.sectorConcentrationDangerPercent.toPlainString()
             prefs[Keys.DIAG_OVERLAP_EXPOSURE_WARNING] = thresholds.overlapExposureWarningPercent.toPlainString()
             prefs[Keys.DIAG_OVERLAP_EXPOSURE_DANGER] = thresholds.overlapExposureDangerPercent.toPlainString()
+            prefs[Keys.DIAG_RUNWAY_WARNING] = thresholds.runwayWarningMonths.toPlainString()
+            prefs[Keys.DIAG_RUNWAY_DANGER] = thresholds.runwayDangerMonths.toPlainString()
+            prefs[Keys.DIAG_NEGATIVE_CARRY_ENABLED] = thresholds.negativeCarryEnabled
+            prefs[Keys.DIAG_NEGATIVE_CARRY_TOLERANCE] = thresholds.negativeCarryTolerancePercent.toPlainString()
         }
+    }
+
+    suspend fun setIncomeCoverageBasis(basis: IncomeCoverageBasis) {
+        dataStore.edit { it[Keys.DIAG_INCOME_COVERAGE_BASIS] = basis.name }
     }
 
     suspend fun getLastAutoImportedModifiedMillis(): Long =

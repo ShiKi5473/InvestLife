@@ -18,6 +18,8 @@ import tw.com.investlife.ui.account.editor.AccountEditorScreen
 import tw.com.investlife.ui.account.editor.AccountEditorViewModel
 import tw.com.investlife.ui.analytics.AnalyticsScreen
 import tw.com.investlife.ui.analytics.AnalyticsViewModel
+import tw.com.investlife.ui.credit.CreditLoanScreen
+import tw.com.investlife.ui.credit.CreditLoanViewModel
 import tw.com.investlife.ui.home.HomeScreen
 import tw.com.investlife.ui.home.HomeViewModel
 import tw.com.investlife.ui.navigation.AppDestination
@@ -79,6 +81,9 @@ fun MainAppShell(
                 },
                 onOpenPledgeOverview = {
                     navController.navigate(AppDestination.PledgeOverview)
+                },
+                onOpenCreditLoans = {
+                    navController.navigate(AppDestination.CreditLoanManage)
                 },
                 onOpenAnalysis = {
                     navController.navigate(AppDestination.InvestmentAnalysis)
@@ -182,6 +187,21 @@ fun MainAppShell(
             )
         }
 
+        composable<AppDestination.CreditLoanManage> {
+            val viewModel: CreditLoanViewModel = hiltViewModel()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+            CreditLoanScreen(
+                uiState = uiState,
+                onNavigateBack = dropUnlessResumed { navController.popBackStack() },
+                onSaveLoan = viewModel::saveLoan,
+                onDeleteLoan = viewModel::deleteLoan,
+                onSavePayment = viewModel::savePayment,
+                onDeletePayment = viewModel::deletePayment,
+                onClearError = viewModel::clearError,
+            )
+        }
+
         composable<AppDestination.InvestmentAnalysis> {
             val viewModel: AnalyticsViewModel = hiltViewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -199,6 +219,7 @@ fun MainAppShell(
                 onSelectDonutDimension = viewModel::setDonutDimension,
                 onRetry = viewModel::retry,
                 onSaveThresholds = viewModel::saveDiagnosticThresholds,
+                onSaveIncomeCoverageBasis = viewModel::saveIncomeCoverageBasis,
                 onResetThresholds = viewModel::resetDiagnosticThresholds,
                 backfillState = backfillState,
                 onStartHistoryBackfill = viewModel::startHistoryBackfill,

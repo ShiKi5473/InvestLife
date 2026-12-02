@@ -46,7 +46,7 @@ private val DarkColorScheme = darkColorScheme(
     outline = DarkOutline,
     outlineVariant = DarkCardBorder,
     error = StatusDangerDark,
-    onError = Color.White,
+    onError = OnStatusDangerDark,
     errorContainer = StatusDangerDarkContainer,
     onErrorContainer = StatusDangerDark,
 )
