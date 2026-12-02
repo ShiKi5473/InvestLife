@@ -419,6 +419,7 @@ fun AnalyticsScreen(
                                 isPrivacyMode = uiState.isPrivacyMode,
                                 selectionKey = uiState.selectedAccountId,
                                 firstTransactionDate = uiState.firstTransactionDate,
+                                staticBundleEnabled = uiState.staticBundleEnabled,
                                 backfillState = backfillState,
                                 onStartBackfill = onStartHistoryBackfill,
                             )

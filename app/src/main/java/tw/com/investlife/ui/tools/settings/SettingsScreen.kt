@@ -35,6 +35,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -64,7 +65,9 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import androidx.work.ExistingWorkPolicy
 import androidx.work.WorkInfo
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -73,17 +76,23 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import tw.com.investlife.BuildConfig
 import tw.com.investlife.R
 import tw.com.investlife.data.backup.BackupManager
 import tw.com.investlife.data.backup.ValidatedBackup
+import tw.com.investlife.data.remote.StaticBundleSyncService
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.FeeRoundingMode
+import tw.com.investlife.domain.model.HolidayTradingCalendar
 import tw.com.investlife.domain.model.ThemeMode
+import tw.com.investlife.domain.model.WeekendOnlyTradingCalendar
 import tw.com.investlife.domain.repository.AccountRepository
+import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
@@ -94,9 +103,12 @@ import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.SettingSwitchRow
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.runSuspendCatching
+import tw.com.investlife.worker.HistoricalBackfillScheduler
 import tw.com.investlife.worker.SnapshotRebuildWorker
 import tw.com.investlife.worker.WorkManagerSnapshotRebuildScheduler
 import tw.com.investlife.worker.WorkScheduler
+import java.time.Instant
+import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 
 @HiltViewModel
@@ -109,12 +121,37 @@ class SettingsViewModel @Inject constructor(
     private val transactionRepository: TransactionRepository,
     private val snapshotInvalidator: SnapshotInvalidator,
     private val snapshotRebuildScheduler: WorkManagerSnapshotRebuildScheduler,
+    private val staticBundleSyncService: StaticBundleSyncService,
+    private val marketBundleRepository: MarketBundleRepository,
+    private val historicalBackfillScheduler: HistoricalBackfillScheduler,
 ) : ViewModel() {
     val prefs: StateFlow<AppPreferences> = prefsRepo.preferencesFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = AppPreferences(),
     )
+
+    val isBundleStale: StateFlow<Boolean> = combine(
+        prefsRepo.preferencesFlow,
+        marketBundleRepository.observeAllHolidays(),
+    ) { currentPrefs, holidays ->
+        if (!currentPrefs.staticBundleEnabled) return@combine false
+        val calendar = if (holidays.isEmpty()) {
+            WeekendOnlyTradingCalendar
+        } else {
+            HolidayTradingCalendar(holidays.map { it.date }.toSet())
+        }
+        StaticBundleSyncService.isBundleStale(
+            latestEodDate = currentPrefs.latestBundleEodDate,
+            calendar = calendar,
+        ) || (currentPrefs.lastBundleSyncEpochMillis != null && currentPrefs.latestBundleEodDate == null)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = false,
+    )
+
+    fun isBundleUrlConfigured(): Boolean = BuildConfig.DATA_BUNDLE_BASE_URL.isNotBlank()
 
     private val _pendingRestoreBackup = MutableStateFlow<ValidatedBackup?>(null)
     val pendingRestoreBackup: StateFlow<ValidatedBackup?> = _pendingRestoreBackup.asStateFlow()
@@ -175,6 +212,48 @@ class SettingsViewModel @Inject constructor(
 
     fun setAutoRefreshQuotes(v: Boolean) = viewModelScope.launch {
         prefsRepo.setAutoRefreshQuotesEnabled(v)
+    }
+
+    fun setStaticBundleEnabled(v: Boolean) = viewModelScope.launch {
+        prefsRepo.setStaticBundleEnabled(v)
+        if (v) {
+            val calendar = runSuspendCatching { marketBundleRepository.loadTradingCalendar() }.getOrNull()
+                ?: WeekendOnlyTradingCalendar
+            workScheduler.scheduleStaticBundleSyncAt1930(ExistingWorkPolicy.KEEP, calendar)
+        }
+    }
+
+    fun setYahooFallbackEnabled(v: Boolean) = viewModelScope.launch {
+        prefsRepo.setYahooFallbackEnabled(v)
+    }
+
+    fun syncStaticBundleNow() {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val result = withContext(Dispatchers.IO) { staticBundleSyncService.sync() }
+                _statusMessage.value = if (result.success) {
+                    context.getString(
+                        R.string.settings_static_bundle_sync_ok_format,
+                        result.updatedFiles,
+                        result.upsertedClosesCount,
+                    )
+                } else {
+                    context.getString(
+                        R.string.settings_static_bundle_sync_failed_format,
+                        result.errorMessage ?: "未知錯誤",
+                    )
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun triggerPerSymbolBackfill() {
+        historicalBackfillScheduler.enqueue()
+        _statusMessage.value = context.getString(R.string.settings_advanced_backfill_started)
     }
 
     fun defaultBackupFileName(): String = backupManager.defaultBackupFileName()
@@ -346,6 +425,10 @@ fun SettingsScreen(
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
     val snackbarHostState = remember { SnackbarHostState() }
+    val isBundleStale by viewModel.isBundleStale.collectAsStateWithLifecycle()
+    val bundleUrlConfigured = remember { viewModel.isBundleUrlConfigured() }
+    val dateTimeFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm") }
+    val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
 
     LaunchedEffect(statusMessage) {
         statusMessage?.let { msg ->
@@ -621,6 +704,77 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Rounded.Sync, contentDescription = null)
                         Text(stringResource(R.string.settings_rebuild_snapshots_button))
+                    }
+
+                    HorizontalDivider(color = colors.cardBorder)
+
+                    SettingSwitchRow(
+                        title = stringResource(R.string.settings_static_bundle_title),
+                        subtitle = stringResource(R.string.settings_static_bundle_subtitle),
+                        checked = prefs.staticBundleEnabled,
+                        onCheckedChange = viewModel::setStaticBundleEnabled,
+                    )
+                    if (!bundleUrlConfigured) {
+                        Text(
+                            text = stringResource(R.string.settings_static_bundle_not_configured),
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.warning,
+                        )
+                    }
+                    val lastSyncLabel = prefs.lastBundleSyncEpochMillis?.let { millis ->
+                        val formatted = Instant.ofEpochMilli(millis)
+                            .atZone(WorkScheduler.TAIPEI_ZONE)
+                            .format(dateTimeFormatter)
+                        stringResource(R.string.settings_static_bundle_last_sync_format, formatted)
+                    } ?: stringResource(R.string.settings_static_bundle_never_synced)
+                    Text(
+                        text = lastSyncLabel,
+                        style = InvestLifeTheme.financialTypography.secondaryLabel,
+                        color = colors.textSecondary,
+                    )
+                    prefs.latestBundleEodDate?.let { latestEod ->
+                        Text(
+                            text = stringResource(
+                                R.string.settings_static_bundle_latest_eod_format,
+                                latestEod.format(dateFormatter),
+                            ),
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    if (isBundleStale) {
+                        Text(
+                            text = stringResource(R.string.settings_static_bundle_stale_warning),
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.danger,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = viewModel::syncStaticBundleNow,
+                        enabled = !isBusy && bundleUrlConfigured,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.Sync, contentDescription = null)
+                        Text(stringResource(R.string.settings_static_bundle_sync_now_button))
+                    }
+
+                    HorizontalDivider(color = colors.cardBorder)
+
+                    SettingSwitchRow(
+                        title = stringResource(R.string.settings_yahoo_fallback_title),
+                        subtitle = stringResource(R.string.settings_yahoo_fallback_subtitle),
+                        checked = prefs.yahooFallbackEnabled,
+                        onCheckedChange = viewModel::setYahooFallbackEnabled,
+                    )
+                    OutlinedButton(
+                        onClick = viewModel::triggerPerSymbolBackfill,
+                        enabled = !isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null)
+                        Text(stringResource(R.string.settings_advanced_backfill_button))
                     }
 
                     if (!hasNotificationPermission) {

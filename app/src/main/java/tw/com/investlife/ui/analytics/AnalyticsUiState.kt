@@ -104,6 +104,7 @@ data class AnalyticsUiState(
     val dailyValues: List<DailyValuePoint> = emptyList(),
     /** 目前帳戶範圍內最早一筆交易日（判斷是否需要回補歷史市值） */
     val firstTransactionDate: LocalDate? = null,
+    val staticBundleEnabled: Boolean = false,
     val hasLoadError: Boolean = false,
     val errorMessage: String? = null,
 )

@@ -9,6 +9,7 @@ import tw.com.investlife.data.local.dao.CashFlowDao
 import tw.com.investlife.data.local.dao.DailySnapshotDao
 import tw.com.investlife.data.local.dao.DividendDao
 import tw.com.investlife.data.local.dao.InventoryLotDao
+import tw.com.investlife.data.local.dao.MarketBundleDao
 import tw.com.investlife.data.local.dao.PledgeDao
 import tw.com.investlife.data.local.dao.StockPriceHistoryDao
 import tw.com.investlife.data.local.dao.StockQuoteCacheDao
@@ -16,10 +17,15 @@ import tw.com.investlife.data.local.dao.StockSplitDao
 import tw.com.investlife.data.local.dao.TradeLotMatchDao
 import tw.com.investlife.data.local.dao.TransactionDao
 import tw.com.investlife.data.local.entity.AccountEntity
+import tw.com.investlife.data.local.entity.BundleFileStateEntity
 import tw.com.investlife.data.local.entity.CashFlowEntity
 import tw.com.investlife.data.local.entity.DailySnapshotEntity
 import tw.com.investlife.data.local.entity.DividendEntity
+import tw.com.investlife.data.local.entity.EtfSectorWeightEntity
+import tw.com.investlife.data.local.entity.EtfTopHoldingEntity
 import tw.com.investlife.data.local.entity.InventoryLotEntity
+import tw.com.investlife.data.local.entity.MarketHolidayEntity
+import tw.com.investlife.data.local.entity.MarketMetadataEntity
 import tw.com.investlife.data.local.entity.PledgeCollateralEntity
 import tw.com.investlife.data.local.entity.PledgeLoanEntity
 import tw.com.investlife.data.local.entity.PledgeLoanEventEntity
@@ -29,6 +35,7 @@ import tw.com.investlife.data.local.entity.StockQuoteCacheEntity
 import tw.com.investlife.data.local.entity.StockSplitEntity
 import tw.com.investlife.data.local.entity.TradeLotMatchEntity
 import tw.com.investlife.data.local.entity.TransactionEntity
+import tw.com.investlife.data.local.entity.UserMetadataOverrideEntity
 
 @Database(
     entities = [
@@ -46,8 +53,14 @@ import tw.com.investlife.data.local.entity.TransactionEntity
         PledgeLoanEventEntity::class,
         StockPriceHistoryEntity::class,
         PriceHistoryFetchLogEntity::class,
+        MarketMetadataEntity::class,
+        EtfSectorWeightEntity::class,
+        EtfTopHoldingEntity::class,
+        UserMetadataOverrideEntity::class,
+        MarketHolidayEntity::class,
+        BundleFileStateEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -63,4 +76,5 @@ abstract class InvestLifeDatabase : RoomDatabase() {
     abstract fun stockQuoteCacheDao(): StockQuoteCacheDao
     abstract fun pledgeDao(): PledgeDao
     abstract fun stockPriceHistoryDao(): StockPriceHistoryDao
+    abstract fun marketBundleDao(): MarketBundleDao
 }

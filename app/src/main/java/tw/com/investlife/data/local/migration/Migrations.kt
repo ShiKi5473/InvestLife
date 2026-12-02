@@ -78,4 +78,30 @@ object Migrations {
             )
         }
     }
+
+    /**
+     * v6：外部靜態資料包與交易日曆（僅新增 6 張資料表，不改動既有資料表）。
+     */
+    val MIGRATION_5_6 = object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `market_metadata` (`symbol` TEXT NOT NULL, `name` TEXT NOT NULL, `exchange` TEXT NOT NULL, `market` TEXT NOT NULL DEFAULT 'TW', `currency` TEXT NOT NULL DEFAULT 'TWD', `isin` TEXT, `assetType` TEXT NOT NULL, `industryCode` TEXT, `industryName` TEXT, `gicsSector` TEXT, `etfScope` TEXT, `exposureMultiplier` TEXT NOT NULL DEFAULT '1', `proxySymbol` TEXT, `updatedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`symbol`))",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `etf_sector_weights` (`etfSymbol` TEXT NOT NULL, `sector` TEXT NOT NULL, `weight` TEXT NOT NULL, PRIMARY KEY(`etfSymbol`, `sector`))",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `etf_top_holdings` (`etfSymbol` TEXT NOT NULL, `holdingSymbol` TEXT NOT NULL, `weight` TEXT NOT NULL, PRIMARY KEY(`etfSymbol`, `holdingSymbol`))",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `user_metadata_override` (`symbol` TEXT NOT NULL, `industryName` TEXT, `etfScope` TEXT, `exposureMultiplier` TEXT, `proxySymbol` TEXT, `note` TEXT NOT NULL DEFAULT '', PRIMARY KEY(`symbol`))",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `market_holidays` (`date` INTEGER NOT NULL, `name` TEXT NOT NULL, PRIMARY KEY(`date`))",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `bundle_file_state` (`path` TEXT NOT NULL, `sha256` TEXT NOT NULL, `appliedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`path`))",
+            )
+        }
+    }
 }

@@ -8,6 +8,7 @@ import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import tw.com.investlife.data.remote.TwseClosingSyncService
+import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.util.runSuspendCatching
 
 /**
@@ -19,10 +20,12 @@ class DailyClosingSyncWorker @AssistedInject constructor(
     @Assisted workerParams: WorkerParameters,
     private val closingSyncService: TwseClosingSyncService,
     private val workScheduler: WorkScheduler,
+    private val marketBundleRepository: MarketBundleRepository,
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
-        val valuationDate = WorkScheduler.resolveValuationTradingDate()
+        val calendar = marketBundleRepository.loadTradingCalendar()
+        val valuationDate = WorkScheduler.resolveValuationTradingDate(calendar = calendar)
         val isFinalAttempt = runAttemptCount >= MAX_RETRY_ATTEMPTS
         val shouldSelfReschedule = WorkScheduler.shouldSelfRescheduleClosingSync(inputData)
         val result = runSuspendCatching {
@@ -41,7 +44,10 @@ class DailyClosingSyncWorker @AssistedInject constructor(
             },
         )
         if (result != Result.retry() && shouldSelfReschedule) {
-            workScheduler.scheduleClosingSyncAt1430(ExistingWorkPolicy.REPLACE)
+            workScheduler.scheduleClosingSyncAt1430(
+                policy = ExistingWorkPolicy.REPLACE,
+                calendar = calendar,
+            )
         }
         return result
     }

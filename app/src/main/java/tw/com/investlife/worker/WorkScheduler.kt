@@ -11,7 +11,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import dagger.hilt.android.qualifiers.ApplicationContext
-import java.time.DayOfWeek
+import tw.com.investlife.domain.model.TradingCalendar
+import tw.com.investlife.domain.model.WeekendOnlyTradingCalendar
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalTime
@@ -42,9 +43,13 @@ class WorkScheduler private constructor(
         unusedMarker: Boolean = true,
     ) : this(enqueueWork = testEnqueueWork)
 
-    fun scheduleDailyTasks(policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP) {
-        scheduleClosingSyncAt1430(policy)
+    fun scheduleDailyTasks(
+        policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP,
+        calendar: TradingCalendar = WeekendOnlyTradingCalendar,
+    ) {
+        scheduleClosingSyncAt1430(policy, calendar)
         scheduleDividendCheckAt0830(policy)
+        scheduleStaticBundleSyncAt1930(policy, calendar)
     }
 
     fun triggerImmediateClosingSync() {
@@ -63,10 +68,14 @@ class WorkScheduler private constructor(
         )
     }
 
-    fun scheduleClosingSyncAt1430(policy: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE) {
+    fun scheduleClosingSyncAt1430(
+        policy: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE,
+        calendar: TradingCalendar = WeekendOnlyTradingCalendar,
+    ) {
         val initialDelay = computeDelayUntil(
             targetTime = LocalTime.of(14, 30),
             skipWeekends = true,
+            calendar = calendar,
         )
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -82,6 +91,49 @@ class WorkScheduler private constructor(
         enqueueWork(
             DAILY_CLOSING_SYNC_WORK,
             policy,
+            request,
+        )
+    }
+
+    fun scheduleStaticBundleSyncAt1930(
+        policy: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE,
+        calendar: TradingCalendar = WeekendOnlyTradingCalendar,
+    ) {
+        val initialDelay = computeDelayUntil(
+            targetTime = LocalTime.of(19, 30),
+            skipWeekends = true,
+            calendar = calendar,
+        )
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+
+        val request = OneTimeWorkRequestBuilder<StaticBundleSyncWorker>()
+            .setInitialDelay(initialDelay.toMillis(), TimeUnit.MILLISECONDS)
+            .setConstraints(constraints)
+            .setInputData(workDataOf(KEY_IS_IMMEDIATE_SYNC to false))
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15L, TimeUnit.MINUTES)
+            .build()
+
+        enqueueWork(
+            DAILY_STATIC_BUNDLE_SYNC_WORK,
+            policy,
+            request,
+        )
+    }
+
+    fun triggerImmediateStaticBundleSync() {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val request = OneTimeWorkRequestBuilder<StaticBundleSyncWorker>()
+            .setConstraints(constraints)
+            .setInputData(workDataOf(KEY_IS_IMMEDIATE_SYNC to true))
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15L, TimeUnit.MINUTES)
+            .build()
+        enqueueWork(
+            IMMEDIATE_STATIC_BUNDLE_SYNC_WORK,
+            ExistingWorkPolicy.REPLACE,
             request,
         )
     }
@@ -106,10 +158,12 @@ class WorkScheduler private constructor(
         targetTime: LocalTime,
         now: ZonedDateTime = ZonedDateTime.now(TAIPEI_ZONE),
         skipWeekends: Boolean = false,
+        calendar: TradingCalendar = WeekendOnlyTradingCalendar,
     ): Duration = Companion.computeDelayUntil(
         targetTime = targetTime,
         now = now,
         skipWeekends = skipWeekends,
+        calendar = calendar,
     )
 
     companion object {
@@ -119,6 +173,7 @@ class WorkScheduler private constructor(
             targetTime: LocalTime,
             now: ZonedDateTime = ZonedDateTime.now(TAIPEI_ZONE),
             skipWeekends: Boolean = false,
+            calendar: TradingCalendar = WeekendOnlyTradingCalendar,
         ): Duration {
             val taipeiNow = now.withZoneSameInstant(TAIPEI_ZONE)
             var nextRun = taipeiNow.toLocalDate().atTime(targetTime).atZone(TAIPEI_ZONE)
@@ -126,7 +181,7 @@ class WorkScheduler private constructor(
                 nextRun = nextRun.plusDays(1)
             }
             if (skipWeekends) {
-                while (nextRun.dayOfWeek == DayOfWeek.SATURDAY || nextRun.dayOfWeek == DayOfWeek.SUNDAY) {
+                while (!calendar.isTradingDay(nextRun.toLocalDate())) {
                     nextRun = nextRun.plusDays(1)
                 }
             }
@@ -135,6 +190,7 @@ class WorkScheduler private constructor(
 
         fun resolveValuationTradingDate(
             now: ZonedDateTime = ZonedDateTime.now(TAIPEI_ZONE),
+            calendar: TradingCalendar = WeekendOnlyTradingCalendar,
         ): LocalDate {
             val taipeiNow = now.withZoneSameInstant(TAIPEI_ZONE)
             var targetDate = if (taipeiNow.toLocalTime().isBefore(LocalTime.of(13, 30))) {
@@ -142,7 +198,7 @@ class WorkScheduler private constructor(
             } else {
                 taipeiNow.toLocalDate()
             }
-            while (targetDate.dayOfWeek == DayOfWeek.SATURDAY || targetDate.dayOfWeek == DayOfWeek.SUNDAY) {
+            while (!calendar.isTradingDay(targetDate)) {
                 targetDate = targetDate.minusDays(1)
             }
             return targetDate
@@ -150,7 +206,9 @@ class WorkScheduler private constructor(
 
         const val DAILY_CLOSING_SYNC_WORK = "daily_closing_sync_1430"
         const val DAILY_DIVIDEND_CHECK_WORK = "daily_dividend_check_0830"
+        const val DAILY_STATIC_BUNDLE_SYNC_WORK = "daily_static_bundle_sync_1930"
         const val IMMEDIATE_CLOSING_SYNC_WORK = "immediate_closing_sync"
+        const val IMMEDIATE_STATIC_BUNDLE_SYNC_WORK = "immediate_static_bundle_sync"
         const val KEY_IS_IMMEDIATE_SYNC = "is_immediate_sync"
 
         fun shouldSelfRescheduleClosingSync(inputData: Data): Boolean =

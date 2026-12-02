@@ -61,12 +61,14 @@ class WorkSchedulerTest {
         )
 
         scheduler.scheduleDailyTasks(ExistingWorkPolicy.KEEP)
-        assertEquals(2, recorded.size)
+        assertEquals(3, recorded.size)
         assertEquals(WorkScheduler.DAILY_CLOSING_SYNC_WORK, recorded[0].name)
         assertEquals(ExistingWorkPolicy.KEEP, recorded[0].policy)
         assertTrue(WorkScheduler.shouldSelfRescheduleClosingSync(recorded[0].request.workSpec.input))
         assertEquals(WorkScheduler.DAILY_DIVIDEND_CHECK_WORK, recorded[1].name)
         assertEquals(ExistingWorkPolicy.KEEP, recorded[1].policy)
+        assertEquals(WorkScheduler.DAILY_STATIC_BUNDLE_SYNC_WORK, recorded[2].name)
+        assertEquals(ExistingWorkPolicy.KEEP, recorded[2].policy)
 
         recorded.clear()
         scheduler.scheduleClosingSyncAt1430()

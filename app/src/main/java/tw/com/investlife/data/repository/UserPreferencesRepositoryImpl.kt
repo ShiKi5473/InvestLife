@@ -7,6 +7,7 @@ import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.domain.model.ThemeMode
 import tw.com.investlife.domain.repository.UserPreferencesRepository
+import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -60,6 +61,15 @@ class UserPreferencesRepositoryImpl @Inject constructor(
 
     override suspend fun setAutoRefreshQuotesEnabled(enabled: Boolean) =
         dataSource.setAutoRefreshQuotesEnabled(enabled)
+
+    override suspend fun setStaticBundleEnabled(enabled: Boolean) =
+        dataSource.setStaticBundleEnabled(enabled)
+
+    override suspend fun setYahooFallbackEnabled(enabled: Boolean) =
+        dataSource.setYahooFallbackEnabled(enabled)
+
+    override suspend fun setBundleSyncStatus(syncEpochMillis: Long, latestEodDate: LocalDate?) =
+        dataSource.setBundleSyncStatus(syncEpochMillis, latestEodDate)
 
     override suspend fun setDiagnosticThresholds(thresholds: DiagnosticThresholds) =
         dataSource.setDiagnosticThresholds(thresholds)

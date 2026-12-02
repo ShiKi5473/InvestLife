@@ -1,0 +1,45 @@
+package tw.com.investlife.domain.repository
+
+import kotlinx.coroutines.flow.Flow
+import tw.com.investlife.domain.model.BundleFileState
+import tw.com.investlife.domain.model.EtfSectorWeight
+import tw.com.investlife.domain.model.EtfTopHolding
+import tw.com.investlife.domain.model.HolidayTradingCalendar
+import tw.com.investlife.domain.model.MarketHoliday
+import tw.com.investlife.domain.model.MarketMetadata
+import tw.com.investlife.domain.model.TradingCalendar
+import tw.com.investlife.domain.model.UserMetadataOverride
+import tw.com.investlife.domain.model.WeekendOnlyTradingCalendar
+
+interface MarketBundleRepository {
+    suspend fun getAllMetadata(): List<MarketMetadata>
+    suspend fun getMetadataBySymbols(symbols: Collection<String>): List<MarketMetadata>
+    suspend fun replaceAllMetadata(
+        metadata: List<MarketMetadata>,
+        sectorWeights: List<EtfSectorWeight>,
+        topHoldings: List<EtfTopHolding>,
+    )
+
+    suspend fun getAllSectorWeights(): List<EtfSectorWeight>
+    suspend fun getAllTopHoldings(): List<EtfTopHolding>
+
+    suspend fun getAllUserOverrides(): List<UserMetadataOverride>
+    suspend fun upsertUserOverride(override: UserMetadataOverride)
+    suspend fun deleteUserOverride(symbol: String)
+
+    suspend fun getAllHolidays(): List<MarketHoliday>
+    fun observeAllHolidays(): Flow<List<MarketHoliday>>
+    suspend fun upsertHolidays(holidays: List<MarketHoliday>)
+
+    suspend fun getAllFileStates(): Map<String, BundleFileState>
+    suspend fun upsertFileState(state: BundleFileState)
+
+    suspend fun loadTradingCalendar(): TradingCalendar {
+        val holidays = getAllHolidays()
+        return if (holidays.isEmpty()) {
+            WeekendOnlyTradingCalendar
+        } else {
+            HolidayTradingCalendar(holidays.map { it.date }.toSet())
+        }
+    }
+}

@@ -20,6 +20,7 @@ import tw.com.investlife.data.local.entity.StockPriceHistoryEntity
 import tw.com.investlife.data.local.entity.StockSplitEntity
 import tw.com.investlife.data.local.entity.TradeLotMatchEntity
 import tw.com.investlife.data.local.entity.TransactionEntity
+import tw.com.investlife.data.local.entity.UserMetadataOverrideEntity
 import tw.com.investlife.data.remote.serializer.BigDecimalSerializer
 import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.model.AppPreferences
@@ -66,6 +67,36 @@ data class BackupPayload(
     // 逐日個股收盤價與逐月下載紀錄（Room v5）；舊版備份沒有這兩個欄位，還原時保留手機上現有的資料
     val stockPriceHistory: List<StockPriceHistoryBackupDto> = emptyList(),
     val priceHistoryFetchLog: List<PriceHistoryFetchLogBackupDto> = emptyList(),
+    // 使用者自訂證券屬性覆寫（Room v6）；舊版備份沒有此欄位時預設為空
+    val userMetadataOverrides: List<UserMetadataOverrideBackupDto> = emptyList(),
+)
+
+@Serializable
+data class UserMetadataOverrideBackupDto(
+    val symbol: String,
+    val industryName: String? = null,
+    val etfScope: String? = null,
+    val exposureMultiplier: String? = null,
+    val proxySymbol: String? = null,
+    val note: String = "",
+)
+
+fun UserMetadataOverrideEntity.toBackupDto() = UserMetadataOverrideBackupDto(
+    symbol = symbol,
+    industryName = industryName,
+    etfScope = etfScope,
+    exposureMultiplier = exposureMultiplier?.toPlainString(),
+    proxySymbol = proxySymbol,
+    note = note,
+)
+
+fun UserMetadataOverrideBackupDto.toEntity() = UserMetadataOverrideEntity(
+    symbol = symbol.trim().uppercase(),
+    industryName = industryName?.trim()?.takeIf { it.isNotEmpty() },
+    etfScope = etfScope?.trim()?.takeIf { it.isNotEmpty() },
+    exposureMultiplier = exposureMultiplier?.trim()?.let(::BigDecimal),
+    proxySymbol = proxySymbol?.trim()?.uppercase()?.takeIf { it.isNotEmpty() },
+    note = note,
 )
 
 @Serializable
@@ -337,6 +368,8 @@ data class PreferencesBackupDto(
     val feeRoundingMode: FeeRoundingMode = FeeRoundingMode.FLOOR,
     val manualLotSelectionEnabled: Boolean = false,
     val showHomeAnnualizedReturn: Boolean = true,
+    // 盤中 Yahoo 備援報價開關（Room v6／P8-5f-1）；舊版備份沒有此欄位時預設關閉
+    val yahooFallbackEnabled: Boolean = false,
     // 投資健檢門檻；舊版備份檔沒有此欄位，還原時維持目前設定
     val diagnosticThresholds: DiagnosticThresholdsBackupDto? = null,
 )
@@ -419,5 +452,6 @@ fun AppPreferences.toBackupDto() = PreferencesBackupDto(
     feeRoundingMode = feeRoundingMode,
     manualLotSelectionEnabled = manualLotSelectionEnabled,
     showHomeAnnualizedReturn = showHomeAnnualizedReturn,
+    yahooFallbackEnabled = yahooFallbackEnabled,
     diagnosticThresholds = diagnosticThresholds.toBackupDto(),
 )

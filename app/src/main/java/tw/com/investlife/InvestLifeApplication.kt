@@ -11,8 +11,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import tw.com.investlife.data.backup.AutoImportStartupRunner
 import tw.com.investlife.data.remote.TwseClosingSyncService
+import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.SnapshotRebuildScheduler
+import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.util.runSuspendCatching
 import tw.com.investlife.worker.WorkScheduler
 import javax.inject.Inject
@@ -44,6 +46,12 @@ class InvestLifeApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var snapshotRebuildScheduler: SnapshotRebuildScheduler
 
+    @Inject
+    lateinit var userPreferencesRepository: UserPreferencesRepository
+
+    @Inject
+    lateinit var marketBundleRepository: MarketBundleRepository
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override val workManagerConfiguration: Configuration
@@ -58,8 +66,26 @@ class InvestLifeApplication : Application(), Configuration.Provider {
             if (snapshotInvalidator.peek() != null) {
                 snapshotRebuildScheduler.scheduleImmediate(keepExisting = true)
             }
+            val calendar = runSuspendCatching { marketBundleRepository.loadTradingCalendar() }.getOrNull()
+            if (calendar != null) {
+                workScheduler.scheduleDailyTasks(ExistingWorkPolicy.KEEP, calendar)
+            } else {
+                workScheduler.scheduleDailyTasks(ExistingWorkPolicy.KEEP)
+            }
+            val prefs = runSuspendCatching { userPreferencesRepository.getSnapshot() }.getOrNull()
+            if (prefs != null && prefs.staticBundleEnabled) {
+                val lastSync = prefs.lastBundleSyncEpochMillis
+                val isOverdue = lastSync == null ||
+                    (System.currentTimeMillis() - lastSync) > BUNDLE_CATCHUP_INTERVAL_MS
+                if (isOverdue) {
+                    workScheduler.triggerImmediateStaticBundleSync()
+                }
+            }
             runSuspendCatching { twseClosingSyncService.refreshQuotesSmartly(force = false) }
         }
-        workScheduler.scheduleDailyTasks(ExistingWorkPolicy.KEEP)
+    }
+
+    companion object {
+        private const val BUNDLE_CATCHUP_INTERVAL_MS = 24L * 60 * 60 * 1000L
     }
 }

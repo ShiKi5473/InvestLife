@@ -61,6 +61,7 @@ import tw.com.investlife.domain.usecase.CalculatePledgeStatusUseCase
 import tw.com.investlife.util.runSuspendCatching
 import tw.com.investlife.worker.HistoricalBackfillScheduler
 import tw.com.investlife.worker.HistoricalBackfillWorker
+import tw.com.investlife.worker.WorkScheduler
 import androidx.work.WorkInfo
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -88,6 +89,7 @@ class AnalyticsViewModel @Inject constructor(
     private val historicalBackfillScheduler: HistoricalBackfillScheduler,
     private val historicalMarketValueBackfillService: HistoricalMarketValueBackfillService,
     private val stockPriceHistoryRepository: StockPriceHistoryRepository,
+    private val workScheduler: WorkScheduler,
 ) : ViewModel() {
 
     /** 歷史市值回補進度獨立成 StateFlow，避免每次進度更新都重算整份分析報表 */
@@ -112,7 +114,11 @@ class AnalyticsViewModel @Inject constructor(
         )
 
     fun startHistoryBackfill() {
-        historicalBackfillScheduler.enqueue()
+        if (uiState.value.staticBundleEnabled) {
+            workScheduler.triggerImmediateStaticBundleSync()
+        } else {
+            historicalBackfillScheduler.enqueue()
+        }
     }
 
     private val controls = MutableStateFlow(AnalyticsControls())
@@ -297,6 +303,7 @@ class AnalyticsViewModel @Inject constructor(
                     diagnosticThresholds = market.prefs.diagnosticThresholds,
                     dailyValues = dailyValues,
                     firstTransactionDate = filteredTxs.minOfOrNull { it.date },
+                    staticBundleEnabled = market.prefs.staticBundleEnabled,
                 )
             }.getOrElse {
                 AnalyticsUiState(

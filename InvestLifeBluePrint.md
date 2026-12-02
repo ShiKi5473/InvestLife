@@ -1,8 +1,8 @@
 # InvestLife — 台股個人投資帳本與股票質押管理架構藍圖
 
-> 最後更新：2026-11-30  
+> 最後更新：2026-12-02  
 > 套件名稱：`tw.com.investlife` · Target / Compile / Min SDK：**API 36 (Android 16)**  
-> 資料庫版本：**Room `version = 5`**（`exportSchema = true`，Schema 位於 `app/schemas/`）  
+> 資料庫版本：**Room `version = 6`**（`exportSchema = true`，Schema 位於 `app/schemas/`）  
 > 備份格式：**JSON Schema v2**（向下相容 v1）
 
 ---
@@ -35,7 +35,7 @@
    - Room 透過 `RoomConverters` 將 `BigDecimal` 以 `toPlainString()` 存入 `TEXT` 欄位，確保毫釐不失真。
 3. **日期與列舉儲存**：`LocalDate` 以 `epochDay`（`Long`）儲存；Enum 以 `.name` 字串儲存（ProGuard 已保留 `domain.model.**`、`domain.analytics.**` 與序列化 DTO）。
 4. **多表原子寫入**：凡涉及跨表寫入或刪除（如下單撮合、配股寫入、盈餘優先拆筆提領、質押借款連同擔保品與初始撥款建立、備份還原），一律包在 `DatabaseTransactionRunner`（`RoomTransactionRunner`）之單一資料庫交易內執行。
-5. **資料庫遷移鐵律**：**絕對禁止使用 `fallbackToDestructiveMigration`**。每次升級 DB 版本都必須遞增 `@Database(version = ...)`、匯出新版本 `schemas/<v>.json`、撰寫具體 `Migration`（如 `Migrations.MIGRATION_2_3`）並通過 `MigrationTest` 驗證舊資料無損。注意：`v1 → v2` 沒有定義 `Migration`，因此不支援從 v1 升級；支援的正式遷移鏈自 **v2** 起（`2 → 3 → 4 → 5`），並由 `MigrationTest` 驗證單步與鏈式升級。
+5. **資料庫遷移鐵律**：**絕對禁止使用 `fallbackToDestructiveMigration`**。每次升級 DB 版本都必須遞增 `@Database(version = ...)`、匯出新版本 `schemas/<v>.json`、撰寫具體 `Migration`（如 `Migrations.MIGRATION_2_3`）並通過 `MigrationTest` 驗證舊資料無損。注意：`v1 → v2` 沒有定義 `Migration`，因此不支援從 v1 升級；支援的正式遷移鏈自 **v2** 起（`2 → 3 → 4 → 5 → 6`），並由 `MigrationTest` 驗證單步與鏈式升級。
 
 ---
 
@@ -97,7 +97,7 @@
 
 ---
 
-## 4. 資料庫模型（Room v5，共 14 張資料表）
+## 4. 資料庫模型（Room v6，共 20 張資料表）
 
 | 資料表 | Entity 類別 | 說明與關鍵欄位 |
 |---|---|---|
@@ -110,8 +110,14 @@
 | `stock_splits` | `StockSplitEntity` | 正向分割／反分割（`numerator / denominator`、`effectiveDate`），動態還原歷史持股與質押擔保股數 |
 | `daily_snapshots` | `DailySnapshotEntity` | 複合主鍵 `(date, accountId)`；收盤後寫入之帳戶庫存市值、股票成本基礎與現金餘額快照；v4 起另存 `netAssetValue`、`totalLiabilities`（可為 NULL，v4 前的舊快照不回填），供投資健檢計算時間加權最大回撤；v5 起 `isEstimated` 區分實際同步與歷史回補推估快照（推估快照可整批重建，永不覆蓋實際快照） |
 | `stock_quote_cache` | `StockQuoteCacheEntity` | 全市場 TWSE / TPEx 最新收盤報價與手動殖利率快取 |
-| `stock_price_history` | `StockPriceHistoryEntity` | v5：複合主鍵 `(symbol, date)`；證交所／櫃買逐月下載的歷史收盤價快取（市場資料，不納入備份） |
-| `price_history_fetch_log` | `PriceHistoryFetchLogEntity` | v5：複合主鍵 `(symbol, yearMonth)`；逐月下載時間，月底後下載者視為完整月份不再重抓 |
+| `stock_price_history` | `StockPriceHistoryEntity` | v5：複合主鍵 `(symbol, date)`；歷史收盤價快取（市場資料，外部資料包同步於手機過濾後寫入或由逐檔備援寫入） |
+| `price_history_fetch_log` | `PriceHistoryFetchLogEntity` | v5：複合主鍵 `(symbol, yearMonth)`；逐月下載時間紀錄 |
+| `market_metadata` | `MarketMetadataEntity` | v6：外部靜態資料包之證券中繼資料（產業別、`etfScope`、`exposureMultiplier`、`proxySymbol` 等，整包覆寫，不納入備份） |
+| `etf_sector_weights` | `EtfSectorWeightEntity` | v6：複合主鍵 `(etfSymbol, sector)`；ETF 穿透產業權重（整包覆寫，不納入備份） |
+| `etf_top_holdings` | `EtfTopHoldingEntity` | v6：複合主鍵 `(etfSymbol, holdingSymbol)`；ETF 前十大成分持股權重（整包覆寫，不納入備份） |
+| `user_metadata_override` | `UserMetadataOverrideEntity` | v6：使用者自訂證券屬性覆寫（`symbol` PK，納入 JSON 備份） |
+| `market_holidays` | `MarketHolidayEntity` | v6：官方休市日曆（`date` PK、`name`，不納入備份） |
+| `bundle_file_state` | `BundleFileStateEntity` | v6：已套用外部資料包檔案的 SHA-256 紀錄（`path` PK，不納入備份） |
 | `pledge_loans` | `PledgeLoanEntity` | 質押借款主檔（`accountId` CASCADE、`lender`、`loanType`、`annualRate`、`warningRatio` 預設 `150`、`callRatio` 預設 `130`、`startDate`、`maturityDate?`、`status`） |
 | `pledge_collaterals` | `PledgeCollateralEntity` | 質押擔保品（`loanId` CASCADE、`source`：`ACCOUNT_INVENTORY` / `EXTERNAL`、`sourceAccountId?`、`pledgedDate`、`releasedDate?`） |
 | `pledge_loan_events` | `PledgeLoanEventEntity` | 撥款（`DRAW`）／還本（`REPAY`）／付息（`INTEREST`）／手續費（`FEE`）；`affectsAccountCash` 控制是否增減帳戶現金 |
@@ -136,3 +142,18 @@
   - `MainActivity` 採 fail-closed 非同步偏好檢查並於 `onSaveInstanceState` 保存鎖定與背景計時狀態；
   - `ProfitLossBadge`、金額欄位與 Vico 圖表 Y 軸預設套用全域隱私遮罩，遮罩時無障礙朗讀「已隱藏」；
   - `AutoImportStartupRunner` 僅限 `BuildConfig.DEBUG` 生效，匯入前自動產生復原快照並封存或記錄時間戳防重複覆寫。
+
+---
+
+## 6. 網路請求清單與持股代號外洩控管（決策 D2）
+
+> **原則**：除了明確列出的例外，後續新增的 HTTP 請求**一律不得帶出任何個人持股代號**。
+
+| 端點 / 來源 | 實作類別 | 是否帶持股代號 | 預設狀態 | 用途 |
+|---|---|---|---|---|
+| `openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL` | `TwseClosingSyncService` | 否（全市場整批） | 啟用 | 上市每日收盤行情與快照估值 |
+| `tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes` | `TwseClosingSyncService` | 否（全市場整批） | 啟用 | 上櫃每日收盤行情與快照估值 |
+| `{DATA_BUNDLE_BASE_URL}/manifest.json`、`.csv.gz`、`metadata.json.gz`、`calendar/YYYY.json` | `StaticBundleSyncService` | 否（下載整包於手機端過濾） | 設定開關（預設關閉） | 靜態資料包同步：歷史收盤、`IR0001`、產業與 ETF 成分、休市日曆 |
+| `mis.twse.com.tw/stock/api/getStockInfo.jsp` | `TwseClosingSyncService` | **是（唯一允許例外）** | 盤中／收盤公布前自動刷新 | 即時盤中價更新（限持股與質押擔保標的） |
+| `query1.finance.yahoo.com/v8/finance/chart/{symbol}.{TW\|TWO}` | `TwseClosingSyncService` | 是（單檔備援） | **預設關閉**（需設定頁顯式開啟） | MIS 漏失標的之最後備援報價 |
+| `twse.com.tw/.../STOCK_DAY` & `tpex.org.tw/.../tradingStock` | `HistoricalMarketValueBackfillService` | 是（逐檔按月） | 手動備援（外部資料包開啟時降級至設定頁進階區） | 舊有逐檔歷史收盤價回補 |

@@ -61,6 +61,7 @@ internal fun DailyMarketValueCard(
     selectionKey: Any?,
     today: LocalDate = LocalDate.now(),
     firstTransactionDate: LocalDate? = null,
+    staticBundleEnabled: Boolean = false,
     backfillState: HistoryBackfillUiState = HistoryBackfillUiState(),
     onStartBackfill: () -> Unit = {},
 ) {
@@ -91,6 +92,7 @@ internal fun DailyMarketValueCard(
             firstTransactionDate = firstTransactionDate,
             firstRecordedDate = points.firstOrNull()?.date,
             hasEstimated = points.any { it.isEstimated },
+            staticBundleEnabled = staticBundleEnabled,
             state = backfillState,
             dateText = { it.format(fullFormatter) },
             onStartBackfill = onStartBackfill,
@@ -152,6 +154,7 @@ private fun HistoryBackfillSection(
     firstTransactionDate: LocalDate?,
     firstRecordedDate: LocalDate?,
     hasEstimated: Boolean,
+    staticBundleEnabled: Boolean,
     state: HistoryBackfillUiState,
     dateText: (LocalDate) -> String,
     onStartBackfill: () -> Unit,
@@ -160,6 +163,13 @@ private fun HistoryBackfillSection(
     val typography = InvestLifeTheme.financialTypography
     val missingHistory = firstTransactionDate != null &&
         (firstRecordedDate == null || firstRecordedDate.isAfter(firstTransactionDate.plusDays(7)))
+    val backfillButtonLabel = stringResource(
+        if (staticBundleEnabled) {
+            R.string.analytics_history_backfill_from_bundle_button
+        } else {
+            R.string.analytics_history_backfill_button
+        },
+    )
 
     when {
         // 下載中／重建中／等待續傳／失敗：顯示完整進度面板（含各檔月份進度）
@@ -174,7 +184,7 @@ private fun HistoryBackfillSection(
             }
             if (state.lastFailed) {
                 Button(onClick = onStartBackfill, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.analytics_history_backfill_button))
+                    Text(backfillButtonLabel)
                 }
             }
             // 等待續傳時可手動提前（例如已確認證交所解除限制）；已下載的月份不會重抓
@@ -199,7 +209,7 @@ private fun HistoryBackfillSection(
                 color = colors.textSecondary,
             )
             Button(onClick = onStartBackfill, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.analytics_history_backfill_button))
+                Text(backfillButtonLabel)
             }
         }
         hasEstimated -> {
@@ -209,7 +219,15 @@ private fun HistoryBackfillSection(
                 color = colors.textSecondary,
             )
             TextButton(onClick = onStartBackfill) {
-                Text(stringResource(R.string.analytics_history_recalc_button))
+                Text(
+                    stringResource(
+                        if (staticBundleEnabled) {
+                            R.string.analytics_history_backfill_from_bundle_button
+                        } else {
+                            R.string.analytics_history_recalc_button
+                        },
+                    ),
+                )
             }
         }
     }

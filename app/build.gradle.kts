@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -19,6 +21,20 @@ android {
         versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        val localProps = Properties().apply {
+            val propsFile = rootProject.file("local.properties")
+            if (propsFile.exists()) {
+                propsFile.inputStream().use(::load)
+            }
+        }
+        val rawBundleUrl = localProps.getProperty("investlife.dataBundleBaseUrl", "")
+            .trim()
+            .trimEnd('/')
+        val escapedBundleUrl = rawBundleUrl
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "DATA_BUNDLE_BASE_URL", "\"$escapedBundleUrl\"")
     }
 
     buildTypes {
@@ -113,6 +129,7 @@ dependencies {
     // Testing
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.ktor.client.mock)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core) {
         exclude(group = "org.hamcrest", module = "hamcrest-library")

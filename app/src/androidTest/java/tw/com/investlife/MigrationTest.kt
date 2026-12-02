@@ -566,7 +566,140 @@ class MigrationTest {
         migratedDb.close()
     }
 
+    @Test
+    fun migrate5To6_addsMarketBundleTablesWithoutModifyingExistingData() {
+        helper.createDatabase(TEST_DB_V6, 5).apply {
+            execSQL(
+                """
+                INSERT INTO accounts (
+                    id, name, note, initialCapital, initialDate,
+                    feeDiscount, minFeeRegular, minFeeOddLot,
+                    marginRate, shortRate, shortFeeRate,
+                    marginLoanRatio, shortDepositRatio,
+                    includeInSummary, sortOrder
+                ) VALUES (
+                    1, '國泰證券', '', '500000', 20089,
+                    '0.28', '20', '1',
+                    '0.0625', '0.002', '0.0008',
+                    '0.6', '0.9',
+                    1, 0
+                )
+                """.trimIndent(),
+            )
+            execSQL(
+                """
+                INSERT INTO daily_snapshots (
+                    date, accountId, totalMarketValue, totalCost, cashBalance,
+                    netAssetValue, totalLiabilities, isEstimated
+                ) VALUES (20420, 1, '900000', '800000', '10000', '910000', '0', 0)
+                """.trimIndent(),
+            )
+            close()
+        }
+
+        val migratedDb = helper.runMigrationsAndValidate(
+            TEST_DB_V6,
+            6,
+            true,
+            Migrations.MIGRATION_5_6,
+        )
+
+        migratedDb.query("SELECT totalMarketValue, netAssetValue, isEstimated FROM daily_snapshots WHERE date = 20420").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("900000", cursor.getString(0))
+            assertEquals("910000", cursor.getString(1))
+            assertEquals(0, cursor.getInt(2))
+        }
+
+        val v6Tables = listOf(
+            "market_metadata",
+            "etf_sector_weights",
+            "etf_top_holdings",
+            "user_metadata_override",
+            "market_holidays",
+            "bundle_file_state",
+        )
+        migratedDb.query(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN (${v6Tables.joinToString(",") { "'$it'" }})",
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(v6Tables.size, cursor.getInt(0))
+        }
+        migratedDb.close()
+    }
+
+    @Test
+    fun migrate2To6_chainedMigrationPreservesAllTablesAndSetsExpectedDefaults() {
+        helper.createDatabase(TEST_DB_CHAIN_2_TO_6, 2).apply {
+            execSQL(
+                """
+                INSERT INTO accounts (
+                    id, name, note, initialCapital, initialDate,
+                    feeDiscount, minFeeRegular, minFeeOddLot,
+                    marginRate, shortRate, shortFeeRate,
+                    includeInSummary, sortOrder
+                ) VALUES (1, '國泰證券', '主力戶', '500000.50', 20089, '0.28', '20', '1', '0.0625', '0.002', '0.0008', 1, 0)
+                """.trimIndent(),
+            )
+            execSQL(
+                """
+                INSERT INTO transactions (
+                    id, accountId, stockSymbol, stockName, tradeType,
+                    shares, price, fee, tax, netAmount, date, note, realizedPnl, matchedCostBasis
+                ) VALUES (1, 1, '2330', '台積電', 'BUY_CASH', '1000', '500.5', '399', '0', '500899', 20105, '分批買', NULL, NULL)
+                """.trimIndent(),
+            )
+            close()
+        }
+
+        val migratedDb = helper.runMigrationsAndValidate(
+            TEST_DB_CHAIN_2_TO_6,
+            6,
+            true,
+            Migrations.MIGRATION_2_3,
+            Migrations.MIGRATION_3_4,
+            Migrations.MIGRATION_4_5,
+            Migrations.MIGRATION_5_6,
+        )
+
+        migratedDb.query("SELECT name, initialCapital, marginLoanRatio, shortDepositRatio FROM accounts WHERE id = 1").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("國泰證券", cursor.getString(0))
+            assertEquals("500000.50", cursor.getString(1))
+            assertEquals("0.6", cursor.getString(2))
+            assertEquals("0.9", cursor.getString(3))
+        }
+        migratedDb.query("SELECT stockSymbol, borrowFee, leverageAmount FROM transactions WHERE id = 1").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("2330", cursor.getString(0))
+            assertEquals("0", cursor.getString(1))
+            assertEquals("0", cursor.getString(2))
+        }
+        val allAddedTables = listOf(
+            "pledge_loans",
+            "pledge_collaterals",
+            "pledge_loan_events",
+            "stock_price_history",
+            "price_history_fetch_log",
+            "market_metadata",
+            "etf_sector_weights",
+            "etf_top_holdings",
+            "user_metadata_override",
+            "market_holidays",
+            "bundle_file_state",
+        )
+        migratedDb.query(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN (${allAddedTables.joinToString(",") { "'$it'" }})",
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(allAddedTables.size, cursor.getInt(0))
+        }
+        migratedDb.close()
+    }
+
     companion object {
+        private const val TEST_DB_CHAIN_2_TO_6 = "investlife-migration-test-2-to-6"
+        private const val TEST_DB_V6 = "investlife-migration-test-v6"
         private const val TEST_DB_CHAIN_2_TO_5 = "investlife-migration-test-2-to-5"
         private const val TEST_DB_V5 = "investlife-migration-test-v5"
         private const val TEST_DB_V4 = "investlife-migration-test-v4"

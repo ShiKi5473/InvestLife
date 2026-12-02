@@ -19,16 +19,22 @@ import tw.com.investlife.data.local.dao.CashFlowDao
 import tw.com.investlife.data.local.dao.DailySnapshotDao
 import tw.com.investlife.data.local.dao.DividendDao
 import tw.com.investlife.data.local.dao.InventoryLotDao
+import tw.com.investlife.data.local.dao.MarketBundleDao
 import tw.com.investlife.data.local.dao.PledgeDao
 import tw.com.investlife.data.local.dao.StockPriceHistoryDao
 import tw.com.investlife.data.local.dao.StockSplitDao
 import tw.com.investlife.data.local.dao.TradeLotMatchDao
 import tw.com.investlife.data.local.dao.TransactionDao
 import tw.com.investlife.data.local.entity.AccountEntity
+import tw.com.investlife.data.local.entity.BundleFileStateEntity
 import tw.com.investlife.data.local.entity.CashFlowEntity
 import tw.com.investlife.data.local.entity.DailySnapshotEntity
 import tw.com.investlife.data.local.entity.DividendEntity
+import tw.com.investlife.data.local.entity.EtfSectorWeightEntity
+import tw.com.investlife.data.local.entity.EtfTopHoldingEntity
 import tw.com.investlife.data.local.entity.InventoryLotEntity
+import tw.com.investlife.data.local.entity.MarketHolidayEntity
+import tw.com.investlife.data.local.entity.MarketMetadataEntity
 import tw.com.investlife.data.local.entity.PledgeCollateralEntity
 import tw.com.investlife.data.local.entity.PledgeLoanEntity
 import tw.com.investlife.data.local.entity.PledgeLoanEventEntity
@@ -37,6 +43,7 @@ import tw.com.investlife.data.local.entity.StockPriceHistoryEntity
 import tw.com.investlife.data.local.entity.StockSplitEntity
 import tw.com.investlife.data.local.entity.TradeLotMatchEntity
 import tw.com.investlife.data.local.entity.TransactionEntity
+import tw.com.investlife.data.local.entity.UserMetadataOverrideEntity
 import tw.com.investlife.domain.analytics.AnalyticsPeriod
 import tw.com.investlife.domain.analytics.AssetCategory
 import tw.com.investlife.domain.analytics.DonutDimension
@@ -85,6 +92,19 @@ class Phase4BackupAndAnalyticsTest {
         val prefsRepo = FakeUserPreferencesRepository()
         prefsRepo.setAdjustCostWithDividendInventory(true)
         prefsRepo.setFeeRoundingMode(FeeRoundingMode.HALF_UP)
+        prefsRepo.setYahooFallbackEnabled(true)
+
+        val marketBundleDao = FakeMarketBundleDao()
+        marketBundleDao.upsertUserOverride(
+            UserMetadataOverrideEntity(
+                symbol = "00631L",
+                industryName = "ETF",
+                etfScope = "BROAD_EQUITY",
+                exposureMultiplier = BigDecimal("2"),
+                proxySymbol = "0050",
+                note = "手動對應",
+            ),
+        )
 
         val manager = BackupManager(
             transactionRunner = object : DatabaseTransactionRunner {
@@ -101,6 +121,7 @@ class Phase4BackupAndAnalyticsTest {
             pledgeDao = pledgeDao,
             userPreferencesRepository = prefsRepo,
             stockPriceHistoryDao = priceHistoryDao,
+            marketBundleDao = marketBundleDao,
         )
 
         val defaultName = manager.defaultBackupFileName(LocalDateTime.of(2026, 11, 26, 15, 30))
@@ -188,6 +209,8 @@ class Phase4BackupAndAnalyticsTest {
         assertTrue(pledgeDao.getAllLoans().isEmpty())
         prefsRepo.setAdjustCostWithDividendInventory(false)
         prefsRepo.setFeeRoundingMode(FeeRoundingMode.FLOOR)
+        prefsRepo.setYahooFallbackEnabled(false)
+        assertTrue(marketBundleDao.getAllUserOverrides().isEmpty())
 
         // 清除帳戶資料不影響逐日收盤價（市場資料）；模擬還原前手機上的收盤價已不同
         assertEquals(2, priceHistoryDao.getAllCloses().size)
@@ -210,6 +233,17 @@ class Phase4BackupAndAnalyticsTest {
         assertEquals(1, pledgeDao.getAllEvents().size)
         assertTrue(prefsRepo.getSnapshot().adjustCostWithDividendInventory)
         assertEquals(FeeRoundingMode.HALF_UP, prefsRepo.getSnapshot().feeRoundingMode)
+        assertTrue(prefsRepo.getSnapshot().yahooFallbackEnabled)
+        assertEquals(1, marketBundleDao.getAllUserOverrides().size)
+        val restoredOverride = marketBundleDao.getAllUserOverrides().single()
+        assertEquals("00631L", restoredOverride.symbol)
+        assertEquals("0050", restoredOverride.proxySymbol)
+        assertEquals(0, BigDecimal("2").compareTo(restoredOverride.exposureMultiplier))
+        assertEquals("手動對應", restoredOverride.note)
+
+        // 自訂證券屬性的 exposureMultiplier 若無法解析成數值，須拒絕還原
+        val badMultiplierJson = json.replace("\"exposureMultiplier\": \"2\"", "\"exposureMultiplier\": \"not-a-number\"")
+        assertTrue(manager.validateBackupJson(badMultiplierJson).isFailure)
 
         // Schema 版本錯誤應拒絕還原
         val invalidSchemaJson = json.replace("\"schemaVersion\": 2", "\"schemaVersion\": 99")
@@ -230,6 +264,8 @@ class Phase4BackupAndAnalyticsTest {
         """.trimIndent()
         val validatedV1 = manager.validateBackupJson(v1Json).getOrThrow()
         assertEquals(1, validatedV1.schemaVersion)
+        assertTrue(validatedV1.payload.userMetadataOverrides.isEmpty())
+        assertEquals(false, validatedV1.payload.preferences?.yahooFallbackEnabled ?: false)
 
         // 重複 ID、負數金額、斷裂參照皆須拒絕還原
         val duplicateIdJson = """
@@ -658,4 +694,43 @@ private class FakePledgeDao : PledgeDao {
     override suspend fun insertAllEvents(events: List<PledgeLoanEventEntity>) { this.events.addAll(events) }
     override suspend fun deleteEventById(id: Long) { events.removeAll { it.id == id } }
     override suspend fun deleteAllEvents() { events.clear() }
+}
+
+private class FakeMarketBundleDao : MarketBundleDao {
+    private val metadata = linkedMapOf<String, MarketMetadataEntity>()
+    private val weights = mutableListOf<EtfSectorWeightEntity>()
+    private val holdings = mutableListOf<EtfTopHoldingEntity>()
+    private val overrides = linkedMapOf<String, UserMetadataOverrideEntity>()
+    private val holidays = linkedMapOf<LocalDate, MarketHolidayEntity>()
+    private val fileStates = linkedMapOf<String, BundleFileStateEntity>()
+
+    override suspend fun getAllMetadata(): List<MarketMetadataEntity> = metadata.values.toList()
+    override suspend fun getMetadataBySymbols(symbols: List<String>): List<MarketMetadataEntity> =
+        symbols.mapNotNull { metadata[it] }
+    override suspend fun upsertMetadata(items: List<MarketMetadataEntity>) {
+        items.forEach { metadata[it.symbol] = it }
+    }
+    override suspend fun deleteAllMetadata() { metadata.clear() }
+    override suspend fun getAllSectorWeights(): List<EtfSectorWeightEntity> = weights.toList()
+    override suspend fun upsertSectorWeights(items: List<EtfSectorWeightEntity>) { weights.addAll(items) }
+    override suspend fun deleteAllSectorWeights() { weights.clear() }
+    override suspend fun getAllTopHoldings(): List<EtfTopHoldingEntity> = holdings.toList()
+    override suspend fun upsertTopHoldings(items: List<EtfTopHoldingEntity>) { holdings.addAll(items) }
+    override suspend fun deleteAllTopHoldings() { holdings.clear() }
+    override suspend fun getAllUserOverrides(): List<UserMetadataOverrideEntity> = overrides.values.toList()
+    override suspend fun upsertUserOverride(item: UserMetadataOverrideEntity) { overrides[item.symbol] = item }
+    override suspend fun upsertUserOverrides(items: List<UserMetadataOverrideEntity>) {
+        items.forEach { overrides[it.symbol] = it }
+    }
+    override suspend fun deleteUserOverride(symbol: String) { overrides.remove(symbol) }
+    override suspend fun deleteAllUserOverrides() { overrides.clear() }
+    override suspend fun getAllHolidays(): List<MarketHolidayEntity> = holidays.values.toList()
+    override fun observeAllHolidays(): Flow<List<MarketHolidayEntity>> = MutableStateFlow(holidays.values.toList())
+    override suspend fun upsertHolidays(items: List<MarketHolidayEntity>) {
+        items.forEach { holidays[it.date] = it }
+    }
+    override suspend fun deleteAllHolidays() { holidays.clear() }
+    override suspend fun getAllFileStates(): List<BundleFileStateEntity> = fileStates.values.toList()
+    override suspend fun upsertFileState(item: BundleFileStateEntity) { fileStates[item.path] = item }
+    override suspend fun deleteAllFileStates() { fileStates.clear() }
 }

@@ -746,6 +746,22 @@
     <string name="settings_rebuild_today_rewritten_suffix">，已更新今日快照</string>
     <string name="settings_rebuild_failed">重建歷史快照失敗，請稍後再試</string>
 
+    <string name="analytics_history_backfill_from_bundle_button">從資料包補齊</string>
+    <string name="settings_static_bundle_title">外部資料包</string>
+    <string name="settings_static_bundle_subtitle">每日 19:30 自動同步收盤價、ETF 成分與休市日曆（不送出持股代號）</string>
+    <string name="settings_static_bundle_not_configured">尚未設定資料包網址（local.properties 的 investlife.dataBundleBaseUrl）</string>
+    <string name="settings_static_bundle_last_sync_format">上次同步：%s</string>
+    <string name="settings_static_bundle_never_synced">上次同步：尚未同步</string>
+    <string name="settings_static_bundle_latest_eod_format">資料包最新收盤日：%s</string>
+    <string name="settings_static_bundle_stale_warning">資料包過期：已落後超過 2 個交易日</string>
+    <string name="settings_static_bundle_sync_now_button">立即同步資料包</string>
+    <string name="settings_static_bundle_sync_ok_format">資料包同步完成：更新 %1$d 檔、寫入 %2$d 筆收盤價</string>
+    <string name="settings_static_bundle_sync_failed_format">資料包同步失敗：%s</string>
+    <string name="settings_yahoo_fallback_title">Yahoo 盤中備援報價</string>
+    <string name="settings_yahoo_fallback_subtitle">啟用後會把持股代號送到 Yahoo</string>
+    <string name="settings_advanced_backfill_button">進階：逐檔回補（會送出持股代號）</string>
+    <string name="settings_advanced_backfill_started">已排程逐檔歷史市值回補（依網路與交易所限流分段進行）</string>
+
     <string name="biometric_prompt_title">InvestLife 安全解鎖</string>
     <string name="biometric_prompt_subtitle">請使用指紋或系統鎖屏密碼驗證身分</string>
     <string name="biometric_prompt_disable_subtitle">關閉生物辨識鎖定前，請先驗證身分</string>

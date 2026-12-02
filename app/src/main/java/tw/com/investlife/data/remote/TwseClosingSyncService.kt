@@ -37,6 +37,7 @@ import tw.com.investlife.domain.repository.StockPriceHistoryRepository
 import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TransactionRepository
+import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.util.runSuspendCatching
@@ -108,11 +109,11 @@ class QuoteSyncFailedException(
 
 /**
  * 台股報價同步與 DailySnapshot 產生服務：
- * - 盤中（09:00–13:35）及盤後官方收盤公布前（13:35–14:15）抓取持股／質押標的即時價（TWSE MIS 主源 + Yahoo 備援）
+ * - 盤中（09:00–13:35）及盤後官方收盤公布前（13:35–14:15）抓取持股／質押標的即時價（TWSE MIS 為唯一允許帶入持股代號之端點；Yahoo 備援預設關閉）
  * - 盤後／例假日補抓 TWSE & TPEx OpenAPI 全市場收盤行情與快照
  */
 @Singleton
-class TwseClosingSyncService @Inject constructor(
+class TwseClosingSyncService private constructor(
     private val httpClient: HttpClient,
     private val accountRepository: AccountRepository,
     private val inventoryLotRepository: InventoryLotRepository,
@@ -122,14 +123,90 @@ class TwseClosingSyncService @Inject constructor(
     private val pledgeRepository: PledgeRepository,
     private val applyStockSplitUseCase: ApplyStockSplitUseCase,
     private val calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
-    private val pledgeRiskNotifier: PledgeRiskNotifier,
     private val stockPriceHistoryRepository: StockPriceHistoryRepository,
     private val transactionRepository: TransactionRepository,
     private val snapshotInvalidator: SnapshotInvalidator,
     private val snapshotRebuildScheduler: SnapshotRebuildScheduler,
     private val snapshotWriteLock: SnapshotWriteLock,
     private val transactionRunner: DatabaseTransactionRunner,
+    private val userPreferencesRepository: UserPreferencesRepository,
+    private val onRiskNotify: (suspend (LocalDate) -> Unit)?,
 ) {
+    @Inject
+    constructor(
+        httpClient: HttpClient,
+        accountRepository: AccountRepository,
+        inventoryLotRepository: InventoryLotRepository,
+        stockSplitRepository: StockSplitRepository,
+        stockQuoteRepository: StockQuoteRepository,
+        dailySnapshotRepository: DailySnapshotRepository,
+        pledgeRepository: PledgeRepository,
+        applyStockSplitUseCase: ApplyStockSplitUseCase,
+        calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
+        pledgeRiskNotifier: PledgeRiskNotifier,
+        stockPriceHistoryRepository: StockPriceHistoryRepository,
+        transactionRepository: TransactionRepository,
+        snapshotInvalidator: SnapshotInvalidator,
+        snapshotRebuildScheduler: SnapshotRebuildScheduler,
+        snapshotWriteLock: SnapshotWriteLock,
+        transactionRunner: DatabaseTransactionRunner,
+        userPreferencesRepository: UserPreferencesRepository,
+    ) : this(
+        httpClient = httpClient,
+        accountRepository = accountRepository,
+        inventoryLotRepository = inventoryLotRepository,
+        stockSplitRepository = stockSplitRepository,
+        stockQuoteRepository = stockQuoteRepository,
+        dailySnapshotRepository = dailySnapshotRepository,
+        pledgeRepository = pledgeRepository,
+        applyStockSplitUseCase = applyStockSplitUseCase,
+        calculateAccountMetricsUseCase = calculateAccountMetricsUseCase,
+        stockPriceHistoryRepository = stockPriceHistoryRepository,
+        transactionRepository = transactionRepository,
+        snapshotInvalidator = snapshotInvalidator,
+        snapshotRebuildScheduler = snapshotRebuildScheduler,
+        snapshotWriteLock = snapshotWriteLock,
+        transactionRunner = transactionRunner,
+        userPreferencesRepository = userPreferencesRepository,
+        onRiskNotify = { date -> pledgeRiskNotifier.checkAndNotify(date) },
+    )
+
+    internal constructor(
+        httpClient: HttpClient,
+        accountRepository: AccountRepository,
+        inventoryLotRepository: InventoryLotRepository,
+        stockSplitRepository: StockSplitRepository,
+        stockQuoteRepository: StockQuoteRepository,
+        dailySnapshotRepository: DailySnapshotRepository,
+        pledgeRepository: PledgeRepository,
+        applyStockSplitUseCase: ApplyStockSplitUseCase,
+        calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
+        stockPriceHistoryRepository: StockPriceHistoryRepository,
+        transactionRepository: TransactionRepository,
+        snapshotInvalidator: SnapshotInvalidator,
+        snapshotRebuildScheduler: SnapshotRebuildScheduler,
+        snapshotWriteLock: SnapshotWriteLock,
+        transactionRunner: DatabaseTransactionRunner,
+        userPreferencesRepository: UserPreferencesRepository,
+    ) : this(
+        httpClient = httpClient,
+        accountRepository = accountRepository,
+        inventoryLotRepository = inventoryLotRepository,
+        stockSplitRepository = stockSplitRepository,
+        stockQuoteRepository = stockQuoteRepository,
+        dailySnapshotRepository = dailySnapshotRepository,
+        pledgeRepository = pledgeRepository,
+        applyStockSplitUseCase = applyStockSplitUseCase,
+        calculateAccountMetricsUseCase = calculateAccountMetricsUseCase,
+        stockPriceHistoryRepository = stockPriceHistoryRepository,
+        transactionRepository = transactionRepository,
+        snapshotInvalidator = snapshotInvalidator,
+        snapshotRebuildScheduler = snapshotRebuildScheduler,
+        snapshotWriteLock = snapshotWriteLock,
+        transactionRunner = transactionRunner,
+        userPreferencesRepository = userPreferencesRepository,
+        onRiskNotify = null,
+    )
     private val syncMutex = Mutex()
     private val lenientJson = Json {
         ignoreUnknownKeys = true
@@ -302,7 +379,7 @@ class TwseClosingSyncService @Inject constructor(
                 )
             },
             onSnapshotsWritten = { date ->
-                pledgeRiskNotifier.checkAndNotify(date)
+                onRiskNotify?.invoke(date)
             },
             onDirtyAfterTodayWrite = {
                 snapshotRebuildScheduler.scheduleImmediate(keepExisting = true)
@@ -376,12 +453,15 @@ class TwseClosingSyncService @Inject constructor(
             }
         }
 
-        // 2. 備援：對 MIS 仍未取得有效價格之追蹤標的查詢 Yahoo Finance
-        val unresolved = symbols.filter { it !in updatedMap }
-        for (sym in unresolved) {
-            val fallback = fetchSingleFromYahooFallback(sym, existingBySymbol[sym], nowMillis)
-            if (fallback != null) {
-                updatedMap[sym] = fallback
+        // 2. 備援：僅在使用者顯式開啟設定開關時，才對 MIS 漏失標的查詢 Yahoo Finance（會送出持股代號）
+        val yahooEnabled = userPreferencesRepository.getSnapshot().yahooFallbackEnabled
+        if (yahooEnabled) {
+            val unresolved = symbols.filter { it !in updatedMap }
+            for (sym in unresolved) {
+                val fallback = fetchSingleFromYahooFallback(sym, existingBySymbol[sym], nowMillis)
+                if (fallback != null) {
+                    updatedMap[sym] = fallback
+                }
             }
         }
 

@@ -5,6 +5,7 @@ import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.domain.model.ThemeMode
+import java.time.LocalDate
 
 /**
  * 使用者設定資料存取介面
@@ -28,6 +29,9 @@ interface UserPreferencesRepository {
     suspend fun toggleThemeMode()
     suspend fun setBiometricLockEnabled(enabled: Boolean)
     suspend fun setAutoRefreshQuotesEnabled(enabled: Boolean) {}
+    suspend fun setStaticBundleEnabled(enabled: Boolean) {}
+    suspend fun setYahooFallbackEnabled(enabled: Boolean) {}
+    suspend fun setBundleSyncStatus(syncEpochMillis: Long, latestEodDate: LocalDate?) {}
     suspend fun setDiagnosticThresholds(thresholds: DiagnosticThresholds) {}
     suspend fun getLastAutoImportedModifiedMillis(): Long = 0L
     suspend fun setLastAutoImportedModifiedMillis(millis: Long) {}

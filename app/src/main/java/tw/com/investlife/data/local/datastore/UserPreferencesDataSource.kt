@@ -14,6 +14,7 @@ import tw.com.investlife.domain.model.AppPreferences
 import java.math.BigDecimal
 import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.domain.model.ThemeMode
+import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -42,6 +43,10 @@ class UserPreferencesDataSource @Inject constructor(
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val BIOMETRIC_LOCK_ENABLED = booleanPreferencesKey("biometric_lock_enabled")
         val AUTO_REFRESH_QUOTES_ENABLED = booleanPreferencesKey("auto_refresh_quotes_enabled")
+        val STATIC_BUNDLE_ENABLED = booleanPreferencesKey("static_bundle_enabled")
+        val YAHOO_FALLBACK_ENABLED = booleanPreferencesKey("yahoo_fallback_enabled")
+        val LAST_BUNDLE_SYNC_EPOCH_MILLIS = longPreferencesKey("last_bundle_sync_epoch_millis")
+        val LATEST_BUNDLE_EOD_EPOCH_DAY = longPreferencesKey("latest_bundle_eod_epoch_day")
         val LAST_AUTO_IMPORTED_MODIFIED_MILLIS =
             longPreferencesKey("last_auto_imported_modified_millis")
 
@@ -111,6 +116,10 @@ class UserPreferencesDataSource @Inject constructor(
             themeMode = themeMode,
             biometricLockEnabled = prefs[Keys.BIOMETRIC_LOCK_ENABLED] ?: false,
             autoRefreshQuotesEnabled = prefs[Keys.AUTO_REFRESH_QUOTES_ENABLED] ?: true,
+            staticBundleEnabled = prefs[Keys.STATIC_BUNDLE_ENABLED] ?: false,
+            yahooFallbackEnabled = prefs[Keys.YAHOO_FALLBACK_ENABLED] ?: false,
+            lastBundleSyncEpochMillis = prefs[Keys.LAST_BUNDLE_SYNC_EPOCH_MILLIS]?.takeIf { it > 0L },
+            latestBundleEodDate = prefs[Keys.LATEST_BUNDLE_EOD_EPOCH_DAY]?.let { LocalDate.ofEpochDay(it) },
             diagnosticThresholds = readThresholds(prefs),
         )
     }
@@ -186,6 +195,25 @@ class UserPreferencesDataSource @Inject constructor(
 
     suspend fun setAutoRefreshQuotesEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.AUTO_REFRESH_QUOTES_ENABLED] = enabled }
+    }
+
+    suspend fun setStaticBundleEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.STATIC_BUNDLE_ENABLED] = enabled }
+    }
+
+    suspend fun setYahooFallbackEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.YAHOO_FALLBACK_ENABLED] = enabled }
+    }
+
+    suspend fun setBundleSyncStatus(syncEpochMillis: Long, latestEodDate: LocalDate?) {
+        dataStore.edit { prefs ->
+            prefs[Keys.LAST_BUNDLE_SYNC_EPOCH_MILLIS] = syncEpochMillis
+            if (latestEodDate != null) {
+                prefs[Keys.LATEST_BUNDLE_EOD_EPOCH_DAY] = latestEodDate.toEpochDay()
+            } else {
+                prefs.remove(Keys.LATEST_BUNDLE_EOD_EPOCH_DAY)
+            }
+        }
     }
 
     suspend fun setDiagnosticThresholds(thresholds: DiagnosticThresholds) {

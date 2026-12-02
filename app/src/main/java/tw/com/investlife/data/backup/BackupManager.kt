@@ -8,6 +8,7 @@ import tw.com.investlife.data.local.dao.CashFlowDao
 import tw.com.investlife.data.local.dao.DailySnapshotDao
 import tw.com.investlife.data.local.dao.DividendDao
 import tw.com.investlife.data.local.dao.InventoryLotDao
+import tw.com.investlife.data.local.dao.MarketBundleDao
 import tw.com.investlife.data.local.dao.PledgeDao
 import tw.com.investlife.data.local.dao.StockPriceHistoryDao
 import tw.com.investlife.data.local.dao.StockSplitDao
@@ -42,6 +43,7 @@ class BackupManager @Inject constructor(
     private val pledgeDao: PledgeDao,
     private val userPreferencesRepository: UserPreferencesRepository,
     private val stockPriceHistoryDao: StockPriceHistoryDao,
+    private val marketBundleDao: MarketBundleDao,
 ) {
     private val backupMutex = Mutex()
     private val backupJson = Json {
@@ -76,6 +78,7 @@ class BackupManager @Inject constructor(
                     preferences = prefsSnapshot.toBackupDto(),
                     stockPriceHistory = stockPriceHistoryDao.getAllCloses().map { it.toBackupDto() },
                     priceHistoryFetchLog = stockPriceHistoryDao.getFetchLog().map { it.toBackupDto() },
+                    userMetadataOverrides = marketBundleDao.getAllUserOverrides().map { it.toBackupDto() },
                 )
                 backupJson.encodeToString(payload)
             }
@@ -164,6 +167,22 @@ class BackupManager @Inject constructor(
             },
         ) {
             "備份檔案收盤價下載紀錄的月份格式不正確"
+        }
+        require(payload.userMetadataOverrides.all { it.symbol.isNotBlank() }) {
+            "備份檔案自訂證券屬性包含空白代號"
+        }
+        require(
+            payload.userMetadataOverrides.map { it.symbol.trim().uppercase() }.distinct().size ==
+                payload.userMetadataOverrides.size,
+        ) {
+            "備份檔案自訂證券屬性包含重複的證券代號"
+        }
+        require(
+            payload.userMetadataOverrides.all { item ->
+                item.exposureMultiplier == null || item.exposureMultiplier.trim().toBigDecimalOrNull() != null
+            },
+        ) {
+            "備份檔案自訂證券屬性的曝險倍數無法解析為數值"
         }
 
         require(payload.cashFlows.all { it.accountId in accountIds }) {
@@ -266,6 +285,10 @@ class BackupManager @Inject constructor(
                 stockPriceHistoryDao.deleteAllFetchLog()
                 stockPriceHistoryDao.upsertFetchLogs(payload.priceHistoryFetchLog.map { it.toEntity() })
             }
+            marketBundleDao.deleteAllUserOverrides()
+            if (payload.userMetadataOverrides.isNotEmpty()) {
+                marketBundleDao.upsertUserOverrides(payload.userMetadataOverrides.map { it.toEntity() })
+            }
         }
         payload.preferences?.let { prefs ->
             userPreferencesRepository.setAdjustCostWithDividendInventory(prefs.adjustCostWithDividendInventory)
@@ -274,6 +297,7 @@ class BackupManager @Inject constructor(
             userPreferencesRepository.setFeeRoundingMode(prefs.feeRoundingMode)
             userPreferencesRepository.setManualLotSelectionEnabled(prefs.manualLotSelectionEnabled)
             userPreferencesRepository.setShowHomeAnnualizedReturn(prefs.showHomeAnnualizedReturn)
+            userPreferencesRepository.setYahooFallbackEnabled(prefs.yahooFallbackEnabled)
             // 備份內的門檻組合不合理時略過，維持目前設定
             prefs.diagnosticThresholds?.toDomain()
                 ?.takeIf { it.isValid() }
@@ -298,6 +322,7 @@ class BackupManager @Inject constructor(
         cashFlowDao.deleteAll()
         transactionDao.deleteAll()
         stockSplitDao.deleteAll()
+        marketBundleDao.deleteAllUserOverrides()
         accountDao.deleteAll()
     }
 }

@@ -626,6 +626,21 @@ class FakeUserPreferencesRepository(
         state.value = state.value.copy(autoRefreshQuotesEnabled = enabled)
     }
 
+    override suspend fun setStaticBundleEnabled(enabled: Boolean) {
+        state.value = state.value.copy(staticBundleEnabled = enabled)
+    }
+
+    override suspend fun setYahooFallbackEnabled(enabled: Boolean) {
+        state.value = state.value.copy(yahooFallbackEnabled = enabled)
+    }
+
+    override suspend fun setBundleSyncStatus(syncEpochMillis: Long, latestEodDate: LocalDate?) {
+        state.value = state.value.copy(
+            lastBundleSyncEpochMillis = syncEpochMillis,
+            latestBundleEodDate = latestEodDate,
+        )
+    }
+
     override suspend fun setDiagnosticThresholds(thresholds: tw.com.investlife.domain.analytics.DiagnosticThresholds) {
         state.value = state.value.copy(diagnosticThresholds = thresholds)
     }
