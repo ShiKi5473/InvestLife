@@ -495,6 +495,9 @@ private class FakeCashFlowDao : CashFlowDao {
         if (idx >= 0) items[idx] = items[idx].copy(groupId = groupId)
     }
     override suspend fun getGroupIdById(id: Long): Long? = items.firstOrNull { it.id == id }?.groupId
+    override suspend fun getDateById(id: Long): LocalDate? = items.firstOrNull { it.id == id }?.date
+    override suspend fun getEarliestDateByGroupId(groupId: Long): LocalDate? =
+        items.filter { it.groupId == groupId }.minOfOrNull { it.date }
     override suspend fun deleteByGroupId(groupId: Long) { items.removeAll { it.groupId == groupId } }
     override suspend fun deleteById(id: Long) { items.removeAll { it.id == id } }
     override suspend fun deleteAll() { items.clear() }
@@ -508,6 +511,9 @@ private class FakeTransactionDao : TransactionDao {
     override fun observeByAccount(accountId: Long): Flow<List<TransactionEntity>> = MutableStateFlow(emptyList())
     override suspend fun getByAccountUpTo(accountId: Long, upToDate: LocalDate): List<TransactionEntity> = emptyList()
     override suspend fun getByIds(ids: List<Long>): List<TransactionEntity> = emptyList()
+    override suspend fun getEarliestDateForSymbol(normalizedSymbol: String): LocalDate? = null
+    override suspend fun getEarliestDate(): LocalDate? = null
+    override suspend fun getSymbolsTradedAfter(afterDate: LocalDate): List<String> = emptyList()
     override suspend fun insert(transaction: TransactionEntity): Long { items.add(transaction); return transaction.id }
     override suspend fun insertAll(transactions: List<TransactionEntity>) { items.addAll(transactions) }
     override suspend fun deleteById(id: Long) { items.removeAll { it.id == id } }
@@ -558,6 +564,7 @@ private class FakeStockSplitDao : StockSplitDao {
     override suspend fun getAll(): List<StockSplitEntity> = items.toList()
     override suspend fun getForSymbolUpTo(stockSymbol: String, upToDate: LocalDate): List<StockSplitEntity> = emptyList()
     override suspend fun getAllUpTo(upToDate: LocalDate): List<StockSplitEntity> = emptyList()
+    override suspend fun getById(id: Long): StockSplitEntity? = items.firstOrNull { it.id == id }
     override suspend fun upsert(split: StockSplitEntity): Long { items.add(split); return split.id }
     override suspend fun insertAll(splits: List<StockSplitEntity>) { items.addAll(splits) }
     override suspend fun deleteById(id: Long) { items.removeAll { it.id == id } }
@@ -570,6 +577,13 @@ private class FakeDailySnapshotDao : DailySnapshotDao {
     override suspend fun getAll(): List<DailySnapshotEntity> = items.toList()
     override fun observeByAccount(accountId: Long): Flow<List<DailySnapshotEntity>> = MutableStateFlow(emptyList())
     override suspend fun upsert(snapshot: DailySnapshotEntity) { items.add(snapshot) }
+    override suspend fun upsertAll(snapshots: List<DailySnapshotEntity>) { items.addAll(snapshots) }
+    override suspend fun getLatestDate(): LocalDate? = items.maxOfOrNull { it.date }
+    override suspend fun getDatesInRange(from: LocalDate, to: LocalDate): List<LocalDate> =
+        items.map { it.date }.filter { !it.isBefore(from) && !it.isAfter(to) }.distinct().sorted()
+    override suspend fun deleteByAccountBefore(accountId: Long, beforeDate: LocalDate) {
+        items.removeAll { it.accountId == accountId && it.date.isBefore(beforeDate) }
+    }
     override suspend fun insertAll(snapshots: List<DailySnapshotEntity>) { items.addAll(snapshots) }
     override suspend fun deleteAll() { items.clear() }
     override suspend fun deleteEstimated() { items.removeAll { it.isEstimated } }
@@ -585,6 +599,8 @@ private class FakeStockPriceHistoryDao : StockPriceHistoryDao {
     }
     override suspend fun getAllCloses(): List<StockPriceHistoryEntity> =
         closes.values.sortedWith(compareBy({ it.symbol }, { it.date }))
+    override suspend fun getDistinctDatesInRange(from: LocalDate, to: LocalDate): List<LocalDate> =
+        closes.values.map { it.date }.filter { !it.isBefore(from) && !it.isAfter(to) }.distinct().sorted()
     override fun observeCloseCount(): Flow<Int> = MutableStateFlow(closes.size)
     override suspend fun deleteAllCloses() { closes.clear() }
     override suspend fun getFetchLog(): List<PriceHistoryFetchLogEntity> = logs.values.toList()
@@ -634,6 +650,9 @@ private class FakePledgeDao : PledgeDao {
     override fun observeEventsByLoan(loanId: Long): Flow<List<PledgeLoanEventEntity>> =
         MutableStateFlow(events.filter { it.loanId == loanId })
     override suspend fun getAllEvents(): List<PledgeLoanEventEntity> = events.toList()
+    override suspend fun getEventById(id: Long): PledgeLoanEventEntity? = events.firstOrNull { it.id == id }
+    override suspend fun getEarliestEventDateByLoan(loanId: Long): LocalDate? =
+        events.filter { it.loanId == loanId }.minOfOrNull { it.date }
     override suspend fun getEventsByAccountUpTo(accountId: Long, upToDate: LocalDate): List<PledgeLoanEventEntity> = emptyList()
     override suspend fun insertEvent(event: PledgeLoanEventEntity): Long { events.add(event); return event.id }
     override suspend fun insertAllEvents(events: List<PledgeLoanEventEntity>) { this.events.addAll(events) }

@@ -26,6 +26,9 @@ class StockSplitRepositoryImpl @Inject constructor(
     override suspend fun getAllSplitsUpTo(upToDate: LocalDate): List<StockSplit> =
         dao.getAllUpTo(upToDate).map { it.toDomain() }
 
+    override suspend fun getById(id: Long): StockSplit? =
+        dao.getById(id)?.toDomain()
+
     override suspend fun upsert(split: StockSplit): Long =
         dao.upsert(split.toEntity())
 

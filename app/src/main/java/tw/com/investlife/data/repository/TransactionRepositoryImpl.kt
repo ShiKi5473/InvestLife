@@ -30,6 +30,14 @@ class TransactionRepositoryImpl @Inject constructor(
     override suspend fun getByIds(ids: List<Long>): List<Transaction> =
         if (ids.isEmpty()) emptyList() else dao.getByIds(ids).map { it.toDomain() }
 
+    override suspend fun getEarliestDateForSymbol(stockSymbol: String): LocalDate? =
+        dao.getEarliestDateForSymbol(stockSymbol.trim().uppercase())
+
+    override suspend fun getEarliestDate(): LocalDate? = dao.getEarliestDate()
+
+    override suspend fun getSymbolsTradedAfter(afterDate: LocalDate): List<String> =
+        dao.getSymbolsTradedAfter(afterDate)
+
     override suspend fun insert(transaction: Transaction): Long =
         dao.insert(transaction.toEntity())
 

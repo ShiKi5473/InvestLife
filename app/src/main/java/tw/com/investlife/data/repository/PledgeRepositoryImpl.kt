@@ -68,6 +68,12 @@ class PledgeRepositoryImpl @Inject constructor(
     override suspend fun getAllEvents(): List<PledgeLoanEvent> =
         dao.getAllEvents().map { it.toDomain() }
 
+    override suspend fun getEventById(id: Long): PledgeLoanEvent? =
+        dao.getEventById(id)?.toDomain()
+
+    override suspend fun getEarliestEventDateByLoan(loanId: Long): LocalDate? =
+        dao.getEarliestEventDateByLoan(loanId)
+
     override suspend fun getEventsByAccountUpTo(
         accountId: Long,
         upToDate: LocalDate,

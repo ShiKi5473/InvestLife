@@ -23,6 +23,9 @@ interface StockSplitDao {
     @Query("SELECT * FROM stock_splits WHERE effectiveDate <= :upToDate ORDER BY effectiveDate ASC, id ASC")
     suspend fun getAllUpTo(upToDate: LocalDate): List<StockSplitEntity>
 
+    @Query("SELECT * FROM stock_splits WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): StockSplitEntity?
+
     @Upsert
     suspend fun upsert(split: StockSplitEntity): Long
 

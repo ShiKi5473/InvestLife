@@ -63,6 +63,8 @@ import kotlinx.coroutines.flow.stateIn
 import tw.com.investlife.R
 import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
+import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.ui.components.AppBottomSheet
@@ -90,6 +92,7 @@ data class StockSplitManageUiState(
 class StockSplitManageViewModel @Inject constructor(
     private val splitRepository: StockSplitRepository,
     private val transactionRepository: TransactionRepository,
+    private val snapshotInvalidator: SnapshotInvalidator = NoOpSnapshotInvalidator,
 ) : ViewModel() {
     private val statusMessage = MutableStateFlow<String?>(null)
 
@@ -142,6 +145,9 @@ class StockSplitManageViewModel @Inject constructor(
         }
 
         launchCatching {
+            transactionRepository.getEarliestDateForSymbol(normSymbol)?.let {
+                snapshotInvalidator.markDirty(it)
+            }
             splitRepository.upsert(
                 StockSplit(
                     stockSymbol = normSymbol,
@@ -162,6 +168,12 @@ class StockSplitManageViewModel @Inject constructor(
 
     fun deleteSplit(id: Long) {
         launchCatching {
+            val existing = splitRepository.getById(id)
+            if (existing != null) {
+                transactionRepository.getEarliestDateForSymbol(existing.stockSymbol)?.let {
+                    snapshotInvalidator.markDirty(it)
+                }
+            }
             splitRepository.deleteById(id)
             statusMessage.value = "已刪除分割／反分割紀錄"
         }

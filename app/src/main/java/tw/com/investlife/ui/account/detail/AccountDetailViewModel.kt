@@ -44,7 +44,9 @@ import tw.com.investlife.domain.repository.CashFlowRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
 import tw.com.investlife.domain.repository.PledgeRepository
+import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TradeLotMatchRepository
@@ -61,6 +63,7 @@ import tw.com.investlife.domain.usecase.CashFlowPreview
 import tw.com.investlife.domain.usecase.DividendCalculationResult
 import tw.com.investlife.domain.usecase.ExecuteTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
+import tw.com.investlife.domain.usecase.LiabilityMath
 import tw.com.investlife.domain.usecase.LotAllocation
 import tw.com.investlife.domain.usecase.RecordCashFlowUseCase
 import tw.com.investlife.domain.usecase.RecordStockDividendUseCase
@@ -74,8 +77,9 @@ import java.time.LocalDate
 import javax.inject.Inject
 
 @HiltViewModel
-class AccountDetailViewModel @Inject constructor(
-    savedStateHandle: SavedStateHandle,
+class AccountDetailViewModel private constructor(
+    private val accountId: Long,
+    initialTabName: String?,
     private val accountRepository: AccountRepository,
     private val cashFlowRepository: CashFlowRepository,
     private val transactionRepository: TransactionRepository,
@@ -96,15 +100,115 @@ class AccountDetailViewModel @Inject constructor(
     private val recordStockDividendUseCase: RecordStockDividendUseCase,
     private val calculateDividendNhiUseCase: CalculateDividendNhiUseCase,
     private val calculatePledgeStatusUseCase: CalculatePledgeStatusUseCase,
-    private val twseClosingSyncService: TwseClosingSyncService,
+    private val twseClosingSyncService: TwseClosingSyncService?,
+    private val snapshotInvalidator: SnapshotInvalidator,
 ) : ViewModel() {
 
-    private val detailRoute = savedStateHandle.toRoute<AppDestination.AccountDetail>()
-    private val accountId: Long = detailRoute.accountId
+    @Inject
+    constructor(
+        savedStateHandle: SavedStateHandle,
+        accountRepository: AccountRepository,
+        cashFlowRepository: CashFlowRepository,
+        transactionRepository: TransactionRepository,
+        inventoryLotRepository: InventoryLotRepository,
+        tradeLotMatchRepository: TradeLotMatchRepository,
+        dividendRepository: DividendRepository,
+        stockSplitRepository: StockSplitRepository,
+        stockQuoteRepository: StockQuoteRepository,
+        userPreferencesRepository: UserPreferencesRepository,
+        pledgeRepository: PledgeRepository,
+        transactionRunner: DatabaseTransactionRunner,
+        calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
+        calculateTradeCostUseCase: CalculateTradeCostUseCase,
+        applyStockSplitUseCase: ApplyStockSplitUseCase,
+        allocateDividendUseCase: AllocateDividendUseCase,
+        executeTradeUseCase: ExecuteTradeUseCase,
+        recordCashFlowUseCase: RecordCashFlowUseCase,
+        recordStockDividendUseCase: RecordStockDividendUseCase,
+        calculateDividendNhiUseCase: CalculateDividendNhiUseCase,
+        calculatePledgeStatusUseCase: CalculatePledgeStatusUseCase,
+        twseClosingSyncService: TwseClosingSyncService,
+        snapshotInvalidator: SnapshotInvalidator,
+    ) : this(
+        accountId = savedStateHandle.toRoute<AppDestination.AccountDetail>().accountId,
+        initialTabName = savedStateHandle.toRoute<AppDestination.AccountDetail>().initialTab,
+        accountRepository = accountRepository,
+        cashFlowRepository = cashFlowRepository,
+        transactionRepository = transactionRepository,
+        inventoryLotRepository = inventoryLotRepository,
+        tradeLotMatchRepository = tradeLotMatchRepository,
+        dividendRepository = dividendRepository,
+        stockSplitRepository = stockSplitRepository,
+        stockQuoteRepository = stockQuoteRepository,
+        userPreferencesRepository = userPreferencesRepository,
+        pledgeRepository = pledgeRepository,
+        transactionRunner = transactionRunner,
+        calculateAccountMetricsUseCase = calculateAccountMetricsUseCase,
+        calculateTradeCostUseCase = calculateTradeCostUseCase,
+        applyStockSplitUseCase = applyStockSplitUseCase,
+        allocateDividendUseCase = allocateDividendUseCase,
+        executeTradeUseCase = executeTradeUseCase,
+        recordCashFlowUseCase = recordCashFlowUseCase,
+        recordStockDividendUseCase = recordStockDividendUseCase,
+        calculateDividendNhiUseCase = calculateDividendNhiUseCase,
+        calculatePledgeStatusUseCase = calculatePledgeStatusUseCase,
+        twseClosingSyncService = twseClosingSyncService,
+        snapshotInvalidator = snapshotInvalidator,
+    )
+
+    internal constructor(
+        accountIdForTest: Long,
+        accountRepository: AccountRepository,
+        cashFlowRepository: CashFlowRepository,
+        transactionRepository: TransactionRepository,
+        inventoryLotRepository: InventoryLotRepository,
+        tradeLotMatchRepository: TradeLotMatchRepository,
+        dividendRepository: DividendRepository,
+        stockSplitRepository: StockSplitRepository,
+        stockQuoteRepository: StockQuoteRepository,
+        userPreferencesRepository: UserPreferencesRepository,
+        pledgeRepository: PledgeRepository,
+        transactionRunner: DatabaseTransactionRunner,
+        calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
+        calculateTradeCostUseCase: CalculateTradeCostUseCase,
+        applyStockSplitUseCase: ApplyStockSplitUseCase,
+        allocateDividendUseCase: AllocateDividendUseCase,
+        executeTradeUseCase: ExecuteTradeUseCase,
+        recordCashFlowUseCase: RecordCashFlowUseCase,
+        recordStockDividendUseCase: RecordStockDividendUseCase,
+        calculateDividendNhiUseCase: CalculateDividendNhiUseCase,
+        calculatePledgeStatusUseCase: CalculatePledgeStatusUseCase,
+        snapshotInvalidator: SnapshotInvalidator = NoOpSnapshotInvalidator,
+    ) : this(
+        accountId = accountIdForTest,
+        initialTabName = null,
+        accountRepository = accountRepository,
+        cashFlowRepository = cashFlowRepository,
+        transactionRepository = transactionRepository,
+        inventoryLotRepository = inventoryLotRepository,
+        tradeLotMatchRepository = tradeLotMatchRepository,
+        dividendRepository = dividendRepository,
+        stockSplitRepository = stockSplitRepository,
+        stockQuoteRepository = stockQuoteRepository,
+        userPreferencesRepository = userPreferencesRepository,
+        pledgeRepository = pledgeRepository,
+        transactionRunner = transactionRunner,
+        calculateAccountMetricsUseCase = calculateAccountMetricsUseCase,
+        calculateTradeCostUseCase = calculateTradeCostUseCase,
+        applyStockSplitUseCase = applyStockSplitUseCase,
+        allocateDividendUseCase = allocateDividendUseCase,
+        executeTradeUseCase = executeTradeUseCase,
+        recordCashFlowUseCase = recordCashFlowUseCase,
+        recordStockDividendUseCase = recordStockDividendUseCase,
+        calculateDividendNhiUseCase = calculateDividendNhiUseCase,
+        calculatePledgeStatusUseCase = calculatePledgeStatusUseCase,
+        twseClosingSyncService = null,
+        snapshotInvalidator = snapshotInvalidator,
+    )
 
     private val controlState = MutableStateFlow(
         DetailControlState(
-            selectedTab = detailRoute.initialTab?.let { tabName ->
+            selectedTab = initialTabName?.let { tabName ->
                 AccountDetailTab.entries.firstOrNull { it.name.equals(tabName, ignoreCase = true) }
             } ?: AccountDetailTab.INVENTORY,
         ),
@@ -113,8 +217,10 @@ class AccountDetailViewModel @Inject constructor(
     private val isUserRefreshingState = MutableStateFlow(false)
 
     init {
-        launchCatching {
-            twseClosingSyncService.refreshQuotesSmartly(force = false)
+        if (twseClosingSyncService != null) {
+            launchCatching {
+                twseClosingSyncService.refreshQuotesSmartly(force = false)
+            }
         }
     }
 
@@ -143,7 +249,7 @@ class AccountDetailViewModel @Inject constructor(
         stockSplitRepository.observeAllSplits(),
         stockQuoteRepository.observeAllQuotes(),
         userPreferencesRepository.preferencesFlow,
-        twseClosingSyncService.refreshState,
+        twseClosingSyncService?.refreshState ?: MutableStateFlow(QuoteRefreshState()),
     ) { dividends, splits, quotes, prefs, quoteRefresh ->
         MarketAndConfigBundle(
             dividends = dividends,
@@ -901,7 +1007,10 @@ class AccountDetailViewModel @Inject constructor(
     }
 
     fun deleteCashFlow(id: Long) {
-        launchCatching("刪除資金紀錄失敗") { cashFlowRepository.deleteGroupOf(id) }
+        launchCatching("刪除資金紀錄失敗") {
+            cashFlowRepository.getEarliestDateInGroupOf(id)?.let { snapshotInvalidator.markDirty(it) }
+            cashFlowRepository.deleteGroupOf(id)
+        }
     }
 
     fun previewTradeCost(
@@ -1078,6 +1187,10 @@ class AccountDetailViewModel @Inject constructor(
                 val existing = existingLoanId?.let { pledgeRepository.getLoanById(it) }
                 val annualRateDecimal = annualRatePercent.divide(FinancialConstants.HUNDRED, 6, RoundingMode.HALF_UP)
 
+                if (existingLoanId == null && initialDrawAmount != null && initialDrawAmount.signum() > 0) {
+                    snapshotInvalidator.markDirty(startDate)
+                }
+
                 transactionRunner {
                     if (initialCollateral != null && initialCollateral.source == PledgeCollateralSource.ACCOUNT_INVENTORY) {
                         verifyInventoryCollateralCap(
@@ -1139,13 +1252,18 @@ class AccountDetailViewModel @Inject constructor(
 
     fun deletePledgeLoan(loanId: Long) {
         launchCatching("刪除質押借款失敗") {
-            pledgeRepository.deleteLoanById(loanId)
+            pledgeRepository.getEarliestEventDateByLoan(loanId)?.let { snapshotInvalidator.markDirty(it) }
+            transactionRunner {
+                pledgeRepository.deleteLoanById(loanId)
+            }
         }
     }
 
     fun setPledgeLoanStatus(loan: PledgeLoan, status: PledgeLoanStatus) {
         launchCatching("更新借款狀態失敗") {
-            pledgeRepository.upsertLoan(loan.copy(status = status))
+            transactionRunner {
+                pledgeRepository.upsertLoan(loan.copy(status = status))
+            }
         }
     }
 
@@ -1162,29 +1280,26 @@ class AccountDetailViewModel @Inject constructor(
         launchCatching("新增質押事件失敗") {
             try {
                 require(amount > BigDecimal.ZERO) { "事件金額必須大於 0" }
-                if (type == PledgeLoanEventType.REPAY) {
-                    val loanEvents = pledgeRepository.getAllEvents().filter { it.loanId == loanId }
-                    val outstanding = loanEvents.fold(BigDecimal.ZERO) { acc, ev ->
-                        when (ev.type) {
-                            PledgeLoanEventType.DRAW -> acc.add(ev.amount)
-                            PledgeLoanEventType.REPAY -> acc.subtract(ev.amount)
-                            else -> acc
+                snapshotInvalidator.markDirty(date)
+                transactionRunner {
+                    if (type == PledgeLoanEventType.REPAY) {
+                        val loanEvents = pledgeRepository.getAllEvents().filter { it.loanId == loanId }
+                        val outstanding = LiabilityMath.pledgeOutstanding(loanEvents)
+                        require(amount <= outstanding) {
+                            "還本金額不可超過未償本金 ${outstanding.toPlainString()}"
                         }
-                    }.max(BigDecimal.ZERO)
-                    require(amount <= outstanding) {
-                        "還本金額不可超過未償本金 ${outstanding.toPlainString()}"
                     }
+                    pledgeRepository.insertEvent(
+                        PledgeLoanEvent(
+                            loanId = loanId,
+                            type = type,
+                            amount = amount,
+                            date = date,
+                            note = note.trim(),
+                            affectsAccountCash = affectsAccountCash,
+                        ),
+                    )
                 }
-                pledgeRepository.insertEvent(
-                    PledgeLoanEvent(
-                        loanId = loanId,
-                        type = type,
-                        amount = amount,
-                        date = date,
-                        note = note.trim(),
-                        affectsAccountCash = affectsAccountCash,
-                    ),
-                )
                 onSuccess()
             } finally {
                 onComplete()
@@ -1194,7 +1309,10 @@ class AccountDetailViewModel @Inject constructor(
 
     fun deletePledgeLoanEvent(eventId: Long) {
         launchCatching("刪除質押事件失敗") {
-            pledgeRepository.deleteEventById(eventId)
+            pledgeRepository.getEventById(eventId)?.let { snapshotInvalidator.markDirty(it.date) }
+            transactionRunner {
+                pledgeRepository.deleteEventById(eventId)
+            }
         }
     }
 
@@ -1213,20 +1331,22 @@ class AccountDetailViewModel @Inject constructor(
                 val normSymbol = stockSymbol.trim().uppercase()
                 require(normSymbol.isNotEmpty()) { "請輸入股票代號" }
                 require(shares > BigDecimal.ZERO) { "設質股數必須大於 0" }
-                if (source == PledgeCollateralSource.ACCOUNT_INVENTORY) {
-                    verifyInventoryCollateralCap(normSymbol, shares, pledgedDate)
+                transactionRunner {
+                    if (source == PledgeCollateralSource.ACCOUNT_INVENTORY) {
+                        verifyInventoryCollateralCap(normSymbol, shares, pledgedDate)
+                    }
+                    pledgeRepository.upsertCollateral(
+                        PledgeCollateral(
+                            loanId = loanId,
+                            stockSymbol = normSymbol,
+                            stockName = stockName.trim().ifBlank { normSymbol },
+                            shares = shares,
+                            source = source,
+                            sourceAccountId = if (source == PledgeCollateralSource.ACCOUNT_INVENTORY) accountId else null,
+                            pledgedDate = pledgedDate,
+                        ),
+                    )
                 }
-                pledgeRepository.upsertCollateral(
-                    PledgeCollateral(
-                        loanId = loanId,
-                        stockSymbol = normSymbol,
-                        stockName = stockName.trim().ifBlank { normSymbol },
-                        shares = shares,
-                        source = source,
-                        sourceAccountId = if (source == PledgeCollateralSource.ACCOUNT_INVENTORY) accountId else null,
-                        pledgedDate = pledgedDate,
-                    ),
-                )
                 onSuccess()
             } finally {
                 onComplete()
@@ -1241,7 +1361,9 @@ class AccountDetailViewModel @Inject constructor(
             } else {
                 releasedDate
             }
-            pledgeRepository.upsertCollateral(collateral.copy(releasedDate = effectiveReleaseDate))
+            transactionRunner {
+                pledgeRepository.upsertCollateral(collateral.copy(releasedDate = effectiveReleaseDate))
+            }
         }
     }
 
@@ -1287,7 +1409,7 @@ class AccountDetailViewModel @Inject constructor(
 
     fun refreshQuotesNow() {
         launchCatching("更新股價失敗") {
-            twseClosingSyncService.refreshQuotesSmartly(force = true)
+            twseClosingSyncService?.refreshQuotesSmartly(force = true)
         }
     }
 
@@ -1295,7 +1417,7 @@ class AccountDetailViewModel @Inject constructor(
         launchCatching("更新股價失敗") {
             isUserRefreshingState.value = true
             try {
-                twseClosingSyncService.refreshQuotesSmartly(force = true)
+                twseClosingSyncService?.refreshQuotesSmartly(force = true)
             } finally {
                 isUserRefreshingState.value = false
             }

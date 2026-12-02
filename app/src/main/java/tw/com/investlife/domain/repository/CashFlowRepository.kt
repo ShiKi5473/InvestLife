@@ -10,6 +10,7 @@ interface CashFlowRepository {
     suspend fun getByAccountUpTo(accountId: Long, upToDate: LocalDate): List<CashFlow>
     suspend fun insert(cashFlow: CashFlow): Long
     suspend fun updateGroupId(id: Long, groupId: Long)
+    suspend fun getEarliestDateInGroupOf(id: Long): LocalDate?
     suspend fun deleteById(id: Long)
     suspend fun deleteGroupOf(id: Long)
 }

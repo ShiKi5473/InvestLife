@@ -4,6 +4,7 @@ import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import tw.com.investlife.data.history.DataStoreSnapshotInvalidator
 import tw.com.investlife.data.local.RoomTransactionRunner
 import tw.com.investlife.data.repository.AccountRepositoryImpl
 import tw.com.investlife.data.repository.CashFlowRepositoryImpl
@@ -24,12 +25,15 @@ import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
 import tw.com.investlife.domain.repository.PledgeRepository
+import tw.com.investlife.domain.repository.SnapshotInvalidator
+import tw.com.investlife.domain.repository.SnapshotRebuildScheduler
 import tw.com.investlife.domain.repository.StockPriceHistoryRepository
 import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TradeLotMatchRepository
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
+import tw.com.investlife.worker.WorkManagerSnapshotRebuildScheduler
 import javax.inject.Singleton
 
 @Module
@@ -113,4 +117,16 @@ abstract class RepositoryModule {
     abstract fun bindDatabaseTransactionRunner(
         impl: RoomTransactionRunner,
     ): DatabaseTransactionRunner
+
+    @Binds
+    @Singleton
+    abstract fun bindSnapshotInvalidator(
+        impl: DataStoreSnapshotInvalidator,
+    ): SnapshotInvalidator
+
+    @Binds
+    @Singleton
+    abstract fun bindSnapshotRebuildScheduler(
+        impl: WorkManagerSnapshotRebuildScheduler,
+    ): SnapshotRebuildScheduler
 }

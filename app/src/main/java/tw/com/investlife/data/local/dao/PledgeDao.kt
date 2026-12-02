@@ -80,6 +80,12 @@ interface PledgeDao {
     @Query("SELECT * FROM pledge_loan_events ORDER BY date ASC, id ASC")
     suspend fun getAllEvents(): List<PledgeLoanEventEntity>
 
+    @Query("SELECT * FROM pledge_loan_events WHERE id = :id LIMIT 1")
+    suspend fun getEventById(id: Long): PledgeLoanEventEntity?
+
+    @Query("SELECT MIN(date) FROM pledge_loan_events WHERE loanId = :loanId")
+    suspend fun getEarliestEventDateByLoan(loanId: Long): LocalDate?
+
     @Query(
         "SELECT e.* FROM pledge_loan_events e INNER JOIN pledge_loans l ON e.loanId = l.id WHERE l.accountId = :accountId AND e.date <= :upToDate ORDER BY e.date ASC, e.id ASC",
     )

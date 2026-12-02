@@ -15,6 +15,8 @@ import tw.com.investlife.data.remote.TwseMisResponseDto
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.DailySnapshot
 import tw.com.investlife.domain.model.StockQuote
+import tw.com.investlife.domain.repository.DirtyMark
+import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
@@ -334,5 +336,165 @@ class QuoteAutoRefreshTest {
         assertEquals("00631L", written.symbol)
         assertEquals(valuationDate, written.date)
         assertEquals(0, BigDecimal("312.45").compareTo(written.close))
+    }
+
+    @Test
+    fun processOutcomeAndWriteSnapshots_staleAcrossMultiDayGap_throwsOnNonFinalAttempt() = runTest {
+        val store = InMemoryLedgerStore()
+        val accountRepo = FakeAccountRepository(store)
+        val snapshotRepo = FakeDailySnapshotRepository(store)
+        val quoteRepo = FakeStockQuoteRepository()
+        val metricsUseCase = CalculateAccountMetricsUseCase(
+            accountRepository = accountRepo,
+            cashFlowRepository = FakeCashFlowRepository(store),
+            transactionRepository = FakeTransactionRepository(store),
+            inventoryLotRepository = FakeInventoryLotRepository(store),
+            dividendRepository = FakeDividendRepository(store),
+            stockSplitRepository = FakeStockSplitRepository(store),
+            userPreferencesRepository = FakeUserPreferencesRepository(),
+            applyStockSplitUseCase = ApplyStockSplitUseCase(),
+            calculateTradeCostUseCase = CalculateTradeCostUseCase(),
+        )
+        val accountId = accountRepo.upsertAccount(
+            Account(name = "漏日測試", initialCapital = BigDecimal("500000"), initialDate = LocalDate.of(2026, 11, 1)),
+        )
+        // 最新快照在 11/25，API 資料日為 11/26（中間漏天，apiDataDate != latestSnapshotDate），估值日為 11/27
+        snapshotRepo.upsert(
+            DailySnapshot(
+                date = LocalDate.of(2026, 11, 25),
+                accountId = accountId,
+                totalMarketValue = BigDecimal.ZERO,
+                totalCost = BigDecimal.ZERO,
+                cashBalance = BigDecimal("500000"),
+            ),
+        )
+
+        val thrown = runCatching {
+            TwseClosingSyncService.processOutcomeAndWriteSnapshots(
+                outcome = QuoteSyncOutcome(
+                    twseOk = true,
+                    tpexOk = true,
+                    upsertedCount = 1000,
+                    apiDataDate = LocalDate.of(2026, 11, 26),
+                ),
+                valuationDate = LocalDate.of(2026, 11, 27),
+                isFinalAttempt = false,
+                today = LocalDate.of(2026, 11, 27),
+                accountRepository = accountRepo,
+                stockQuoteRepository = quoteRepo,
+                dailySnapshotRepository = snapshotRepo,
+                calculateAccountMetricsUseCase = metricsUseCase,
+            )
+        }.exceptionOrNull()
+        assertTrue(thrown is QuoteSyncFailedException)
+    }
+
+    @Test
+    fun processOutcomeAndWriteSnapshots_pastValuationDate_marksDirtyAndSkipsLiveUpsert() = runTest {
+        val store = InMemoryLedgerStore()
+        val accountRepo = FakeAccountRepository(store)
+        val snapshotRepo = FakeDailySnapshotRepository(store)
+        val priceHistory = FakeStockPriceHistoryRepository()
+        val quoteRepo = FakeStockQuoteRepository(
+            listOf(
+                StockQuote("0050", "台灣50", "TSE", BigDecimal("190"), BigDecimal("188"), BigDecimal("2"), BigDecimal("1.06")),
+                StockQuote("2330", "台積電", "TSE", BigDecimal("1020"), BigDecimal("1000"), BigDecimal("20"), BigDecimal("2.00")),
+            ),
+        )
+        val metricsUseCase = CalculateAccountMetricsUseCase(
+            accountRepository = accountRepo,
+            cashFlowRepository = FakeCashFlowRepository(store),
+            transactionRepository = FakeTransactionRepository(store),
+            inventoryLotRepository = FakeInventoryLotRepository(store),
+            dividendRepository = FakeDividendRepository(store),
+            stockSplitRepository = FakeStockSplitRepository(store),
+            userPreferencesRepository = FakeUserPreferencesRepository(),
+            applyStockSplitUseCase = ApplyStockSplitUseCase(),
+            calculateTradeCostUseCase = CalculateTradeCostUseCase(),
+        )
+        accountRepo.upsertAccount(
+            Account(name = "補算測試", initialCapital = BigDecimal("500000"), initialDate = LocalDate.of(2026, 11, 1)),
+        )
+
+        val dirtyCalls = mutableListOf<LocalDate>()
+        val invalidator = object : SnapshotInvalidator {
+            override suspend fun markDirty(fromDate: LocalDate) { dirtyCalls.add(fromDate) }
+            override suspend fun peek(): DirtyMark? = null
+            override suspend fun clearIfUnchanged(mark: DirtyMark) = Unit
+        }
+        var onSnapshotsWrittenCalled = false
+        val yesterday = LocalDate.of(2026, 11, 27)
+        val today = LocalDate.of(2026, 11, 28)
+
+        TwseClosingSyncService.processOutcomeAndWriteSnapshots(
+            outcome = QuoteSyncOutcome(twseOk = true, tpexOk = true, upsertedCount = 1000, apiDataDate = yesterday),
+            valuationDate = yesterday,
+            isFinalAttempt = false,
+            today = today,
+            accountRepository = accountRepo,
+            stockQuoteRepository = quoteRepo,
+            dailySnapshotRepository = snapshotRepo,
+            calculateAccountMetricsUseCase = metricsUseCase,
+            stockPriceHistoryRepository = priceHistory,
+            trackedSymbols = { listOf("0050") },
+            symbolsTradedAfter = { listOf("2330") },
+            snapshotInvalidator = invalidator,
+            onSnapshotsWritten = { onSnapshotsWrittenCalled = true },
+        )
+
+        // 不呼叫 upsert，也不觸發今日質押通知
+        assertTrue(snapshotRepo.getAll().isEmpty())
+        assertFalse(onSnapshotsWrittenCalled)
+        // 呼叫 markDirty(yesterday) 並將 tracked + 後續交易代號的昨日收盤價寫入 history
+        assertEquals(listOf(yesterday), dirtyCalls)
+        assertEquals(setOf("0050", "2330"), priceHistory.closes.keys.map { it.first }.toSet())
+    }
+
+    @Test
+    fun processOutcomeAndWriteSnapshots_todayWritesLiveAndTriggersDirtyRebuildCallback() = runTest {
+        val store = InMemoryLedgerStore()
+        val accountRepo = FakeAccountRepository(store)
+        val snapshotRepo = FakeDailySnapshotRepository(store)
+        val quoteRepo = FakeStockQuoteRepository()
+        val metricsUseCase = CalculateAccountMetricsUseCase(
+            accountRepository = accountRepo,
+            cashFlowRepository = FakeCashFlowRepository(store),
+            transactionRepository = FakeTransactionRepository(store),
+            inventoryLotRepository = FakeInventoryLotRepository(store),
+            dividendRepository = FakeDividendRepository(store),
+            stockSplitRepository = FakeStockSplitRepository(store),
+            userPreferencesRepository = FakeUserPreferencesRepository(),
+            applyStockSplitUseCase = ApplyStockSplitUseCase(),
+            calculateTradeCostUseCase = CalculateTradeCostUseCase(),
+        )
+        accountRepo.upsertAccount(
+            Account(name = "今日同步", initialCapital = BigDecimal("500000"), initialDate = LocalDate.of(2026, 11, 1)),
+        )
+
+        val today = LocalDate.of(2026, 11, 30)
+        val invalidator = object : SnapshotInvalidator {
+            override suspend fun markDirty(fromDate: LocalDate) = Unit
+            override suspend fun peek(): DirtyMark = DirtyMark(LocalDate.of(2026, 11, 20), 1L)
+            override suspend fun clearIfUnchanged(mark: DirtyMark) = Unit
+        }
+        var dirtyCallbackTriggered = false
+
+        TwseClosingSyncService.processOutcomeAndWriteSnapshots(
+            outcome = QuoteSyncOutcome(twseOk = true, tpexOk = true, upsertedCount = 1000, apiDataDate = today),
+            valuationDate = today,
+            isFinalAttempt = false,
+            today = today,
+            accountRepository = accountRepo,
+            stockQuoteRepository = quoteRepo,
+            dailySnapshotRepository = snapshotRepo,
+            calculateAccountMetricsUseCase = metricsUseCase,
+            snapshotInvalidator = invalidator,
+            onDirtyAfterTodayWrite = { dirtyCallbackTriggered = true },
+        )
+
+        val written = snapshotRepo.getAll().single()
+        assertEquals(today, written.date)
+        assertFalse(written.isEstimated)
+        assertTrue(dirtyCallbackTriggered)
     }
 }

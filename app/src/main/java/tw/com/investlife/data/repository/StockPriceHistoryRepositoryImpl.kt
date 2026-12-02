@@ -26,6 +26,9 @@ class StockPriceHistoryRepositoryImpl @Inject constructor(
             .map { HistoricalClose(symbol = it.symbol, date = it.date, close = it.close) }
     }
 
+    override suspend fun getDistinctDatesInRange(from: LocalDate, to: LocalDate): List<LocalDate> =
+        dao.getDistinctDatesInRange(from, to)
+
     override suspend fun upsertCloses(closes: List<HistoricalClose>) {
         if (closes.isEmpty()) return
         dao.upsertCloses(closes.map { StockPriceHistoryEntity(symbol = it.symbol, date = it.date, close = it.close) })

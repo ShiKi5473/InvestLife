@@ -10,6 +10,7 @@ import java.time.YearMonth
  */
 interface StockPriceHistoryRepository {
     suspend fun getCloses(symbols: Collection<String>, from: LocalDate, to: LocalDate): List<HistoricalClose>
+    suspend fun getDistinctDatesInRange(from: LocalDate, to: LocalDate): List<LocalDate>
     suspend fun upsertCloses(closes: List<HistoricalClose>)
 
     /** 收盤價總筆數；新增收盤價時發出新值，供畫面重新計算 */

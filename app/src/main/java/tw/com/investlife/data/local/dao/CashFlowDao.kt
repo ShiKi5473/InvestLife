@@ -35,6 +35,12 @@ interface CashFlowDao {
     @Query("SELECT groupId FROM cash_flows WHERE id = :id LIMIT 1")
     suspend fun getGroupIdById(id: Long): Long?
 
+    @Query("SELECT date FROM cash_flows WHERE id = :id LIMIT 1")
+    suspend fun getDateById(id: Long): LocalDate?
+
+    @Query("SELECT MIN(date) FROM cash_flows WHERE groupId = :groupId")
+    suspend fun getEarliestDateByGroupId(groupId: Long): LocalDate?
+
     @Query("DELETE FROM cash_flows WHERE groupId = :groupId")
     suspend fun deleteByGroupId(groupId: Long)
 

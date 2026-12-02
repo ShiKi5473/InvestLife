@@ -11,6 +11,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import tw.com.investlife.data.backup.AutoImportStartupRunner
 import tw.com.investlife.data.remote.TwseClosingSyncService
+import tw.com.investlife.domain.repository.SnapshotInvalidator
+import tw.com.investlife.domain.repository.SnapshotRebuildScheduler
 import tw.com.investlife.util.runSuspendCatching
 import tw.com.investlife.worker.WorkScheduler
 import javax.inject.Inject
@@ -36,6 +38,12 @@ class InvestLifeApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var twseClosingSyncService: TwseClosingSyncService
 
+    @Inject
+    lateinit var snapshotInvalidator: SnapshotInvalidator
+
+    @Inject
+    lateinit var snapshotRebuildScheduler: SnapshotRebuildScheduler
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override val workManagerConfiguration: Configuration
@@ -47,6 +55,9 @@ class InvestLifeApplication : Application(), Configuration.Provider {
         super.onCreate()
         applicationScope.launch {
             autoImportStartupRunner.importPendingExternalBackupIfPresent()
+            if (snapshotInvalidator.peek() != null) {
+                snapshotRebuildScheduler.scheduleImmediate(keepExisting = true)
+            }
             runSuspendCatching { twseClosingSyncService.refreshQuotesSmartly(force = false) }
         }
         workScheduler.scheduleDailyTasks(ExistingWorkPolicy.KEEP)

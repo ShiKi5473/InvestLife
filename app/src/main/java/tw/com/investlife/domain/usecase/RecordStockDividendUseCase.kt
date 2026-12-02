@@ -7,6 +7,8 @@ import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
+import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.TransactionRepository
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -23,9 +25,19 @@ class RecordStockDividendUseCase @Inject constructor(
     private val inventoryLotRepository: InventoryLotRepository,
     private val calculateDividendNhiUseCase: CalculateDividendNhiUseCase,
     private val transactionRunner: DatabaseTransactionRunner,
+    private val snapshotInvalidator: SnapshotInvalidator = NoOpSnapshotInvalidator,
 ) {
 
-    suspend fun save(dividend: Dividend): Long = transactionRunner {
+    suspend fun save(dividend: Dividend): Long {
+        val existingBefore = if (dividend.id > 0L) dividendRepository.getById(dividend.id) else null
+        val dirtyDate = if (existingBefore != null && existingBefore.payDate.isBefore(dividend.payDate)) {
+            existingBefore.payDate
+        } else {
+            dividend.payDate
+        }
+        snapshotInvalidator.markDirty(dirtyDate)
+
+        return transactionRunner {
         val calc = calculateDividendNhiUseCase(
             heldShares = dividend.heldShares,
             cashPerShare = dividend.cashPerShare,
@@ -94,20 +106,26 @@ class RecordStockDividendUseCase @Inject constructor(
         }
 
         savedDividendId
+        }
     }
 
-    suspend fun delete(dividendId: Long) = transactionRunner {
-        val existing = dividendRepository.getById(dividendId) ?: return@transactionRunner
-        val stockTxId = existing.stockDividendTxId
-        if (stockTxId != null) {
-            val existingLot = inventoryLotRepository.getLotByBuyTxId(stockTxId)
-            if (existingLot == null ||
-                existingLot.remainingShares.compareTo(existingLot.originalShares) != 0
-            ) {
-                throw IllegalStateException("配股已部分賣出，無法刪除股票股利")
+    suspend fun delete(dividendId: Long) {
+        val existingBefore = dividendRepository.getById(dividendId) ?: return
+        snapshotInvalidator.markDirty(existingBefore.payDate)
+
+        transactionRunner {
+            val existing = dividendRepository.getById(dividendId) ?: return@transactionRunner
+            val stockTxId = existing.stockDividendTxId
+            if (stockTxId != null) {
+                val existingLot = inventoryLotRepository.getLotByBuyTxId(stockTxId)
+                if (existingLot == null ||
+                    existingLot.remainingShares.compareTo(existingLot.originalShares) != 0
+                ) {
+                    throw IllegalStateException("配股已部分賣出，無法刪除股票股利")
+                }
+                transactionRepository.deleteById(stockTxId)
             }
-            transactionRepository.deleteById(stockTxId)
+            dividendRepository.deleteById(dividendId)
         }
-        dividendRepository.deleteById(dividendId)
     }
 }

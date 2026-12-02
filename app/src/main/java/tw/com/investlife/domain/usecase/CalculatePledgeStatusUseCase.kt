@@ -200,6 +200,8 @@ internal object NoOpPledgeRepository : PledgeRepository {
     override fun observeAllEvents(): Flow<List<PledgeLoanEvent>> = emptyFlow()
     override fun observeEventsByLoan(loanId: Long): Flow<List<PledgeLoanEvent>> = emptyFlow()
     override suspend fun getAllEvents(): List<PledgeLoanEvent> = emptyList()
+    override suspend fun getEventById(id: Long): PledgeLoanEvent? = null
+    override suspend fun getEarliestEventDateByLoan(loanId: Long): LocalDate? = null
     override suspend fun getEventsByAccountUpTo(accountId: Long, upToDate: LocalDate): List<PledgeLoanEvent> = emptyList()
     override suspend fun insertEvent(event: PledgeLoanEvent): Long = 0L
     override suspend fun deleteEventById(id: Long) {}

@@ -6,6 +6,8 @@ import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.repository.CashFlowRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
+import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
+import tw.com.investlife.domain.repository.SnapshotInvalidator
 import java.math.BigDecimal
 import java.time.LocalDate
 import javax.inject.Inject
@@ -46,12 +48,14 @@ class RecordCashFlowUseCase private constructor(
     private val transactionRunner: DatabaseTransactionRunner,
     private val cashFlowRepository: CashFlowRepository,
     private val lookupWithdrawableProfit: (suspend (Long, LocalDate) -> BigDecimal?)?,
+    private val snapshotInvalidator: SnapshotInvalidator = NoOpSnapshotInvalidator,
 ) {
     @Inject
     constructor(
         transactionRunner: DatabaseTransactionRunner,
         cashFlowRepository: CashFlowRepository,
         calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
+        snapshotInvalidator: SnapshotInvalidator,
     ) : this(
         transactionRunner = transactionRunner,
         cashFlowRepository = cashFlowRepository,
@@ -68,15 +72,18 @@ class RecordCashFlowUseCase private constructor(
                 null
             }
         },
+        snapshotInvalidator = snapshotInvalidator,
     )
 
     constructor(
         transactionRunner: DatabaseTransactionRunner,
         cashFlowRepository: CashFlowRepository,
+        snapshotInvalidator: SnapshotInvalidator = NoOpSnapshotInvalidator,
     ) : this(
         transactionRunner = transactionRunner,
         cashFlowRepository = cashFlowRepository,
         lookupWithdrawableProfit = null,
+        snapshotInvalidator = snapshotInvalidator,
     )
 
     fun previewImpact(
@@ -139,6 +146,7 @@ class RecordCashFlowUseCase private constructor(
             "備註不可超過 ${CashFlow.MAX_NOTE_LENGTH} 個字元"
         }
 
+        snapshotInvalidator.markDirty(date)
         return transactionRunner {
             val entriesToInsert = when (mode) {
                 CashFlowInputMode.ADD_CAPITAL -> listOf(

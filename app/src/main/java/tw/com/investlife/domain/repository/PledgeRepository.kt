@@ -28,6 +28,8 @@ interface PledgeRepository {
     fun observeAllEvents(): Flow<List<PledgeLoanEvent>>
     fun observeEventsByLoan(loanId: Long): Flow<List<PledgeLoanEvent>>
     suspend fun getAllEvents(): List<PledgeLoanEvent>
+    suspend fun getEventById(id: Long): PledgeLoanEvent?
+    suspend fun getEarliestEventDateByLoan(loanId: Long): LocalDate?
     suspend fun getEventsByAccountUpTo(accountId: Long, upToDate: LocalDate): List<PledgeLoanEvent>
     suspend fun insertEvent(event: PledgeLoanEvent): Long
     suspend fun deleteEventById(id: Long)

@@ -11,16 +11,10 @@ import kotlinx.coroutines.sync.withLock
 import tw.com.investlife.domain.analytics.HistoricalSnapshotBuilder
 import tw.com.investlife.domain.model.HistoricalClose
 import tw.com.investlife.domain.repository.AccountRepository
-import tw.com.investlife.domain.repository.CashFlowRepository
 import tw.com.investlife.domain.repository.DailySnapshotRepository
-import tw.com.investlife.domain.repository.DatabaseTransactionRunner
-import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
-import tw.com.investlife.domain.repository.PledgeRepository
 import tw.com.investlife.domain.repository.StockPriceHistoryRepository
 import tw.com.investlife.domain.repository.StockQuoteRepository
-import tw.com.investlife.domain.repository.StockSplitRepository
-import tw.com.investlife.domain.repository.TradeLotMatchRepository
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.util.runSuspendCatching
 import tw.com.investlife.worker.WorkScheduler
@@ -32,10 +26,9 @@ import javax.inject.Singleton
 import kotlin.random.Random
 
 /**
- * 歷史市值回補：逐月下載持有期間的歷史收盤價（本機快取），再以交易紀錄重建每日推估快照。
+ * 歷史市值回補：逐月下載持有期間的歷史收盤價（本機快取），再呼叫 [SnapshotRebuildService] 重建每日推估快照。
  *
- * - 只補「沒有實際快照」的日子，實際收盤同步寫入的快照一律不覆蓋。
- * - 每次執行都會先刪除舊的推估快照再重建，因此修改過去的交易後重新執行即可更新。
+ * - 只補「沒有實際快照」的日子，實際收盤同步寫入的快照一律不覆蓋（`overwriteActual = false`）。
  * - 下載間隔 [REQUEST_INTERVAL_MS]，避免觸發證交所的頻率限制；超過時間預算即停止下載，
  *   以目前已有的股價先重建，未完成的月份留待下次執行。
  */
@@ -45,16 +38,10 @@ class HistoricalMarketValueBackfillService @Inject constructor(
     private val accountRepository: AccountRepository,
     private val transactionRepository: TransactionRepository,
     private val inventoryLotRepository: InventoryLotRepository,
-    private val tradeLotMatchRepository: TradeLotMatchRepository,
-    private val cashFlowRepository: CashFlowRepository,
-    private val dividendRepository: DividendRepository,
-    private val pledgeRepository: PledgeRepository,
-    private val stockSplitRepository: StockSplitRepository,
     private val stockQuoteRepository: StockQuoteRepository,
     private val dailySnapshotRepository: DailySnapshotRepository,
     private val stockPriceHistoryRepository: StockPriceHistoryRepository,
-    private val transactionRunner: DatabaseTransactionRunner,
-    private val snapshotBuilder: HistoricalSnapshotBuilder,
+    private val snapshotRebuildService: SnapshotRebuildService,
 ) {
     private val mutex = Mutex()
 
@@ -94,10 +81,28 @@ class HistoricalMarketValueBackfillService @Inject constructor(
         val endDate = now.toLocalDate().minusDays(1)
 
         val accounts = accountRepository.getAllAccounts()
+        if (accounts.isEmpty()) return@withLock Outcome(0, 0, null)
         val transactions = transactionRepository.observeAll().first()
-        if (accounts.isEmpty() || transactions.isEmpty()) return@withLock Outcome(0, 0, null)
-        val startDate = transactions.minOf { it.date }
-        if (startDate.isAfter(endDate)) return@withLock Outcome(0, 0, null)
+        val earliestTxDate = transactions.minOfOrNull { it.date }
+        val earliestAccountDate = accounts.minOf { it.initialDate }
+        val earliestSnapshotDate = dailySnapshotRepository.getDatesInRange(LocalDate.MIN, endDate).firstOrNull()
+        val startDate = listOfNotNull(earliestTxDate, earliestAccountDate, earliestSnapshotDate).min()
+
+        suspend fun rebuild(): SnapshotRebuildService.RangeRebuildResult =
+            snapshotRebuildService.rebuildRange(
+                fromDate = startDate,
+                toDate = endDate,
+                overwriteActual = false,
+            )
+
+        if (transactions.isEmpty() || startDate.isAfter(endDate)) {
+            val result = rebuild()
+            return@withLock Outcome(
+                estimatedSnapshotDays = result.rebuiltDays,
+                pendingMonths = 0,
+                earliestDate = result.earliestRebuiltDate,
+            )
+        }
 
         val lots = inventoryLotRepository.getAllLots()
         val marketBySymbol = stockQuoteRepository.observeAllQuotes().first()
@@ -127,10 +132,6 @@ class HistoricalMarketValueBackfillService @Inject constructor(
         fun symbolProgress(): Map<String, Pair<Int, Int>> = neededBySymbol.mapValues { (symbol, total) ->
             (total - (remainingBySymbol[symbol] ?: 0)) to total
         }
-
-        val symbols = neededMonths.map { it.first }.toSet()
-        suspend fun rebuild(): List<tw.com.investlife.domain.model.DailySnapshot> =
-            rebuildEstimatedSnapshots(accounts, transactions, lots, symbols, startDate, endDate)
 
         // 先用已快取的收盤價重建一次：即使這次執行被系統中途停止，先前下載的成果也會反映在畫面上
         rebuild()
@@ -189,68 +190,14 @@ class HistoricalMarketValueBackfillService @Inject constructor(
         )
 
         // 3. 以目前已有的股價重建推估快照
-        val estimated = rebuild()
+        val rebuilt = rebuild()
 
         Outcome(
-            estimatedSnapshotDays = estimated.map { it.date }.distinct().size,
+            estimatedSnapshotDays = rebuilt.rebuiltDays,
             pendingMonths = pendingMonths,
-            earliestDate = estimated.minOfOrNull { it.date },
+            earliestDate = rebuilt.earliestRebuiltDate,
             wasBlocked = blocked,
         )
-    }
-
-    /**
-     * 以本機已有的收盤價重建所有推估快照（刪除舊推估、寫入新推估；實際快照的日期一律略過）。
-     */
-    private suspend fun rebuildEstimatedSnapshots(
-        accounts: List<tw.com.investlife.domain.model.Account>,
-        transactions: List<tw.com.investlife.domain.model.Transaction>,
-        lots: List<tw.com.investlife.domain.model.InventoryLot>,
-        symbols: Set<String>,
-        startDate: LocalDate,
-        endDate: LocalDate,
-    ): List<tw.com.investlife.domain.model.DailySnapshot> {
-        val closes = stockPriceHistoryRepository.getCloses(
-            symbols,
-            startDate.minusDays(HistoricalSnapshotBuilder.MAX_CARRY_FORWARD_DAYS),
-            endDate,
-        )
-        val tradingDates = closes.map { it.date }.filter { !it.isBefore(startDate) }.distinct().sorted()
-
-        val matches = tradeLotMatchRepository.observeAll().first()
-        val cashFlows = cashFlowRepository.observeAll().first()
-        val dividends = dividendRepository.observeAll().first()
-        val pledgeLoans = pledgeRepository.observeAllLoans().first()
-        val pledgeEvents = pledgeRepository.observeAllEvents().first()
-        val splits = stockSplitRepository.observeAllSplits().first()
-        val realSnapshotDates = dailySnapshotRepository.getAll()
-            .filter { !it.isEstimated }
-            .groupBy { it.accountId }
-            .mapValues { (_, list) -> list.map { it.date }.toSet() }
-
-        val estimated = accounts.flatMap { account ->
-            snapshotBuilder.build(
-                ledger = HistoricalSnapshotBuilder.AccountLedger(
-                    account = account,
-                    transactions = transactions.filter { it.accountId == account.id },
-                    lots = lots.filter { it.accountId == account.id },
-                    matches = matches.filter { it.accountId == account.id },
-                    cashFlows = cashFlows.filter { it.accountId == account.id },
-                    dividends = dividends.filter { it.accountId == account.id },
-                    pledgeLoans = pledgeLoans.filter { it.accountId == account.id },
-                    pledgeEvents = pledgeEvents,
-                ),
-                splits = splits,
-                closes = closes,
-                dates = tradingDates,
-                skipDates = realSnapshotDates[account.id].orEmpty(),
-            )
-        }
-
-        transactionRunner {
-            dailySnapshotRepository.replaceEstimated(estimated)
-        }
-        return estimated
     }
 
     /**

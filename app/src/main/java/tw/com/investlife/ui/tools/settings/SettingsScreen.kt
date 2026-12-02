@@ -2,6 +2,7 @@ package tw.com.investlife.ui.tools.settings
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -63,12 +64,15 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewModelScope
+import androidx.work.WorkInfo
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -78,20 +82,30 @@ import tw.com.investlife.data.backup.ValidatedBackup
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.domain.model.ThemeMode
+import tw.com.investlife.domain.repository.AccountRepository
+import tw.com.investlife.domain.repository.SnapshotInvalidator
+import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.ui.components.InvestLifeTopAppBar
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.SettingSwitchRow
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.runSuspendCatching
+import tw.com.investlife.worker.SnapshotRebuildWorker
+import tw.com.investlife.worker.WorkManagerSnapshotRebuildScheduler
 import tw.com.investlife.worker.WorkScheduler
 import javax.inject.Inject
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
+    @param:ApplicationContext private val context: Context,
     private val prefsRepo: UserPreferencesRepository,
     private val backupManager: BackupManager,
     private val workScheduler: WorkScheduler,
+    private val accountRepository: AccountRepository,
+    private val transactionRepository: TransactionRepository,
+    private val snapshotInvalidator: SnapshotInvalidator,
+    private val snapshotRebuildScheduler: WorkManagerSnapshotRebuildScheduler,
 ) : ViewModel() {
     val prefs: StateFlow<AppPreferences> = prefsRepo.preferencesFlow.stateIn(
         scope = viewModelScope,
@@ -256,6 +270,54 @@ class SettingsViewModel @Inject constructor(
     fun triggerImmediateClosingSync() {
         workScheduler.triggerImmediateClosingSync()
         _statusMessage.value = "已排程執行收盤報價同步與今日快照寫入"
+    }
+
+    fun triggerManualSnapshotRebuild() {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                runSuspendCatching {
+                    val earliestTxDate = withContext(Dispatchers.IO) {
+                        transactionRepository.getEarliestDate()
+                    }
+                    val earliestAccountDate = withContext(Dispatchers.IO) {
+                        accountRepository.getAllAccounts().minOfOrNull { it.initialDate }
+                    }
+                    val earliestDate = listOfNotNull(earliestTxDate, earliestAccountDate).minOrNull()
+                    if (earliestDate == null) {
+                        _statusMessage.value = context.getString(R.string.settings_rebuild_no_data)
+                        return@runSuspendCatching
+                    }
+                    snapshotInvalidator.markDirty(earliestDate)
+                    val workId = snapshotRebuildScheduler.scheduleImmediate(keepExisting = false)
+                    val finalInfo = snapshotRebuildScheduler.observeWork(workId)
+                        .first { info -> info != null && info.state.isFinished }
+                    if (finalInfo?.state == WorkInfo.State.SUCCEEDED) {
+                        val rebuiltDays = finalInfo.outputData.getInt(SnapshotRebuildWorker.KEY_REBUILT_DAYS, 0)
+                        val skippedDays = finalInfo.outputData.getInt(SnapshotRebuildWorker.KEY_SKIPPED_DAYS, 0)
+                        val todayRewritten = finalInfo.outputData.getBoolean(SnapshotRebuildWorker.KEY_TODAY_REWRITTEN, false)
+                        val todaySuffix = if (todayRewritten) {
+                            context.getString(R.string.settings_rebuild_today_rewritten_suffix)
+                        } else {
+                            ""
+                        }
+                        _statusMessage.value = context.getString(
+                            R.string.settings_rebuild_done_format,
+                            rebuiltDays,
+                            skippedDays,
+                            todaySuffix,
+                        )
+                    } else {
+                        _statusMessage.value = context.getString(R.string.settings_rebuild_failed)
+                    }
+                }.onFailure {
+                    _statusMessage.value = context.getString(R.string.settings_rebuild_failed)
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
     }
 
     fun clearStatusMessage() {
@@ -493,6 +555,16 @@ fun SettingsScreen(
                             Icon(Icons.Rounded.Sync, contentDescription = null)
                             Text(stringResource(R.string.settings_sync_now_button))
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = viewModel::triggerManualSnapshotRebuild,
+                        enabled = !isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.Sync, contentDescription = null)
+                        Text(stringResource(R.string.settings_rebuild_snapshots_button))
                     }
 
                     if (!hasNotificationPermission) {

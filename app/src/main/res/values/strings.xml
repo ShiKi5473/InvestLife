@@ -739,4 +739,10 @@
     <string name="inventory_ref_price_prefix">"參考收盤價 NT$ "</string>
     <string name="inventory_fill_ref_price_button">帶入參考價</string>
     <string name="inventory_matched_held_format">目前庫存 %1$s 股 ｜ 均價 %2$s</string>
+
+    <string name="settings_rebuild_snapshots_button">重建歷史快照</string>
+    <string name="settings_rebuild_no_data">尚無帳戶或交易資料可重建</string>
+    <string name="settings_rebuild_done_format">已完成重建 %1$d 天（缺收盤價略過 %2$d 天%3$s）</string>
+    <string name="settings_rebuild_today_rewritten_suffix">，已更新今日快照</string>
+    <string name="settings_rebuild_failed">重建歷史快照失敗，請稍後再試</string>
 </resources>

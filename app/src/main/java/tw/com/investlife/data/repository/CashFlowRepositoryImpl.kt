@@ -30,6 +30,15 @@ class CashFlowRepositoryImpl @Inject constructor(
     override suspend fun updateGroupId(id: Long, groupId: Long) =
         dao.updateGroupId(id, groupId)
 
+    override suspend fun getEarliestDateInGroupOf(id: Long): LocalDate? {
+        val gid = dao.getGroupIdById(id)
+        return if (gid != null) {
+            dao.getEarliestDateByGroupId(gid) ?: dao.getDateById(id)
+        } else {
+            dao.getDateById(id)
+        }
+    }
+
     override suspend fun deleteById(id: Long) =
         dao.deleteById(id)
 

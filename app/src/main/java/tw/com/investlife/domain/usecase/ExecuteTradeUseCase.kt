@@ -10,7 +10,9 @@ import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
 import tw.com.investlife.domain.repository.PledgeRepository
+import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TradeLotMatchRepository
 import tw.com.investlife.domain.repository.TransactionRepository
@@ -72,6 +74,7 @@ class ExecuteTradeUseCase @Inject constructor(
     private val calculateTradeCostUseCase: CalculateTradeCostUseCase,
     private val applyStockSplitUseCase: ApplyStockSplitUseCase,
     private val pledgeRepository: PledgeRepository = NoOpPledgeRepository,
+    private val snapshotInvalidator: SnapshotInvalidator = NoOpSnapshotInvalidator,
 ) {
 
     suspend operator fun invoke(request: ExecuteTradeRequest): ExecuteTradeResult {
@@ -79,6 +82,7 @@ class ExecuteTradeUseCase @Inject constructor(
         require(request.price > BigDecimal.ZERO) { "成交價格必須大於 0" }
         require(request.stockSymbol.isNotBlank()) { "股票代號不可為空" }
 
+        snapshotInvalidator.markDirty(request.date)
         return transactionRunner {
             val account = accountRepository.getAccountById(request.accountId)
                 ?: throw IllegalArgumentException("找不到帳戶 ID=${request.accountId}")

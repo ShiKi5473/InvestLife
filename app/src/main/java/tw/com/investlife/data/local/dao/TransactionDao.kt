@@ -28,6 +28,15 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE id IN (:ids)")
     suspend fun getByIds(ids: List<Long>): List<TransactionEntity>
 
+    @Query("SELECT MIN(date) FROM transactions WHERE UPPER(TRIM(stockSymbol)) = :normalizedSymbol")
+    suspend fun getEarliestDateForSymbol(normalizedSymbol: String): LocalDate?
+
+    @Query("SELECT MIN(date) FROM transactions")
+    suspend fun getEarliestDate(): LocalDate?
+
+    @Query("SELECT DISTINCT stockSymbol FROM transactions WHERE date > :afterDate")
+    suspend fun getSymbolsTradedAfter(afterDate: LocalDate): List<String>
+
     // ABORT 而非 REPLACE：REPLACE 會先刪除同 id 舊列，透過外鍵 CASCADE 連帶刪掉庫存批次與沖銷明細。
     // 交易只新增不覆寫（修改一律走刪除後重建），同 id 衝突代表程式錯誤，應直接失敗而非靜默刪資料。
     @Insert(onConflict = OnConflictStrategy.ABORT)

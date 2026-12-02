@@ -193,6 +193,16 @@ class FakeCashFlowRepository(private val store: InMemoryLedgerStore) : CashFlowR
         flow.value = store.cashFlows.values.toList()
     }
 
+    override suspend fun getEarliestDateInGroupOf(id: Long): LocalDate? {
+        val target = store.cashFlows[id] ?: return null
+        val gid = target.groupId
+        return if (gid != null) {
+            store.cashFlows.values.filter { it.groupId == gid }.minOfOrNull { it.date } ?: target.date
+        } else {
+            target.date
+        }
+    }
+
     override suspend fun deleteById(id: Long) {
         store.cashFlows.remove(id)
         flow.value = store.cashFlows.values.toList()
@@ -230,6 +240,22 @@ class FakeTransactionRepository(private val store: InMemoryLedgerStore) : Transa
 
     override suspend fun getByIds(ids: List<Long>): List<Transaction> =
         ids.mapNotNull { store.transactions[it] }
+
+    override suspend fun getEarliestDateForSymbol(stockSymbol: String): LocalDate? {
+        val norm = stockSymbol.trim().uppercase()
+        return store.transactions.values
+            .filter { it.stockSymbol.trim().uppercase() == norm }
+            .minOfOrNull { it.date }
+    }
+
+    override suspend fun getEarliestDate(): LocalDate? =
+        store.transactions.values.minOfOrNull { it.date }
+
+    override suspend fun getSymbolsTradedAfter(afterDate: LocalDate): List<String> =
+        store.transactions.values
+            .filter { it.date.isAfter(afterDate) }
+            .map { it.stockSymbol }
+            .distinct()
 
     override suspend fun insert(transaction: Transaction): Long {
         val id = if (transaction.id == 0L) store.nextTxId++ else transaction.id
@@ -375,6 +401,8 @@ class FakeStockSplitRepository(private val store: InMemoryLedgerStore) : StockSp
             .filter { !it.effectiveDate.isAfter(upToDate) }
             .sortedBy { it.effectiveDate }
 
+    override suspend fun getById(id: Long): StockSplit? = store.splits[id]
+
     override suspend fun upsert(split: StockSplit): Long {
         val id = if (split.id == 0L) store.nextSplitId++ else split.id
         store.splits[id] = split.copy(id = id)
@@ -401,7 +429,26 @@ class FakeDailySnapshotRepository(private val store: InMemoryLedgerStore) : Dail
         flow.value = store.snapshots.values.toList()
     }
 
+    override suspend fun upsertAll(snapshots: List<DailySnapshot>) {
+        snapshots.forEach { store.snapshots[it.date to it.accountId] = it }
+        flow.value = store.snapshots.values.toList()
+    }
+
     override suspend fun getAll(): List<DailySnapshot> = store.snapshots.values.sortedBy { it.date }
+
+    override suspend fun getLatestDate(): LocalDate? = store.snapshots.keys.maxOfOrNull { it.first }
+
+    override suspend fun getDatesInRange(from: LocalDate, to: LocalDate): List<LocalDate> =
+        store.snapshots.keys
+            .map { it.first }
+            .filter { !it.isBefore(from) && !it.isAfter(to) }
+            .distinct()
+            .sorted()
+
+    override suspend fun deleteByAccountBefore(accountId: Long, beforeDate: LocalDate) {
+        store.snapshots.entries.removeAll { it.key.second == accountId && it.key.first.isBefore(beforeDate) }
+        flow.value = store.snapshots.values.toList()
+    }
 
     override suspend fun replaceEstimated(snapshots: List<DailySnapshot>) {
         store.snapshots.entries.removeAll { it.value.isEstimated }
@@ -480,6 +527,11 @@ class FakePledgeRepository(private val store: InMemoryLedgerStore) : PledgeRepos
 
     override suspend fun getAllEvents(): List<PledgeLoanEvent> =
         store.pledgeEvents.values.sortedBy { it.date }
+
+    override suspend fun getEventById(id: Long): PledgeLoanEvent? = store.pledgeEvents[id]
+
+    override suspend fun getEarliestEventDateByLoan(loanId: Long): LocalDate? =
+        store.pledgeEvents.values.filter { it.loanId == loanId }.minOfOrNull { it.date }
 
     override suspend fun getEventsByAccountUpTo(
         accountId: Long,
@@ -597,6 +649,13 @@ class FakeStockPriceHistoryRepository : tw.com.investlife.domain.repository.Stoc
     ): List<tw.com.investlife.domain.model.HistoricalClose> =
         closes.values.filter { it.symbol in symbols && !it.date.isBefore(from) && !it.date.isAfter(to) }
             .sortedWith(compareBy({ it.symbol }, { it.date }))
+
+    override suspend fun getDistinctDatesInRange(from: LocalDate, to: LocalDate): List<LocalDate> =
+        closes.values
+            .map { it.date }
+            .filter { !it.isBefore(from) && !it.isAfter(to) }
+            .distinct()
+            .sorted()
 
     override suspend fun upsertCloses(closes: List<tw.com.investlife.domain.model.HistoricalClose>) {
         closes.forEach { this.closes[it.symbol to it.date] = it }

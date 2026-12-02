@@ -13,6 +13,8 @@ import kotlinx.coroutines.launch
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.repository.AccountRepository
+import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
+import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.ui.navigation.AppDestination
 import tw.com.investlife.util.launchCatching
 import tw.com.investlife.util.toDecimalInputOrNull
@@ -25,24 +27,29 @@ import javax.inject.Inject
 class AccountEditorViewModel private constructor(
     private val targetAccountId: Long,
     private val accountRepository: AccountRepository,
+    private val snapshotInvalidator: SnapshotInvalidator,
 ) : ViewModel() {
 
     @Inject
     constructor(
         savedStateHandle: SavedStateHandle,
         accountRepository: AccountRepository,
+        snapshotInvalidator: SnapshotInvalidator,
     ) : this(
         targetAccountId = savedStateHandle.toRoute<AppDestination.AccountEditor>().accountId,
         accountRepository = accountRepository,
+        snapshotInvalidator = snapshotInvalidator,
     )
 
     internal constructor(
         accountIdForTest: Long,
         accountRepository: AccountRepository,
+        snapshotInvalidator: SnapshotInvalidator = NoOpSnapshotInvalidator,
         isTest: Boolean = true,
     ) : this(
         targetAccountId = accountIdForTest,
         accountRepository = accountRepository,
+        snapshotInvalidator = snapshotInvalidator,
     )
 
     private val _uiState = MutableStateFlow(
@@ -171,6 +178,20 @@ class AccountEditorViewModel private constructor(
                 includeInSummary = current.includeInSummary,
                 sortOrder = existingSortOrder,
             )
+            val existingAccount = if (current.isEditMode) {
+                accountRepository.getAccountById(current.accountId)
+            } else {
+                null
+            }
+            if (existingAccount != null) {
+                val dateOrCapitalChanged = existingAccount.initialDate != account.initialDate ||
+                    existingAccount.initialCapital.compareTo(account.initialCapital) != 0
+                if (dateOrCapitalChanged) {
+                    snapshotInvalidator.markDirty(minOf(existingAccount.initialDate, account.initialDate))
+                }
+            } else if (!current.isEditMode) {
+                snapshotInvalidator.markDirty(account.initialDate)
+            }
             accountRepository.upsertAccount(account)
             initialSnapshot = snapshotOf(current)
             _uiState.update { it.copy(isSaving = false, isSaved = true, isDirty = false) }

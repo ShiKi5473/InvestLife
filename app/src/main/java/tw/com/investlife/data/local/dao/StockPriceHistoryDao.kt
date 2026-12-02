@@ -22,6 +22,9 @@ interface StockPriceHistoryDao {
     @Query("SELECT * FROM stock_price_history ORDER BY symbol ASC, date ASC")
     suspend fun getAllCloses(): List<StockPriceHistoryEntity>
 
+    @Query("SELECT DISTINCT date FROM stock_price_history WHERE date BETWEEN :from AND :to ORDER BY date ASC")
+    suspend fun getDistinctDatesInRange(from: LocalDate, to: LocalDate): List<LocalDate>
+
     /** 收盤價筆數變動時通知（供趨勢圖重新計算） */
     @Query("SELECT COUNT(*) FROM stock_price_history")
     fun observeCloseCount(): Flow<Int>
