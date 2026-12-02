@@ -150,7 +150,7 @@ class TwseClosingSyncService @Inject constructor(
      * 若本地報價目錄尚不足 [minCount] 檔（代表尚未完成首次全市場同步），則抓取上市／上櫃收盤行情寫入快取。
      */
     suspend fun ensureMarketDirectoryPopulated(minCount: Int = 200): Int = syncMutex.withLock {
-        val cachedCount = stockQuoteRepository.observeAllQuotes().first().size
+        val cachedCount = stockQuoteRepository.count()
         if (cachedCount < minCount) {
             syncMarketQuotesDirectoryInternal().upsertedCount
         } else {
@@ -184,8 +184,8 @@ class TwseClosingSyncService @Inject constructor(
         now: ZonedDateTime = ZonedDateTime.now(WorkScheduler.TAIPEI_ZONE),
     ): Int = syncMutex.withLock {
         val nowMillis = now.toInstant().toEpochMilli()
-        val cachedQuotes = stockQuoteRepository.observeAllQuotes().first()
-        val cachedMaxMillis = cachedQuotes.maxOfOrNull { it.updatedAtEpochMillis }?.takeIf { it > 0L }
+        val cachedCount = stockQuoteRepository.count()
+        val cachedMaxMillis = stockQuoteRepository.maxUpdatedAt()?.takeIf { it > 0L }
         if (_refreshState.value.lastUpdatedEpochMillis == null && cachedMaxMillis != null) {
             _refreshState.value = _refreshState.value.copy(lastUpdatedEpochMillis = cachedMaxMillis)
         }
@@ -193,7 +193,7 @@ class TwseClosingSyncService @Inject constructor(
         _refreshState.value = _refreshState.value.copy(isRefreshing = true)
         var shouldResetRefreshing = true
         return@withLock try {
-            if (cachedQuotes.size < 200) {
+            if (cachedCount < 200) {
                 val initOutcome = syncMarketQuotesDirectoryInternal()
                 lastClosingAttemptMillis = nowMillis
                 if (initOutcome.upsertedCount > 0) {
@@ -236,9 +236,7 @@ class TwseClosingSyncService @Inject constructor(
                 count
             } else {
                 val expectedClosingMillis = latestExpectedClosingReleaseEpochMillis(now)
-                val latestCachedAfterInit = stockQuoteRepository.observeAllQuotes()
-                    .first()
-                    .maxOfOrNull { it.updatedAtEpochMillis } ?: 0L
+                val latestCachedAfterInit = stockQuoteRepository.maxUpdatedAt() ?: 0L
                 val isStale = latestCachedAfterInit < expectedClosingMillis
                 val throttleElapsed = nowMillis - lastClosingAttemptMillis >= CLOSING_THROTTLE_MS
 

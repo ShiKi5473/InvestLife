@@ -2,11 +2,20 @@ package tw.com.investlife.domain.usecase
 
 import tw.com.investlife.domain.math.DatedCashFlow
 import tw.com.investlife.domain.math.XirrCalculator
+import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AccountMetrics
+import tw.com.investlife.domain.model.AppPreferences
+import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.FinancialConstants
+import tw.com.investlife.domain.model.InventoryLot
+import tw.com.investlife.domain.model.PledgeLoan
+import tw.com.investlife.domain.model.PledgeLoanEvent
 import tw.com.investlife.domain.model.PledgeLoanEventType
+import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.CashFlowRepository
 import tw.com.investlife.domain.repository.DividendRepository
@@ -19,6 +28,19 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
 import javax.inject.Inject
+
+/**
+ * 單一帳戶計算指標所需的已載入帳本資料（供記憶體內批次計算使用，不查詢資料庫）。
+ */
+data class AccountLedgerData(
+    val cashFlows: List<CashFlow>,
+    val transactions: List<Transaction>,
+    val openLots: List<InventoryLot>,
+    val dividends: List<Dividend>,
+    val splits: List<StockSplit>,
+    val pledgeLoans: List<PledgeLoan> = emptyList(),
+    val pledgeEvents: List<PledgeLoanEvent> = emptyList(),
+)
 
 /**
  * 計算證券帳戶 11 項核心績效指標：
@@ -68,20 +90,50 @@ class CalculateAccountMetricsUseCase @Inject constructor(
     }
 
     private suspend fun calculateForAccount(
-        account: tw.com.investlife.domain.model.Account,
+        account: Account,
         currentPrices: Map<String, BigDecimal>,
         valuationDate: LocalDate,
     ): AccountMetrics {
         val accountId = account.id
-
         val prefs = userPreferencesRepository.getSnapshot()
-        val cashFlows = cashFlowRepository.getByAccountUpTo(accountId, valuationDate)
-        val transactions = transactionRepository.getByAccountUpTo(accountId, valuationDate)
-        val openLots = inventoryLotRepository.getOpenLotsByAccount(accountId, valuationDate)
-        val dividends = dividendRepository.getByAccountUpToPayDate(accountId, valuationDate)
-        val splits = stockSplitRepository.getAllSplitsUpTo(valuationDate)
-        val pledgeLoans = pledgeRepository.getLoansByAccount(accountId)
-        val pledgeEvents = pledgeRepository.getEventsByAccountUpTo(accountId, valuationDate)
+        val data = AccountLedgerData(
+            cashFlows = cashFlowRepository.getByAccountUpTo(accountId, valuationDate),
+            transactions = transactionRepository.getByAccountUpTo(accountId, valuationDate),
+            openLots = inventoryLotRepository.getOpenLotsByAccount(accountId, valuationDate),
+            dividends = dividendRepository.getByAccountUpToPayDate(accountId, valuationDate),
+            splits = stockSplitRepository.getAllSplitsUpTo(valuationDate),
+            pledgeLoans = pledgeRepository.getLoansByAccount(accountId),
+            pledgeEvents = pledgeRepository.getEventsByAccountUpTo(accountId, valuationDate),
+        )
+        return calculate(
+            account = account,
+            data = data,
+            currentPrices = currentPrices,
+            valuationDate = valuationDate,
+            prefs = prefs,
+        )
+    }
+
+    /**
+     * 以已載入的帳本資料純函式計算單一帳戶指標，不進行任何資料庫查詢。
+     */
+    fun calculate(
+        account: Account,
+        data: AccountLedgerData,
+        currentPrices: Map<String, BigDecimal>,
+        valuationDate: LocalDate = LocalDate.now(),
+        prefs: AppPreferences = AppPreferences(),
+    ): AccountMetrics {
+        val cashFlows = data.cashFlows.filter { !it.date.isAfter(valuationDate) }
+        val transactions = data.transactions.filter { !it.date.isAfter(valuationDate) }
+        val openLots = data.openLots.filter { !it.buyDate.isAfter(valuationDate) && it.remainingShares.signum() > 0 }
+        val dividends = data.dividends.filter { !it.payDate.isAfter(valuationDate) }
+        val splits = data.splits.filter { !it.effectiveDate.isAfter(valuationDate) }
+        val pledgeLoans = data.pledgeLoans.filter { it.accountId == account.id }
+        val accountLoanIds = pledgeLoans.map { it.id }.toSet()
+        val pledgeEvents = data.pledgeEvents.filter {
+            it.loanId in accountLoanIds && !it.date.isAfter(valuationDate)
+        }
 
         // 1. 資金異動匯總
         var addCapitalSum = BigDecimal.ZERO
@@ -141,10 +193,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
                 }
             }
         }
-        val accountLoanIds = pledgeLoans.map { it.id }.toSet()
-        val pledgeLoanOutstanding = LiabilityMath.pledgeOutstanding(
-            pledgeEvents.filter { it.loanId in accountLoanIds },
-        )
+        val pledgeLoanOutstanding = LiabilityMath.pledgeOutstanding(pledgeEvents)
         val loanInterestPaid = pledgeInterestAndFees.add(marginInterestPaid)
 
         val cashBalance = account.initialCapital
@@ -293,18 +342,14 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             BigDecimal.ZERO
         }
 
-        // 6. XIRR（牛頓法 + 二分法退回機制）
+        // 6. XIRR（牛頓法 + 二分法退回機制；共用外部現金流口徑，納入不入帳戶現金之質押撥款／還本）
         val xirrFlows = buildList {
-            if (account.initialCapital.signum() != 0) {
-                add(DatedCashFlow(date = account.initialDate, amount = account.initialCapital.negate()))
-            }
-            for (cf in cashFlows) {
-                val signedFlow = when (cf.type) {
-                    CashFlowType.ADD_CAPITAL, CashFlowType.REPLENISH -> cf.amount.negate()
-                    CashFlowType.WITHDRAW_CAPITAL, CashFlowType.WITHDRAW_PROFIT -> cf.amount
-                }
-                add(DatedCashFlow(date = cf.date, amount = signedFlow))
-            }
+            ExternalCashFlowBuilder.buildForAccount(
+                account = account,
+                cashFlows = cashFlows,
+                pledgeEvents = pledgeEvents,
+                accountLoanIds = accountLoanIds,
+            ).forEach { add(it.toDatedCashFlow()) }
             add(DatedCashFlow(date = valuationDate, amount = netAssetValue))
         }
         val annualizedReturnXirrPercent = XirrCalculator.calculateXirrPercent(xirrFlows)

@@ -681,6 +681,19 @@ class FakeStockQuoteRepository(
 
     override fun observeAllQuotes(): Flow<List<StockQuote>> = flow
 
+    override suspend fun count(): Int = quotesMap.size
+
+    override suspend fun maxUpdatedAt(): Long? =
+        quotesMap.values.maxOfOrNull { it.updatedAtEpochMillis }
+
+    override suspend fun getBySymbols(symbols: Collection<String>): List<StockQuote> =
+        symbols.map { it.trim().uppercase() }
+            .distinct()
+            .mapNotNull { quotesMap[it] }
+
+    override suspend fun getSymbolMarkets(): Map<String, String> =
+        quotesMap.mapValues { (_, quote) -> quote.market }
+
     override suspend fun getQuoteBySymbol(symbol: String): StockQuote? =
         quotesMap[symbol.trim().uppercase()]
 

@@ -55,8 +55,12 @@ class PledgeRiskNotifier @Inject constructor(
             val accountsById = accountRepository.getAllAccounts().associateBy { it.id }
             val collateralsByLoan = pledgeRepository.getAllCollaterals().groupBy { it.loanId }
             val eventsByLoan = pledgeRepository.getAllEvents().groupBy { it.loanId }
-            val quotesBySymbol = stockQuoteRepository.observeAllQuotes()
-                .first()
+            val collateralSymbols = activeLoans
+                .flatMap { collateralsByLoan[it.id].orEmpty() }
+                .map { it.stockSymbol.trim().uppercase() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+            val quotesBySymbol = stockQuoteRepository.getBySymbols(collateralSymbols)
                 .associateBy { it.symbol.trim().uppercase() }
             val splits = stockSplitRepository.observeAllSplits().first()
 

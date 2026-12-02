@@ -105,8 +105,7 @@ class HistoricalMarketValueBackfillService @Inject constructor(
         }
 
         val lots = inventoryLotRepository.getAllLots()
-        val marketBySymbol = stockQuoteRepository.observeAllQuotes().first()
-            .associate { HistoricalSnapshotBuilder.normalize(it.symbol) to it.market }
+        val marketBySymbol = stockQuoteRepository.getSymbolMarkets()
 
         // 1. 決定每檔股票需要的月份：第一筆交易月份 → 仍持有則到 endDate，否則到最後一筆交易月份
         val heldNow = lots.filter { it.remainingShares.signum() > 0 }

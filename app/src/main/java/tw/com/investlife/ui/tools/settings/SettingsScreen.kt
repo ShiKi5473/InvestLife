@@ -61,6 +61,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewModelScope
@@ -86,6 +87,8 @@ import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
+import tw.com.investlife.security.BiometricLockManager
+import tw.com.investlife.security.LockAvailability
 import tw.com.investlife.ui.components.InvestLifeTopAppBar
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.SettingSwitchRow
@@ -323,6 +326,10 @@ class SettingsViewModel @Inject constructor(
     fun clearStatusMessage() {
         _statusMessage.value = null
     }
+
+    fun showMessage(message: String) {
+        _statusMessage.value = message
+    }
 }
 
 @Composable
@@ -506,11 +513,60 @@ fun SettingsScreen(
                         checked = prefs.keepScreenOn,
                         onCheckedChange = viewModel::setKeepScreenOn,
                     )
+                    val fragmentActivity = context as? FragmentActivity
+                    val lockManager = remember(fragmentActivity) {
+                        fragmentActivity?.let { BiometricLockManager(it) }
+                    }
+                    val noCredentialMsg = stringResource(R.string.biometric_error_none_enrolled)
+                    val unsupportedMsg = stringResource(R.string.biometric_error_unsupported)
+                    val tempUnavailableMsg = stringResource(R.string.biometric_error_temporarily_unavailable)
+                    val disablePromptSubtitle = stringResource(R.string.biometric_prompt_disable_subtitle)
+                    val disableCancelledMsg = stringResource(R.string.biometric_disable_cancelled)
+                    fun availabilityErrorMessage(availability: LockAvailability): String = when (availability) {
+                        LockAvailability.NoCredentialEnrolled -> noCredentialMsg
+                        LockAvailability.Unsupported -> unsupportedMsg
+                        LockAvailability.TemporarilyUnavailable,
+                        LockAvailability.Available -> tempUnavailableMsg
+                    }
+                    val enableUnavailableNoCred = stringResource(
+                        R.string.biometric_enable_unavailable_format,
+                        noCredentialMsg,
+                    )
+                    val enableUnavailableUnsupported = stringResource(
+                        R.string.biometric_enable_unavailable_format,
+                        unsupportedMsg,
+                    )
+                    val enableUnavailableTemp = stringResource(
+                        R.string.biometric_enable_unavailable_format,
+                        tempUnavailableMsg,
+                    )
                     SettingSwitchRow(
                         title = stringResource(R.string.settings_biometric_title),
                         subtitle = stringResource(R.string.settings_biometric_subtitle),
                         checked = prefs.biometricLockEnabled,
-                        onCheckedChange = viewModel::setBiometricLock,
+                        onCheckedChange = { wantEnabled ->
+                            val manager = lockManager
+                            if (manager == null) {
+                                viewModel.showMessage(tempUnavailableMsg)
+                            } else if (wantEnabled) {
+                                val availability = manager.checkAvailability()
+                                when (availability) {
+                                    LockAvailability.Available -> viewModel.setBiometricLock(true)
+                                    LockAvailability.NoCredentialEnrolled -> viewModel.showMessage(enableUnavailableNoCred)
+                                    LockAvailability.Unsupported -> viewModel.showMessage(enableUnavailableUnsupported)
+                                    LockAvailability.TemporarilyUnavailable -> viewModel.showMessage(enableUnavailableTemp)
+                                }
+                            } else {
+                                val availability = manager.authenticate(
+                                    subtitle = disablePromptSubtitle,
+                                    onSuccess = { viewModel.setBiometricLock(false) },
+                                    onError = { viewModel.showMessage(disableCancelledMsg) },
+                                )
+                                if (availability != LockAvailability.Available) {
+                                    viewModel.showMessage(availabilityErrorMessage(availability))
+                                }
+                            }
+                        },
                     )
                 }
             }

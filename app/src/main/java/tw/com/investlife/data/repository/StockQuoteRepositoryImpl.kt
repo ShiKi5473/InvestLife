@@ -17,6 +17,21 @@ class StockQuoteRepositoryImpl @Inject constructor(
     override fun observeAllQuotes(): Flow<List<StockQuote>> =
         dao.observeAllQuotes().map { list -> list.map { it.toDomain() } }
 
+    override suspend fun count(): Int = dao.count()
+
+    override suspend fun maxUpdatedAt(): Long? = dao.maxUpdatedAt()
+
+    override suspend fun getBySymbols(symbols: Collection<String>): List<StockQuote> {
+        val normalized = symbols.map { it.trim().uppercase() }.filter { it.isNotEmpty() }.distinct()
+        if (normalized.isEmpty()) return emptyList()
+        return normalized.chunked(900).flatMap { chunk ->
+            dao.getBySymbols(chunk).map { it.toDomain() }
+        }
+    }
+
+    override suspend fun getSymbolMarkets(): Map<String, String> =
+        dao.getSymbolMarkets().associate { it.symbol.trim().uppercase() to it.market }
+
     override suspend fun getQuoteBySymbol(symbol: String): StockQuote? =
         dao.getQuoteBySymbol(symbol)?.toDomain()
 

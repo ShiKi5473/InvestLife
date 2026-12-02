@@ -4,13 +4,12 @@ import androidx.compose.runtime.Immutable
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AccountMetrics
 import tw.com.investlife.domain.model.CashFlow
-import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.model.DailySnapshot
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.FinancialConstants
-import tw.com.investlife.domain.model.PledgeLoanEventType
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.TradeLotMatch
+import tw.com.investlife.domain.usecase.ExternalCashFlowBuilder
 import tw.com.investlife.domain.usecase.PledgeLoanStatusSummary
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -391,31 +390,16 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
             return DrawdownResult(null, null, dates.size)
         }
 
-        val externalFlows: List<Triple<Long, LocalDate, BigDecimal>> = buildList {
-            accounts.forEach { account ->
-                if (account.initialCapital.signum() != 0) {
-                    add(Triple(account.id, account.initialDate, account.initialCapital))
-                }
-            }
-            cashFlows.forEach { cf ->
-                val signed = when (cf.type) {
-                    CashFlowType.ADD_CAPITAL, CashFlowType.REPLENISH -> cf.amount
-                    CashFlowType.WITHDRAW_PROFIT, CashFlowType.WITHDRAW_CAPITAL -> cf.amount.negate()
-                }
-                add(Triple(cf.accountId, cf.date, signed))
-            }
-            pledgeSummaries.forEach { summary ->
-                summary.events
-                    .filter { !it.affectsAccountCash }
-                    .forEach { event ->
-                        val signed = when (event.type) {
-                            PledgeLoanEventType.DRAW -> event.amount.negate()
-                            PledgeLoanEventType.REPAY -> event.amount
-                            PledgeLoanEventType.INTEREST, PledgeLoanEventType.FEE -> null
-                        }
-                        if (signed != null) add(Triple(summary.loan.accountId, event.date, signed))
-                    }
-            }
+        val cashFlowsByAccount = cashFlows.groupBy { it.accountId }
+        val pledgeEventsByAccount = pledgeSummaries
+            .groupBy { it.loan.accountId }
+            .mapValues { (_, list) -> list.flatMap { it.events } }
+        val externalFlows = accounts.flatMap { account ->
+            ExternalCashFlowBuilder.buildForAccount(
+                account = account,
+                cashFlows = cashFlowsByAccount[account.id].orEmpty(),
+                pledgeEvents = pledgeEventsByAccount[account.id].orEmpty(),
+            )
         }
 
         var index = BigDecimal.ONE
@@ -430,8 +414,8 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
             val denominator = common.sumOf { nav0.getValue(it) }
             if (denominator.signum() <= 0) continue
             val flow = externalFlows
-                .filter { (accId, date, _) -> accId in common && date.isAfter(d0) && !date.isAfter(d1) }
-                .sumOf { it.third }
+                .filter { it.accountId in common && it.date.isAfter(d0) && !it.date.isAfter(d1) }
+                .sumOf { it.portfolioInflowAmount }
             val numerator = common.sumOf { nav1.getValue(it) }.subtract(flow)
             val growth = numerator.divide(denominator, FinancialConstants.DIVISION_CONTEXT).max(BigDecimal.ZERO)
             index = index.multiply(growth, FinancialConstants.DIVISION_CONTEXT)

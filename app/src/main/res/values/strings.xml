@@ -745,4 +745,16 @@
     <string name="settings_rebuild_done_format">已完成重建 %1$d 天（缺收盤價略過 %2$d 天%3$s）</string>
     <string name="settings_rebuild_today_rewritten_suffix">，已更新今日快照</string>
     <string name="settings_rebuild_failed">重建歷史快照失敗，請稍後再試</string>
+
+    <string name="biometric_prompt_title">InvestLife 安全解鎖</string>
+    <string name="biometric_prompt_subtitle">請使用指紋或系統鎖屏密碼驗證身分</string>
+    <string name="biometric_prompt_disable_subtitle">關閉生物辨識鎖定前，請先驗證身分</string>
+    <string name="biometric_prompt_failed_hint">生物辨識驗證失敗，請再試一次</string>
+    <string name="biometric_error_none_enrolled">裝置未設定螢幕鎖定</string>
+    <string name="biometric_error_temporarily_unavailable">暫時無法驗證</string>
+    <string name="biometric_error_unsupported">此裝置不支援生物辨識或螢幕鎖定驗證</string>
+    <string name="biometric_action_enroll">前往設定螢幕鎖定</string>
+    <string name="biometric_action_retry">重試</string>
+    <string name="biometric_enable_unavailable_format">無法開啟鎖定：%s</string>
+    <string name="biometric_disable_cancelled">需通過驗證才能關閉生物辨識鎖定</string>
 </resources>

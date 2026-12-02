@@ -1,7 +1,9 @@
 package tw.com.investlife
 
+import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,6 +58,9 @@ import kotlinx.coroutines.launch
 import tw.com.investlife.domain.model.ThemeMode
 import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.security.BiometricLockManager
+import tw.com.investlife.security.BiometricLockPolicy
+import tw.com.investlife.security.LockAvailability
+import tw.com.investlife.security.LockGateState
 import tw.com.investlife.ui.components.BrandLogoBadge
 import tw.com.investlife.ui.main.MainAppShell
 import tw.com.investlife.ui.main.MainViewModel
@@ -78,6 +84,7 @@ class MainActivity : FragmentActivity() {
 
     private var isLocked by mutableStateOf(true)
     private var isAuthStateResolved by mutableStateOf(false)
+    private var lockGateState by mutableStateOf<LockGateState>(LockGateState.ReadyToAuthenticate)
     private var lockError by mutableStateOf<String?>(null)
     private var isInRecentsOrPaused by mutableStateOf(false)
     private var backgroundedAtElapsedMillis: Long? = null
@@ -99,19 +106,37 @@ class MainActivity : FragmentActivity() {
         // fail-closed：於非同步讀取偏好設定完成前維持鎖定狀態，避免啟動或重建時閃現帳務內容
         lifecycleScope.launch {
             val prefs = userPreferencesRepository.preferencesFlow.first()
-            if (!prefs.biometricLockEnabled || !biometricLockManager.canAuthenticate()) {
-                isLocked = false
-                lockError = null
-                hasPerformedInitialAuth = true
-                isAuthStateResolved = true
-            } else if (savedInstanceState == null || isLocked) {
-                isLocked = true
-                hasPerformedInitialAuth = true
-                isAuthStateResolved = true
-                requestUnlock()
-            } else {
-                isLocked = false
-                isAuthStateResolved = true
+            val resolvedGate = BiometricLockPolicy.resolveGateState(
+                biometricLockEnabled = prefs.biometricLockEnabled,
+                canAuthenticateStatus = biometricLockManager.canAuthenticateStatus(),
+            )
+            lockGateState = resolvedGate
+            when (resolvedGate) {
+                LockGateState.Unlocked -> {
+                    isLocked = false
+                    lockError = null
+                    hasPerformedInitialAuth = true
+                    isAuthStateResolved = true
+                }
+                LockGateState.ReadyToAuthenticate -> {
+                    if (savedInstanceState == null || isLocked) {
+                        isLocked = true
+                        hasPerformedInitialAuth = true
+                        isAuthStateResolved = true
+                        requestUnlock()
+                    } else {
+                        isLocked = false
+                        isAuthStateResolved = true
+                    }
+                }
+                LockGateState.NeedsEnrollment,
+                LockGateState.TemporarilyUnavailable,
+                LockGateState.Unsupported -> {
+                    isLocked = true
+                    lockError = gateErrorMessage(resolvedGate)
+                    hasPerformedInitialAuth = true
+                    isAuthStateResolved = true
+                }
             }
         }
 
@@ -141,8 +166,10 @@ class MainActivity : FragmentActivity() {
             ) {
                 if (!isAuthStateResolved || isLocked) {
                     BiometricGateOverlay(
+                        gateState = lockGateState,
                         errorMessage = lockError,
-                        onUnlockClick = { if (isAuthStateResolved) requestUnlock() },
+                        onUnlockClick = { if (isAuthStateResolved) recheckAndUnlock() },
+                        onOpenEnrollClick = { openBiometricEnrollment() },
                     )
                 } else {
                     val lifecycleOwner = LocalLifecycleOwner.current
@@ -210,26 +237,84 @@ class MainActivity : FragmentActivity() {
 
         lifecycleScope.launch {
             val prefs = userPreferencesRepository.preferencesFlow.first()
-            if (!prefs.biometricLockEnabled || !biometricLockManager.canAuthenticate()) {
-                isLocked = false
-                lockError = null
-                isAuthStateResolved = true
-                return@launch
-            }
-            isAuthStateResolved = true
-            if (backgroundAt != null) {
-                val elapsed = SystemClock.elapsedRealtime() - backgroundAt
-                if (elapsed >= BACKGROUND_RELOCK_TIMEOUT_MS) {
-                    isLocked = true
+            val resolvedGate = BiometricLockPolicy.resolveGateState(
+                biometricLockEnabled = prefs.biometricLockEnabled,
+                canAuthenticateStatus = biometricLockManager.canAuthenticateStatus(),
+            )
+            lockGateState = resolvedGate
+            when (resolvedGate) {
+                LockGateState.Unlocked -> {
+                    isLocked = false
                     lockError = null
-                    requestUnlock()
+                    isAuthStateResolved = true
+                }
+                LockGateState.ReadyToAuthenticate -> {
+                    isAuthStateResolved = true
+                    val timedOut = backgroundAt != null &&
+                        (SystemClock.elapsedRealtime() - backgroundAt) >= BACKGROUND_RELOCK_TIMEOUT_MS
+                    if (timedOut || isLocked) {
+                        isLocked = true
+                        lockError = null
+                        requestUnlock()
+                    }
+                }
+                LockGateState.NeedsEnrollment,
+                LockGateState.TemporarilyUnavailable,
+                LockGateState.Unsupported -> {
+                    isLocked = true
+                    lockError = gateErrorMessage(resolvedGate)
+                    isAuthStateResolved = true
                 }
             }
         }
     }
 
+    private fun recheckAndUnlock() {
+        lifecycleScope.launch {
+            val prefs = userPreferencesRepository.preferencesFlow.first()
+            val resolvedGate = BiometricLockPolicy.resolveGateState(
+                biometricLockEnabled = prefs.biometricLockEnabled,
+                canAuthenticateStatus = biometricLockManager.canAuthenticateStatus(),
+            )
+            lockGateState = resolvedGate
+            when (resolvedGate) {
+                LockGateState.Unlocked -> {
+                    isLocked = false
+                    lockError = null
+                }
+                LockGateState.ReadyToAuthenticate -> {
+                    lockError = null
+                    requestUnlock()
+                }
+                LockGateState.NeedsEnrollment,
+                LockGateState.TemporarilyUnavailable,
+                LockGateState.Unsupported -> {
+                    isLocked = true
+                    lockError = gateErrorMessage(resolvedGate)
+                }
+            }
+        }
+    }
+
+    private fun openBiometricEnrollment() {
+        val enrollIntent = biometricLockManager.buildEnrollIntent()
+        val fallbackIntent = Intent(Settings.ACTION_SECURITY_SETTINGS)
+        runCatching {
+            startActivity(enrollIntent)
+        }.onFailure {
+            runCatching { startActivity(fallbackIntent) }
+        }
+    }
+
+    private fun gateErrorMessage(gateState: LockGateState): String? = when (gateState) {
+        LockGateState.NeedsEnrollment -> getString(R.string.biometric_error_none_enrolled)
+        LockGateState.TemporarilyUnavailable -> getString(R.string.biometric_error_temporarily_unavailable)
+        LockGateState.Unsupported -> getString(R.string.biometric_error_unsupported)
+        LockGateState.Unlocked, LockGateState.ReadyToAuthenticate -> null
+    }
+
     private fun requestUnlock() {
-        biometricLockManager.authenticate(
+        val availability = biometricLockManager.authenticate(
             onSuccess = {
                 isLocked = false
                 lockError = null
@@ -241,6 +326,15 @@ class MainActivity : FragmentActivity() {
                 lockError = message
             },
         )
+        if (availability != LockAvailability.Available) {
+            val fallbackGate = BiometricLockPolicy.resolveGateState(
+                biometricLockEnabled = true,
+                canAuthenticateStatus = biometricLockManager.canAuthenticateStatus(),
+            )
+            lockGateState = fallbackGate
+            isLocked = true
+            lockError = gateErrorMessage(fallbackGate)
+        }
     }
 
     companion object {
@@ -253,8 +347,10 @@ class MainActivity : FragmentActivity() {
 
 @Composable
 private fun BiometricGateOverlay(
+    gateState: LockGateState,
     errorMessage: String?,
     onUnlockClick: () -> Unit,
+    onOpenEnrollClick: () -> Unit,
 ) {
     val colors = InvestLifeTheme.colors
     Box(
@@ -290,11 +386,39 @@ private fun BiometricGateOverlay(
                 color = if (errorMessage != null) colors.profit else colors.textSecondary,
                 textAlign = TextAlign.Center,
             )
-            Button(
-                onClick = onUnlockClick,
-                shape = RoundedCornerShape(14.dp),
-            ) {
-                Text(stringResource(R.string.main_unlock_button))
+            when (gateState) {
+                LockGateState.NeedsEnrollment -> {
+                    Button(
+                        onClick = onOpenEnrollClick,
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text(stringResource(R.string.biometric_action_enroll))
+                    }
+                    OutlinedButton(
+                        onClick = onUnlockClick,
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text(stringResource(R.string.biometric_action_retry))
+                    }
+                }
+                LockGateState.TemporarilyUnavailable,
+                LockGateState.Unsupported -> {
+                    Button(
+                        onClick = onUnlockClick,
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text(stringResource(R.string.biometric_action_retry))
+                    }
+                }
+                LockGateState.ReadyToAuthenticate,
+                LockGateState.Unlocked -> {
+                    Button(
+                        onClick = onUnlockClick,
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text(stringResource(R.string.main_unlock_button))
+                    }
+                }
             }
         }
     }

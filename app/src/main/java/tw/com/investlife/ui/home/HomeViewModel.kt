@@ -13,13 +13,17 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import tw.com.investlife.data.remote.QuoteRefreshState
 import tw.com.investlife.data.remote.TwseClosingSyncService
 import tw.com.investlife.domain.math.DatedCashFlow
 import tw.com.investlife.domain.math.XirrCalculator
 import tw.com.investlife.domain.model.Account
-import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.CashFlow
+import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.InventoryLot
+import tw.com.investlife.domain.model.PledgeLoan
+import tw.com.investlife.domain.model.PledgeLoanEvent
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.Transaction
@@ -32,9 +36,11 @@ import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
+import tw.com.investlife.domain.usecase.AccountLedgerData
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.domain.usecase.CalculateDividendNhiUseCase
+import tw.com.investlife.domain.usecase.ExternalCashFlowBuilder
 import tw.com.investlife.util.launchCatching
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -44,21 +50,85 @@ import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 
 @HiltViewModel
-class HomeViewModel @Inject constructor(
+class HomeViewModel private constructor(
     private val accountRepository: AccountRepository,
-    private val cashFlowRepository: CashFlowRepository,
-    private val transactionRepository: TransactionRepository,
-    private val inventoryLotRepository: InventoryLotRepository,
-    private val dividendRepository: DividendRepository,
-    private val stockSplitRepository: StockSplitRepository,
-    private val stockQuoteRepository: StockQuoteRepository,
-    private val pledgeRepository: PledgeRepository,
+    cashFlowRepository: CashFlowRepository,
+    transactionRepository: TransactionRepository,
+    inventoryLotRepository: InventoryLotRepository,
+    dividendRepository: DividendRepository,
+    stockSplitRepository: StockSplitRepository,
+    stockQuoteRepository: StockQuoteRepository,
+    pledgeRepository: PledgeRepository,
     private val userPreferencesRepository: UserPreferencesRepository,
     private val calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
     private val applyStockSplitUseCase: ApplyStockSplitUseCase,
     private val calculateDividendNhiUseCase: CalculateDividendNhiUseCase,
-    private val twseClosingSyncService: TwseClosingSyncService,
+    private val twseClosingSyncService: TwseClosingSyncService?,
+    refreshStateFlow: Flow<QuoteRefreshState>,
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        accountRepository: AccountRepository,
+        cashFlowRepository: CashFlowRepository,
+        transactionRepository: TransactionRepository,
+        inventoryLotRepository: InventoryLotRepository,
+        dividendRepository: DividendRepository,
+        stockSplitRepository: StockSplitRepository,
+        stockQuoteRepository: StockQuoteRepository,
+        pledgeRepository: PledgeRepository,
+        userPreferencesRepository: UserPreferencesRepository,
+        calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
+        applyStockSplitUseCase: ApplyStockSplitUseCase,
+        calculateDividendNhiUseCase: CalculateDividendNhiUseCase,
+        twseClosingSyncService: TwseClosingSyncService,
+    ) : this(
+        accountRepository = accountRepository,
+        cashFlowRepository = cashFlowRepository,
+        transactionRepository = transactionRepository,
+        inventoryLotRepository = inventoryLotRepository,
+        dividendRepository = dividendRepository,
+        stockSplitRepository = stockSplitRepository,
+        stockQuoteRepository = stockQuoteRepository,
+        pledgeRepository = pledgeRepository,
+        userPreferencesRepository = userPreferencesRepository,
+        calculateAccountMetricsUseCase = calculateAccountMetricsUseCase,
+        applyStockSplitUseCase = applyStockSplitUseCase,
+        calculateDividendNhiUseCase = calculateDividendNhiUseCase,
+        twseClosingSyncService = twseClosingSyncService,
+        refreshStateFlow = twseClosingSyncService.refreshState,
+    )
+
+    internal constructor(
+        accountRepository: AccountRepository,
+        cashFlowRepository: CashFlowRepository,
+        transactionRepository: TransactionRepository,
+        inventoryLotRepository: InventoryLotRepository,
+        dividendRepository: DividendRepository,
+        stockSplitRepository: StockSplitRepository,
+        stockQuoteRepository: StockQuoteRepository,
+        pledgeRepository: PledgeRepository,
+        userPreferencesRepository: UserPreferencesRepository,
+        calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
+        applyStockSplitUseCase: ApplyStockSplitUseCase,
+        calculateDividendNhiUseCase: CalculateDividendNhiUseCase,
+        refreshStateFlow: Flow<QuoteRefreshState> = MutableStateFlow(QuoteRefreshState()),
+    ) : this(
+        accountRepository = accountRepository,
+        cashFlowRepository = cashFlowRepository,
+        transactionRepository = transactionRepository,
+        inventoryLotRepository = inventoryLotRepository,
+        dividendRepository = dividendRepository,
+        stockSplitRepository = stockSplitRepository,
+        stockQuoteRepository = stockQuoteRepository,
+        pledgeRepository = pledgeRepository,
+        userPreferencesRepository = userPreferencesRepository,
+        calculateAccountMetricsUseCase = calculateAccountMetricsUseCase,
+        applyStockSplitUseCase = applyStockSplitUseCase,
+        calculateDividendNhiUseCase = calculateDividendNhiUseCase,
+        twseClosingSyncService = null,
+        refreshStateFlow = refreshStateFlow,
+    )
 
     private val actionErrorState = MutableStateFlow<String?>(null)
     private val isUserRefreshingState = MutableStateFlow(false)
@@ -67,9 +137,9 @@ class HomeViewModel @Inject constructor(
         combine(
             accountRepository.observeAccounts(),
             cashFlowRepository.observeAll(),
-            transactionRepository.observeRecent(5),
-        ) { accounts, cashFlows, recentTxs ->
-            Triple(accounts, cashFlows, recentTxs)
+            transactionRepository.observeAll(),
+        ) { accounts, cashFlows, transactions ->
+            Triple(accounts, cashFlows, transactions)
         },
         combine(
             inventoryLotRepository.observeAllOpenLots(),
@@ -77,52 +147,73 @@ class HomeViewModel @Inject constructor(
             stockSplitRepository.observeAllSplits(),
             pledgeRepository.observeAllLoans(),
             pledgeRepository.observeAllEvents(),
-        ) { openLots, allDividends, allSplits, _, _ ->
-            Triple(openLots, allDividends, allSplits)
+        ) { openLots, allDividends, allSplits, pledgeLoans, pledgeEvents ->
+            PledgeAndLotBundle(
+                openLots = openLots,
+                allDividends = allDividends,
+                allSplits = allSplits,
+                pledgeLoans = pledgeLoans,
+                pledgeEvents = pledgeEvents,
+            )
         },
     ) { left, right ->
         HomeDataBundle(
             accounts = left.first,
-            recentTxs = left.third,
-            openLots = right.first,
-            allDividends = right.second,
-            allSplits = right.third,
+            allCashFlows = left.second,
+            allTransactions = left.third,
+            openLots = right.openLots,
+            allDividends = right.allDividends,
+            allSplits = right.allSplits,
+            pledgeLoans = right.pledgeLoans,
+            pledgeEvents = right.pledgeEvents,
         )
     }
 
-    val uiState: StateFlow<HomeUiState> = combine(
+    // 第一階段：只依賴帳本、報價與偏好設定，不隨 refreshState.isRefreshing 切換重複計算
+    private val portfolioStateFlow: Flow<HomePortfolioSnapshot> = combine(
         baseDataFlow,
         stockQuoteRepository.observeAllQuotes(),
         userPreferencesRepository.preferencesFlow,
-        twseClosingSyncService.refreshState,
-        combine(actionErrorState, isUserRefreshingState) { err, userRefreshing -> err to userRefreshing },
-    ) { bundle, quotes, prefs, quoteRefresh, (errorMsg, isUserRefreshing) ->
+    ) { bundle, quotes, prefs ->
         val today = LocalDate.now()
         val quoteMap = quotes.associateBy { it.symbol.trim().uppercase() }
         val currentPriceMap = quotes.associate { it.symbol.trim().uppercase() to it.lastPrice }
-        val openLotTxIds = bundle.openLots.map { it.buyTxId }.distinct()
-        val openLotTxsById = if (openLotTxIds.isEmpty()) {
-            emptyMap()
-        } else {
-            transactionRepository.getByIds(openLotTxIds).associateBy { it.id }
-        }
 
-        val accountCards = bundle.accounts.mapNotNull { account ->
-            val metrics = calculateAccountMetricsUseCase.invokeOrNull(
-                accountId = account.id,
+        val cashFlowsByAccount = bundle.allCashFlows.groupBy { it.accountId }
+        val txsByAccount = bundle.allTransactions.groupBy { it.accountId }
+        val txsById = bundle.allTransactions.associateBy { it.id }
+        val lotsByAccount = bundle.openLots.groupBy { it.accountId }
+        val dividendsByAccount = bundle.allDividends.groupBy { it.accountId }
+        val loansByAccount = bundle.pledgeLoans.groupBy { it.accountId }
+        val eventsByLoan = bundle.pledgeEvents.groupBy { it.loanId }
+
+        val accountCards = bundle.accounts.map { account ->
+            val accountLoans = loansByAccount[account.id].orEmpty()
+            val accountEvents = accountLoans.flatMap { eventsByLoan[it.id].orEmpty() }
+            val accountLots = lotsByAccount[account.id].orEmpty()
+            val metrics = calculateAccountMetricsUseCase.calculate(
+                account = account,
+                data = AccountLedgerData(
+                    cashFlows = cashFlowsByAccount[account.id].orEmpty(),
+                    transactions = txsByAccount[account.id].orEmpty(),
+                    openLots = accountLots,
+                    dividends = dividendsByAccount[account.id].orEmpty(),
+                    splits = bundle.allSplits,
+                    pledgeLoans = accountLoans,
+                    pledgeEvents = accountEvents,
+                ),
                 currentPrices = currentPriceMap,
                 valuationDate = today,
-            ) ?: return@mapNotNull null
-            val accountLots = bundle.openLots.filter { it.accountId == account.id }
+                prefs = prefs,
+            )
             val todayPnl = calculateAccountTodayPnl(
                 accountLots = accountLots,
-                openLotTxsById = openLotTxsById,
+                openLotTxsById = txsById,
                 allSplits = bundle.allSplits,
                 quoteMap = quoteMap,
                 asOfDate = today,
                 applyStockSplitUseCase = applyStockSplitUseCase,
             )
-
             AccountCardUiModel(
                 account = account,
                 metrics = metrics,
@@ -164,22 +255,24 @@ class HomeViewModel @Inject constructor(
             BigDecimal.ZERO
         }
 
-        // 彙總所有計入帳戶的現金流求解全體 XIRR
+        // 彙總所有計入帳戶的外部現金流求解全體 XIRR（沿用同一份已載入資料，不查詢 DB）
         val aggregatedXirr = if (includedCards.isNotEmpty() && totalPresentValue > BigDecimal.ZERO) {
             val allFlows = buildList {
                 for (card in includedCards) {
                     val acc = card.account
-                    if (acc.initialCapital.signum() != 0) {
-                        add(DatedCashFlow(acc.initialDate, acc.initialCapital.negate()))
-                    }
-                    val flows = cashFlowRepository.getByAccountUpTo(acc.id, today)
-                    for (cf in flows) {
-                        val signed = when (cf.type) {
-                            CashFlowType.ADD_CAPITAL, CashFlowType.REPLENISH -> cf.amount.negate()
-                            CashFlowType.WITHDRAW_CAPITAL, CashFlowType.WITHDRAW_PROFIT -> cf.amount
-                        }
-                        add(DatedCashFlow(cf.date, signed))
-                    }
+                    val accLoans = loansByAccount[acc.id].orEmpty()
+                    val accLoanIds = accLoans.map { it.id }.toSet()
+                    val accEvents = accLoans
+                        .flatMap { eventsByLoan[it.id].orEmpty() }
+                        .filter { !it.date.isAfter(today) }
+                    val accCashFlows = cashFlowsByAccount[acc.id].orEmpty()
+                        .filter { !it.date.isAfter(today) }
+                    ExternalCashFlowBuilder.buildForAccount(
+                        account = acc,
+                        cashFlows = accCashFlows,
+                        pledgeEvents = accEvents,
+                        accountLoanIds = accLoanIds,
+                    ).forEach { add(it.toDatedCashFlow()) }
                 }
                 add(DatedCashFlow(today, totalPresentValue))
             }
@@ -208,23 +301,25 @@ class HomeViewModel @Inject constructor(
         }
 
         val accountNameMap = bundle.accounts.associate { it.id to it.name }
-        val recentUi = bundle.recentTxs.map { tx ->
-            RecentTransactionUiModel(
-                id = tx.id,
-                accountId = tx.accountId,
-                accountName = accountNameMap[tx.accountId].orEmpty(),
-                stockSymbol = tx.stockSymbol,
-                stockName = tx.stockName,
-                tradeType = tx.tradeType,
-                shares = tx.shares,
-                price = tx.price,
-                netAmount = tx.netAmount,
-                date = tx.date,
-            )
-        }
+        val recentUi = bundle.allTransactions
+            .sortedWith(compareByDescending<Transaction> { it.date }.thenByDescending { it.id })
+            .take(5)
+            .map { tx ->
+                RecentTransactionUiModel(
+                    id = tx.id,
+                    accountId = tx.accountId,
+                    accountName = accountNameMap[tx.accountId].orEmpty(),
+                    stockSymbol = tx.stockSymbol,
+                    stockName = tx.stockName,
+                    tradeType = tx.tradeType,
+                    shares = tx.shares,
+                    price = tx.price,
+                    netAmount = tx.netAmount,
+                    date = tx.date,
+                )
+            }
 
-        HomeUiState(
-            isLoading = false,
+        HomePortfolioSnapshot(
             summary = HomeSummaryUiModel(
                 includedAccountCount = includedCards.size,
                 totalPresentValue = totalPresentValue,
@@ -247,23 +342,41 @@ class HomeViewModel @Inject constructor(
             recentTransactions = recentUi,
             isPrivacyMode = prefs.privacyMaskEnabled,
             themeMode = prefs.themeMode,
+            quoteMaxUpdatedMillis = quotes.maxOfOrNull { it.updatedAtEpochMillis }?.takeIf { it > 0L },
+        )
+    }.flowOn(Dispatchers.Default)
+
+    // 第二階段：僅將輕量的刷新與錯誤狀態合併到畫面狀態，不觸發帳務重算
+    val uiState: StateFlow<HomeUiState> = combine(
+        portfolioStateFlow,
+        refreshStateFlow,
+        actionErrorState,
+        isUserRefreshingState,
+    ) { snapshot, quoteRefresh, errorMsg, isUserRefreshing ->
+        HomeUiState(
+            isLoading = false,
+            summary = snapshot.summary,
+            accounts = snapshot.accounts,
+            monthlyDividend = snapshot.monthlyDividend,
+            recentTransactions = snapshot.recentTransactions,
+            isPrivacyMode = snapshot.isPrivacyMode,
+            themeMode = snapshot.themeMode,
             isRefreshingQuotes = quoteRefresh.isRefreshing,
             isUserRefreshing = isUserRefreshing,
             lastQuoteUpdatedMillis = quoteRefresh.lastUpdatedEpochMillis
-                ?: quotes.maxOfOrNull { it.updatedAtEpochMillis }?.takeIf { it > 0L },
+                ?: snapshot.quoteMaxUpdatedMillis,
             isIntradayQuote = quoteRefresh.isIntradaySource,
             errorMessage = errorMsg,
         )
-    }.flowOn(Dispatchers.Default)
-        .catch { e ->
-            if (e is CancellationException) throw e
-            emit(
-                HomeUiState(
-                    isLoading = false,
-                    errorMessage = e.message ?: "載入首頁資料時發生錯誤",
-                ),
-            )
-        }.stateIn(
+    }.catch { e ->
+        if (e is CancellationException) throw e
+        emit(
+            HomeUiState(
+                isLoading = false,
+                errorMessage = e.message ?: "載入首頁資料時發生錯誤",
+            ),
+        )
+    }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = HomeUiState(),
@@ -306,7 +419,7 @@ class HomeViewModel @Inject constructor(
 
     fun refreshQuotesNow() {
         launchCatching {
-            twseClosingSyncService.refreshQuotesSmartly(force = true)
+            twseClosingSyncService?.refreshQuotesSmartly(force = true)
         }
     }
 
@@ -314,7 +427,7 @@ class HomeViewModel @Inject constructor(
         launchCatching {
             isUserRefreshingState.value = true
             try {
-                twseClosingSyncService.refreshQuotesSmartly(force = true)
+                twseClosingSyncService?.refreshQuotesSmartly(force = true)
             } finally {
                 isUserRefreshingState.value = false
             }
@@ -329,12 +442,33 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    private data class PledgeAndLotBundle(
+        val openLots: List<InventoryLot>,
+        val allDividends: List<Dividend>,
+        val allSplits: List<StockSplit>,
+        val pledgeLoans: List<PledgeLoan>,
+        val pledgeEvents: List<PledgeLoanEvent>,
+    )
+
     private data class HomeDataBundle(
         val accounts: List<Account>,
-        val recentTxs: List<Transaction>,
+        val allCashFlows: List<CashFlow>,
+        val allTransactions: List<Transaction>,
         val openLots: List<InventoryLot>,
-        val allDividends: List<tw.com.investlife.domain.model.Dividend>,
+        val allDividends: List<Dividend>,
         val allSplits: List<StockSplit>,
+        val pledgeLoans: List<PledgeLoan>,
+        val pledgeEvents: List<PledgeLoanEvent>,
+    )
+
+    private data class HomePortfolioSnapshot(
+        val summary: HomeSummaryUiModel,
+        val accounts: List<AccountCardUiModel>,
+        val monthlyDividend: MonthlyDividendEstimateUiModel,
+        val recentTransactions: List<RecentTransactionUiModel>,
+        val isPrivacyMode: Boolean,
+        val themeMode: tw.com.investlife.domain.model.ThemeMode,
+        val quoteMaxUpdatedMillis: Long?,
     )
 
     companion object {
