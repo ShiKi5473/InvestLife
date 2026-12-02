@@ -365,6 +365,7 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
         data class HoldingEval(
             val symbol: String,
             val name: String,
+            val profile: ResolvedAssetProfile,
             val category: AssetCategory,
             val industry: String?,
             val marketValue: BigDecimal,
@@ -384,6 +385,7 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
             HoldingEval(
                 symbol = summary.stockSymbol,
                 name = nameBySymbol[summary.stockSymbol].orEmpty(),
+                profile = profile,
                 category = profile.toAssetCategory(),
                 industry = if (profile.assetType == ResolvedAssetType.STOCK) {
                     profile.industryName ?: "其他個股"
@@ -482,8 +484,24 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
                 .map { Triple(it.symbol, it.name, it.unrealizedPnl) }
             DonutDimension.LOSS -> evals.filter { it.unrealizedPnl < BigDecimal.ZERO }
                 .map { Triple(it.symbol, it.name, it.unrealizedPnl.abs()) }
-            DonutDimension.INDUSTRY -> industryDistribution.filter { it.amount > BigDecimal.ZERO }
-                .map { Triple(it.label, "", it.amount) }
+            DonutDimension.INDUSTRY -> {
+                val sectorRaw = linkedMapOf<String, BigDecimal>()
+                for (e in evals) {
+                    if (e.marketValue.signum() <= 0) continue
+                    if (e.profile.exposureMultiplier.signum() < 0) {
+                        sectorRaw[AssetProfileResolver.INVERSE_HEDGE_SECTOR] =
+                            (sectorRaw[AssetProfileResolver.INVERSE_HEDGE_SECTOR] ?: BigDecimal.ZERO)
+                                .add(e.marketValue)
+                    } else {
+                        AssetProfileResolver.allocateToSectors(e.profile, e.marketValue, sectorRaw)
+                    }
+                }
+                sectorRaw.entries
+                    .mapNotNull { (sector, raw) ->
+                        val rounded = raw.setScale(0, RoundingMode.HALF_UP)
+                        if (rounded.signum() > 0) Triple(sector, "", rounded) else null
+                    }
+            }
         }.sortedByDescending { it.third }
 
         val donutTotal = rawSlices.fold(BigDecimal.ZERO) { acc, item -> acc.add(item.third) }

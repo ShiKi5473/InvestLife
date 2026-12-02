@@ -589,6 +589,62 @@ class PortfolioDiagnosticsUseCaseTest {
         assertEquals(0, BigDecimal("600000").compareTo(report.donutTotal))
     }
 
+    @Test
+    fun holdingsIndustryDonut_includesEtfLookThroughBondInverseAndUnclassified() {
+        val resolver = AssetProfileResolver(
+            metadata = listOf(
+                meta("0050", "元大台灣50", "ETF", etfScope = "BROAD_EQUITY"),
+                meta("00685L", "群益臺灣加權正2", "ETF", etfScope = "OTHER", multiplier = "2", proxySymbol = "0050"),
+                meta("00679B", "元大美債20年", "ETF", etfScope = "BOND"),
+                meta("00632R", "元大台灣50反1", "ETF", etfScope = "OTHER", multiplier = "-1", proxySymbol = "0050"),
+            ),
+            sectorWeights = listOf(
+                EtfSectorWeight("0050", "半導體", BigDecimal("0.60")),
+                EtfSectorWeight("0050", "AI與電子代工", BigDecimal("0.20")),
+                EtfSectorWeight("0050", "金融保險", BigDecimal("0.20")),
+            ),
+        )
+        // 純 ETF 投資組合（無任何個股）：0050(100k) + 00685L(50k) + 00679B(30k) + 00632R(20k) + 00999(40k) = 240k
+        val holdings = listOf(
+            AdjustedHoldingSummary("0050", BigDecimal("1000"), BigDecimal("100"), BigDecimal("100000"), emptyList()),
+            AdjustedHoldingSummary("00685L", BigDecimal("1000"), BigDecimal("50"), BigDecimal("50000"), emptyList()),
+            AdjustedHoldingSummary("00679B", BigDecimal("1000"), BigDecimal("30"), BigDecimal("30000"), emptyList()),
+            AdjustedHoldingSummary("00632R", BigDecimal("1000"), BigDecimal("20"), BigDecimal("20000"), emptyList()),
+            AdjustedHoldingSummary("00999", BigDecimal("1000"), BigDecimal("40"), BigDecimal("40000"), emptyList()),
+        )
+        val quotes = mapOf(
+            "0050" to StockQuote("0050", "元大台灣50", "TSE", BigDecimal("100"), BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO),
+            "00685L" to StockQuote("00685L", "群益臺灣加權正2", "TSE", BigDecimal("50"), BigDecimal("50"), BigDecimal.ZERO, BigDecimal.ZERO),
+            "00679B" to StockQuote("00679B", "元大美債20年", "OTC", BigDecimal("30"), BigDecimal("30"), BigDecimal.ZERO, BigDecimal.ZERO),
+            "00632R" to StockQuote("00632R", "元大台灣50反1", "TSE", BigDecimal("20"), BigDecimal("20"), BigDecimal.ZERO, BigDecimal.ZERO),
+            "00999" to StockQuote("00999", "未知ETF", "TSE", BigDecimal("40"), BigDecimal("40"), BigDecimal.ZERO, BigDecimal.ZERO),
+        )
+        val report = PortfolioAnalyticsCalculator().computeHoldingsAnalytics(
+            holdings = holdings,
+            transactions = emptyList(),
+            matches = emptyList(),
+            snapshots = emptyList(),
+            quotes = quotes,
+            trendScope = HoldingTrendScope.CURRENT_HELD,
+            selectedTrendSymbol = null,
+            trendPeriod = AnalyticsPeriod.MONTH,
+            donutDimension = DonutDimension.INDUSTRY,
+            today = today,
+            profileResolver = resolver,
+        )
+
+        // 個股產業卡片維持空清單（排除 ETF），但圓餅圖「產業」維度應依持股＋ETF 穿透完整拆解
+        assertTrue(report.industryDistribution.isEmpty())
+        assertEquals(0, BigDecimal("240000").compareTo(report.donutTotal))
+        val bySector = report.donutSlices.associate { it.symbol to it.value }
+        assertEquals(0, BigDecimal("90000").compareTo(bySector.getValue("半導體")))
+        assertEquals(0, BigDecimal("30000").compareTo(bySector.getValue("AI與電子代工")))
+        assertEquals(0, BigDecimal("30000").compareTo(bySector.getValue("金融保險")))
+        assertEquals(0, BigDecimal("30000").compareTo(bySector.getValue(AssetProfileResolver.BOND_SECTOR)))
+        assertEquals(0, BigDecimal("20000").compareTo(bySector.getValue(AssetProfileResolver.INVERSE_HEDGE_SECTOR)))
+        assertEquals(0, BigDecimal("40000").compareTo(bySector.getValue(AssetProfileResolver.UNCLASSIFIED_SECTOR)))
+    }
+
     private fun baseResolver() = AssetProfileResolver(
         metadata = listOf(
             meta("2330", "台積電", "STOCK", industryName = "半導體"),

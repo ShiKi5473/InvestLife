@@ -3,6 +3,7 @@ package tw.com.investlife.domain.analytics
 import androidx.compose.runtime.Immutable
 import tw.com.investlife.domain.model.EtfSectorWeight
 import tw.com.investlife.domain.model.EtfTopHolding
+import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.MarketMetadata
 import tw.com.investlife.domain.model.UserMetadataOverride
 import tw.com.investlife.domain.usecase.StockSymbolClassifier
@@ -188,7 +189,53 @@ class AssetProfileResolver(
         const val UNCLASSIFIED_SECTOR = "未分類"
         const val BOND_SECTOR = "債券"
         const val COMMODITY_SECTOR = "商品"
+        const val INVERSE_HEDGE_SECTOR = "反向避險"
+
+        private val RESIDUAL_WEIGHT_EPSILON = BigDecimal("0.0001")
 
         fun normalize(symbol: String): String = symbol.trim().uppercase()
+
+        /**
+         * 依解析後之資產屬性將金額（市值或曝險金額）依成分權重分攤至各產業分類。
+         */
+        fun allocateToSectors(
+            profile: ResolvedAssetProfile,
+            amount: BigDecimal,
+            target: MutableMap<String, BigDecimal>,
+        ) {
+            if (amount.signum() <= 0) return
+            fun add(sector: String, part: BigDecimal) {
+                if (part.signum() > 0) {
+                    target[sector] = (target[sector] ?: BigDecimal.ZERO).add(part)
+                }
+            }
+            if (profile.assetType == ResolvedAssetType.STOCK) {
+                add(profile.industryName ?: UNCLASSIFIED_SECTOR, amount)
+                return
+            }
+            when (profile.etfScope) {
+                EtfScope.BOND -> add(BOND_SECTOR, amount)
+                EtfScope.COMMODITY -> add(COMMODITY_SECTOR, amount)
+                else -> {
+                    val weights = profile.sectorWeights
+                    val weightSum = weights.fold(BigDecimal.ZERO) { acc, w -> acc.add(w.weight) }
+                    if (weights.isEmpty() || weightSum.signum() <= 0) {
+                        add(UNCLASSIFIED_SECTOR, amount)
+                    } else if (weightSum > BigDecimal.ONE) {
+                        weights.forEach { w ->
+                            val share = amount.multiply(w.weight)
+                                .divide(weightSum, FinancialConstants.DIVISION_CONTEXT)
+                            add(w.sector, share)
+                        }
+                    } else {
+                        weights.forEach { w -> add(w.sector, amount.multiply(w.weight)) }
+                        val residual = BigDecimal.ONE.subtract(weightSum)
+                        if (residual > RESIDUAL_WEIGHT_EPSILON) {
+                            add(UNCLASSIFIED_SECTOR, amount.multiply(residual))
+                        }
+                    }
+                }
+            }
+        }
     }
 }

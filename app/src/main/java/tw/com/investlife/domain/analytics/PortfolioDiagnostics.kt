@@ -545,11 +545,6 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
         val sectorRaw = linkedMapOf<String, BigDecimal>()
         var totalLongSectorExposure = BigDecimal.ZERO
         var inverseHedgeRaw = BigDecimal.ZERO
-        fun addSector(sector: String, amount: BigDecimal) {
-            if (amount.signum() > 0) {
-                sectorRaw[sector] = (sectorRaw[sector] ?: BigDecimal.ZERO).add(amount)
-            }
-        }
 
         for (pos in longPositions) {
             val profile = profiles.getValue(pos.symbol)
@@ -561,33 +556,7 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
             } else if (multSign > 0) {
                 val expMv = pos.marketValue.multiply(profile.exposureMultiplier.abs())
                 totalLongSectorExposure = totalLongSectorExposure.add(expMv)
-                if (profile.assetType == ResolvedAssetType.STOCK) {
-                    addSector(profile.industryName ?: AssetProfileResolver.UNCLASSIFIED_SECTOR, expMv)
-                } else {
-                    when (profile.etfScope) {
-                        EtfScope.BOND -> addSector(AssetProfileResolver.BOND_SECTOR, expMv)
-                        EtfScope.COMMODITY -> addSector(AssetProfileResolver.COMMODITY_SECTOR, expMv)
-                        else -> {
-                            val weights = profile.sectorWeights
-                            val weightSum = weights.fold(BigDecimal.ZERO) { acc, w -> acc.add(w.weight) }
-                            if (weights.isEmpty() || weightSum.signum() <= 0) {
-                                addSector(AssetProfileResolver.UNCLASSIFIED_SECTOR, expMv)
-                            } else if (weightSum > BigDecimal.ONE) {
-                                weights.forEach { w ->
-                                    val share = expMv.multiply(w.weight)
-                                        .divide(weightSum, FinancialConstants.DIVISION_CONTEXT)
-                                    addSector(w.sector, share)
-                                }
-                            } else {
-                                weights.forEach { w -> addSector(w.sector, expMv.multiply(w.weight)) }
-                                val residual = BigDecimal.ONE.subtract(weightSum)
-                                if (residual > RESIDUAL_WEIGHT_EPSILON) {
-                                    addSector(AssetProfileResolver.UNCLASSIFIED_SECTOR, expMv.multiply(residual))
-                                }
-                            }
-                        }
-                    }
-                }
+                AssetProfileResolver.allocateToSectors(profile, expMv, sectorRaw)
             }
         }
 
@@ -1017,8 +986,6 @@ class PortfolioDiagnosticsUseCase @Inject constructor() {
 
         /** 重疊權值股實質曝險顯示上限 */
         const val TOP_OVERLAP_COUNT: Int = 3
-
-        private val RESIDUAL_WEIGHT_EPSILON = BigDecimal("0.0001")
 
         /** 壓力測試情境跌幅（%） */
         val STRESS_DROPS_PERCENT: List<BigDecimal> = listOf(
