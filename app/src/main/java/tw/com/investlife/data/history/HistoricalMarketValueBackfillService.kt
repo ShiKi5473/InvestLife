@@ -99,7 +99,7 @@ class HistoricalMarketValueBackfillService @Inject constructor(
         val startDate = transactions.minOf { it.date }
         if (startDate.isAfter(endDate)) return@withLock Outcome(0, 0, null)
 
-        val lots = inventoryLotRepository.observeAllOpenLots().first()
+        val lots = inventoryLotRepository.getAllLots()
         val marketBySymbol = stockQuoteRepository.observeAllQuotes().first()
             .associate { HistoricalSnapshotBuilder.normalize(it.symbol) to it.market }
 

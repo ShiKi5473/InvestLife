@@ -7,6 +7,7 @@ import java.time.LocalDate
 interface InventoryLotRepository {
     fun observeAllOpenLots(): Flow<List<InventoryLot>>
     fun observeOpenLotsByAccount(accountId: Long): Flow<List<InventoryLot>>
+    suspend fun getAllLots(): List<InventoryLot>
     suspend fun getOpenLotsByAccount(accountId: Long, upToDate: LocalDate): List<InventoryLot>
     suspend fun getOpenLotsForSymbol(accountId: Long, stockSymbol: String): List<InventoryLot>
     suspend fun getLotsByIds(ids: List<Long>): List<InventoryLot>

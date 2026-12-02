@@ -59,20 +59,17 @@ class CalculatePledgeStatusUseCase @Inject constructor() {
         asOfDate: LocalDate = LocalDate.now(),
     ): PledgeLoanStatusSummary {
         val eligibleEvents = events.filter { !it.date.isAfter(asOfDate) }
-        var totalDraw = BigDecimal.ZERO
-        var totalRepay = BigDecimal.ZERO
         var totalInterest = BigDecimal.ZERO
         var totalFee = BigDecimal.ZERO
 
         for (event in eligibleEvents) {
             when (event.type) {
-                PledgeLoanEventType.DRAW -> totalDraw = totalDraw.add(event.amount)
-                PledgeLoanEventType.REPAY -> totalRepay = totalRepay.add(event.amount)
                 PledgeLoanEventType.INTEREST -> totalInterest = totalInterest.add(event.amount)
                 PledgeLoanEventType.FEE -> totalFee = totalFee.add(event.amount)
+                PledgeLoanEventType.DRAW, PledgeLoanEventType.REPAY -> Unit
             }
         }
-        val outstandingPrincipal = totalDraw.subtract(totalRepay).max(BigDecimal.ZERO)
+        val outstandingPrincipal = LiabilityMath.pledgeOutstanding(eligibleEvents)
         val cumulativeInterestAndFees = totalInterest.add(totalFee)
 
         val splitsBySymbol = allSplits.groupBy { it.stockSymbol.trim().uppercase() }

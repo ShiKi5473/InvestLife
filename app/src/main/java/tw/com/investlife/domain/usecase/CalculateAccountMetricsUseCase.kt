@@ -127,7 +127,6 @@ class CalculateAccountMetricsUseCase @Inject constructor(
 
         var pledgeCashImpact = BigDecimal.ZERO
         var pledgeInterestAndFees = BigDecimal.ZERO
-        val pledgeEventsByLoan = pledgeEvents.groupBy { it.loanId }
         for (event in pledgeEvents) {
             when (event.type) {
                 PledgeLoanEventType.DRAW -> {
@@ -142,14 +141,10 @@ class CalculateAccountMetricsUseCase @Inject constructor(
                 }
             }
         }
-        val pledgeLoanOutstanding = pledgeLoans.fold(BigDecimal.ZERO) { acc, loan ->
-            val eventsForLoan = pledgeEventsByLoan[loan.id].orEmpty()
-            val draws = eventsForLoan.filter { it.type == PledgeLoanEventType.DRAW }
-                .fold(BigDecimal.ZERO) { sum, e -> sum.add(e.amount) }
-            val repays = eventsForLoan.filter { it.type == PledgeLoanEventType.REPAY }
-                .fold(BigDecimal.ZERO) { sum, e -> sum.add(e.amount) }
-            acc.add(draws.subtract(repays).max(BigDecimal.ZERO))
-        }
+        val accountLoanIds = pledgeLoans.map { it.id }.toSet()
+        val pledgeLoanOutstanding = LiabilityMath.pledgeOutstanding(
+            pledgeEvents.filter { it.loanId in accountLoanIds },
+        )
         val loanInterestPaid = pledgeInterestAndFees.add(marginInterestPaid)
 
         val cashBalance = account.initialCapital
@@ -184,34 +179,24 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             adjustCostWithDividendInventory = false,
         )
 
-        var marginLoanOutstanding = BigDecimal.ZERO
-        for (lot in longLots) {
-            val openTx = txById[lot.buyTxId] ?: continue
-            if (openTx.tradeType == TradeType.BUY_MARGIN &&
-                openTx.leverageAmount > BigDecimal.ZERO &&
-                lot.originalShares > BigDecimal.ZERO
-            ) {
-                val loanLeft = openTx.leverageAmount
-                    .multiply(lot.remainingShares, FinancialConstants.DIVISION_CONTEXT)
-                    .divide(lot.originalShares, 0, RoundingMode.HALF_UP)
-                marginLoanOutstanding = marginLoanOutstanding.add(loanLeft)
-            }
+        val marginLoanOutstanding = longLots.fold(BigDecimal.ZERO) { acc, lot ->
+            acc.add(
+                LiabilityMath.marginLoanLeft(
+                    openTx = txById[lot.buyTxId],
+                    remainingShares = lot.remainingShares,
+                    originalShares = lot.originalShares,
+                ),
+            )
         }
 
-        var shortCollateralReceivable = BigDecimal.ZERO
-        for (lot in shortLots) {
-            val openTx = txById[lot.buyTxId] ?: continue
-            if (openTx.tradeType == TradeType.SELL_SHORT &&
-                openTx.leverageAmount > BigDecimal.ZERO &&
-                lot.originalShares > BigDecimal.ZERO
-            ) {
-                val remainingRatio = lot.remainingShares
-                    .divide(lot.originalShares, FinancialConstants.DIVISION_CONTEXT)
-                val collateral = openTx.leverageAmount.add(openTx.netAmount)
-                    .multiply(remainingRatio, FinancialConstants.DIVISION_CONTEXT)
-                    .setScale(0, RoundingMode.HALF_UP)
-                shortCollateralReceivable = shortCollateralReceivable.add(collateral)
-            }
+        val shortCollateralReceivable = shortLots.fold(BigDecimal.ZERO) { acc, lot ->
+            acc.add(
+                LiabilityMath.shortCollateralLeft(
+                    openTx = txById[lot.buyTxId],
+                    remainingShares = lot.remainingShares,
+                    originalShares = lot.originalShares,
+                ),
+            )
         }
 
         val longCostBasis = longHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.totalCostBasis) }

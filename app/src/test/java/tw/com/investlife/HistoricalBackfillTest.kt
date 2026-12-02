@@ -156,17 +156,102 @@ class HistoricalBackfillTest {
     }
 
     @Test
-    fun builder_accountWithMarginTrades_leavesNavNull() {
-        val marginBuy = tx(id = 3L, type = TradeType.BUY_MARGIN, date = d(4), shares = "100", price = "202", net = "20200")
+    fun builder_accountWithMarginTrades_reconstructsLiabilitiesAndNav() {
+        val marginBuy = Transaction(
+            id = 3L,
+            accountId = 1L,
+            stockSymbol = "00631L",
+            stockName = "",
+            tradeType = TradeType.BUY_MARGIN,
+            shares = BigDecimal("100"),
+            price = BigDecimal("202"),
+            fee = BigDecimal.ZERO,
+            tax = BigDecimal.ZERO,
+            netAmount = BigDecimal("20200"),
+            date = d(4),
+            leverageAmount = BigDecimal("12000"),
+        )
+        val marginLot = InventoryLot(
+            id = 2L,
+            accountId = 1L,
+            stockSymbol = "00631L",
+            buyTxId = 3L,
+            originalShares = BigDecimal("100"),
+            remainingShares = BigDecimal("100"),
+            unitCost = BigDecimal("202"),
+            buyDate = d(4),
+        )
         val snaps = builder.build(
-            ledger = ledger(transactions = listOf(buy, marginBuy)),
+            ledger = HistoricalSnapshotBuilder.AccountLedger(
+                account = account,
+                transactions = listOf(buy, marginBuy),
+                lots = listOf(lot, marginLot),
+                matches = listOf(match),
+                cashFlows = emptyList(),
+                dividends = emptyList(),
+                pledgeLoans = emptyList(),
+                pledgeEvents = emptyList(),
+            ),
             splits = emptyList(),
             closes = closes,
             dates = listOf(d(4)),
         )
-        assertNull(snaps.single().netAssetValue)
-        assertNull(snaps.single().totalLiabilities)
+        // 6/4: 持有 1100 股 × 202 = 222,200；現金 = 100,000 - 200,000 - (20,200 - 12,000) = -108,200；融資負債 = 12,000；淨資產 = 102,000
         assertDecimal("222200", snaps.single().totalMarketValue)
+        assertDecimal("-108200", snaps.single().cashBalance)
+        assertDecimal("12000", snaps.single().totalLiabilities!!)
+        assertDecimal("102000", snaps.single().netAssetValue!!)
+    }
+
+    @Test
+    fun holdingHistory_receivingZeroRemainingLots_doesNotChangeCostOrMarketValue() {
+        val closedBuy = tx(id = 20L, type = TradeType.BUY_CASH, date = d(3), shares = "500", price = "200", net = "100000")
+        val closedSell = tx(id = 21L, type = TradeType.SELL_CASH, date = d(4), shares = "500", price = "202", net = "101000")
+        val zeroLot = InventoryLot(
+            id = 20L,
+            accountId = 1L,
+            stockSymbol = "00631L",
+            buyTxId = 20L,
+            originalShares = BigDecimal("500"),
+            remainingShares = BigDecimal.ZERO,
+            unitCost = BigDecimal("200"),
+            buyDate = d(3),
+        )
+        val closedMatch = TradeLotMatch(
+            closeTxId = 21L,
+            openTxId = 20L,
+            lotId = 20L,
+            accountId = 1L,
+            stockSymbol = "00631L",
+            stockName = "",
+            matchedShares = BigDecimal("500"),
+            openDate = d(3),
+            openUnitCost = BigDecimal("200"),
+            closeDate = d(4),
+            closePrice = BigDecimal("202"),
+            allocatedCostBasis = BigDecimal("100000"),
+            allocatedNetProceeds = BigDecimal("101000"),
+            allocatedFee = BigDecimal.ZERO,
+            allocatedTax = BigDecimal.ZERO,
+            realizedPnl = BigDecimal("1000"),
+        )
+        val withoutZeroLots = tw.com.investlife.domain.analytics.HoldingHistory(
+            transactions = listOf(buy, closedBuy, closedSell),
+            splits = emptyList(),
+            lots = listOf(lot.copy(remainingShares = BigDecimal("1000"))),
+            matches = listOf(closedMatch),
+            closes = closes,
+        ).valuations(listOf(d(3), d(4)))
+
+        val withZeroLots = tw.com.investlife.domain.analytics.HoldingHistory(
+            transactions = listOf(buy, closedBuy, closedSell),
+            splits = emptyList(),
+            lots = listOf(lot.copy(remainingShares = BigDecimal("1000")), zeroLot),
+            matches = listOf(closedMatch),
+            closes = closes,
+        ).valuations(listOf(d(3), d(4)))
+
+        assertEquals(withoutZeroLots, withZeroLots)
     }
 
     @Test

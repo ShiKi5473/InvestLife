@@ -14,6 +14,7 @@ import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
+import tw.com.investlife.domain.usecase.LiabilityMath
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -24,10 +25,18 @@ import javax.inject.Inject
  *
  * - 持股、收盤價與成本：由 [HoldingHistory] 還原（與趨勢圖共用同一套口徑）。
  * - 現金：與 CalculateAccountMetricsUseCase 相同口徑（期初本金、資金異動、交易現金流、質押入帳、已發股利）。
- * - 淨資產：只在帳戶從未使用融資／融券時計算（歷史融資餘額與融券擔保無法可靠還原），否則為 null。
+ * - 負債與淨資產：還原各日質押未償本金、融資未償金額與融券擔保應收，
+ *   與 CalculateAccountMetricsUseCase 相同口徑計算 `totalLiabilities` 與 `netAssetValue`。
+ *   呼叫端須於 [AccountLedger.lots] 傳入該帳戶全部批次（含已平倉剩餘 0 股）。
  * - 任一持有中的股票在當日（含往前 [MAX_CARRY_FORWARD_DAYS] 天）找不到收盤價時，略過該日，不寫入錯誤市值。
  */
 class HistoricalSnapshotBuilder @Inject constructor() {
+
+    private data class LeverageLotState(
+        val lot: InventoryLot,
+        val openTx: Transaction,
+        val preSplitMatches: List<Pair<LocalDate, BigDecimal>>,
+    )
 
     data class AccountLedger(
         val account: Account,
@@ -51,7 +60,27 @@ class HistoricalSnapshotBuilder @Inject constructor() {
         val sortedDates = dates.distinct().sorted().filter { !it.isBefore(account.initialDate) }
         if (sortedDates.isEmpty()) return emptyList()
 
-        val usesLeverage = ledger.transactions.any { it.tradeType in LEVERAGE_TYPES }
+        val txById = ledger.transactions.associateBy { it.id }
+        val validSplitsBySymbol = splits
+            .filter { it.numerator.signum() > 0 && it.denominator.signum() > 0 }
+            .groupBy { normalize(it.stockSymbol) }
+        val matchesByLotId = ledger.matches.groupBy { it.lotId }
+        val leverageLots = ledger.lots.mapNotNull { lot ->
+            val openTx = txById[lot.buyTxId] ?: return@mapNotNull null
+            if ((openTx.tradeType == TradeType.BUY_MARGIN || openTx.tradeType == TradeType.SELL_SHORT) &&
+                openTx.leverageAmount.signum() > 0 &&
+                lot.originalShares.signum() > 0
+            ) {
+                val symbolSplits = validSplitsBySymbol[normalize(lot.stockSymbol)].orEmpty()
+                val preSplitMatches = matchesByLotId[lot.id].orEmpty().map { match ->
+                    match.closeDate to LiabilityMath.matchSharesToPreSplit(lot, match, symbolSplits)
+                }
+                LeverageLotState(lot = lot, openTx = openTx, preSplitMatches = preSplitMatches)
+            } else {
+                null
+            }
+        }
+
         val loanIds = ledger.pledgeLoans.filter { it.accountId == account.id }.map { it.id }.toSet()
         val pledgeEvents = ledger.pledgeEvents.filter { it.loanId in loanIds }
 
@@ -80,11 +109,32 @@ class HistoricalSnapshotBuilder @Inject constructor() {
                 .fold(BigDecimal.ZERO) { acc, v -> acc.add(v.costBasis) }
                 .setScale(0, RoundingMode.HALF_UP)
 
-            // 3. 現金與質押未償本金
+            // 3. 現金、質押／融資負債與融券擔保應收
             val cashBalance = cashBalanceOn(ledger, pledgeEvents, date)
-            val pledgeOutstanding = pledgeOutstandingOn(pledgeEvents, date)
-            val liabilities = if (usesLeverage) null else pledgeOutstanding
-            val netAssetValue = liabilities?.let { cashBalance.add(marketValue).subtract(it) }
+            val pledgeOutstanding = LiabilityMath.pledgeOutstanding(
+                pledgeEvents.filter { !it.date.isAfter(date) },
+            )
+            var marginOutstanding = BigDecimal.ZERO
+            var shortCollateral = BigDecimal.ZERO
+            for (state in leverageLots) {
+                val remaining = LiabilityMath.reconstructRemainingSharesOn(
+                    lot = state.lot,
+                    preSplitMatches = state.preSplitMatches,
+                    asOfDate = date,
+                )
+                if (remaining.signum() <= 0) continue
+                marginOutstanding = marginOutstanding.add(
+                    LiabilityMath.marginLoanLeft(state.openTx, remaining, state.lot.originalShares),
+                )
+                shortCollateral = shortCollateral.add(
+                    LiabilityMath.shortCollateralLeft(state.openTx, remaining, state.lot.originalShares),
+                )
+            }
+            val totalLiabilities = pledgeOutstanding.add(marginOutstanding)
+            val netAssetValue = cashBalance
+                .add(marketValue)
+                .add(shortCollateral)
+                .subtract(totalLiabilities)
 
             DailySnapshot(
                 date = date,
@@ -93,7 +143,7 @@ class HistoricalSnapshotBuilder @Inject constructor() {
                 totalCost = totalCost,
                 cashBalance = cashBalance,
                 netAssetValue = netAssetValue,
-                totalLiabilities = liabilities,
+                totalLiabilities = totalLiabilities,
                 isEstimated = true,
             )
         }
@@ -123,31 +173,9 @@ class HistoricalSnapshotBuilder @Inject constructor() {
         return cash
     }
 
-    private fun pledgeOutstandingOn(pledgeEvents: List<PledgeLoanEvent>, date: LocalDate): BigDecimal =
-        pledgeEvents
-            .filter { !it.date.isAfter(date) }
-            .groupBy { it.loanId }
-            .values
-            .fold(BigDecimal.ZERO) { acc, events ->
-                val draws = events.filter { it.type == PledgeLoanEventType.DRAW }
-                    .fold(BigDecimal.ZERO) { sum, e -> sum.add(e.amount) }
-                val repays = events.filter { it.type == PledgeLoanEventType.REPAY }
-                    .fold(BigDecimal.ZERO) { sum, e -> sum.add(e.amount) }
-                acc.add(draws.subtract(repays).max(BigDecimal.ZERO))
-            }
-
     companion object {
         /** 停牌或無成交時，最多沿用前一筆收盤價的天數 */
         const val MAX_CARRY_FORWARD_DAYS: Long = HoldingHistory.MAX_CARRY_FORWARD_DAYS
-
-        private val LEVERAGE_TYPES = setOf(
-            TradeType.BUY_MARGIN,
-            TradeType.SELL_MARGIN,
-            TradeType.SELL_SHORT,
-            TradeType.BUY_SHORT,
-            TradeType.DAY_TRADE_MARGIN_BUY,
-            TradeType.DAY_TRADE_SHORT_SELL,
-        )
 
         fun normalize(symbol: String): String = HoldingHistory.normalize(symbol)
     }

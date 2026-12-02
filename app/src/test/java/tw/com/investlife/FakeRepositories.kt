@@ -255,6 +255,9 @@ class FakeInventoryLotRepository(private val store: InMemoryLedgerStore) : Inven
             list.filter { it.accountId == accountId && it.remainingShares > BigDecimal.ZERO }
         }
 
+    override suspend fun getAllLots(): List<InventoryLot> = store.lots.values
+        .sortedWith(compareBy<InventoryLot> { it.buyDate }.thenBy { it.customSortOrder }.thenBy { it.id })
+
     override suspend fun getOpenLotsByAccount(
         accountId: Long,
         upToDate: LocalDate,

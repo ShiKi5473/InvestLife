@@ -34,6 +34,9 @@ class InventoryLotRepositoryImpl @Inject constructor(
                 .toList()
         }
 
+    override suspend fun getAllLots(): List<InventoryLot> =
+        dao.getAll().map { it.toDomain() }
+
     override suspend fun getOpenLotsByAccount(
         accountId: Long,
         upToDate: LocalDate,
