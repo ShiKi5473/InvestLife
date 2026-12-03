@@ -10,6 +10,7 @@ import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.LogSeverity
 import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.ResponseFormat
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -24,6 +25,7 @@ import tw.com.investlife.domain.ai.LlmBackendPreference
 import tw.com.investlife.domain.ai.LlmEngineState
 import tw.com.investlife.domain.ai.LlmGenerationRequest
 import tw.com.investlife.domain.ai.LlmGenerationResult
+import tw.com.investlife.domain.ai.LlmResponseFormat
 import tw.com.investlife.domain.ai.OnDeviceLlmEngine
 import tw.com.investlife.util.runSuspendCatching
 import java.io.File
@@ -115,91 +117,27 @@ class LiteRtLmEngine @Inject constructor(
         return try {
             runSuspendCatching {
                 withContext(Dispatchers.IO) {
-                    val thinkingConfig = ThinkingConfig(
-                        enableThinking = request.enableThinking,
-                        thinkingTokenBudget = if (request.enableThinking) -1 else 0,
-                    )
-                    val extraContext = mapOf("enable_thinking" to request.enableThinking)
-                    val conversationConfig = ConversationConfig(
-                        systemInstruction = Contents.of(request.systemPrompt),
-                        samplerConfig = SamplerConfig(
-                            topK = request.topK.coerceAtLeast(1),
-                            topP = request.topP.coerceIn(0.0, 1.0),
-                            temperature = request.temperature.coerceAtLeast(0.0),
-                        ),
-                        extraContext = extraContext,
-                        maxOutputToken = request.maxOutputTokens.coerceAtLeast(16),
-                        thinkingConfig = thinkingConfig,
-                    )
-
-                    val startNano = System.nanoTime()
-                    var firstTokenNano: Long? = null
-                    var streamedPieceCount = 0
-                    val outputBuilder = StringBuilder()
-                    var nativeTtftSec: Double? = null
-                    var nativeDecodeTokens = 0
-                    var nativeDecodeTps = 0.0
-
-                    engine.createConversation(conversationConfig).use { conversation ->
-                        conversation.sendMessageAsync(
-                            Message.user(request.userPrompt),
-                            extraContext = extraContext,
-                            thinkingConfig = thinkingConfig,
-                        ).collect { message ->
-                            val chunkText = extractText(message)
-                            if (chunkText.isNotEmpty()) {
-                                if (firstTokenNano == null) {
-                                    firstTokenNano = System.nanoTime()
-                                }
-                                streamedPieceCount++
-                                outputBuilder.append(chunkText)
-                            }
+                    val useConstrainedJson = request.responseFormat == LlmResponseFormat.JSON &&
+                        !request.jsonSchema.isNullOrBlank()
+                    if (useConstrainedJson) {
+                        val constrainedAttempt = runCatching {
+                            runSingleConversation(
+                                engine = engine,
+                                backendName = backendName,
+                                request = request,
+                                useConstrainedJson = true,
+                            )
                         }
-
-                        runCatching { conversation.getBenchmarkInfo() }.getOrNull()?.let { info ->
-                            if (info.timeToFirstTokenInSecond > 0.0) {
-                                nativeTtftSec = info.timeToFirstTokenInSecond
-                            }
-                            if (info.lastDecodeTokenCount > 0) {
-                                nativeDecodeTokens = info.lastDecodeTokenCount
-                            }
-                            if (info.lastDecodeTokensPerSecond > 0.0) {
-                                nativeDecodeTps = info.lastDecodeTokensPerSecond
-                            }
+                        val constrainedResult = constrainedAttempt.getOrNull()
+                        if (constrainedResult != null && constrainedResult.text.isNotBlank()) {
+                            return@withContext constrainedResult
                         }
                     }
-
-                    val endNano = System.nanoTime()
-                    val totalLatencyMillis = ((endNano - startNano) / NANOS_PER_MILLI).coerceAtLeast(1L)
-                    val measuredTtftMillis = firstTokenNano?.let { ((it - startNano) / NANOS_PER_MILLI).coerceAtLeast(1L) }
-                        ?: totalLatencyMillis
-                    val ttftMillis = nativeTtftSec?.let {
-                        BigDecimal.valueOf(it).multiply(MILLIS_PER_SECOND).setScale(0, RoundingMode.HALF_UP).toLong()
-                    } ?: measuredTtftMillis
-
-                    val finalText = outputBuilder.toString().trim()
-                    val estimatedTokens = if (nativeDecodeTokens > 0) {
-                        nativeDecodeTokens
-                    } else {
-                        streamedPieceCount.coerceAtLeast(estimateTokenCount(finalText))
-                    }
-
-                    val tps = if (nativeDecodeTps > 0.0) {
-                        BigDecimal.valueOf(nativeDecodeTps).setScale(2, RoundingMode.HALF_UP)
-                    } else {
-                        val decodeMillis = (totalLatencyMillis - ttftMillis).coerceAtLeast(1L)
-                        BigDecimal(estimatedTokens)
-                            .multiply(MILLIS_PER_SECOND)
-                            .divide(BigDecimal(decodeMillis), 2, RoundingMode.HALF_UP)
-                    }
-
-                    LlmGenerationResult(
-                        text = finalText,
-                        ttftMillis = ttftMillis,
-                        totalLatencyMillis = totalLatencyMillis,
-                        estimatedOutputTokens = estimatedTokens,
-                        tokensPerSecond = tps,
-                        activeBackend = backendName,
+                    runSingleConversation(
+                        engine = engine,
+                        backendName = backendName,
+                        request = request,
+                        useConstrainedJson = false,
                     )
                 }
             }
@@ -212,6 +150,108 @@ class LiteRtLmEngine @Inject constructor(
                 )
             }
         }
+    }
+
+    @OptIn(ExperimentalApi::class)
+    private suspend fun runSingleConversation(
+        engine: Engine,
+        backendName: String,
+        request: LlmGenerationRequest,
+        useConstrainedJson: Boolean,
+    ): LlmGenerationResult {
+        val thinkingConfig = ThinkingConfig(
+            enableThinking = request.enableThinking,
+            thinkingTokenBudget = if (request.enableThinking) -1 else 0,
+        )
+        val extraContext = mapOf("enable_thinking" to request.enableThinking)
+        val conversationConfig = ConversationConfig(
+            systemInstruction = Contents.of(request.systemPrompt),
+            samplerConfig = SamplerConfig(
+                topK = request.topK.coerceAtLeast(1),
+                topP = request.topP.coerceIn(0.0, 1.0),
+                temperature = request.temperature.coerceAtLeast(0.0),
+            ),
+            extraContext = extraContext,
+            maxOutputToken = request.maxOutputTokens.coerceAtLeast(16),
+            thinkingConfig = thinkingConfig,
+            enableResponseFormat = useConstrainedJson,
+        )
+        val responseFormat = if (useConstrainedJson) {
+            ResponseFormat.json(request.jsonSchema!!)
+        } else {
+            null
+        }
+
+        val startNano = System.nanoTime()
+        var firstTokenNano: Long? = null
+        var streamedPieceCount = 0
+        val outputBuilder = StringBuilder()
+        var nativeTtftSec: Double? = null
+        var nativeDecodeTokens = 0
+        var nativeDecodeTps = 0.0
+
+        engine.createConversation(conversationConfig).use { conversation ->
+            conversation.sendMessageAsync(
+                Message.user(request.userPrompt),
+                extraContext = extraContext,
+                thinkingConfig = thinkingConfig,
+                responseFormat = responseFormat,
+            ).collect { message ->
+                val chunkText = extractText(message)
+                if (chunkText.isNotEmpty()) {
+                    if (firstTokenNano == null) {
+                        firstTokenNano = System.nanoTime()
+                    }
+                    streamedPieceCount++
+                    outputBuilder.append(chunkText)
+                }
+            }
+
+            runCatching { conversation.getBenchmarkInfo() }.getOrNull()?.let { info ->
+                if (info.timeToFirstTokenInSecond > 0.0) {
+                    nativeTtftSec = info.timeToFirstTokenInSecond
+                }
+                if (info.lastDecodeTokenCount > 0) {
+                    nativeDecodeTokens = info.lastDecodeTokenCount
+                }
+                if (info.lastDecodeTokensPerSecond > 0.0) {
+                    nativeDecodeTps = info.lastDecodeTokensPerSecond
+                }
+            }
+        }
+
+        val endNano = System.nanoTime()
+        val totalLatencyMillis = ((endNano - startNano) / NANOS_PER_MILLI).coerceAtLeast(1L)
+        val measuredTtftMillis = firstTokenNano?.let { ((it - startNano) / NANOS_PER_MILLI).coerceAtLeast(1L) }
+            ?: totalLatencyMillis
+        val ttftMillis = nativeTtftSec?.let {
+            BigDecimal.valueOf(it).multiply(MILLIS_PER_SECOND).setScale(0, RoundingMode.HALF_UP).toLong()
+        } ?: measuredTtftMillis
+
+        val finalText = outputBuilder.toString().trim()
+        val estimatedTokens = if (nativeDecodeTokens > 0) {
+            nativeDecodeTokens
+        } else {
+            streamedPieceCount.coerceAtLeast(estimateTokenCount(finalText))
+        }
+
+        val tps = if (nativeDecodeTps > 0.0) {
+            BigDecimal.valueOf(nativeDecodeTps).setScale(2, RoundingMode.HALF_UP)
+        } else {
+            val decodeMillis = (totalLatencyMillis - ttftMillis).coerceAtLeast(1L)
+            BigDecimal(estimatedTokens)
+                .multiply(MILLIS_PER_SECOND)
+                .divide(BigDecimal(decodeMillis), 2, RoundingMode.HALF_UP)
+        }
+
+        return LlmGenerationResult(
+            text = finalText,
+            ttftMillis = ttftMillis,
+            totalLatencyMillis = totalLatencyMillis,
+            estimatedOutputTokens = estimatedTokens,
+            tokensPerSecond = tps,
+            activeBackend = backendName,
+        )
     }
 
     override suspend fun unload() {

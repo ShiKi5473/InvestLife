@@ -34,6 +34,7 @@ data class LlmBenchmarkCaseOutcome(
     val ttftMillis: Long,
     val tokensPerSecond: BigDecimal,
     val errorReason: String? = null,
+    val rawOutputPreview: String? = null,
 )
 
 /**

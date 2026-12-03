@@ -54,6 +54,7 @@ data class LlmGenerationRequest(
     val systemPrompt: String,
     val userPrompt: String,
     val responseFormat: LlmResponseFormat = LlmResponseFormat.JSON,
+    val jsonSchema: String? = null,
     val enableThinking: Boolean = false,
     val temperature: Double = 0.0,
     val topK: Int = 1,

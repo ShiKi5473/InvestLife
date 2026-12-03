@@ -1,10 +1,12 @@
 package tw.com.investlife
 
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tw.com.investlife.domain.ai.LlmLedgerDraftMapper
 import tw.com.investlife.domain.ai.LlmLedgerMapResult
+import tw.com.investlife.domain.ai.LlmLedgerPromptBuilder
 import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.model.LedgerDraft
 import tw.com.investlife.domain.model.TradeType
@@ -176,5 +178,16 @@ class LlmLedgerDraftMapperTest {
 
         val badJson = LlmLedgerDraftMapper.mapAndVerify("abc", "這不是JSON")
         assertTrue(badJson is LlmLedgerMapResult.ParseError)
+    }
+
+    @Test
+    fun promptBuilder_includesWeekdayTableAndValidJsonSchema() {
+        val prompt = LlmLedgerPromptBuilder.buildLedgerSystemPrompt(LocalDate.of(2026, 12, 2))
+        assertTrue(prompt.contains("星期三"))
+        assertTrue(prompt.contains("這禮拜一=2026-11-30"))
+        assertTrue(prompt.contains("上週五=2026-11-27"))
+
+        val parsedSchema = Json.parseToJsonElement(LlmLedgerPromptBuilder.LEDGER_RESPONSE_JSON_SCHEMA)
+        assertTrue(parsedSchema.toString().contains("DAY_TRADE_BUY_FIRST"))
     }
 }

@@ -1039,4 +1039,6 @@
     <string name="settings_ai_benchmark_memory_format">4. 記憶體峰值 PSS：%1$s MB（門檻 ≤ 4096 MB）[%2$s]</string>
     <string name="settings_ai_gate_pass">PASS</string>
     <string name="settings_ai_gate_fail">FAIL</string>
+    <string name="settings_ai_benchmark_failed_cases_title">未通過題目明細：</string>
+    <string name="settings_ai_benchmark_failed_case_format">• [%1$s] %2$s\n  輸出：%3$s</string>
 </resources>

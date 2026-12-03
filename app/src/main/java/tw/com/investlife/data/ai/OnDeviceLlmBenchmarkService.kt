@@ -94,6 +94,7 @@ class OnDeviceLlmBenchmarkService internal constructor(
                     candidateCatalogHint = CANDIDATE_CATALOG_HINT,
                 ),
                 responseFormat = LlmResponseFormat.JSON,
+                jsonSchema = LlmLedgerPromptBuilder.LEDGER_RESPONSE_JSON_SCHEMA,
                 enableThinking = false,
                 temperature = 0.0,
                 topK = 1,
@@ -122,6 +123,7 @@ class OnDeviceLlmBenchmarkService internal constructor(
                         candidateCatalogHint = CANDIDATE_CATALOG_HINT,
                     ),
                     responseFormat = LlmResponseFormat.JSON,
+                    jsonSchema = LlmLedgerPromptBuilder.LEDGER_RESPONSE_JSON_SCHEMA,
                     enableThinking = false,
                     temperature = 0.0,
                     topK = 1,
@@ -144,6 +146,7 @@ class OnDeviceLlmBenchmarkService internal constructor(
                 ttftMillis = genResult.ttftMillis,
                 tokensPerSecond = genResult.tokensPerSecond,
                 errorReason = mismatchReason,
+                rawOutputPreview = genResult.text.replace('\n', ' ').take(160),
             )
         }
 

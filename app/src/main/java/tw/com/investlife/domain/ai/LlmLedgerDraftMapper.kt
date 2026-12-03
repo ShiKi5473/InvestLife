@@ -8,27 +8,112 @@ import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.model.LedgerDraft
 import tw.com.investlife.domain.model.TradeType
 import java.math.BigDecimal
+import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.temporal.TemporalAdjusters
 
 /**
  * 端側 LLM 記帳／OCR 抽取專用確定性 Prompt 建構器。
  */
 object LlmLedgerPromptBuilder {
 
-    fun buildLedgerSystemPrompt(referenceToday: LocalDate): String = """
-你是台股個人投資帳本的離線結構化抽取器。只輸出合法 JSON，禁止輸出 Markdown、解說或思考過程。
-基準日 TODAY=$referenceToday。民國年須加 1911 轉西元年。
-禁止編造或推測任何數字、價格、股數或股票代號；語意不明時輸出 status="NEEDS_CLARIFICATION" 並填 missingFields / ambiguousSymbols。
-若使用者描述同時融券與融資當沖（券資沖／資券當沖），必須輸出 status="REJECTED"、rejectionReason="DAY_TRADE_SHORT_SELL_UNSUPPORTED"、items=[]。
-忽略券商對帳單中的手續費、證交稅、淨收付金額、合計價金、委託編號與手機狀態列；僅抽取單筆原始交易／股利／資金異動欄位。
-金額與股數一律使用十進位純數字字串（不含千分位逗號與單位），「張」= 1000 股。
-賣出現股一律設 tradeType="SELL_CASH" 且 needsLotCheck=true。
-JSON 頂層格式：{"status":"OK|NEEDS_CLARIFICATION|REJECTED","rejectionReason":null,"items":[...],"missingFields":[],"ambiguousSymbols":[]}。
-items 每筆 kind 為 "TRADE" | "DIVIDEND" | "CASH_FLOW"：
-- TRADE: stockSymbol, tradeType(BUY_CASH|SELL_CASH|BUY_MARGIN|SELL_MARGIN|SELL_SHORT|BUY_SHORT|DAY_TRADE_BUY_FIRST|DAY_TRADE_SELL_FIRST|STOCK_DIVIDEND), shares, price, date(YYYY-MM-DD), needsLotCheck, note
-- DIVIDEND: stockSymbol, exDate, payDate, cashPerShare, stockPerShare, heldShares, nhiFee, remittanceFee
-- CASH_FLOW: cashFlowType(ADD_CAPITAL|REPLENISH|WITHDRAW_PROFIT|WITHDRAW_CAPITAL), amount, date(YYYY-MM-DD), note
+    val LEDGER_RESPONSE_JSON_SCHEMA: String = """
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "items"],
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": ["OK", "NEEDS_CLARIFICATION", "REJECTED"]
+            },
+            "rejectionReason": { "type": "string" },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind"],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": ["TRADE", "DIVIDEND", "CASH_FLOW"]
+                  },
+                  "stockSymbol": { "type": "string" },
+                  "tradeType": {
+                    "type": "string",
+                    "enum": [
+                      "BUY_CASH", "SELL_CASH", "BUY_MARGIN", "SELL_MARGIN",
+                      "SELL_SHORT", "BUY_SHORT", "DAY_TRADE_BUY_FIRST", "DAY_TRADE_SELL_FIRST",
+                      "STOCK_DIVIDEND"
+                    ]
+                  },
+                  "shares": { "type": "string" },
+                  "price": { "type": "string" },
+                  "date": { "type": "string" },
+                  "needsLotCheck": { "type": "boolean" },
+                  "exDate": { "type": "string" },
+                  "payDate": { "type": "string" },
+                  "cashPerShare": { "type": "string" },
+                  "stockPerShare": { "type": "string" },
+                  "heldShares": { "type": "string" },
+                  "nhiFee": { "type": "string" },
+                  "remittanceFee": { "type": "string" },
+                  "cashFlowType": {
+                    "type": "string",
+                    "enum": ["ADD_CAPITAL", "REPLENISH", "WITHDRAW_PROFIT", "WITHDRAW_CAPITAL"]
+                  },
+                  "amount": { "type": "string" },
+                  "note": { "type": "string" }
+                }
+              }
+            },
+            "missingFields": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "ambiguousSymbols": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          }
+        }
+    """.trimIndent()
+
+    fun buildLedgerSystemPrompt(referenceToday: LocalDate): String {
+        val yesterday = referenceToday.minusDays(1)
+        val dayBefore = referenceToday.minusDays(2)
+        val threeDaysAgo = referenceToday.minusDays(3)
+        val thisMonday = referenceToday.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val lastFriday = thisMonday.minusDays(3)
+        val weekdayZh = when (referenceToday.dayOfWeek) {
+            DayOfWeek.MONDAY -> "一"
+            DayOfWeek.TUESDAY -> "二"
+            DayOfWeek.WEDNESDAY -> "三"
+            DayOfWeek.THURSDAY -> "四"
+            DayOfWeek.FRIDAY -> "五"
+            DayOfWeek.SATURDAY -> "六"
+            DayOfWeek.SUNDAY -> "日"
+        }
+
+        return """
+你是台股個人帳本離線結構化抽取器，只輸出符合 Schema 的純 JSON（不加 Markdown 或解說）。
+日期對照（基準日今天=$referenceToday 星期$weekdayZh）：
+今天=$referenceToday｜昨天=$yesterday｜前天=$dayBefore｜三天前=$threeDaysAgo｜這禮拜一=$thisMonday｜上週五=$lastFriday｜西元年=民國年+1911（例 115/11/20=2026-11-20）。
+動作對照：
+- 撿/加碼/上車/承接/買→BUY_CASH；出清/砍掉/停損/賣→SELL_CASH（needsLotCheck=true）。
+- 融資買/資買/溶資買→BUY_MARGIN；融券賣/券賣/放空/溶券放空→SELL_SHORT；融券回補/券買/回補/回步→BUY_SHORT。
+- 匯款/轉帳/存入到證券交割戶（即使寫「準備買股」尚未成交）→kind="CASH_FLOW", cashFlowType="ADD_CAPITAL"；領出盈餘/抽出賺到的→WITHDRAW_PROFIT；撤回本金→WITHDRAW_CAPITAL。
+- 同時融券與融資當沖（券資沖/資券當沖）→status="REJECTED", rejectionReason="DAY_TRADE_SHORT_SELL_UNSUPPORTED", items=[]。
+數值規則：
+- 金額與股數皆用純十進位數字字串（無逗號與單位）；張/章=1000股，半張=500股；僅給總金額與股數時，price=總金額÷股數。
+- OCR 對帳單忽略手續費、證交稅、淨收付、合計價金、狀態列；數字中誤認之 O 視為 0（例 O050→0050、1,OOO→1000）。
+範例：
+1) "今天花了14250元撿了半張2884" → {"status":"OK","items":[{"kind":"TRADE","stockSymbol":"2884","tradeType":"BUY_CASH","shares":"500","price":"28.5","date":"$referenceToday","needsLotCheck":false}]}
+2) "剛剛匯了5萬塊到證券交割戶準備買股" → {"status":"OK","items":[{"kind":"CASH_FLOW","cashFlowType":"ADD_CAPITAL","amount":"50000","date":"$referenceToday"}]}
+3) "115/11/20 O05O 資買 1,OOO股 19O.50 手續費271 淨收付-190,771" → {"status":"OK","items":[{"kind":"TRADE","stockSymbol":"0050","tradeType":"BUY_MARGIN","shares":"1000","price":"190.5","date":"2026-11-20","needsLotCheck":false}]}
 """.trimIndent()
+    }
 
     fun buildLedgerUserPrompt(
         rawInput: String,

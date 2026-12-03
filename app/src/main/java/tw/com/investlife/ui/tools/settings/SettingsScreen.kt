@@ -1293,6 +1293,26 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textPrimary,
                         )
+                        val failedCases = report.outcomes.filterNot { it.passed }
+                        if (failedCases.isNotEmpty()) {
+                            Text(
+                                text = stringResource(R.string.settings_ai_benchmark_failed_cases_title),
+                                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                color = colors.warning,
+                            )
+                            failedCases.forEach { item ->
+                                Text(
+                                    text = stringResource(
+                                        R.string.settings_ai_benchmark_failed_case_format,
+                                        item.caseId,
+                                        item.errorReason ?: "未通過",
+                                        item.rawOutputPreview ?: "-",
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary,
+                                )
+                            }
+                        }
                     }
 
                     OutlinedButton(
