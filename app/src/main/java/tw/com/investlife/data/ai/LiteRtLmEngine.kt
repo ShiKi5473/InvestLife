@@ -15,6 +15,7 @@ import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -252,11 +253,20 @@ class LiteRtLmEngine @Inject constructor(
     }
 
     override suspend fun unload() {
-        mutex.withLock {
-            withContext(Dispatchers.IO) {
-                closeEngineLocked()
+        withContext(NonCancellable) {
+            mutex.withLock {
+                val engineToClose = activeEngine
+                activeEngine = null
+                activeModelName = null
+                activeModelPath = null
+                activeBackendName = ""
+                _state.value = LlmEngineState.Unloaded
+                if (engineToClose != null) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { engineToClose.close() }
+                    }
+                }
             }
-            _state.value = LlmEngineState.Unloaded
         }
     }
 

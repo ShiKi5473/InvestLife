@@ -8,8 +8,11 @@ import android.os.Bundle
 import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import tw.com.investlife.domain.ai.LlmEngineState
 import tw.com.investlife.domain.ai.OnDeviceLlmEngine
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Singleton
@@ -37,6 +40,20 @@ class OnDeviceLlmLifecycleManager(
     private var backgroundedAtElapsedMs: Long? = null
     private val startedActivities = AtomicInteger(0)
 
+    private fun hasActiveOrPendingModel(): Boolean =
+        engine.isLoaded() ||
+            engine.state.value is LlmEngineState.Ready ||
+            engine.state.value is LlmEngineState.Loading ||
+            engine.state.value is LlmEngineState.Running
+
+    private fun triggerUnloadAsync() {
+        scope.launch {
+            withContext(NonCancellable) {
+                engine.unload()
+            }
+        }
+    }
+
     fun onAppForegrounded() {
         var shouldUnloadNow = false
         synchronized(lock) {
@@ -46,15 +63,13 @@ class OnDeviceLlmLifecycleManager(
             backgroundedAtElapsedMs = null
             if (bgAt != null) {
                 val elapsed = (clockElapsedMillis() - bgAt).coerceAtLeast(0L)
-                if (elapsed >= unloadDelayMillis && engine.isLoaded()) {
+                if (elapsed >= unloadDelayMillis && hasActiveOrPendingModel()) {
                     shouldUnloadNow = true
                 }
             }
         }
         if (shouldUnloadNow) {
-            scope.launch {
-                engine.unload()
-            }
+            triggerUnloadAsync()
         }
     }
 
@@ -62,18 +77,28 @@ class OnDeviceLlmLifecycleManager(
         synchronized(lock) {
             pendingUnloadJob?.cancel()
             pendingUnloadJob = null
-            if (!engine.isLoaded()) {
+            if (!hasActiveOrPendingModel()) {
                 backgroundedAtElapsedMs = null
                 return
             }
             backgroundedAtElapsedMs = clockElapsedMillis()
-            pendingUnloadJob = scope.launch {
+            var scheduledJob: Job? = null
+            scheduledJob = scope.launch {
                 delay(unloadDelayMillis)
-                synchronized(lock) {
-                    backgroundedAtElapsedMs = null
+                val shouldTrigger = synchronized(lock) {
+                    if (pendingUnloadJob === scheduledJob) {
+                        pendingUnloadJob = null
+                        backgroundedAtElapsedMs = null
+                        true
+                    } else {
+                        false
+                    }
                 }
-                engine.unload()
+                if (shouldTrigger) {
+                    triggerUnloadAsync()
+                }
             }
+            pendingUnloadJob = scheduledJob
         }
     }
 
@@ -84,14 +109,12 @@ class OnDeviceLlmLifecycleManager(
             pendingUnloadJob?.cancel()
             pendingUnloadJob = null
             backgroundedAtElapsedMs = null
-            if (engine.isLoaded()) {
+            if (hasActiveOrPendingModel()) {
                 shouldUnloadNow = true
             }
         }
         if (shouldUnloadNow) {
-            scope.launch {
-                engine.unload()
-            }
+            triggerUnloadAsync()
         }
     }
 

@@ -2,6 +2,7 @@ package tw.com.investlife
 
 import android.content.ComponentCallbacks2
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -24,7 +25,9 @@ import java.math.BigDecimal
 @OptIn(ExperimentalCoroutinesApi::class)
 class OnDeviceLlmLifecycleManagerTest {
 
-    private class FakeLlmEngine : OnDeviceLlmEngine {
+    private class FakeLlmEngine(
+        private val unloadDelayMs: Long = 0L,
+    ) : OnDeviceLlmEngine {
         private val _state = MutableStateFlow<LlmEngineState>(LlmEngineState.Unloaded)
         override val state: StateFlow<LlmEngineState> = _state
 
@@ -48,6 +51,9 @@ class OnDeviceLlmLifecycleManagerTest {
 
         override suspend fun unload() {
             loaded = false
+            if (unloadDelayMs > 0L) {
+                delay(unloadDelayMs)
+            }
             unloadCount++
             _state.value = LlmEngineState.Unloaded
         }
@@ -159,5 +165,41 @@ class OnDeviceLlmLifecycleManagerTest {
 
         assertFalse(engine.isLoaded())
         assertEquals(1, engine.unloadCount)
+    }
+
+    @Test
+    fun foregroundDuringInFlightUnload_doesNotCancelUnloadOrLeaveStateReady() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val mgrScope = TestScope(dispatcher)
+        val engine = FakeLlmEngine(unloadDelayMs = 500L)
+        engine.load("/tmp/m.litertlm", "m.litertlm")
+        var fakeElapsedMs = 1_000L
+
+        val manager = OnDeviceLlmLifecycleManager(
+            engine = engine,
+            scope = mgrScope,
+            unloadDelayMillis = 90_000L,
+            clockElapsedMillis = { fakeElapsedMs },
+        )
+
+        manager.onAppBackgrounded()
+        runCurrent()
+
+        // 90 秒倒數到期並進入 async unload()，但尚未完成 close()
+        fakeElapsedMs += 90_000L
+        advanceTimeBy(90_000L)
+        runCurrent()
+
+        // 在 unload() 尚未完成期間切回前景：不可取消進行中的 unload() 或讓 state 卡在 Ready
+        advanceTimeBy(100L)
+        manager.onAppForegrounded()
+        runCurrent()
+
+        advanceTimeBy(600L)
+        runCurrent()
+
+        assertEquals(1, engine.unloadCount)
+        assertFalse(engine.isLoaded())
+        assertEquals(LlmEngineState.Unloaded, engine.state.value)
     }
 }
