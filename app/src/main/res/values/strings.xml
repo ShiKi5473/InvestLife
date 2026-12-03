@@ -1041,4 +1041,25 @@
     <string name="settings_ai_gate_fail">FAIL</string>
     <string name="settings_ai_benchmark_failed_cases_title">未通過題目明細：</string>
     <string name="settings_ai_benchmark_failed_case_format">• [%1$s] %2$s\n  輸出：%3$s</string>
+
+    <!-- P8-3：券商成交單截圖 OCR 與批次匯入 -->
+    <string name="statement_import_action">截圖匯入</string>
+    <string name="statement_import_title">成交單截圖匯入</string>
+    <string name="statement_import_subtitle">完全離線使用 ML Kit 中文 OCR 辨識券商成交回報或股利通知，經檢查與確認後才會批次寫入帳本（不保留截圖）。</string>
+    <string name="statement_import_pick_image_button">選擇成交單截圖</string>
+    <string name="statement_import_use_llm_title">若規則無法解析，啟用端側 AI 輔助</string>
+    <string name="statement_import_use_llm_subtitle_ready">已偵測到本機模型，僅於規則未命中或主動開啟時離線執行。</string>
+    <string name="statement_import_use_llm_subtitle_no_model">尚未匯入端側模型，將使用確定性規則解析表格。</string>
+    <string name="statement_import_scanning">正在離線辨識與解析截圖文字…</string>
+    <string name="statement_import_importing">正在原子批次寫入帳本…</string>
+    <string name="statement_import_source_rule">解析來源：確定性規則引擎</string>
+    <string name="statement_import_source_llm">解析來源：端側 AI（已通過數字核對）</string>
+    <string name="statement_import_raw_ocr_toggle_show">檢視原始 OCR 聚類文字</string>
+    <string name="statement_import_raw_ocr_toggle_hide">收合原始 OCR 文字</string>
+    <string name="statement_import_duplicate_badge">疑似重複</string>
+    <string name="statement_import_duplicate_hint_format">與既有紀錄相符：%s（預設不勾選）</string>
+    <string name="statement_import_edit_single_button">改用單筆表單調整</string>
+    <string name="statement_import_no_candidates">未能從截圖解析出成交或股利項目，可檢視原始 OCR 文字或改用快速記帳。</string>
+    <string name="statement_import_confirm_batch_format">批次匯入已選（%d 筆）</string>
+    <string name="statement_import_done_format">已成功匯入 %d 筆成交／股利紀錄</string>
 </resources>

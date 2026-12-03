@@ -151,6 +151,7 @@ fun MainAppShell(
         composable<AppDestination.AccountDetail> {
             val viewModel: AccountDetailViewModel = hiltViewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val statementImportState by viewModel.statementImportState.collectAsStateWithLifecycle()
 
             AccountDetailScreen(
                 uiState = uiState,
@@ -196,6 +197,11 @@ fun MainAppShell(
                 onSkipPendingDca = viewModel::skipPendingDca,
                 onConsumeAutoOpenPendingDca = viewModel::consumeAutoOpenPendingDca,
                 onRecordFailedParse = viewModel::recordFailedParseIfEnabled,
+                statementImportState = statementImportState,
+                onStartStatementOcr = viewModel::startStatementOcrFromUri,
+                onToggleStatementCandidate = viewModel::toggleStatementCandidate,
+                onConfirmBatchStatementImport = viewModel::confirmBatchStatementImport,
+                onResetStatementImport = viewModel::resetStatementImport,
             )
         }
 

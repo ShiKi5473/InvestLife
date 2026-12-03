@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Paid
@@ -200,9 +201,24 @@ fun AccountDetailScreen(
     onSkipPendingDca: (Long, LocalDate) -> Unit = { _, _ -> },
     onConsumeAutoOpenPendingDca: () -> Unit = {},
     onRecordFailedParse: (ParseResult) -> Unit = {},
+    statementImportState: StatementImportUiState = StatementImportUiState(),
+    onStartStatementOcr: (android.net.Uri, Boolean) -> Unit = { _, _ -> },
+    onToggleStatementCandidate: (String) -> Unit = {},
+    onConfirmBatchStatementImport: ((Int) -> Unit) -> Unit = {},
+    onResetStatementImport: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    var pendingImportedCount by remember { mutableStateOf<Int?>(null) }
+    val importedSnackbarText = pendingImportedCount?.let { count ->
+        stringResource(R.string.statement_import_done_format, count)
+    }
+    LaunchedEffect(importedSnackbarText) {
+        importedSnackbarText?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            pendingImportedCount = null
+        }
+    }
     LaunchedEffect(uiState.errorMessage) {
         uiState.errorMessage?.let { msg ->
             snackbarHostState.showSnackbar(msg)
@@ -214,6 +230,7 @@ fun AccountDetailScreen(
     var showSortSheet by rememberSaveable { mutableStateOf(false) }
     var showAddActionSheet by rememberSaveable { mutableStateOf(false) }
     var showQuickEntrySheet by rememberSaveable { mutableStateOf(false) }
+    var showStatementImportSheet by rememberSaveable { mutableStateOf(false) }
     var quickEntryTarget by remember { mutableStateOf<QuickEntryTarget?>(null) }
     var editingQuoteTarget by remember { mutableStateOf<InventoryHoldingUiModel?>(null) }
     var editingDividendTarget by remember { mutableStateOf<Dividend?>(null) }
@@ -264,6 +281,18 @@ fun AccountDetailScreen(
                         Icon(
                             imageVector = Icons.Rounded.Bolt,
                             contentDescription = stringResource(R.string.quick_entry_title),
+                            tint = colors.brandAccent,
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            onResetStatementImport()
+                            showStatementImportSheet = true
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DocumentScanner,
+                            contentDescription = stringResource(R.string.statement_import_action),
                             tint = colors.brandAccent,
                         )
                     }
@@ -678,6 +707,30 @@ fun AccountDetailScreen(
             onDismissRequest = { showQuickEntrySheet = false },
             onApplyDraft = { target -> quickEntryTarget = target },
             onRecordFailedParse = onRecordFailedParse,
+        )
+    }
+
+    if (showStatementImportSheet) {
+        StatementImportBottomSheet(
+            state = statementImportState,
+            sellableHoldings = uiState.realizedTab.sellableHoldings,
+            onDismissRequest = {
+                showStatementImportSheet = false
+                onResetStatementImport()
+            },
+            onPickImageUri = onStartStatementOcr,
+            onToggleCandidate = onToggleStatementCandidate,
+            onConfirmBatchImport = {
+                onConfirmBatchStatementImport { importedCount ->
+                    showStatementImportSheet = false
+                    pendingImportedCount = importedCount
+                }
+            },
+            onEditCandidateInSingleSheet = { target ->
+                showStatementImportSheet = false
+                onResetStatementImport()
+                quickEntryTarget = target
+            },
         )
     }
 

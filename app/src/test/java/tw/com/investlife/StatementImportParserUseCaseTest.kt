@@ -1,0 +1,355 @@
+package tw.com.investlife
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import tw.com.investlife.domain.ai.LlmBackendPreference
+import tw.com.investlife.domain.ai.LlmEngineState
+import tw.com.investlife.domain.ai.LlmGenerationRequest
+import tw.com.investlife.domain.ai.LlmGenerationResult
+import tw.com.investlife.domain.ai.LlmLedgerDraftMapper
+import tw.com.investlife.domain.ai.OnDeviceLlmEngine
+import tw.com.investlife.domain.ai.OnDeviceModelInfo
+import tw.com.investlife.domain.model.Dividend
+import tw.com.investlife.domain.model.LedgerDraft
+import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.domain.model.Transaction
+import tw.com.investlife.domain.ocr.StatementImportParserUseCase
+import tw.com.investlife.domain.ocr.StatementParseSource
+import java.math.BigDecimal
+import java.time.LocalDate
+
+class StatementImportParserUseCaseTest {
+
+    @Serializable
+    private data class StressDataset(
+        val referenceToday: String,
+        val cases: List<StressCase>,
+    )
+
+    @Serializable
+    private data class StressCase(
+        val id: String,
+        val category: String,
+        val input: String,
+        val expectedLedgerOutput: ExpectedLedgerOutput? = null,
+    )
+
+    @Serializable
+    private data class ExpectedLedgerOutput(
+        val status: String,
+        val items: List<ExpectedItem> = emptyList(),
+    )
+
+    @Serializable
+    private data class ExpectedItem(
+        val kind: String,
+        val stockSymbol: String? = null,
+        val tradeType: String? = null,
+        val shares: String? = null,
+        val price: String? = null,
+        val date: String? = null,
+        val needsLotCheck: Boolean = false,
+        val exDate: String? = null,
+        val payDate: String? = null,
+        val cashPerShare: String? = null,
+        val stockPerShare: String? = null,
+        val heldShares: String? = null,
+        val nhiFee: String? = null,
+        val remittanceFee: String? = null,
+    )
+
+    private class FakeOnDeviceLlmEngine(
+        private val responseJson: String,
+    ) : OnDeviceLlmEngine {
+        private val _state = MutableStateFlow<LlmEngineState>(LlmEngineState.Unloaded)
+        override val state: StateFlow<LlmEngineState> = _state
+
+        var loadCalled = false
+        var generateCalled = false
+        private var loaded = false
+
+        override suspend fun load(
+            modelPath: String,
+            modelName: String,
+            backend: LlmBackendPreference,
+        ): Result<Unit> {
+            loadCalled = true
+            loaded = true
+            _state.value = LlmEngineState.Ready(modelName, modelPath, "GPU")
+            return Result.success(Unit)
+        }
+
+        override suspend fun generate(request: LlmGenerationRequest): Result<LlmGenerationResult> {
+            generateCalled = true
+            return Result.success(
+                LlmGenerationResult(
+                    text = responseJson,
+                    ttftMillis = 250L,
+                    totalLatencyMillis = 450L,
+                    estimatedOutputTokens = 48,
+                    tokensPerSecond = BigDecimal("40.00"),
+                    activeBackend = "GPU",
+                ),
+            )
+        }
+
+        override suspend fun unload() {
+            loaded = false
+            _state.value = LlmEngineState.Unloaded
+        }
+
+        override fun isLoaded(): Boolean = loaded
+    }
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private val dummyModel = OnDeviceModelInfo(
+        fileName = "gemma-4-E4B-it.litertlm",
+        absolutePath = "/data/local/tmp/gemma-4-E4B-it.litertlm",
+        sizeBytes = 3_490_000_000L,
+        importedAtEpochMillis = 1_700_000_000_000L,
+    )
+
+    private fun loadOcrCases(): Pair<LocalDate, List<StressCase>> {
+        val raw = checkNotNull(
+            javaClass.getResourceAsStream("/p8_0_llm_stress_eval_zh_tw.json"),
+        ) { "Missing stress eval JSON resource" }
+            .bufferedReader()
+            .use { it.readText() }
+        val dataset = json.decodeFromString(StressDataset.serializer(), raw)
+        val ocrCases = dataset.cases.filter { it.category == "OCR_STATEMENT_NOISE" }
+        assertEquals(10, ocrCases.size)
+        return LocalDate.parse(dataset.referenceToday) to ocrCases
+    }
+
+    private fun assertBigDecimalEquals(expected: String?, actual: BigDecimal?, label: String) {
+        assertNotNull("$label expected non-null", actual)
+        assertEquals(
+            "$label mismatch: expected=$expected actual=$actual",
+            0,
+            BigDecimal(expected!!).compareTo(actual!!),
+        )
+    }
+
+    @Test
+    fun parse_allOcrStressCasesOcr01ToOcr10_matchExpectedViaRules() = runTest {
+        val (referenceToday, ocrCases) = loadOcrCases()
+        val parser = StatementImportParserUseCase()
+
+        for (testCase in ocrCases) {
+            val outcome = parser.parse(
+                rawOcrText = testCase.input,
+                referenceToday = referenceToday,
+                useOnDeviceLlm = false,
+            )
+            assertNull("${testCase.id} should not be rejected: ${outcome.rejectedReason}", outcome.rejectedReason)
+            assertEquals("${testCase.id} should use RULE_BASED", StatementParseSource.RULE_BASED, outcome.source)
+
+            val expectedItems = testCase.expectedLedgerOutput!!.items
+            assertEquals("${testCase.id} item count mismatch", expectedItems.size, outcome.candidates.size)
+
+            expectedItems.forEachIndexed { idx, expected ->
+                val candidate = outcome.candidates[idx]
+                assertTrue("${testCase.id}[$idx] should be selected by default", candidate.selected)
+                when (expected.kind) {
+                    "TRADE" -> {
+                        val draft = candidate.draft as LedgerDraft.TradeDraft
+                        assertEquals("${testCase.id}[$idx] symbol", expected.stockSymbol, draft.stockSymbol)
+                        assertEquals("${testCase.id}[$idx] tradeType", expected.tradeType, draft.tradeType?.name)
+                        assertBigDecimalEquals(expected.shares, draft.shares, "${testCase.id}[$idx] shares")
+                        assertBigDecimalEquals(expected.price, draft.price, "${testCase.id}[$idx] price")
+                        assertEquals("${testCase.id}[$idx] date", expected.date, draft.date?.toString())
+                        assertEquals("${testCase.id}[$idx] needsLotCheck", expected.needsLotCheck, candidate.needsLotCheck)
+                    }
+
+                    "DIVIDEND" -> {
+                        val draft = candidate.draft as LedgerDraft.DividendDraft
+                        assertEquals("${testCase.id}[$idx] symbol", expected.stockSymbol, draft.stockSymbol)
+                        assertEquals("${testCase.id}[$idx] exDate", expected.exDate, draft.exDate?.toString())
+                        assertEquals("${testCase.id}[$idx] payDate", expected.payDate, draft.payDate?.toString())
+                        assertBigDecimalEquals(expected.cashPerShare, draft.cashPerShare, "${testCase.id}[$idx] cashPerShare")
+                        assertBigDecimalEquals(expected.heldShares, draft.heldShares, "${testCase.id}[$idx] heldShares")
+                        assertBigDecimalEquals(expected.nhiFee ?: "0", draft.nhiFee ?: BigDecimal.ZERO, "${testCase.id}[$idx] nhiFee")
+                        assertBigDecimalEquals(expected.remittanceFee ?: "0", draft.remittanceFee ?: BigDecimal.ZERO, "${testCase.id}[$idx] remittanceFee")
+                    }
+
+                    else -> error("Unexpected kind ${expected.kind} in ${testCase.id}")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun parse_withOnDeviceLlmPreferred_usesLlmWhenNumericCheckPasses() = runTest {
+        val fakeEngine = FakeOnDeviceLlmEngine(
+            responseJson = """
+                {
+                  "status": "OK",
+                  "items": [
+                    {
+                      "kind": "TRADE",
+                      "stockSymbol": "2330",
+                      "tradeType": "BUY_CASH",
+                      "shares": "1000",
+                      "price": "1050",
+                      "date": "2026-12-02",
+                      "needsLotCheck": false
+                    }
+                  ]
+                }
+            """.trimIndent(),
+        )
+        val parser = StatementImportParserUseCase(fakeEngine)
+        val ocrInput = "2026/12/02 台積電 2330 現股買進 1,000股 成交價 1,050.00"
+
+        val outcome = parser.parse(
+            rawOcrText = ocrInput,
+            referenceToday = LocalDate.of(2026, 12, 2),
+            useOnDeviceLlm = true,
+            preferredModel = dummyModel,
+            preferLlmOverRules = true,
+        )
+
+        assertTrue(fakeEngine.loadCalled)
+        assertTrue(fakeEngine.generateCalled)
+        assertEquals(StatementParseSource.ON_DEVICE_LLM, outcome.source)
+        assertEquals(1, outcome.candidates.size)
+        val trade = outcome.candidates.single().draft as LedgerDraft.TradeDraft
+        assertEquals("2330", trade.stockSymbol)
+        assertEquals(0, BigDecimal("1050").compareTo(trade.price))
+    }
+
+    @Test
+    fun parse_whenLlmHallucinatesPrice_failClosesToRules() = runTest {
+        val fakeEngine = FakeOnDeviceLlmEngine(
+            responseJson = """
+                {
+                  "status": "OK",
+                  "items": [
+                    {
+                      "kind": "TRADE",
+                      "stockSymbol": "2330",
+                      "tradeType": "BUY_CASH",
+                      "shares": "1000",
+                      "price": "9999",
+                      "date": "2026-12-02",
+                      "needsLotCheck": false
+                    }
+                  ]
+                }
+            """.trimIndent(),
+        )
+        val parser = StatementImportParserUseCase(fakeEngine)
+        val ocrInput = "2026/12/02 台積電 2330 現股買進 1,000股 成交價 1,050.00"
+
+        val outcome = parser.parse(
+            rawOcrText = ocrInput,
+            referenceToday = LocalDate.of(2026, 12, 2),
+            useOnDeviceLlm = true,
+            preferredModel = dummyModel,
+            preferLlmOverRules = true,
+        )
+
+        assertTrue(fakeEngine.generateCalled)
+        assertEquals(StatementParseSource.RULE_BASED, outcome.source)
+        assertTrue(outcome.warnings.any { it.contains("數字一致核對") })
+        val trade = outcome.candidates.single().draft as LedgerDraft.TradeDraft
+        assertEquals(0, BigDecimal("1050").compareTo(trade.price))
+    }
+
+    @Test
+    fun parse_dayTradeShortSellTextAndLlmResponse_bothRejected() = runTest {
+        val parserWithoutLlm = StatementImportParserUseCase()
+        val keywordOutcome = parserWithoutLlm.parse(
+            rawOcrText = "2026/12/02 2603 長榮 資券當沖 1,000股 210",
+            useOnDeviceLlm = false,
+        )
+        assertEquals(LlmLedgerDraftMapper.REJECTION_DAY_TRADE_SHORT_SELL, keywordOutcome.rejectedReason)
+        assertTrue(keywordOutcome.candidates.isEmpty())
+
+        val fakeRejectEngine = FakeOnDeviceLlmEngine(
+            responseJson = """
+                {
+                  "status": "OK",
+                  "items": [
+                    {
+                      "kind": "TRADE",
+                      "stockSymbol": "2603",
+                      "tradeType": "DAY_TRADE_SHORT_SELL",
+                      "shares": "1000",
+                      "price": "210",
+                      "date": "2026-12-02"
+                    }
+                  ]
+                }
+            """.trimIndent(),
+        )
+        val parserWithLlm = StatementImportParserUseCase(fakeRejectEngine)
+        val llmRejectOutcome = parserWithLlm.parse(
+            rawOcrText = "無法直接以規則判別的模糊成交片段 2603 1000 210",
+            useOnDeviceLlm = true,
+            preferredModel = dummyModel,
+            preferLlmOverRules = true,
+        )
+        assertEquals(LlmLedgerDraftMapper.REJECTION_DAY_TRADE_SHORT_SELL, llmRejectOutcome.rejectedReason)
+        assertTrue(llmRejectOutcome.candidates.isEmpty())
+    }
+
+    @Test
+    fun parse_duplicateTradeAndDividend_markedUncheckedByDefault() = runTest {
+        val parser = StatementImportParserUseCase()
+
+        val existingTx = Transaction(
+            id = 10L,
+            accountId = 1L,
+            stockSymbol = "2330",
+            stockName = "台積電",
+            tradeType = TradeType.BUY_CASH,
+            shares = BigDecimal("1000.00"),
+            price = BigDecimal("1050.00"),
+            fee = BigDecimal("448"),
+            tax = BigDecimal.ZERO,
+            netAmount = BigDecimal("1050448"),
+            date = LocalDate.of(2026, 12, 2),
+        )
+        val txOutcome = parser.parse(
+            rawOcrText = "2026/12/02 台積電 2330 現股買進 1,000股 成交價 1,050.00",
+            existingTransactions = listOf(existingTx),
+        )
+        val txCandidate = txOutcome.candidates.single()
+        assertTrue(txCandidate.isSuspectedDuplicate)
+        assertFalse(txCandidate.selected)
+        assertNotNull(txCandidate.duplicateHint)
+
+        val existingDiv = Dividend(
+            id = 20L,
+            accountId = 1L,
+            stockSymbol = "00878",
+            stockName = "國泰永續高股息",
+            exDate = LocalDate.of(2026, 11, 18),
+            payDate = LocalDate.of(2026, 12, 12),
+            cashPerShare = BigDecimal("0.550"),
+            stockPerShare = BigDecimal.ZERO,
+            heldShares = BigDecimal("10000"),
+            nhiFee = BigDecimal.ZERO,
+            remittanceFee = BigDecimal("10"),
+            netCash = BigDecimal("5490"),
+        )
+        val divOutcome = parser.parse(
+            rawOcrText = "收益分配發放通知書\n國泰永續高股息 (00878)\n除息交易日: 115/11/18 發放日期: 115/12/12\n持有股數: 10,000股\n每單位配發金額: 0.55元",
+            existingDividends = listOf(existingDiv),
+        )
+        val divCandidate = divOutcome.candidates.single()
+        assertTrue(divCandidate.isSuspectedDuplicate)
+        assertFalse(divCandidate.selected)
+    }
+}

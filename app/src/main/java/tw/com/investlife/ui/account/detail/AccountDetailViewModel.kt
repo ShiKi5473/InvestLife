@@ -1,5 +1,6 @@
 package tw.com.investlife.ui.account.detail
 
+import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -11,15 +12,22 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
+import tw.com.investlife.data.ai.LocalModelStorageManager
+import tw.com.investlife.data.ocr.BrokerStatementOcrExtractor
 import tw.com.investlife.data.remote.QuoteRefreshState
 import tw.com.investlife.data.remote.TwseClosingSyncService
 import tw.com.investlife.domain.input.ParseResult
+import tw.com.investlife.domain.input.StockLookupEntry
+import tw.com.investlife.domain.ocr.BatchImportStatementDraftsUseCase
+import tw.com.investlife.domain.ocr.StatementImportParserUseCase
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.CashFlow
@@ -122,6 +130,10 @@ class AccountDetailViewModel private constructor(
     private val recurringScheduleRepository: RecurringScheduleRepository = NoOpRecurringScheduleRepository,
     private val recurringScheduleCalculator: RecurringScheduleCalculator = RecurringScheduleCalculator(),
     private val failedParseLogRepository: FailedParseLogRepository = NoOpFailedParseLogRepository,
+    private val brokerStatementOcrExtractor: BrokerStatementOcrExtractor? = null,
+    private val statementImportParserUseCase: StatementImportParserUseCase? = null,
+    private val batchImportStatementDraftsUseCase: BatchImportStatementDraftsUseCase? = null,
+    private val localModelStorageManager: LocalModelStorageManager? = null,
 ) : ViewModel() {
 
     @Inject
@@ -153,6 +165,10 @@ class AccountDetailViewModel private constructor(
         snapshotInvalidator: SnapshotInvalidator,
         ensureStockQuoteCachedUseCase: EnsureStockQuoteCachedUseCase,
         failedParseLogRepository: FailedParseLogRepository,
+        brokerStatementOcrExtractor: BrokerStatementOcrExtractor,
+        statementImportParserUseCase: StatementImportParserUseCase,
+        batchImportStatementDraftsUseCase: BatchImportStatementDraftsUseCase,
+        localModelStorageManager: LocalModelStorageManager,
     ) : this(
         accountId = savedStateHandle.toRoute<AppDestination.AccountDetail>().accountId,
         initialTabName = savedStateHandle.toRoute<AppDestination.AccountDetail>().initialTab,
@@ -184,6 +200,10 @@ class AccountDetailViewModel private constructor(
         recurringScheduleRepository = recurringScheduleRepository,
         recurringScheduleCalculator = recurringScheduleCalculator,
         failedParseLogRepository = failedParseLogRepository,
+        brokerStatementOcrExtractor = brokerStatementOcrExtractor,
+        statementImportParserUseCase = statementImportParserUseCase,
+        batchImportStatementDraftsUseCase = batchImportStatementDraftsUseCase,
+        localModelStorageManager = localModelStorageManager,
     )
 
     internal constructor(
@@ -240,6 +260,10 @@ class AccountDetailViewModel private constructor(
         recurringScheduleRepository = recurringScheduleRepository,
         recurringScheduleCalculator = recurringScheduleCalculator,
         failedParseLogRepository = failedParseLogRepository,
+        brokerStatementOcrExtractor = null,
+        statementImportParserUseCase = null,
+        batchImportStatementDraftsUseCase = null,
+        localModelStorageManager = null,
     )
 
     private val controlState = MutableStateFlow(
@@ -251,6 +275,12 @@ class AccountDetailViewModel private constructor(
     )
     private val errorState = MutableStateFlow<String?>(null)
     private val isUserRefreshingState = MutableStateFlow(false)
+    private val _statementImportState = MutableStateFlow(
+        StatementImportUiState(
+            hasOnDeviceModel = localModelStorageManager?.installedModels?.value?.isNotEmpty() == true,
+        ),
+    )
+    val statementImportState: StateFlow<StatementImportUiState> = _statementImportState.asStateFlow()
     private val autoOpenPendingDcaTarget = MutableStateFlow(
         if (initialPendingDcaScheduleId > 0L && initialPendingDcaDueEpochDay > 0L) {
             initialPendingDcaScheduleId to LocalDate.ofEpochDay(initialPendingDcaDueEpochDay)
@@ -1534,6 +1564,93 @@ class AccountDetailViewModel private constructor(
 
     fun clearError() {
         errorState.value = null
+    }
+
+    fun startStatementOcrFromUri(uri: Uri, useOnDeviceLlm: Boolean) {
+        val extractor = brokerStatementOcrExtractor ?: return
+        val parser = statementImportParserUseCase ?: return
+        if (_statementImportState.value.isScanning || _statementImportState.value.isImporting) return
+
+        val installedModels = localModelStorageManager?.refreshModels().orEmpty()
+        _statementImportState.value = StatementImportUiState(
+            isScanning = true,
+            hasOnDeviceModel = installedModels.isNotEmpty(),
+        )
+        viewModelScope.launchCatching(
+            onError = { err ->
+                _statementImportState.value = _statementImportState.value.copy(
+                    isScanning = false,
+                    errorMessage = err.message ?: "截圖 OCR 辨識失敗",
+                )
+            },
+        ) {
+            val ocrText = extractor.extractTextFromUri(uri).getOrThrow()
+            val existingTxs = withContext(Dispatchers.IO) {
+                transactionRepository.observeByAccount(accountId).first()
+            }
+            val existingDivs = withContext(Dispatchers.IO) {
+                dividendRepository.observeByAccount(accountId).first()
+            }
+            val catalog = uiState.value.stockDirectory.map {
+                StockLookupEntry(symbol = it.symbol, name = it.name)
+            }
+            val outcome = parser.parse(
+                rawOcrText = ocrText,
+                catalog = catalog.ifEmpty { tw.com.investlife.domain.input.LedgerIntentParser.defaultCatalog() },
+                existingTransactions = existingTxs,
+                existingDividends = existingDivs,
+                useOnDeviceLlm = useOnDeviceLlm,
+                preferredModel = installedModels.firstOrNull(),
+            )
+            _statementImportState.value = _statementImportState.value.copy(
+                isScanning = false,
+                outcome = outcome,
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun toggleStatementCandidate(candidateId: String) {
+        val currentOutcome = _statementImportState.value.outcome ?: return
+        val updated = currentOutcome.candidates.map { item ->
+            if (item.id == candidateId) item.copy(selected = !item.selected) else item
+        }
+        _statementImportState.value = _statementImportState.value.copy(
+            outcome = currentOutcome.copy(candidates = updated),
+        )
+    }
+
+    fun confirmBatchStatementImport(onSuccess: (Int) -> Unit) {
+        val batchUseCase = batchImportStatementDraftsUseCase ?: return
+        val outcome = _statementImportState.value.outcome ?: return
+        if (_statementImportState.value.isImporting || _statementImportState.value.isScanning) return
+
+        _statementImportState.value = _statementImportState.value.copy(
+            isImporting = true,
+            errorMessage = null,
+        )
+        viewModelScope.launchCatching(
+            onError = { err ->
+                _statementImportState.value = _statementImportState.value.copy(
+                    isImporting = false,
+                    errorMessage = err.message ?: "批次匯入失敗",
+                )
+            },
+        ) {
+            val count = batchUseCase(
+                accountId = accountId,
+                candidates = outcome.candidates,
+            ).getOrThrow()
+            _statementImportState.value = StatementImportUiState(
+                hasOnDeviceModel = localModelStorageManager?.installedModels?.value?.isNotEmpty() == true,
+            )
+            onSuccess(count)
+        }
+    }
+
+    fun resetStatementImport() {
+        val hasModel = localModelStorageManager?.refreshModels()?.isNotEmpty() == true
+        _statementImportState.value = StatementImportUiState(hasOnDeviceModel = hasModel)
     }
 
     fun recordFailedParseIfEnabled(result: ParseResult) {

@@ -126,8 +126,9 @@ dependencies {
     implementation(libs.vico.compose)
     implementation(libs.vico.compose.m3)
 
-    // On-Device AI (LiteRT-LM)
+    // On-Device AI (LiteRT-LM) & Bundled Chinese OCR (ML Kit)
     implementation(libs.litertlm.android)
+    implementation(libs.mlkit.text.recognition.chinese)
 
     // Testing
     testImplementation(libs.junit)

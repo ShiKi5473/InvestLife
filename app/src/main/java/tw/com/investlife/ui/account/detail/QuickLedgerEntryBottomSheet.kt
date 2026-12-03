@@ -547,7 +547,7 @@ private fun PreviewFieldRow(
 }
 
 @Composable
-private fun TradeType.toQuickLabel(): String = when (this) {
+internal fun TradeType.toQuickLabel(): String = when (this) {
     TradeType.BUY_CASH -> stringResource(R.string.inventory_buy_type_cash_short)
     TradeType.BUY_MARGIN -> stringResource(R.string.inventory_buy_type_margin_short)
     TradeType.SELL_SHORT -> stringResource(R.string.inventory_buy_type_short_sell)
@@ -562,7 +562,7 @@ private fun TradeType.toQuickLabel(): String = when (this) {
 }
 
 @Composable
-private fun CashFlowType.toQuickLabel(): String = when (this) {
+internal fun CashFlowType.toQuickLabel(): String = when (this) {
     CashFlowType.ADD_CAPITAL -> stringResource(R.string.funds_type_add_capital)
     CashFlowType.REPLENISH -> stringResource(R.string.funds_type_replenish)
     CashFlowType.WITHDRAW_PROFIT -> stringResource(R.string.funds_type_withdraw_profit_first)
