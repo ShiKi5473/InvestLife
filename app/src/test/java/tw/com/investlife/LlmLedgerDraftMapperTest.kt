@@ -190,4 +190,17 @@ class LlmLedgerDraftMapperTest {
         val parsedSchema = Json.parseToJsonElement(LlmLedgerPromptBuilder.LEDGER_RESPONSE_JSON_SCHEMA)
         assertTrue(parsedSchema.toString().contains("DAY_TRADE_BUY_FIRST"))
     }
+
+    @Test
+    fun mapAndVerify_omittedDate_fallsBackToDefaultDate() {
+        val defaultToday = LocalDate.of(2026, 12, 2)
+        val cfResult = LlmLedgerDraftMapper.mapAndVerify(
+            rawInput = "剛剛從薪轉戶匯了8萬塊到證券交割戶準備買股",
+            rawLlmOutput = """{"status":"OK","items":[{"kind":"CASH_FLOW","cashFlowType":"ADD_CAPITAL","amount":"80000","note":"準備買股"}]}""",
+            defaultDate = defaultToday,
+        )
+        assertTrue(cfResult is LlmLedgerMapResult.Success)
+        val cfDraft = (cfResult as LlmLedgerMapResult.Success).items.single().draft as LedgerDraft.CashFlowDraft
+        assertEquals(defaultToday, cfDraft.date)
+    }
 }

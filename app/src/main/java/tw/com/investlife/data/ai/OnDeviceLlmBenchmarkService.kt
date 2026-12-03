@@ -138,6 +138,7 @@ class OnDeviceLlmBenchmarkService internal constructor(
                 rawInput = spec.input,
                 rawLlmOutput = genResult.text,
                 allowOcrZeroCorrection = spec.allowOcrZeroCorrection,
+                defaultDate = REFERENCE_TODAY,
             )
             val mismatchReason = evaluateOutcome(spec, mapped)
             outcomes += LlmBenchmarkCaseOutcome(

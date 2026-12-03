@@ -106,12 +106,14 @@ object LlmLedgerPromptBuilder {
 - 匯款/轉帳/存入到證券交割戶（即使寫「準備買股」尚未成交）→kind="CASH_FLOW", cashFlowType="ADD_CAPITAL"；領出盈餘/抽出賺到的→WITHDRAW_PROFIT；撤回本金→WITHDRAW_CAPITAL。
 - 同時融券與融資當沖（券資沖/資券當沖）→status="REJECTED", rejectionReason="DAY_TRADE_SHORT_SELL_UNSUPPORTED", items=[]。
 數值規則：
-- 金額與股數皆用純十進位數字字串（無逗號與單位）；張/章=1000股，半張=500股；僅給總金額與股數時，price=總金額÷股數。
+- 金額與股數皆用純十進位數字字串（無逗號與單位）；張數換算：一張=1000、兩張=2000、三張=3000、半張=500（張或章皆 ×1000）；僅給總金額與股數時，price=總金額÷股數。
+- 「在1315」「@1315」「價1315」皆為成交單價 price；TRADE 必輸出 stockSymbol、tradeType、shares、price、date。
 - OCR 對帳單忽略手續費、證交稅、淨收付、合計價金、狀態列；數字中誤認之 O 視為 0（例 O050→0050、1,OOO→1000）。
 範例：
-1) "今天花了14250元撿了半張2884" → {"status":"OK","items":[{"kind":"TRADE","stockSymbol":"2884","tradeType":"BUY_CASH","shares":"500","price":"28.5","date":"$referenceToday","needsLotCheck":false}]}
-2) "剛剛匯了5萬塊到證券交割戶準備買股" → {"status":"OK","items":[{"kind":"CASH_FLOW","cashFlowType":"ADD_CAPITAL","amount":"50000","date":"$referenceToday"}]}
-3) "115/11/20 O05O 資買 1,OOO股 19O.50 手續費271 淨收付-190,771" → {"status":"OK","items":[{"kind":"TRADE","stockSymbol":"0050","tradeType":"BUY_MARGIN","shares":"1000","price":"190.5","date":"2026-11-20","needsLotCheck":false}]}
+1) "昨天在28.5出清兩張2884" → {"status":"OK","items":[{"kind":"TRADE","stockSymbol":"2884","tradeType":"SELL_CASH","shares":"2000","price":"28.5","date":"$yesterday","needsLotCheck":true}]}
+2) "今天花了100000元撿了半張1216" → {"status":"OK","items":[{"kind":"TRADE","stockSymbol":"1216","tradeType":"BUY_CASH","shares":"500","price":"200","date":"$referenceToday","needsLotCheck":false}]}
+3) "剛剛匯了5萬塊到證券交割戶準備買股" → {"status":"OK","items":[{"kind":"CASH_FLOW","cashFlowType":"ADD_CAPITAL","amount":"50000","date":"$referenceToday"}]}
+4) "115/11/20 O05O 資買 1,OOO股 19O.50 手續費271 淨收付-190,771" → {"status":"OK","items":[{"kind":"TRADE","stockSymbol":"0050","tradeType":"BUY_MARGIN","shares":"1000","price":"190.5","date":"2026-11-20","needsLotCheck":false}]}
 """.trimIndent()
     }
 
@@ -209,6 +211,7 @@ object LlmLedgerDraftMapper {
         rawLlmOutput: String,
         catalog: List<StockLookupEntry> = LedgerIntentParser.defaultCatalog(),
         allowOcrZeroCorrection: Boolean = false,
+        defaultDate: LocalDate? = null,
     ): LlmLedgerMapResult {
         val jsonPayload = extractJsonObject(rawLlmOutput)
             ?: return LlmLedgerMapResult.ParseError("模型輸出不包含合法 JSON 物件")
@@ -235,7 +238,7 @@ object LlmLedgerDraftMapper {
         val mappedItems = mutableListOf<MappedLedgerDraftItem>()
 
         for ((index, item) in dto.items.withIndex()) {
-            val mapped = mapItem(index, item, catalogBySymbol)
+            val mapped = mapItem(index, item, catalogBySymbol, defaultDate)
                 ?: return LlmLedgerMapResult.ParseError("items[$index] 欄位格式無效（kind=${item.kind}）")
             mappedItems += mapped
         }
@@ -280,6 +283,7 @@ object LlmLedgerDraftMapper {
         index: Int,
         item: LlmLedgerItemDto,
         catalogBySymbol: Map<String, StockLookupEntry>,
+        defaultDate: LocalDate?,
     ): MappedLedgerDraftItem? {
         return when (item.kind.trim().uppercase()) {
             "TRADE" -> {
@@ -290,7 +294,8 @@ object LlmLedgerDraftMapper {
                 if (tradeType == TradeType.DAY_TRADE_SHORT_SELL) return null
                 val shares = parseOptionalPositiveDecimal(item.shares) ?: if (item.shares == null) null else return null
                 val price = parseOptionalPositiveDecimal(item.price) ?: if (item.price == null) null else return null
-                val date = parseOptionalDate(item.date) ?: if (item.date == null) null else return null
+                val date = parseOptionalDate(item.date)?.let { it }
+                    ?: if (item.date == null) defaultDate else return null
                 val resolvedName = item.stockName?.trim()?.takeIf { it.isNotEmpty() }
                     ?: symbol?.let { catalogBySymbol[it]?.name }
                 val needsLotCheck = if (tradeType == TradeType.SELL_CASH) true else (item.needsLotCheck == true)
@@ -312,7 +317,8 @@ object LlmLedgerDraftMapper {
 
             "DIVIDEND" -> {
                 val symbol = item.stockSymbol?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
-                val exDate = parseOptionalDate(item.exDate) ?: if (item.exDate == null) null else return null
+                val exDate = parseOptionalDate(item.exDate)?.let { it }
+                    ?: if (item.exDate == null) defaultDate else return null
                 val payDate = parseOptionalDate(item.payDate) ?: if (item.payDate == null) null else return null
                 val cashPerShare = parseOptionalNonNegativeDecimal(item.cashPerShare)
                     ?: if (item.cashPerShare == null) null else return null
@@ -348,7 +354,8 @@ object LlmLedgerDraftMapper {
                     runCatching { CashFlowType.valueOf(rawType) }.getOrNull() ?: return null
                 }
                 val amount = parseOptionalPositiveDecimal(item.amount) ?: if (item.amount == null) null else return null
-                val date = parseOptionalDate(item.date) ?: if (item.date == null) null else return null
+                val date = parseOptionalDate(item.date)?.let { it }
+                    ?: if (item.date == null) defaultDate else return null
 
                 MappedLedgerDraftItem(
                     draft = LedgerDraft.CashFlowDraft(
