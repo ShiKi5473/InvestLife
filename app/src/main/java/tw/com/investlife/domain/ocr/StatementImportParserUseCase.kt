@@ -439,7 +439,13 @@ class StatementImportParserUseCase private constructor(
         }
 
         val validShares = shares?.takeIf { it.signum() > 0 } ?: return null
-        val validPrice = price?.takeIf { it.signum() > 0 } ?: return null
+        val rawPrice = price?.takeIf { it.signum() > 0 } ?: return null
+        val validPrice = healMissingDecimalPointPrice(
+            price = rawPrice,
+            shares = validShares,
+            grossAmount = grossAmount,
+            dateRowLines = candidateLines,
+        )
 
         return MappedLedgerDraftItem(
             draft = LedgerDraft.TradeDraft(
@@ -461,17 +467,28 @@ class StatementImportParserUseCase private constructor(
     ): String? {
         return when (draft) {
             is LedgerDraft.TradeDraft -> {
-                val symbol = draft.stockSymbol ?: return null
+                val symbol = draft.stockSymbol?.trim()?.takeIf { it.isNotEmpty() } ?: return null
                 val shares = draft.shares ?: return null
                 val price = draft.price ?: return null
                 val date = draft.date ?: return null
-                val dup = existingTransactions.firstOrNull { tx ->
+                val exactDup = existingTransactions.firstOrNull { tx ->
                     tx.date == date &&
-                        tx.stockSymbol.equals(symbol, ignoreCase = true) &&
+                        tx.stockSymbol.trim().equals(symbol, ignoreCase = true) &&
                         tx.shares.compareTo(shares) == 0 &&
                         tx.price.compareTo(price) == 0
                 }
-                dup?.let { "$date ${it.stockSymbol} ${it.shares.stripTrailingZeros().toPlainString()}股 @ ${it.price.stripTrailingZeros().toPlainString()}" }
+                if (exactDup != null) {
+                    return "$date ${exactDup.stockSymbol} ${exactDup.shares.stripTrailingZeros().toPlainString()}股 @ ${exactDup.price.stripTrailingZeros().toPlainString()}"
+                }
+                val mergedOrPartialDup = existingTransactions.firstOrNull { tx ->
+                    tx.date == date &&
+                        tx.stockSymbol.trim().equals(symbol, ignoreCase = true) &&
+                        tx.price.compareTo(price) == 0 &&
+                        (draft.tradeType == null || tx.tradeType.isBuySide == draft.tradeType.isBuySide)
+                }
+                mergedOrPartialDup?.let {
+                    "同日同價已有紀錄：${it.stockSymbol} ${it.shares.stripTrailingZeros().toPlainString()}股 @ ${it.price.stripTrailingZeros().toPlainString()}（可能已合併登錄）"
+                }
             }
 
             is LedgerDraft.DividendDraft -> {
@@ -743,6 +760,54 @@ class StatementImportParserUseCase private constructor(
         return null
     }
 
+    private fun healMissingDecimalPointPrice(
+        price: BigDecimal,
+        shares: BigDecimal,
+        grossAmount: BigDecimal?,
+        dateRowLines: List<String>,
+    ): BigDecimal {
+        // 僅在 OCR 辨識出純整數價格（遺失小數點）時檢查是否被放大 10/100/1000 倍
+        if (price.stripTrailingZeros().scale() > 0 || shares.signum() <= 0) return price
+
+        val (referenceImplied, tolerance) = if (grossAmount != null && grossAmount.signum() > 0) {
+            grossAmount.divide(shares, 6, RoundingMode.HALF_UP) to MAX_HEAL_GROSS_DIFF_RATIO
+        } else {
+            val siblingAmounts = extractDateRowNumbers(dateRowLines)
+                .filter { it.compareTo(shares) != 0 && it.compareTo(price) != 0 }
+            val fallbackTotal = siblingAmounts.firstOrNull { it.signum() > 0 } ?: return price
+            fallbackTotal.divide(shares, 6, RoundingMode.HALF_UP) to MAX_HEAL_NET_DIFF_RATIO
+        }
+        if (referenceImplied.signum() <= 0) return price
+
+        val currentRelDiff = price.subtract(referenceImplied).abs()
+            .divide(referenceImplied, 6, RoundingMode.HALF_UP)
+        if (currentRelDiff <= MAX_NET_DIFF_RATIO) return price
+
+        for (divisor in DECIMAL_SCALE_DIVISORS) {
+            val candidate = price.divide(divisor, 4, RoundingMode.HALF_UP).stripTrailingZeros()
+            val relDiff = candidate.subtract(referenceImplied).abs()
+                .divide(referenceImplied, 6, RoundingMode.HALF_UP)
+            if (relDiff <= tolerance) {
+                return candidate
+            }
+        }
+        return price
+    }
+
+    private fun extractDateRowNumbers(lines: List<String>): List<BigDecimal> = buildList {
+        for (line in lines) {
+            if (!ANY_DATE_REGEX.containsMatchIn(line)) continue
+            val sb = StringBuilder(line)
+            extractAndBlankDate(sb)
+            stripTrailingStockNameTokens(sb)
+            val cleaned = CJK_ATTACHED_DIGIT_REGEX.replace(sb.toString(), " ")
+            DECIMAL_TOKEN_REGEX.findAll(cleaned)
+                .mapNotNull { parseDecimal(it.value) }
+                .filter { it.signum() > 0 }
+                .forEach { add(it) }
+        }
+    }
+
     private fun findBestStockSymbol(
         text: String,
         catalogBySymbol: Map<String, StockLookupEntry>,
@@ -862,6 +927,13 @@ class StatementImportParserUseCase private constructor(
         private val SHARES_PER_LOT = BigDecimal(1000)
         private val MAX_GROSS_DIFF_RATIO = BigDecimal("0.03")
         private val MAX_NET_DIFF_RATIO = BigDecimal("0.05")
+        private val MAX_HEAL_GROSS_DIFF_RATIO = BigDecimal("0.015")
+        private val MAX_HEAL_NET_DIFF_RATIO = BigDecimal("0.03")
+        private val DECIMAL_SCALE_DIVISORS = listOf(
+            BigDecimal(10),
+            BigDecimal(100),
+            BigDecimal(1000),
+        )
 
         private val REJECTED_KEYWORDS = listOf("融資券當沖", "資券當沖", "資券沖", "券資沖")
 
@@ -954,6 +1026,7 @@ class StatementImportParserUseCase private constructor(
             "成交服數" to "成交股數",
             "成交股教" to "成交股數",
             "成交慎金" to "成交價金",
+            "成交償金" to "成交價金",
             "成交價全" to "成交價金",
             "成交單慎" to "成交單價",
             "成交單儥" to "成交單價",

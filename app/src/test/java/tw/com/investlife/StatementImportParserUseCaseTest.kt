@@ -467,4 +467,111 @@ class StatementImportParserUseCaseTest {
         assertEquals(LocalDate.of(2026, 11, 30), trade.date)
         assertTrue(candidate.needsLotCheck)
     }
+
+    @Test
+    fun parse_missingDecimalPointInPrice_healsUsingGrossAmountAndFlagsDuplicate() = runTest {
+        val parser = StatementImportParserUseCase()
+        val ocrDroppedDecimal = """
+            14:29 个 目*必,三35
+            个帳務 8888 5860647 v
+            證券 期權 複委託
+            |對帳單 交割款 已實現 維:
+            Q篩選關出一
+            日期|股名|成交股數 |淨收付
+            群益臺灣
+            2026/11/23 加權正2 1,000 7171
+            現责
+            成交單價 718 成交價金7180
+            手續費 2 交易稅 7
+            稅款 委託書號bp518
+            幣別 台幣 備註
+            淨收付全顏 64,276 合計
+            自選 報價 下單 帳務 更多
+        """.trimIndent()
+
+        val existingTx = Transaction(
+            id = 30L,
+            accountId = 1L,
+            stockSymbol = "00685L",
+            stockName = "群益臺灣加權正2",
+            tradeType = TradeType.SELL_CASH,
+            shares = BigDecimal("4000"),
+            price = BigDecimal("7.18"),
+            fee = BigDecimal("8"),
+            tax = BigDecimal("28"),
+            netAmount = BigDecimal("28684"),
+            date = LocalDate.of(2026, 11, 23),
+        )
+
+        val outcome = parser.parse(
+            rawOcrText = ocrDroppedDecimal,
+            existingTransactions = listOf(existingTx),
+            useOnDeviceLlm = false,
+        )
+
+        assertNull(outcome.rejectedReason)
+        assertEquals(1, outcome.candidates.size)
+        val candidate = outcome.candidates.single()
+        val trade = candidate.draft as LedgerDraft.TradeDraft
+        assertEquals("00685L", trade.stockSymbol)
+        assertBigDecimalEquals("1000", trade.shares, "shares")
+        assertBigDecimalEquals("7.18", trade.price, "price")
+        assertTrue(candidate.isSuspectedDuplicate)
+        assertFalse(candidate.selected)
+        assertTrue(candidate.duplicateHint?.contains("7.18") == true)
+    }
+
+    @Test
+    fun parse_mergedFillSameDaySamePrice_flagsSuspectedDuplicateAndUnchecks() = runTest {
+        val parser = StatementImportParserUseCase()
+        val ocrMergedFill = """
+            14:25 *以,川36
+            个帳 8888 5860647 V
+            證券 期權 複委託
+            |對帳單 交割款 已實現 維:
+            篩選 雨出 匯出
+            日期|股名|成交股數 |淨收付
+            群益臺灣
+            2026/11/24 加桂正2 2,000 17197
+            現责
+            成交單價 8.61 成交償金17220
+            手續費 6 交易稅 17
+            稅款 |委託書號AB816
+            幣別 台幣 |備註
+            H¥上册
+            淨收付金額 64,276 合計
+            自選 報價 下單 帳務 更多
+        """.trimIndent()
+
+        val existingMergedTx = Transaction(
+            id = 31L,
+            accountId = 1L,
+            stockSymbol = "00685L",
+            stockName = "群益臺灣加權正2",
+            tradeType = TradeType.SELL_CASH,
+            shares = BigDecimal("3000"),
+            price = BigDecimal("8.61"),
+            fee = BigDecimal("10"),
+            tax = BigDecimal("25"),
+            netAmount = BigDecimal("25795"),
+            date = LocalDate.of(2026, 11, 24),
+        )
+
+        val outcome = parser.parse(
+            rawOcrText = ocrMergedFill,
+            existingTransactions = listOf(existingMergedTx),
+            useOnDeviceLlm = false,
+        )
+
+        assertNull(outcome.rejectedReason)
+        assertEquals(1, outcome.candidates.size)
+        val candidate = outcome.candidates.single()
+        val trade = candidate.draft as LedgerDraft.TradeDraft
+        assertEquals("00685L", trade.stockSymbol)
+        assertBigDecimalEquals("2000", trade.shares, "shares")
+        assertBigDecimalEquals("8.61", trade.price, "price")
+        assertTrue(candidate.isSuspectedDuplicate)
+        assertFalse(candidate.selected)
+        assertTrue(candidate.duplicateHint?.contains("3000") == true)
+    }
 }
