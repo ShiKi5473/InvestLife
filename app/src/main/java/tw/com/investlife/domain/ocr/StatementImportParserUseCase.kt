@@ -19,6 +19,7 @@ import tw.com.investlife.domain.model.LedgerDraft
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -205,9 +206,18 @@ class StatementImportParserUseCase private constructor(
 
     private fun buildCatalogHint(rawOcrText: String, catalog: List<StockLookupEntry>): String? {
         val normalized = normalizeOcrText(rawOcrText)
+        val lines = normalized.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val fuzzyMatchedSymbols = matchCatalogEntriesByText(
+            lines = filterChromeAndNoiseLines(lines),
+            catalog = catalog,
+        ).map { it.symbol.uppercase() }.toSet()
+
         val hits = catalog.filter { entry ->
-            normalized.contains(entry.symbol, ignoreCase = true) ||
-                normalized.contains(entry.name, ignoreCase = true)
+            val symUpper = entry.symbol.uppercase()
+            val nameNorm = normalizeNameForMatch(entry.name)
+            symUpper in fuzzyMatchedSymbols ||
+                normalized.contains(symUpper, ignoreCase = true) ||
+                (nameNorm.length >= 2 && normalized.contains(nameNorm, ignoreCase = true))
         }.take(8)
         return hits.takeIf { it.isNotEmpty() }
             ?.joinToString(",") { "${it.symbol}${it.name}" }
@@ -237,15 +247,15 @@ class StatementImportParserUseCase private constructor(
         // 3. 嘗試逐列解析（多筆或單列表格格式）
         val rowItems = mutableListOf<MappedLedgerDraftItem>()
         for (line in lines) {
-            if (isNoiseSummaryLine(line)) continue
-            parseCompleteTradeRow(line, headerDate, catalogBySymbol)?.let { rowItems += it }
+            if (isNonTradeLine(line)) continue
+            parseCompleteTradeRow(line, headerDate, catalogBySymbol, catalog)?.let { rowItems += it }
         }
         if (rowItems.isNotEmpty()) {
             return rowItems
         }
 
         // 4. 若非單列表格，改用「多行單筆成交單卡片」模式擷取
-        parseSingleTradeCard(lines, headerDate, catalogBySymbol)?.let {
+        parseSingleTradeCard(lines, headerDate, catalogBySymbol, catalog)?.let {
             return listOf(it)
         }
 
@@ -320,20 +330,34 @@ class StatementImportParserUseCase private constructor(
         line: String,
         fallbackDate: LocalDate,
         catalogBySymbol: Map<String, StockLookupEntry>,
+        catalog: List<StockLookupEntry>,
     ): MappedLedgerDraftItem? {
         val sb = StringBuilder(line)
         val rowDate = extractAndBlankDate(sb) ?: fallbackDate
 
-        val symbolMatch = findBestStockMatch(sb.toString(), catalogBySymbol) ?: return null
-        val symbol = symbolMatch.value.uppercase()
-        blankOut(sb, symbolMatch.range.first, symbolMatch.range.last + 1)
+        var symbolMatch = findBestStockMatch(sb.toString(), catalogBySymbol)
+        var symbol = symbolMatch?.value?.uppercase()
+        if (symbolMatch != null && (symbol == null || !catalogBySymbol.containsKey(symbol))) {
+            val nameMatch = matchCatalogEntriesByText(listOf(sb.toString()), catalog).firstOrNull()
+            if (nameMatch != null) {
+                symbol = nameMatch.symbol.uppercase()
+                symbolMatch = null
+            }
+        }
+        if (symbol == null) {
+            symbol = matchCatalogEntriesByText(listOf(sb.toString()), catalog).firstOrNull()?.symbol?.uppercase()
+                ?: return null
+        }
+        if (symbolMatch != null) {
+            blankOut(sb, symbolMatch.range.first, symbolMatch.range.last + 1)
+        }
 
         val actionMatch = findTradeAction(sb.toString()) ?: return null
         blankOut(sb, actionMatch.range.first, actionMatch.range.last + 1)
 
         val resolvedName = catalogBySymbol[symbol]?.name
         if (resolvedName != null) {
-            stripFirstOccurrence(sb, resolvedName)
+            stripFirstOccurrence(sb, normalizeOcrText(resolvedName))
         }
         // 移除可能被截斷的股名碎片（如「國泰永續」「元大台灣50」中的數字 50 / 20年 等）
         stripTrailingStockNameTokens(sb)
@@ -365,18 +389,20 @@ class StatementImportParserUseCase private constructor(
         lines: List<String>,
         headerDate: LocalDate,
         catalogBySymbol: Map<String, StockLookupEntry>,
+        catalog: List<StockLookupEntry>,
     ): MappedLedgerDraftItem? {
-        val joined = lines.joinToString("\n")
-        val symbol = findBestStockSymbol(joined, catalogBySymbol) ?: return null
-        val tradeType = findTradeTypeInCard(lines, joined) ?: return null
+        val candidateLines = filterChromeAndNoiseLines(lines)
+        val joined = candidateLines.joinToString("\n")
+        val symbol = resolveStockInCard(candidateLines, catalogBySymbol, catalog) ?: return null
+        val tradeType = findTradeTypeInCard(candidateLines, joined) ?: return null
         if (tradeType == TradeType.DAY_TRADE_SHORT_SELL) return null
 
         var cardDate: LocalDate? = null
         var shares: BigDecimal? = null
         var price: BigDecimal? = null
+        var grossAmount: BigDecimal? = null
 
-        for (line in lines) {
-            if (isNoiseSummaryLine(line)) continue
+        for (line in candidateLines) {
             CARD_DATE_LINE_REGEX.find(line)?.let { m ->
                 cardDate = parseFlexibleDate(m.groupValues[1]) ?: cardDate
             }
@@ -387,6 +413,9 @@ class StatementImportParserUseCase private constructor(
             }
             LABELED_PRICE_REGEX.find(line)?.let { m ->
                 price = parseDecimal(m.groupValues[1]) ?: price
+            }
+            LABELED_GROSS_AMOUNT_REGEX.find(line)?.let { m ->
+                grossAmount = parseDecimal(m.groupValues[1]) ?: grossAmount
             }
         }
 
@@ -400,6 +429,13 @@ class StatementImportParserUseCase private constructor(
             EXPLICIT_AT_OR_UNIT_PRICE_REGEX.find(joined)?.let { m ->
                 price = parseDecimal(m.groupValues[1])
             }
+        }
+        if (shares == null) {
+            shares = extractSharesFromDateRowFallback(
+                lines = candidateLines,
+                price = price,
+                grossAmount = grossAmount,
+            )
         }
 
         val validShares = shares?.takeIf { it.signum() > 0 } ?: return null
@@ -515,6 +551,193 @@ class StatementImportParserUseCase private constructor(
         return null
     }
 
+    private fun filterChromeAndNoiseLines(lines: List<String>): List<String> =
+        lines.filterNot { isNonTradeLine(it) }
+
+    private fun isNonTradeLine(line: String): Boolean =
+        isNoiseSummaryLine(line) ||
+            STATUS_BAR_LINE_REGEX.containsMatchIn(line) ||
+            ACCOUNT_HEADER_LINE_REGEX.containsMatchIn(line) ||
+            BOTTOM_NAV_LINE_REGEX.containsMatchIn(line)
+
+    private fun resolveStockInCard(
+        lines: List<String>,
+        catalogBySymbol: Map<String, StockLookupEntry>,
+        catalog: List<StockLookupEntry>,
+    ): String? {
+        val cleanedText = lines.joinToString("\n") { line ->
+            LETTER_ORDER_CODE_REGEX.replace(ACCOUNT_PAIR_REGEX.replace(line, " "), " ")
+        }
+        val codeMatches = STOCK_CODE_REGEX.findAll(cleanedText).toList()
+        codeMatches.firstOrNull { catalogBySymbol.containsKey(it.value.uppercase()) }?.let {
+            return it.value.uppercase()
+        }
+        matchCatalogEntriesByText(lines, catalog).firstOrNull()?.let {
+            return it.symbol.uppercase()
+        }
+        return findBestStockMatch(cleanedText, catalogBySymbol)?.value?.uppercase()
+    }
+
+    private fun matchCatalogEntriesByText(
+        lines: List<String>,
+        catalog: List<StockLookupEntry>,
+    ): List<StockLookupEntry> {
+        if (lines.isEmpty() || catalog.isEmpty()) return emptyList()
+        val lineTokens = lines.map { cleanLineForNameMatch(it) }.filter { it.isNotEmpty() }
+        if (lineTokens.isEmpty()) return emptyList()
+
+        val searchWindows = buildList {
+            addAll(lineTokens)
+            for (i in 0 until lineTokens.lastIndex) {
+                add(lineTokens[i] + lineTokens[i + 1])
+            }
+        }.distinct()
+
+        data class ScoredEntry(
+            val entry: StockLookupEntry,
+            val isExact: Boolean,
+            val score: Double,
+            val nameLen: Int,
+        )
+
+        val scored = mutableListOf<ScoredEntry>()
+        for (entry in catalog) {
+            val target = normalizeNameForMatch(entry.name)
+            if (target.length < 2) continue
+
+            if (searchWindows.any { it.contains(target) }) {
+                scored += ScoredEntry(entry, isExact = true, score = 1.0, nameLen = target.length)
+                continue
+            }
+
+            if (target.length >= 4) {
+                val bestFuzzy = bestFuzzyWindowScore(searchWindows, target)
+                if (bestFuzzy > 0.0) {
+                    scored += ScoredEntry(entry, isExact = false, score = bestFuzzy, nameLen = target.length)
+                }
+            }
+        }
+
+        return scored
+            .sortedWith(
+                compareByDescending<ScoredEntry> { it.isExact }
+                    .thenByDescending { it.score }
+                    .thenByDescending { it.nameLen },
+            )
+            .map { it.entry }
+            .distinctBy { it.symbol.uppercase() }
+    }
+
+    private fun cleanLineForNameMatch(line: String): String {
+        var working = ANY_DATE_REGEX.replace(line, " ")
+        working = LETTER_ORDER_CODE_REGEX.replace(working, " ")
+        working = STANDALONE_NUMBER_TOKEN_REGEX.replace(working, " ")
+        for ((keyword, _) in ROW_TRADE_ACTIONS) {
+            working = working.replace(keyword, " ")
+        }
+        val sb = StringBuilder(working.length)
+        for (ch in working) {
+            when {
+                ch == '臺' -> sb.append('台')
+                ch in '\u4E00'..'\u9FFF' || ch in '0'..'9' -> sb.append(ch)
+                ch in 'a'..'z' || ch in 'A'..'Z' -> sb.append(ch.uppercaseChar())
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun normalizeNameForMatch(name: String): String {
+        val sb = StringBuilder(name.length)
+        for (ch in name) {
+            when {
+                ch == '臺' -> sb.append('台')
+                ch in '\u4E00'..'\u9FFF' || ch in '0'..'9' -> sb.append(ch)
+                ch in 'a'..'z' || ch in 'A'..'Z' -> sb.append(ch.uppercaseChar())
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun bestFuzzyWindowScore(windows: List<String>, target: String): Double {
+        val len = target.length
+        val maxMismatches = if (len >= 6) 2 else 1
+        var best = 0.0
+
+        for (hay in windows) {
+            if (hay.length < len) continue
+            for (start in 0..(hay.length - len)) {
+                var mismatches = 0
+                var criticalMismatch = false
+                for (i in 0 until len) {
+                    val tc = target[i]
+                    val hc = hay[start + i]
+                    if (tc != hc) {
+                        // 數字（如正2/反1/50）與方向關鍵字（正/反）必須精確一致
+                        if (tc in '0'..'9' || tc == '正' || tc == '反') {
+                            criticalMismatch = true
+                            break
+                        }
+                        mismatches++
+                        if (mismatches > maxMismatches) break
+                    }
+                }
+                if (!criticalMismatch && mismatches <= maxMismatches) {
+                    val ratio = (len - mismatches).toDouble() / len.toDouble()
+                    if (ratio >= 0.75 && ratio > best) {
+                        best = ratio
+                    }
+                }
+            }
+        }
+        return best
+    }
+
+    private fun extractSharesFromDateRowFallback(
+        lines: List<String>,
+        price: BigDecimal?,
+        grossAmount: BigDecimal?,
+    ): BigDecimal? {
+        for (line in lines) {
+            if (!ANY_DATE_REGEX.containsMatchIn(line)) continue
+            val sb = StringBuilder(line)
+            extractAndBlankDate(sb)
+            stripTrailingStockNameTokens(sb)
+            val cleaned = CJK_ATTACHED_DIGIT_REGEX.replace(sb.toString(), " ")
+            val nums = DECIMAL_TOKEN_REGEX.findAll(cleaned)
+                .mapNotNull { parseDecimal(it.value) }
+                .filter { it.signum() > 0 }
+                .toList()
+            if (nums.isEmpty()) continue
+
+            if (price != null && price.signum() > 0) {
+                for (candidate in nums) {
+                    val estimatedGross = candidate.multiply(price)
+                    if (grossAmount != null && grossAmount.signum() > 0) {
+                        val relDiff = estimatedGross.subtract(grossAmount).abs()
+                            .divide(grossAmount, 4, RoundingMode.HALF_UP)
+                        if (relDiff <= MAX_GROSS_DIFF_RATIO) {
+                            return candidate
+                        }
+                    } else {
+                        val matchedSibling = nums.any { other ->
+                            other.compareTo(candidate) != 0 &&
+                                estimatedGross.subtract(other).abs()
+                                    .divide(other, 4, RoundingMode.HALF_UP) <= MAX_NET_DIFF_RATIO
+                        }
+                        if (matchedSibling) {
+                            return candidate
+                        }
+                    }
+                }
+            }
+
+            if (nums.size >= 2 && nums.first().stripTrailingZeros().scale() <= 0) {
+                return nums.first()
+            }
+        }
+        return null
+    }
+
     private fun findBestStockSymbol(
         text: String,
         catalogBySymbol: Map<String, StockLookupEntry>,
@@ -615,7 +838,7 @@ class StatementImportParserUseCase private constructor(
             }
         }
         // 受控將數字前後誤認的 O/o 修正為 0（如 O0631L -> 00631L、1,OOO -> 1,000、235.5O -> 235.50）
-        return OCR_O_CORRUPTION_REGEX.replace(sb.toString()) { m ->
+        var result = OCR_O_CORRUPTION_REGEX.replace(sb.toString()) { m ->
             val token = m.value
             if (token.any { it in '0'..'9' } && token.any { it == 'O' || it == 'o' }) {
                 token.replace('O', '0').replace('o', '0')
@@ -623,12 +846,43 @@ class StatementImportParserUseCase private constructor(
                 token
             }
         }
+        // 修正繁體中文券商截圖高頻 OCR 錯別字
+        for ((typo, canonical) in OCR_TYPO_REPLACEMENTS) {
+            result = result.replace(typo, canonical)
+        }
+        result = OCR_TRAILING_SUBTOTAL_TYPO_REGEX.replace(result, "合計")
+        return result
     }
 
     companion object {
         private val SHARES_PER_LOT = BigDecimal(1000)
+        private val MAX_GROSS_DIFF_RATIO = BigDecimal("0.03")
+        private val MAX_NET_DIFF_RATIO = BigDecimal("0.05")
 
         private val REJECTED_KEYWORDS = listOf("融資券當沖", "資券當沖", "資券沖", "券資沖")
+
+        private val OCR_TYPO_REPLACEMENTS: List<Pair<String, String>> = listOf(
+            "現責" to "現賣",
+            "現貰" to "現賣",
+            "現員" to "現買",
+            "現頁" to "現買",
+            "資責" to "資賣",
+            "資員" to "資買",
+            "券責" to "券賣",
+            "券員" to "券買",
+            "現沖責" to "現沖賣",
+            "現沖員" to "現沖買",
+            "成交服數" to "成交股數",
+            "成交股教" to "成交股數",
+            "成交慎金" to "成交價金",
+            "成交價全" to "成交價金",
+            "成交單慎" to "成交單價",
+            "成交單儥" to "成交單價",
+            "手鎮費" to "手續費",
+            "手績費" to "手續費",
+            "交易税" to "交易稅",
+        )
+        private val OCR_TRAILING_SUBTOTAL_TYPO_REGEX = Regex("""(?<=[\s\d])台計\b""")
 
         private val NOISE_LINE_KEYWORDS = listOf(
             "合計", "總計", "小計", "系統公告", "系統時間", "委託編號", "委託書號",
@@ -682,6 +936,7 @@ class StatementImportParserUseCase private constructor(
         private val EXPLICIT_UNIT_SHARES_REGEX = Regex("""(\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:張|股)""")
         private val LABELED_SHARES_REGEX = Regex("""(?:成交股數|累計成交|成交數量|股數|數量)\s*[:：]?\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:張|股)?""")
         private val LABELED_PRICE_REGEX = Regex("""(?:成交價格|成交單價|成交價|均價|單價|價格)\s*[:：]?\s*(\d+(?:,\d{3})*(?:\.\d+)?)""")
+        private val LABELED_GROSS_AMOUNT_REGEX = Regex("""(?:成交價金|成交金額|價金)\s*[:：]?\s*(\d+(?:,\d{3})*(?:\.\d+)?)""")
         private val EXPLICIT_AT_OR_UNIT_PRICE_REGEX = Regex("""@\s*(\d+(?:,\d{3})*(?:\.\d+)?)""")
 
         private val EX_DATE_REGEX = Regex("""(?:除息交易日|除權息日|除息日)\s*[:：]?\s*(\d{3,4}[/-]\d{1,2}[/-]\d{1,2})""")
@@ -695,6 +950,13 @@ class StatementImportParserUseCase private constructor(
         private val STOCK_NAME_YEAR_REGEX = Regex("""(?:美債|台灣|國泰|元大|富邦)\S*?\d+年\S*""")
         private val STOCK_NAME_50_REGEX = Regex("""(?:台灣|台|領袖|永續)\s*(?:50|30)\S*""")
         private val STOCK_NAME_LEVER_NAME_REGEX = Regex("""(?:正2|反1)""")
+        private val STANDALONE_NUMBER_TOKEN_REGEX = Regex("""(?<![\u4E00-\u9FFFA-Za-z.])\d+(?:,\d{3})*(?:\.\d+)?(?![\u4E00-\u9FFFA-Za-z])""")
+        private val CJK_ATTACHED_DIGIT_REGEX = Regex("""(?<=[\u4E00-\u9FFF])\d+""")
+        private val ACCOUNT_PAIR_REGEX = Regex("""\b\d{4}\s+\d{5,}\b""")
+        private val LETTER_ORDER_CODE_REGEX = Regex("""(?<![A-Za-z0-9])[A-Za-z]\d{4,}(?![A-Za-z0-9])""")
+        private val STATUS_BAR_LINE_REGEX = Regex("""^\d{1,2}:\d{2}\s+.*(?:VPN|5G|4G|Wi-?Fi|%|\.\d{2})""", RegexOption.IGNORE_CASE)
+        private val ACCOUNT_HEADER_LINE_REGEX = Regex("""(?:帳務\s+\d{4}\s+\d{5,}|\b\d{4}\s+\d{6,}\b)""")
+        private val BOTTOM_NAV_LINE_REGEX = Regex("""自選.*報價.*下單""")
 
         private val ROW_TRAILING_NOISE_REGEXES = listOf(
             Regex("""(?:實收退保證金|保證金|借券費|證交稅|手續費)\s*[+-]?\s*\d+(?:,\d{3})*(?:\.\d+)?"""),

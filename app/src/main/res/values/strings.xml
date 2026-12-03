@@ -1062,4 +1062,5 @@
     <string name="statement_import_no_candidates">未能從截圖解析出成交或股利項目，可檢視原始 OCR 文字或改用快速記帳。</string>
     <string name="statement_import_confirm_batch_format">批次匯入已選（%d 筆）</string>
     <string name="statement_import_done_format">已成功匯入 %d 筆成交／股利紀錄</string>
+    <string name="statement_import_rejected_day_trade_short_sell">不支援資券當沖（DAY_TRADE_SHORT_SELL），請改由單筆交易手動登錄。</string>
 </resources>

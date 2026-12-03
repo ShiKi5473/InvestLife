@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
+import tw.com.investlife.domain.ai.LlmLedgerDraftMapper
 import tw.com.investlife.domain.model.LedgerDraft
 import tw.com.investlife.domain.ocr.StatementImportCandidate
 import tw.com.investlife.domain.ocr.StatementImportParseOutcome
@@ -163,8 +164,13 @@ fun StatementImportBottomSheet(
 
         state.outcome?.let { outcome ->
             if (outcome.rejectedReason != null) {
+                val rejectedText = if (outcome.rejectedReason == LlmLedgerDraftMapper.REJECTION_DAY_TRADE_SHORT_SELL) {
+                    stringResource(R.string.statement_import_rejected_day_trade_short_sell)
+                } else {
+                    outcome.rejectedReason
+                }
                 Text(
-                    text = outcome.rejectedReason,
+                    text = rejectedText,
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.danger,
                 )

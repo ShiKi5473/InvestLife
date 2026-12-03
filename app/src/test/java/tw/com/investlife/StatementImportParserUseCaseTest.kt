@@ -352,4 +352,72 @@ class StatementImportParserUseCaseTest {
         assertTrue(divCandidate.isSuspectedDuplicate)
         assertFalse(divCandidate.selected)
     }
+
+    @Test
+    fun parse_cathayMbrokerRealOcrWithTyposAndWrappedName_extracts00685LSellCash() = runTest {
+        val parser = StatementImportParserUseCase()
+        val realCathayOcr = """
+            13:49 • .. VPN .I78
+            个帳務 8888 5860647 V
+            證券 期權 複委託
+            |對帳單 交割款 已實現 維:
+            Q篩選關出一
+            日期|股名|成交服數 |淨收付
+            群益臺灣
+            2026/11/30 加樓正2 1,000 8,739
+            現責
+            成交單價8.75 成交慎金8,750
+            手鎮費3 交易稅 8
+            稅款 委託書號A5448
+            幣別 台幣 備註
+            元大台
+            淨收付金額 64,276 台計
+            自選 報價 下單 帳務 更多
+        """.trimIndent()
+
+        val outcome = parser.parse(
+            rawOcrText = realCathayOcr,
+            useOnDeviceLlm = false,
+        )
+
+        assertNull("Should not reject normal statement: ${outcome.rejectedReason}", outcome.rejectedReason)
+        assertEquals(StatementParseSource.RULE_BASED, outcome.source)
+        assertEquals(1, outcome.candidates.size)
+
+        val candidate = outcome.candidates.single()
+        val trade = candidate.draft as LedgerDraft.TradeDraft
+        assertEquals("00685L", trade.stockSymbol)
+        assertEquals(TradeType.SELL_CASH, trade.tradeType)
+        assertBigDecimalEquals("1000", trade.shares, "shares")
+        assertBigDecimalEquals("8.75", trade.price, "price")
+        assertEquals(LocalDate.of(2026, 11, 30), trade.date)
+        assertTrue(candidate.needsLotCheck)
+    }
+
+    @Test
+    fun parse_llmBareRejectedOnNormalStatement_doesNotShowFalseDayTradeRejection() = runTest {
+        val bareRejectedEngine = FakeOnDeviceLlmEngine(
+            responseJson = """{"status":"REJECTED","items":[]}""",
+        )
+        val parser = StatementImportParserUseCase(bareRejectedEngine)
+        val realCathayOcr = """
+            群益臺灣
+            2026/11/30 加樓正2 1,000 8,739
+            現責
+            成交單價8.75 成交慎金8,750
+        """.trimIndent()
+
+        val outcome = parser.parse(
+            rawOcrText = realCathayOcr,
+            useOnDeviceLlm = true,
+            preferredModel = dummyModel,
+            preferLlmOverRules = true,
+        )
+
+        assertNull("Bare REJECTED without day-trade short cue must not reject", outcome.rejectedReason)
+        assertEquals(StatementParseSource.RULE_BASED, outcome.source)
+        assertEquals(1, outcome.candidates.size)
+        val trade = outcome.candidates.single().draft as LedgerDraft.TradeDraft
+        assertEquals("00685L", trade.stockSymbol)
+    }
 }

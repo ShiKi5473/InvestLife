@@ -213,9 +213,20 @@ object LlmLedgerDraftMapper {
 
         val status = dto.status.trim().uppercase()
         if (status == "REJECTED") {
-            return LlmLedgerMapResult.Rejected(
-                reason = dto.rejectionReason?.takeIf { it.isNotBlank() } ?: REJECTION_DAY_TRADE_SHORT_SELL,
-            )
+            val explicitReason = dto.rejectionReason?.trim()?.takeIf { it.isNotBlank() }
+            if (explicitReason != null) {
+                return LlmLedgerMapResult.Rejected(reason = explicitReason)
+            }
+            val hasDayTradeShortCue = rawInput.contains("資券") ||
+                rawInput.contains("券資") ||
+                rawInput.contains("融券") ||
+                rawInput.contains("放空") ||
+                (rawInput.contains("當沖") && rawInput.contains("融資"))
+            return if (hasDayTradeShortCue) {
+                LlmLedgerMapResult.Rejected(reason = REJECTION_DAY_TRADE_SHORT_SELL)
+            } else {
+                LlmLedgerMapResult.ParseError("端側 AI 無法辨識此截圖／文字內容")
+            }
         }
 
         // 先行攔截 DAY_TRADE_SHORT_SELL，避免進入 TradeDraft constructor 拋出 IllegalArgumentException
