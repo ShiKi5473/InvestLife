@@ -1003,4 +1003,40 @@
     <string name="settings_failed_parse_export_ok">解析失敗句語料匯出成功</string>
     <string name="settings_failed_parse_export_failed_format">匯出失敗：%s</string>
     <string name="settings_failed_parse_cleared">已清除所有解析失敗句紀錄</string>
+
+    <!-- P8-0：端側 AI 推論底座與離線基準測試 -->
+    <string name="settings_card_on_device_ai">端側 AI 模型管理與離線實測</string>
+    <string name="settings_ai_desc">完全離線推論（LiteRT-LM），模型檔存放於本機私有目錄且不納入 JSON 與 Android 雲端備份；進入背景 90 秒自動釋放記憶體，背景排程絕不載入模型。</string>
+    <string name="settings_ai_engine_status_unloaded">引擎狀態：未載入（記憶體已釋放）</string>
+    <string name="settings_ai_engine_status_loading_format">引擎狀態：正在載入 %s…</string>
+    <string name="settings_ai_engine_status_ready_format">引擎狀態：已就緒（%1$s · 後端 %2$s）</string>
+    <string name="settings_ai_engine_status_running_format">引擎狀態：推論中（%1$s · 後端 %2$s）</string>
+    <string name="settings_ai_engine_status_error_format">引擎狀態：錯誤（%s）</string>
+    <string name="settings_ai_no_model_installed">尚未匯入 .litertlm 模型檔（建議將 Gemma 4 E2B/E4B .litertlm 放入手機後點擊下方匯入）</string>
+    <string name="settings_ai_model_item_format">%1$s · %2$s MB</string>
+    <string name="settings_ai_import_model_button">匯入 .litertlm 模型</string>
+    <string name="settings_ai_load_model_button">載入模型</string>
+    <string name="settings_ai_unload_model_button">立即釋放記憶體</string>
+    <string name="settings_ai_run_benchmark_button">執行 10 次離線基準測試</string>
+    <string name="settings_ai_delete_model_button">刪除模型</string>
+    <string name="settings_ai_delete_dialog_title">確認刪除端側模型？</string>
+    <string name="settings_ai_delete_dialog_msg_format">確定刪除本機模型「%s」？若模型目前載入中將先釋放記憶體。</string>
+    <string name="settings_ai_delete_confirm_button">確認刪除</string>
+    <string name="settings_ai_import_ok_format">已匯入模型：%1$s（%2$s MB）</string>
+    <string name="settings_ai_import_failed_format">模型匯入失敗：%s</string>
+    <string name="settings_ai_load_ok_format">模型已載入：%s</string>
+    <string name="settings_ai_load_failed_format">模型載入失敗：%s</string>
+    <string name="settings_ai_unloaded_ok">已釋放端側模型記憶體</string>
+    <string name="settings_ai_deleted_ok_format">已刪除模型：%s</string>
+    <string name="settings_ai_benchmark_done_pass">基準測試完成：四項門檻全數通過</string>
+    <string name="settings_ai_benchmark_done_fail">基準測試完成：部分門檻未達標</string>
+    <string name="settings_ai_benchmark_failed_format">基準測試失敗：%s</string>
+    <string name="settings_ai_benchmark_progress_format">%1$s（%2$d / %3$d）</string>
+    <string name="settings_ai_benchmark_summary_title">實機基準報告（%1$s · %2$s）</string>
+    <string name="settings_ai_benchmark_accuracy_format">1. JSON 正確率：%1$d/%2$d（%3$s%% · 門檻 ≥ 90%%）[%4$s]</string>
+    <string name="settings_ai_benchmark_ttft_format">2. 首字延遲 TTFT：中位數 %1$d ms / P90 %2$d ms（門檻 ≤ 2000 ms）[%3$s]</string>
+    <string name="settings_ai_benchmark_tps_format">3. 10 次 TPS 衰退：%1$s → %2$s tok/s（下降 %3$s%% · 門檻 ≤ 30%%）[%4$s]</string>
+    <string name="settings_ai_benchmark_memory_format">4. 記憶體峰值 PSS：%1$s MB（門檻 ≤ 4096 MB）[%2$s]</string>
+    <string name="settings_ai_gate_pass">PASS</string>
+    <string name="settings_ai_gate_fail">FAIL</string>
 </resources>

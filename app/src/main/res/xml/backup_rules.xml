@@ -10,4 +10,5 @@
     <exclude domain="sharedpref" path="." />
     <exclude domain="file" path="datastore" />
     <exclude domain="file" path="nl_parse_failures" />
+    <exclude domain="file" path="on_device_models" />
 </full-backup-content>

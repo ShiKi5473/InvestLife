@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import tw.com.investlife.data.ai.OnDeviceLlmLifecycleManager
 import tw.com.investlife.data.backup.AutoImportStartupRunner
 import tw.com.investlife.data.remote.TwseClosingSyncService
 import tw.com.investlife.domain.repository.MarketBundleRepository
@@ -56,6 +57,9 @@ class InvestLifeApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var recurringScheduleProcessor: RecurringScheduleProcessor
 
+    @Inject
+    lateinit var onDeviceLlmLifecycleManager: OnDeviceLlmLifecycleManager
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override val workManagerConfiguration: Configuration
@@ -65,6 +69,7 @@ class InvestLifeApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        onDeviceLlmLifecycleManager.registerWith(this)
         applicationScope.launch {
             autoImportStartupRunner.importPendingExternalBackupIfPresent()
             runSuspendCatching { recurringScheduleProcessor.processDue(isPostClose = false) }

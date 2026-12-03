@@ -1,7 +1,7 @@
 [versions]
 agp = "9.1.0"
-kotlin = "2.2.10"
-ksp = "2.2.10-2.0.2"
+kotlin = "2.3.21"
+ksp = "2.3.14"
 
 # AndroidX & Compose (API 36 / Android 16)
 coreKtx = "1.17.0"
@@ -12,7 +12,7 @@ navigationCompose = "2.9.0"
 materialIconsExtended = "1.7.8"
 
 # Dependency Injection & Background Work
-hilt = "2.59.2"
+hilt = "2.60.1"
 hiltNavigationCompose = "1.2.0"
 hiltWork = "1.2.0"
 workRuntimeKtx = "2.10.1"
@@ -29,6 +29,9 @@ coroutines = "1.10.1"
 
 # Charts
 vico = "2.1.3"
+
+# On-Device AI
+litertlm = "0.19.1"
 
 # Testing
 junit = "4.13.2"
@@ -95,6 +98,9 @@ kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-cor
 vico-core = { group = "com.patrykandpatrick.vico", name = "core", version.ref = "vico" }
 vico-compose = { group = "com.patrykandpatrick.vico", name = "compose", version.ref = "vico" }
 vico-compose-m3 = { group = "com.patrykandpatrick.vico", name = "compose-m3", version.ref = "vico" }
+
+# On-Device AI
+litertlm-android = { group = "com.google.ai.edge.litertlm", name = "litertlm-android", version.ref = "litertlm" }
 
 # Testing
 junit = { group = "junit", name = "junit", version.ref = "junit" }

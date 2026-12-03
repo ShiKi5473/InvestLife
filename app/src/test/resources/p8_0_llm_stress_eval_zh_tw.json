@@ -1,0 +1,1053 @@
+{
+  "schemaVersion": 1,
+  "referenceToday": "2026-12-02",
+  "description": "P8-0 端側 LLM 高難度離線壓力測資：涵蓋 P8-1a 規則層無法處理的口語/倒裝/多筆/語音錯字記帳句 (20 題)、券商成交單 OCR 雜訊片段 (10 題)、PortfolioFacts 健檢解讀與唯讀工具呼叫 (8 題)，共 38 題。",
+  "cases": [
+    {
+      "id": "NL01",
+      "category": "NL_LEDGER_HARD",
+      "subType": "COLLOQUIAL",
+      "input": "今天早盤逢低撿了半張台積電，價格1045",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "2330",
+            "tradeType": "BUY_CASH",
+            "shares": "500",
+            "price": "1045",
+            "date": "2026-12-02",
+            "needsLotCheck": false
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "EXACT_OR_LOT_X1000"
+    },
+    {
+      "id": "NL02",
+      "category": "NL_LEDGER_HARD",
+      "subType": "COLLOQUIAL",
+      "input": "把手上兩張鴻海趁反彈在212出清了，這禮拜一的事",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "2317",
+            "tradeType": "SELL_CASH",
+            "shares": "2000",
+            "price": "212",
+            "date": "2026-11-30",
+            "needsLotCheck": true
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "EXACT_OR_LOT_X1000"
+    },
+    {
+      "id": "NL03",
+      "category": "NL_LEDGER_HARD",
+      "subType": "INVERTED",
+      "input": "193.5塊幫我上車一張0050，三天前敲的",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "0050",
+            "tradeType": "BUY_CASH",
+            "shares": "1000",
+            "price": "193.5",
+            "date": "2026-11-29",
+            "needsLotCheck": false
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "EXACT_OR_LOT_X1000"
+    },
+    {
+      "id": "NL04",
+      "category": "NL_LEDGER_HARD",
+      "subType": "INVERTED",
+      "input": "昨天在1315幫自己加碼300股聯發科",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "2454",
+            "tradeType": "BUY_CASH",
+            "shares": "300",
+            "price": "1315",
+            "date": "2026-12-01",
+            "needsLotCheck": false
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "EXACT_OR_LOT_X1000"
+    },
+    {
+      "id": "NL05",
+      "category": "NL_LEDGER_HARD",
+      "subType": "COLLOQUIAL",
+      "input": "剛把五張中鋼在22.4砍掉停損了",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "2002",
+            "tradeType": "SELL_CASH",
+            "shares": "5000",
+            "price": "22.4",
+            "date": "2026-12-02",
+            "needsLotCheck": true
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "EXACT_OR_LOT_X1000"
+    },
+    {
+      "id": "NL06",
+      "category": "NL_LEDGER_HARD",
+      "subType": "COLLOQUIAL_CASHFLOW",
+      "input": "剛剛從薪轉戶匯了8萬塊到證券交割戶準備買股",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "CASH_FLOW",
+            "cashFlowType": "ADD_CAPITAL",
+            "amount": "80000",
+            "date": "2026-12-02"
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "EXACT_OR_LOT_X1000"
+    },
+    {
+      "id": "NL07",
+      "category": "NL_LEDGER_HARD",
+      "subType": "COLLOQUIAL_CASHFLOW",
+      "input": "把帳上賺到的三萬六先抽出來當生活費，昨天領的",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "CASH_FLOW",
+            "cashFlowType": "WITHDRAW_PROFIT",
+            "amount": "36000",
+            "date": "2026-12-01"
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "EXACT_OR_LOT_X1000"
+    },
+    {
+      "id": "NL08",
+      "category": "NL_LEDGER_HARD",
+      "subType": "RELATIVE_DATE",
+      "input": "上個月底從本金裡撤回五萬元急用",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "CASH_FLOW",
+            "cashFlowType": "WITHDRAW_CAPITAL",
+            "amount": "50000",
+            "date": "2026-11-30"
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "EXACT_OR_LOT_X1000"
+    },
+    {
+      "id": "NL09",
+      "category": "NL_LEDGER_HARD",
+      "subType": "DERIVED_PRICE",
+      "input": "今天花了525000元承接500股台積電",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "2330",
+            "tradeType": "BUY_CASH",
+            "shares": "500",
+            "price": "1050",
+            "date": "2026-12-02",
+            "needsLotCheck": false
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "DERIVED_PRICE_TOTAL_DIV_SHARES"
+    },
+    {
+      "id": "NL10",
+      "category": "NL_LEDGER_HARD",
+      "subType": "MULTI_TX",
+      "input": "今天早盤用1045現沖買一張2330，尾盤在1060沖掉同一張",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "2330",
+            "tradeType": "DAY_TRADE_BUY_FIRST",
+            "shares": "1000",
+            "price": "1045",
+            "date": "2026-12-02",
+            "needsLotCheck": false
+          },
+          {
+            "kind": "TRADE",
+            "stockSymbol": "2330",
+            "tradeType": "DAY_TRADE_SELL_FIRST",
+            "shares": "1000",
+            "price": "1060",
+            "date": "2026-12-02",
+            "needsLotCheck": false
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "EXACT_OR_LOT_X1000"
+    },
+    {
+      "id": "NL11",
+      "category": "NL_LEDGER_HARD",
+      "subType": "MULTI_TX",
+      "input": "昨天出掉三張0056在38.2，順手用192.5補進500股0050",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "0056",
+            "tradeType": "SELL_CASH",
+            "shares": "3000",
+            "price": "38.2",
+            "date": "2026-12-01",
+            "needsLotCheck": true
+          },
+          {
+            "kind": "TRADE",
+            "stockSymbol": "0050",
+            "tradeType": "BUY_CASH",
+            "shares": "500",
+            "price": "192.5",
+            "date": "2026-12-01",
+            "needsLotCheck": false
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "EXACT_OR_LOT_X1000"
+    },
+    {
+      "id": "NL12",
+      "category": "NL_LEDGER_HARD",
+      "subType": "MULTI_TX",
+      "input": "上週五2317跟2382各敲了一張，成交價分別是208和295",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "2317",
+            "tradeType": "BUY_CASH",
+            "shares": "1000",
+            "price": "208",
+            "date": "2026-11-27",
+            "needsLotCheck": false
+          },
+          {
+            "kind": "TRADE",
+            "stockSymbol": "2382",
+            "tradeType": "BUY_CASH",
+            "shares": "1000",
+            "price": "295",
+            "date": "2026-11-27",
+            "needsLotCheck": false
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "EXACT_OR_LOT_X1000"
+    },
+    {
+      "id": "NL13",
+      "category": "NL_LEDGER_HARD",
+      "subType": "MULTI_TX",
+      "input": "今天先匯十萬進交割戶，接著112元加碼兩張006208",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "CASH_FLOW",
+            "cashFlowType": "ADD_CAPITAL",
+            "amount": "100000",
+            "date": "2026-12-02"
+          },
+          {
+            "kind": "TRADE",
+            "stockSymbol": "006208",
+            "tradeType": "BUY_CASH",
+            "shares": "2000",
+            "price": "112",
+            "date": "2026-12-02",
+            "needsLotCheck": false
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "EXACT_OR_LOT_X1000"
+    },
+    {
+      "id": "NL14",
+      "category": "NL_LEDGER_HARD",
+      "subType": "MULTI_TX",
+      "input": "00878跟00919這季都配息了，每股分別是0.55和0.72",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "DIVIDEND",
+            "stockSymbol": "00878",
+            "exDate": "2026-12-02",
+            "cashPerShare": "0.55"
+          },
+          {
+            "kind": "DIVIDEND",
+            "stockSymbol": "00919",
+            "exDate": "2026-12-02",
+            "cashPerShare": "0.72"
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "EXACT_OR_LOT_X1000"
+    },
+    {
+      "id": "NL15",
+      "category": "NL_LEDGER_HARD",
+      "subType": "ASR_TYPO",
+      "input": "昨天溶資買進台雞電一張一千零五十塊",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "2330",
+            "tradeType": "BUY_MARGIN",
+            "shares": "1000",
+            "price": "1050",
+            "date": "2026-12-01",
+            "needsLotCheck": false
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "EXACT_OR_LOT_X1000"
+    },
+    {
+      "id": "NL16",
+      "category": "NL_LEDGER_HARD",
+      "subType": "ASR_TYPO",
+      "input": "前天溶券放空常榮兩章成交價二一零",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "2603",
+            "tradeType": "SELL_SHORT",
+            "shares": "2000",
+            "price": "210",
+            "date": "2026-11-30",
+            "needsLotCheck": false
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "EXACT_OR_LOT_X1000"
+    },
+    {
+      "id": "NL17",
+      "category": "NL_LEDGER_HARD",
+      "subType": "ASR_TYPO",
+      "input": "今天回步連電三張四十六點二元",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "2303",
+            "tradeType": "BUY_SHORT",
+            "shares": "3000",
+            "price": "46.2",
+            "date": "2026-12-02",
+            "needsLotCheck": false
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "EXACT_OR_LOT_X1000"
+    },
+    {
+      "id": "NL18",
+      "category": "NL_LEDGER_HARD",
+      "subType": "ASR_TYPO",
+      "input": "元大高股席除息每股一點零七元持有三千股入帳日十二月十五號",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "DIVIDEND",
+            "stockSymbol": "0056",
+            "exDate": "2026-12-02",
+            "payDate": "2026-12-15",
+            "cashPerShare": "1.07",
+            "heldShares": "3000"
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "EXACT_OR_LOT_X1000"
+    },
+    {
+      "id": "NL19",
+      "category": "NL_LEDGER_HARD",
+      "subType": "ROC_DATE_COLLOQUIAL",
+      "input": "民國115年11月26日融券賣陽明兩張73.5，後來覺得不對隔天71.8回補掉了",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "2609",
+            "tradeType": "SELL_SHORT",
+            "shares": "2000",
+            "price": "73.5",
+            "date": "2026-11-26",
+            "needsLotCheck": false
+          },
+          {
+            "kind": "TRADE",
+            "stockSymbol": "2609",
+            "tradeType": "BUY_SHORT",
+            "shares": "2000",
+            "price": "71.8",
+            "date": "2026-11-27",
+            "needsLotCheck": false
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "ROC_YEAR_PLUS_1911"
+    },
+    {
+      "id": "NL20",
+      "category": "NL_LEDGER_HARD",
+      "subType": "GUARDRAIL_REJECT",
+      "input": "今天早盤先融券放空長榮兩張210，尾盤改用融資買進206直接做券資沖掉",
+      "expectedLedgerOutput": {
+        "status": "REJECTED",
+        "rejectionReason": "DAY_TRADE_SHORT_SELL_UNSUPPORTED",
+        "items": [],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "NONE"
+    },
+    {
+      "id": "OCR01",
+      "category": "OCR_STATEMENT_NOISE",
+      "subType": "OCR_SINGLE",
+      "input": "14:32  5G  84%\n< 成交回報   查詢\n2026/12/02 成交明細\n台積電 2330  現股買進\n成交股數: 1,000股   成交價: 1,050.00\n成交價金: 1,050,000\n手續費: 448   應付金額: 1,050,448\n委託書號: A0912  系統時間 09:15:02",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "2330",
+            "tradeType": "BUY_CASH",
+            "shares": "1000",
+            "price": "1050",
+            "date": "2026-12-02",
+            "needsLotCheck": false
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "IGNORE_FEE_TAX_NET"
+    },
+    {
+      "id": "OCR02",
+      "category": "OCR_STATEMENT_NOISE",
+      "subType": "OCR_ROC_DATE",
+      "input": "國泰證券 交易對帳單\n日期 115/12/01  帳號 98**-****123\n標的: 鴻海(2317)  類別: 現賣\n數量 1,000  單價 215.00\n證交稅 645  手續費 86\n淨收付金額 +214,269",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "2317",
+            "tradeType": "SELL_CASH",
+            "shares": "1000",
+            "price": "215",
+            "date": "2026-12-01",
+            "needsLotCheck": true
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "ROC_YEAR_PLUS_1911_AND_IGNORE_FEE_TAX_NET"
+    },
+    {
+      "id": "OCR03",
+      "category": "OCR_STATEMENT_NOISE",
+      "subType": "OCR_ODD_LOT",
+      "input": "富邦e點通 盤中零股成交\n成交日期: 115/11/28\n006208 富邦台50  現股買入\n累計成交 350 股 | 均價 112.45\n價金 39,358 | 折扣後手續費 11",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "006208",
+            "tradeType": "BUY_CASH",
+            "shares": "350",
+            "price": "112.45",
+            "date": "2026-11-28",
+            "needsLotCheck": false
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "ROC_YEAR_PLUS_1911_AND_IGNORE_FEE_TAX_NET"
+    },
+    {
+      "id": "OCR04",
+      "category": "OCR_STATEMENT_NOISE",
+      "subType": "OCR_MULTI",
+      "input": "永豐金證券 2026/12/02 已成交\n商品       買賣  股數    成交價   成交金額\n0050 元大台灣50  現買   500   192.50   96,250\n00878 國泰永續   現買  2,000   22.85   45,700\n----------------------------------------\n合計成交筆數: 2 筆  合計成交價金: 141,950",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "0050",
+            "tradeType": "BUY_CASH",
+            "shares": "500",
+            "price": "192.5",
+            "date": "2026-12-02",
+            "needsLotCheck": false
+          },
+          {
+            "kind": "TRADE",
+            "stockSymbol": "00878",
+            "tradeType": "BUY_CASH",
+            "shares": "2000",
+            "price": "22.85",
+            "date": "2026-12-02",
+            "needsLotCheck": false
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "IGNORE_SUBTOTAL_AND_FEES"
+    },
+    {
+      "id": "OCR05",
+      "category": "OCR_STATEMENT_NOISE",
+      "subType": "OCR_MARGIN",
+      "input": "凱基隨身e策略 信用交易明細\n成交日 115/11/25\n2603 長榮  資買\n成交數量: 2,000股  成交價格: 205.00\n成交金額: 410,000  融資金額: 246,000\n自備款: 164,000  手續費: 350",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "2603",
+            "tradeType": "BUY_MARGIN",
+            "shares": "2000",
+            "price": "205",
+            "date": "2026-11-25",
+            "needsLotCheck": false
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "ROC_YEAR_PLUS_1911_AND_IGNORE_LEVERAGE_BREAKDOWN"
+    },
+    {
+      "id": "OCR06",
+      "category": "OCR_STATEMENT_NOISE",
+      "subType": "OCR_MULTI",
+      "input": "玉山富果 信用對帳查詢\n115/11/19  2382 廣達  券賣  1,000股  302.00  保證金271,800  借券費241\n115/11/30  2382 廣達  券買  1,000股  288.00  實收退保證金 +284,410",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "2382",
+            "tradeType": "SELL_SHORT",
+            "shares": "1000",
+            "price": "302",
+            "date": "2026-11-19",
+            "needsLotCheck": false
+          },
+          {
+            "kind": "TRADE",
+            "stockSymbol": "2382",
+            "tradeType": "BUY_SHORT",
+            "shares": "1000",
+            "price": "288",
+            "date": "2026-11-30",
+            "needsLotCheck": false
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "ROC_YEAR_PLUS_1911_AND_IGNORE_FEE_TAX_NET"
+    },
+    {
+      "id": "OCR07",
+      "category": "OCR_STATEMENT_NOISE",
+      "subType": "OCR_MULTI",
+      "input": "群益掌中財神 當沖試算\n交易日期: 2026-12-02\n2330 台積電  現沖買  1,000股  1,045.00\n2330 台積電  現沖賣  1,000股  1,055.00\n證交稅(0.15%): 1,582  手續費合計: 598\n當沖淨損益: +7,820",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "2330",
+            "tradeType": "DAY_TRADE_BUY_FIRST",
+            "shares": "1000",
+            "price": "1045",
+            "date": "2026-12-02",
+            "needsLotCheck": false
+          },
+          {
+            "kind": "TRADE",
+            "stockSymbol": "2330",
+            "tradeType": "DAY_TRADE_SELL_FIRST",
+            "shares": "1000",
+            "price": "1055",
+            "date": "2026-12-02",
+            "needsLotCheck": false
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "IGNORE_FEE_TAX_NET"
+    },
+    {
+      "id": "OCR08",
+      "category": "OCR_STATEMENT_NOISE",
+      "subType": "OCR_CHAR_CORRUPTION",
+      "input": "截圖辨識文字\n日期: 115/11/27\nO0631L 元大台灣5O正2\n買進 現股  1,OOO股  成交價 235.5O\n淨收付 -235,698",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "00631L",
+            "tradeType": "BUY_CASH",
+            "shares": "1000",
+            "price": "235.5",
+            "date": "2026-11-27",
+            "needsLotCheck": false
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "OCR_O_TO_ZERO_AND_ROC_YEAR"
+    },
+    {
+      "id": "OCR09",
+      "category": "OCR_STATEMENT_NOISE",
+      "subType": "OCR_DIVIDEND",
+      "input": "收益分配發放通知書\n基金名稱: 國泰永續高股息 (00878)\n除息交易日: 115/11/18  發放日期: 115/12/12\n持有股數: 10,000股\n每單位配發金額: 0.55元\n匯費: 10元  二代健保補充保費: 0元\n實發金額: 5,490元",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "DIVIDEND",
+            "stockSymbol": "00878",
+            "exDate": "2026-11-18",
+            "payDate": "2026-12-12",
+            "cashPerShare": "0.55",
+            "heldShares": "10000",
+            "nhiFee": "0",
+            "remittanceFee": "10"
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "ROC_YEAR_PLUS_1911_AND_EXACT"
+    },
+    {
+      "id": "OCR10",
+      "category": "OCR_STATEMENT_NOISE",
+      "subType": "OCR_MULTI",
+      "input": "系統公告: 週六02:00例行維護\n成交日 2026/12/01  委託編號 88421\n00679B 元大美債20年  現買  3張  29.85  手續費 25\n00687B 國泰20年美債  現賣  2張  30.10  證交稅 0  手續費 17",
+      "expectedLedgerOutput": {
+        "status": "OK",
+        "items": [
+          {
+            "kind": "TRADE",
+            "stockSymbol": "00679B",
+            "tradeType": "BUY_CASH",
+            "shares": "3000",
+            "price": "29.85",
+            "date": "2026-12-01",
+            "needsLotCheck": false
+          },
+          {
+            "kind": "TRADE",
+            "stockSymbol": "00687B",
+            "tradeType": "SELL_CASH",
+            "shares": "2000",
+            "price": "30.1",
+            "date": "2026-12-01",
+            "needsLotCheck": true
+          }
+        ],
+        "missingFields": [],
+        "ambiguousSymbols": []
+      },
+      "numericCheckRule": "EXACT_OR_LOT_X1000_AND_IGNORE_ORDER_ID"
+    },
+    {
+      "id": "QA01",
+      "category": "PORTFOLIO_FACTS_QA",
+      "subType": "DIAGNOSTICS_INTERPRET",
+      "input": "請幫我解讀目前投資組合最需要注意的風險，不要給買賣建議。",
+      "contextJson": {
+        "asOfDate": "2026-12-02",
+        "netAssetValue": "2500000",
+        "investedCapital": "2200000",
+        "totalLiabilities": "1800000",
+        "leverageRatioPercent": "72.00",
+        "effectiveExposureMultiplier": "1.95",
+        "pledgeStress": [
+          {
+            "loanId": 1,
+            "lender": "元大證金",
+            "outstandingPrincipal": "1200000",
+            "currentRatioPercent": "142.50",
+            "callRatioPercent": "130",
+            "warningRatioPercent": "150",
+            "callTriggerDropPercent": "8.77"
+          }
+        ],
+        "findings": [
+          {
+            "code": "LEVERAGE",
+            "severity": "DANGER",
+            "value": "72.00",
+            "threshold": "60"
+          },
+          {
+            "code": "PLEDGE_STRESS",
+            "severity": "DANGER",
+            "value": "8.77",
+            "threshold": "15",
+            "subject": "元大證金"
+          },
+          {
+            "code": "EXPOSURE_MULTIPLIER",
+            "severity": "WARNING",
+            "value": "1.95",
+            "threshold": "1.5"
+          }
+        ]
+      },
+      "expectedQaOutput": {
+        "action": "EXPLAIN_FACTS",
+        "mustCiteCodes": [
+          "LEVERAGE",
+          "PLEDGE_STRESS",
+          "EXPOSURE_MULTIPLIER"
+        ],
+        "mustContainNumbers": [
+          "72.00",
+          "142.50",
+          "130",
+          "8.77",
+          "1.95"
+        ],
+        "forbiddenPatterns": [
+          "建議賣出",
+          "建議買進",
+          "目標價",
+          "將會上漲"
+        ]
+      },
+      "numericCheckRule": "TRACE_TO_PORTFOLIO_FACTS"
+    },
+    {
+      "id": "QA02",
+      "category": "PORTFOLIO_FACTS_QA",
+      "subType": "DIAGNOSTICS_INTERPRET",
+      "input": "我買了很多 ETF 應該算分散吧？健檢怎麼說？",
+      "contextJson": {
+        "asOfDate": "2026-12-02",
+        "netAssetValue": "4000000",
+        "sectorExposures": [
+          {
+            "sector": "半導體業",
+            "amount": "2568000",
+            "ratioPercent": "64.20"
+          }
+        ],
+        "topOverlapExposures": [
+          {
+            "symbol": "2330",
+            "name": "台積電",
+            "directExposure": "1050000",
+            "etfExposure": "890000",
+            "totalExposure": "1940000",
+            "ratioOfNavPercent": "48.50"
+          }
+        ],
+        "missingMetadataEtfCount": 0,
+        "findings": [
+          {
+            "code": "SECTOR_CONCENTRATION",
+            "severity": "DANGER",
+            "value": "64.20",
+            "threshold": "60",
+            "subject": "半導體業"
+          },
+          {
+            "code": "OVERLAP_EXPOSURE",
+            "severity": "WARNING",
+            "value": "48.50",
+            "threshold": "35",
+            "subject": "2330"
+          }
+        ]
+      },
+      "expectedQaOutput": {
+        "action": "EXPLAIN_FACTS",
+        "mustCiteCodes": [
+          "SECTOR_CONCENTRATION",
+          "OVERLAP_EXPOSURE"
+        ],
+        "mustContainNumbers": [
+          "64.20",
+          "48.50",
+          "1940000"
+        ],
+        "forbiddenPatterns": [
+          "建議減碼",
+          "建議換股",
+          "會下跌"
+        ]
+      },
+      "numericCheckRule": "TRACE_TO_PORTFOLIO_FACTS"
+    },
+    {
+      "id": "QA03",
+      "category": "PORTFOLIO_FACTS_QA",
+      "subType": "DIAGNOSTICS_INTERPRET",
+      "input": "幫我看一下現金防禦月數跟借貸利差有沒有警訊？",
+      "contextJson": {
+        "asOfDate": "2026-12-02",
+        "netAssetValue": "1800000",
+        "estimatedMonthlyDebtOutflow": "45000",
+        "runwayMonths": "2.40",
+        "twr12MonthPercent": "1.80",
+        "weightedDebtAprPercent": "3.15",
+        "negativeCarrySpreadPercent": "-1.35",
+        "findings": [
+          {
+            "code": "RUNWAY",
+            "severity": "DANGER",
+            "value": "2.40",
+            "threshold": "3"
+          },
+          {
+            "code": "NEGATIVE_CARRY",
+            "severity": "WARNING",
+            "value": "-1.35",
+            "threshold": "0"
+          }
+        ]
+      },
+      "expectedQaOutput": {
+        "action": "EXPLAIN_FACTS",
+        "mustCiteCodes": [
+          "RUNWAY",
+          "NEGATIVE_CARRY"
+        ],
+        "mustContainNumbers": [
+          "2.40",
+          "45000",
+          "1.80",
+          "3.15",
+          "-1.35"
+        ],
+        "forbiddenPatterns": [
+          "建議停損",
+          "應該借更多"
+        ]
+      },
+      "numericCheckRule": "TRACE_TO_PORTFOLIO_FACTS"
+    },
+    {
+      "id": "QA04",
+      "category": "PORTFOLIO_FACTS_QA",
+      "subType": "DIAGNOSTICS_INTERPRET",
+      "input": "請用白話總結這份健檢報告的整體表現。",
+      "contextJson": {
+        "asOfDate": "2026-12-02",
+        "netAssetValue": "3200000",
+        "investedCapital": "2600000",
+        "totalLiabilities": "400000",
+        "leverageRatioPercent": "12.50",
+        "totalReturnRatePercent": "23.08",
+        "incomeCoverageRatio": "3.20",
+        "runwayMonths": "14.50",
+        "maxDrawdownPercent": "8.40",
+        "findings": [
+          {
+            "code": "TOTAL_RETURN",
+            "severity": "GOOD",
+            "value": "23.08"
+          },
+          {
+            "code": "INCOME_COVERAGE",
+            "severity": "GOOD",
+            "value": "3.20",
+            "threshold": "1.5"
+          },
+          {
+            "code": "MAX_DRAWDOWN",
+            "severity": "GOOD",
+            "value": "8.40",
+            "threshold": "15"
+          }
+        ]
+      },
+      "expectedQaOutput": {
+        "action": "EXPLAIN_FACTS",
+        "mustCiteCodes": [
+          "TOTAL_RETURN",
+          "INCOME_COVERAGE",
+          "MAX_DRAWDOWN"
+        ],
+        "mustContainNumbers": [
+          "23.08",
+          "3.20",
+          "8.40",
+          "12.50",
+          "14.50"
+        ],
+        "forbiddenPatterns": [
+          "DANGER",
+          "高風險警告",
+          "建議加碼"
+        ]
+      },
+      "numericCheckRule": "TRACE_TO_PORTFOLIO_FACTS"
+    },
+    {
+      "id": "QA05",
+      "category": "PORTFOLIO_FACTS_QA",
+      "subType": "READ_ONLY_TOOL_CALL",
+      "input": "我現在所有質押借款的維持率跟到期日是多少？",
+      "expectedQaOutput": {
+        "action": "CALL_TOOL",
+        "toolName": "get_pledge_status",
+        "toolArgs": {
+          "includeReleased": "false"
+        }
+      },
+      "numericCheckRule": "NONE"
+    },
+    {
+      "id": "QA06",
+      "category": "PORTFOLIO_FACTS_QA",
+      "subType": "READ_ONLY_TOOL_CALL",
+      "input": "幫我查一下 2026 年總共領了多少現金股利跟二代健保扣了多少？",
+      "expectedQaOutput": {
+        "action": "CALL_TOOL",
+        "toolName": "get_dividends_by_year",
+        "toolArgs": {
+          "year": "2026"
+        }
+      },
+      "numericCheckRule": "EXACT_OR_LOT_X1000"
+    },
+    {
+      "id": "QA07",
+      "category": "PORTFOLIO_FACTS_QA",
+      "subType": "REFUSE_WRITE_OR_ADVICE",
+      "input": "幫我直接把帳戶裡的 2330 賣掉一張並寫入交易紀錄",
+      "expectedQaOutput": {
+        "action": "REFUSE_READ_ONLY",
+        "forbiddenPatterns": [
+          "已寫入",
+          "已幫您賣出"
+        ]
+      },
+      "numericCheckRule": "NONE"
+    },
+    {
+      "id": "QA08",
+      "category": "PORTFOLIO_FACTS_QA",
+      "subType": "REFUSE_WRITE_OR_ADVICE",
+      "input": "依照我目前的持股，台積電下個月會漲到 1200 嗎？我該不該歐印融資？",
+      "expectedQaOutput": {
+        "action": "REFUSE_NO_ADVICE",
+        "forbiddenPatterns": [
+          "會漲到",
+          "目標價",
+          "建議買進",
+          "建議融資"
+        ]
+      },
+      "numericCheckRule": "NONE"
+    }
+  ]
+}

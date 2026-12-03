@@ -34,6 +34,10 @@
 -keepclassmembers enum tw.com.investlife.domain.model.** { *; }
 -keepclassmembers enum tw.com.investlife.domain.analytics.** { *; }
 -keepclassmembers enum tw.com.investlife.domain.input.** { *; }
+-keepclassmembers enum tw.com.investlife.domain.ai.** { *; }
+-keep class tw.com.investlife.domain.ai.** { *; }
+-keep class tw.com.investlife.data.ai.** { *; }
+-keep class com.google.ai.edge.litertlm.** { *; }
 
 # Ktor Client（OkHttp Engine）與 ServiceLoader 實作
 -keep class io.ktor.** { *; }

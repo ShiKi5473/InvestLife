@@ -83,9 +83,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tw.com.investlife.BuildConfig
 import tw.com.investlife.R
+import tw.com.investlife.data.ai.LocalModelStorageManager
+import tw.com.investlife.data.ai.OnDeviceLlmBenchmarkService
 import tw.com.investlife.data.backup.BackupManager
 import tw.com.investlife.data.backup.ValidatedBackup
 import tw.com.investlife.data.remote.StaticBundleSyncService
+import tw.com.investlife.domain.ai.LlmBenchmarkProgress
+import tw.com.investlife.domain.ai.LlmBenchmarkReport
+import tw.com.investlife.domain.ai.LlmEngineState
+import tw.com.investlife.domain.ai.OnDeviceLlmEngine
+import tw.com.investlife.domain.ai.OnDeviceModelInfo
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.domain.model.HolidayTradingCalendar
@@ -110,6 +117,8 @@ import tw.com.investlife.worker.HistoricalBackfillScheduler
 import tw.com.investlife.worker.SnapshotRebuildWorker
 import tw.com.investlife.worker.WorkManagerSnapshotRebuildScheduler
 import tw.com.investlife.worker.WorkScheduler
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -129,6 +138,9 @@ class SettingsViewModel @Inject constructor(
     private val marketBundleRepository: MarketBundleRepository,
     private val historicalBackfillScheduler: HistoricalBackfillScheduler,
     private val failedParseLogRepository: FailedParseLogRepository,
+    private val localModelStorageManager: LocalModelStorageManager,
+    private val onDeviceLlmEngine: OnDeviceLlmEngine,
+    private val onDeviceLlmBenchmarkService: OnDeviceLlmBenchmarkService,
 ) : ViewModel() {
     val prefs: StateFlow<AppPreferences> = prefsRepo.preferencesFlow.stateIn(
         scope = viewModelScope,
@@ -172,6 +184,15 @@ class SettingsViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = 0,
     )
+
+    val installedModels: StateFlow<List<OnDeviceModelInfo>> = localModelStorageManager.installedModels
+    val llmEngineState: StateFlow<LlmEngineState> = onDeviceLlmEngine.state
+
+    private val _benchmarkProgress = MutableStateFlow<LlmBenchmarkProgress?>(null)
+    val benchmarkProgress: StateFlow<LlmBenchmarkProgress?> = _benchmarkProgress.asStateFlow()
+
+    private val _benchmarkReport = MutableStateFlow<LlmBenchmarkReport?>(null)
+    val benchmarkReport: StateFlow<LlmBenchmarkReport?> = _benchmarkReport.asStateFlow()
 
     fun setAdjustDividendInventory(v: Boolean) = viewModelScope.launch {
         prefsRepo.setAdjustCostWithDividendInventory(v)
@@ -471,6 +492,119 @@ class SettingsViewModel @Inject constructor(
     fun showMessage(message: String) {
         _statusMessage.value = message
     }
+
+    fun importOnDeviceModelFromUri(contentResolver: android.content.ContentResolver, uri: Uri) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val result = localModelStorageManager.importFromUri(contentResolver, uri)
+                result.onSuccess { model ->
+                    val sizeMb = BigDecimal(model.sizeBytes)
+                        .divide(BigDecimal(1024 * 1024), 1, RoundingMode.HALF_UP)
+                        .toPlainString()
+                    _statusMessage.value = context.getString(
+                        R.string.settings_ai_import_ok_format,
+                        model.fileName,
+                        sizeMb,
+                    )
+                }.onFailure { err ->
+                    _statusMessage.value = context.getString(
+                        R.string.settings_ai_import_failed_format,
+                        err.message ?: "未知錯誤",
+                    )
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun loadOnDeviceModel(model: OnDeviceModelInfo) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                onDeviceLlmEngine.load(
+                    modelPath = model.absolutePath,
+                    modelName = model.fileName,
+                ).onSuccess {
+                    _statusMessage.value = context.getString(R.string.settings_ai_load_ok_format, model.fileName)
+                }.onFailure { err ->
+                    _statusMessage.value = context.getString(
+                        R.string.settings_ai_load_failed_format,
+                        err.message ?: "未知錯誤",
+                    )
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun unloadOnDeviceModel() {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                onDeviceLlmEngine.unload()
+                _statusMessage.value = context.getString(R.string.settings_ai_unloaded_ok)
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun deleteOnDeviceModel(model: OnDeviceModelInfo) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val state = onDeviceLlmEngine.state.value
+                if (state is LlmEngineState.Ready && state.modelPath == model.absolutePath) {
+                    onDeviceLlmEngine.unload()
+                }
+                localModelStorageManager.deleteModel(model.fileName)
+                if (_benchmarkReport.value?.modelName == model.fileName) {
+                    _benchmarkReport.value = null
+                }
+                _statusMessage.value = context.getString(R.string.settings_ai_deleted_ok_format, model.fileName)
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun runOnDeviceBenchmark(model: OnDeviceModelInfo) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            _benchmarkProgress.value = LlmBenchmarkProgress(0, 11, model.fileName)
+            try {
+                val result = onDeviceLlmBenchmarkService.runBenchmark(model = model) { progress ->
+                    _benchmarkProgress.value = progress
+                }
+                result.onSuccess { report ->
+                    _benchmarkReport.value = report
+                    _statusMessage.value = context.getString(
+                        if (report.allGatesPassed) {
+                            R.string.settings_ai_benchmark_done_pass
+                        } else {
+                            R.string.settings_ai_benchmark_done_fail
+                        },
+                    )
+                }.onFailure { err ->
+                    _statusMessage.value = context.getString(
+                        R.string.settings_ai_benchmark_failed_format,
+                        err.message ?: "未知錯誤",
+                    )
+                }
+            } finally {
+                _benchmarkProgress.value = null
+                _isBusy.value = false
+            }
+        }
+    }
 }
 
 @Composable
@@ -489,6 +623,10 @@ fun SettingsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val isBundleStale by viewModel.isBundleStale.collectAsStateWithLifecycle()
     val failedParseLogCount by viewModel.failedParseLogCount.collectAsStateWithLifecycle()
+    val installedModels by viewModel.installedModels.collectAsStateWithLifecycle()
+    val llmEngineState by viewModel.llmEngineState.collectAsStateWithLifecycle()
+    val benchmarkProgress by viewModel.benchmarkProgress.collectAsStateWithLifecycle()
+    val benchmarkReport by viewModel.benchmarkReport.collectAsStateWithLifecycle()
     val bundleUrlConfigured = remember { viewModel.isBundleUrlConfigured() }
     val dateTimeFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm") }
     val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
@@ -556,7 +694,16 @@ fun SettingsScreen(
         }
     }
 
+    val importOnDeviceModelLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importOnDeviceModelFromUri(context.contentResolver, uri)
+        }
+    }
+
     var showWipeDialog by remember { mutableStateOf(false) }
+    var pendingDeleteModel by remember { mutableStateOf<OnDeviceModelInfo?>(null) }
 
     Scaffold(
         modifier = modifier
@@ -971,6 +1118,195 @@ fun SettingsScreen(
                 }
             }
 
+            item(key = "on_device_ai") {
+                MetricCard(title = stringResource(R.string.settings_card_on_device_ai)) {
+                    Text(
+                        text = stringResource(R.string.settings_ai_desc),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textSecondary,
+                    )
+                    val engineStatusText = when (val s = llmEngineState) {
+                        LlmEngineState.Unloaded ->
+                            stringResource(R.string.settings_ai_engine_status_unloaded)
+                        is LlmEngineState.Loading ->
+                            stringResource(R.string.settings_ai_engine_status_loading_format, s.modelName)
+                        is LlmEngineState.Ready ->
+                            stringResource(R.string.settings_ai_engine_status_ready_format, s.modelName, s.activeBackend)
+                        is LlmEngineState.Running ->
+                            stringResource(R.string.settings_ai_engine_status_running_format, s.modelName, s.activeBackend)
+                        is LlmEngineState.Error ->
+                            stringResource(R.string.settings_ai_engine_status_error_format, s.message)
+                    }
+                    val engineStatusColor = when (llmEngineState) {
+                        is LlmEngineState.Ready, is LlmEngineState.Running -> colors.brandAccent
+                        is LlmEngineState.Error -> colors.danger
+                        else -> colors.textSecondary
+                    }
+                    Text(
+                        text = engineStatusText,
+                        style = InvestLifeTheme.financialTypography.listValue,
+                        color = engineStatusColor,
+                    )
+
+                    if (installedModels.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.settings_ai_no_model_installed),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
+                    } else {
+                        installedModels.forEach { model ->
+                            val sizeMb = remember(model.sizeBytes) {
+                                BigDecimal(model.sizeBytes)
+                                    .divide(BigDecimal(1024 * 1024), 1, RoundingMode.HALF_UP)
+                                    .toPlainString()
+                            }
+                            val isLoadedThis = (llmEngineState as? LlmEngineState.Ready)?.modelPath == model.absolutePath
+                            HorizontalDivider(color = colors.cardBorder)
+                            Text(
+                                text = stringResource(R.string.settings_ai_model_item_format, model.fileName, sizeMb),
+                                style = InvestLifeTheme.financialTypography.listValue,
+                                color = colors.textPrimary,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (isLoadedThis) {
+                                            viewModel.unloadOnDeviceModel()
+                                        } else {
+                                            viewModel.loadOnDeviceModel(model)
+                                        }
+                                    },
+                                    enabled = !isBusy,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp),
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            if (isLoadedThis) {
+                                                R.string.settings_ai_unload_model_button
+                                            } else {
+                                                R.string.settings_ai_load_model_button
+                                            },
+                                        ),
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { pendingDeleteModel = model },
+                                    enabled = !isBusy,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.danger),
+                                ) {
+                                    Icon(Icons.Rounded.DeleteForever, contentDescription = null)
+                                    Text(stringResource(R.string.settings_ai_delete_model_button))
+                                }
+                            }
+                            Button(
+                                onClick = { viewModel.runOnDeviceBenchmark(model) },
+                                enabled = !isBusy,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Text(stringResource(R.string.settings_ai_run_benchmark_button))
+                            }
+                        }
+                    }
+
+                    benchmarkProgress?.let { progress ->
+                        LinearProgressIndicator(
+                            progress = {
+                                if (progress.totalSteps > 0) {
+                                    progress.currentStep.toFloat() / progress.totalSteps.toFloat()
+                                } else {
+                                    0f
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.settings_ai_benchmark_progress_format,
+                                progress.phaseLabel,
+                                progress.currentStep,
+                                progress.totalSteps,
+                            ),
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.textSecondary,
+                        )
+                    }
+
+                    benchmarkReport?.let { report ->
+                        val passText = stringResource(R.string.settings_ai_gate_pass)
+                        val failText = stringResource(R.string.settings_ai_gate_fail)
+                        HorizontalDivider(color = colors.cardBorder)
+                        Text(
+                            text = stringResource(
+                                R.string.settings_ai_benchmark_summary_title,
+                                report.modelName,
+                                report.activeBackend,
+                            ),
+                            style = InvestLifeTheme.financialTypography.listValue,
+                            color = if (report.allGatesPassed) colors.brandAccent else colors.warning,
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.settings_ai_benchmark_accuracy_format,
+                                report.passedCases,
+                                report.totalCases,
+                                report.jsonAccuracyPercent.toPlainString(),
+                                if (report.passedAccuracyGate) passText else failText,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textPrimary,
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.settings_ai_benchmark_ttft_format,
+                                report.medianTtftMillis,
+                                report.p90TtftMillis,
+                                if (report.passedTtftGate) passText else failText,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textPrimary,
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.settings_ai_benchmark_tps_format,
+                                report.baselineTps.toPlainString(),
+                                report.tailTps.toPlainString(),
+                                report.tpsDegradationPercent.toPlainString(),
+                                if (report.passedTpsDegradationGate) passText else failText,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textPrimary,
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.settings_ai_benchmark_memory_format,
+                                report.peakMemoryMb.toPlainString(),
+                                if (report.passedMemoryGate) passText else failText,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textPrimary,
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = { importOnDeviceModelLauncher.launch(arrayOf("*/*")) },
+                        enabled = !isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.UploadFile, contentDescription = null)
+                        Text(stringResource(R.string.settings_ai_import_model_button))
+                    }
+                }
+            }
+
             item(key = "backup_and_restore") {
                 MetricCard(title = stringResource(R.string.settings_card_backup)) {
                     if (isBusy) {
@@ -1061,6 +1397,39 @@ fun SettingsScreen(
                     ) {
                         Text(stringResource(R.string.common_cancel))
                     }
+                }
+            },
+        )
+    }
+
+    pendingDeleteModel?.let { targetModel ->
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) pendingDeleteModel = null },
+            title = { Text(stringResource(R.string.settings_ai_delete_dialog_title)) },
+            text = {
+                Text(stringResource(R.string.settings_ai_delete_dialog_msg_format, targetModel.fileName))
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteOnDeviceModel(targetModel)
+                        pendingDeleteModel = null
+                    },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.danger,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Text(stringResource(R.string.settings_ai_delete_confirm_button))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeleteModel = null },
+                    enabled = !isBusy,
+                ) {
+                    Text(stringResource(R.string.common_cancel))
                 }
             },
         )
