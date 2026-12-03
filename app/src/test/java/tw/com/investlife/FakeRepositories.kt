@@ -649,6 +649,10 @@ class FakeUserPreferencesRepository(
         state.value = state.value.copy(incomeCoverageBasis = basis)
     }
 
+    override suspend fun setFailedParseLogEnabled(enabled: Boolean) {
+        state.value = state.value.copy(failedParseLogEnabled = enabled)
+    }
+
     override suspend fun getLastAutoImportedModifiedMillis(): Long = lastAutoImportedModifiedMillis
 
     override suspend fun setLastAutoImportedModifiedMillis(millis: Long) {

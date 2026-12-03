@@ -47,6 +47,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
 import tw.com.investlife.domain.model.Dividend
+import tw.com.investlife.domain.model.LedgerDraft
 import tw.com.investlife.domain.usecase.DividendCalculationResult
 import tw.com.investlife.ui.account.detail.DividendTabState
 import tw.com.investlife.ui.account.detail.InventoryHoldingUiModel
@@ -335,27 +336,53 @@ fun DividendEditorBottomSheet(
     initialName: String = "",
     initialHeldShares: BigDecimal? = null,
     holdings: List<InventoryHoldingUiModel> = emptyList(),
+    initialDraft: LedgerDraft.DividendDraft? = null,
 ) {
-    var symbolInput by remember { mutableStateOf(initialDividend?.stockSymbol ?: initialSymbol) }
-    var nameInput by remember { mutableStateOf(initialDividend?.stockName ?: initialName) }
-    var exDate by remember { mutableStateOf(initialDividend?.exDate ?: LocalDate.now()) }
-    var payDate by remember { mutableStateOf(initialDividend?.payDate ?: LocalDate.now().plusWeeks(3)) }
+    val resolvedSymbol = initialDividend?.stockSymbol ?: initialDraft?.stockSymbol ?: initialSymbol
+    val matchedHoldingForDraft = remember(initialDividend, initialDraft, resolvedSymbol, holdings) {
+        if (initialDividend == null && initialDraft != null && initialDraft.heldShares == null && resolvedSymbol.isNotBlank()) {
+            holdings.firstOrNull { it.stockSymbol.equals(resolvedSymbol, ignoreCase = true) }
+        } else {
+            null
+        }
+    }
+    val resolvedName = initialDividend?.stockName
+        ?: initialDraft?.stockName
+        ?: matchedHoldingForDraft?.stockName
+        ?: initialName
+    val resolvedExDate = initialDividend?.exDate ?: initialDraft?.exDate ?: LocalDate.now()
+    val resolvedPayDate = initialDividend?.payDate ?: initialDraft?.payDate ?: resolvedExDate.plusWeeks(3)
+    val resolvedHeldShares = initialDividend?.heldShares
+        ?: initialDraft?.heldShares
+        ?: matchedHoldingForDraft?.shares
+        ?: initialHeldShares
+    val resolvedCashPerShare = initialDividend?.cashPerShare ?: initialDraft?.cashPerShare
+    val resolvedStockPerShare = initialDividend?.stockPerShare ?: initialDraft?.stockPerShare
+    val resolvedRemittance = initialDividend?.remittanceFee ?: initialDraft?.remittanceFee
+    val resolvedNhiOverride = initialDividend?.nhiFee ?: initialDraft?.nhiFee
+
+    var symbolInput by remember { mutableStateOf(resolvedSymbol) }
+    var nameInput by remember { mutableStateOf(resolvedName) }
+    var exDate by remember { mutableStateOf(resolvedExDate) }
+    var payDate by remember { mutableStateOf(resolvedPayDate) }
     var heldSharesInput by remember {
-        mutableStateOf((initialDividend?.heldShares ?: initialHeldShares)?.stripTrailingZeros()?.toPlainString() ?: "1000")
+        mutableStateOf(resolvedHeldShares?.stripTrailingZeros()?.toPlainString() ?: "1000")
     }
     var cashPerShareInput by remember {
-        mutableStateOf(initialDividend?.cashPerShare?.stripTrailingZeros()?.toPlainString() ?: "0")
+        mutableStateOf(resolvedCashPerShare?.stripTrailingZeros()?.toPlainString() ?: "0")
     }
     var stockPerShareInput by remember {
-        mutableStateOf(initialDividend?.stockPerShare?.stripTrailingZeros()?.toPlainString() ?: "0")
+        mutableStateOf(resolvedStockPerShare?.stripTrailingZeros()?.toPlainString() ?: "0")
     }
     var remittanceInput by remember {
-        mutableStateOf(initialDividend?.remittanceFee?.stripTrailingZeros()?.toPlainString() ?: "10")
+        mutableStateOf(resolvedRemittance?.stripTrailingZeros()?.toPlainString() ?: "10")
     }
     var nhiOverrideInput by remember {
-        mutableStateOf(initialDividend?.nhiFee?.stripTrailingZeros()?.toPlainString())
+        mutableStateOf(resolvedNhiOverride?.stripTrailingZeros()?.toPlainString())
     }
-    var hasPrefilledFromChip by remember { mutableStateOf(initialHeldShares != null) }
+    var hasPrefilledFromChip by remember {
+        mutableStateOf(initialHeldShares != null || matchedHoldingForDraft != null)
+    }
 
     var datePickerTarget by remember { mutableStateOf<String?>(null) }
 

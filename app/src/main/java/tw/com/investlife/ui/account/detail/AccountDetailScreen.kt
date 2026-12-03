@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Lock
@@ -71,6 +72,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
+import tw.com.investlife.domain.input.ParseResult
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.PledgeCollateral
 import tw.com.investlife.domain.model.PledgeCollateralSource
@@ -197,6 +199,7 @@ fun AccountDetailScreen(
     ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onSkipPendingDca: (Long, LocalDate) -> Unit = { _, _ -> },
     onConsumeAutoOpenPendingDca: () -> Unit = {},
+    onRecordFailedParse: (ParseResult) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -210,6 +213,8 @@ fun AccountDetailScreen(
     var showStockSearchSheet by rememberSaveable { mutableStateOf(false) }
     var showSortSheet by rememberSaveable { mutableStateOf(false) }
     var showAddActionSheet by rememberSaveable { mutableStateOf(false) }
+    var showQuickEntrySheet by rememberSaveable { mutableStateOf(false) }
+    var quickEntryTarget by remember { mutableStateOf<QuickEntryTarget?>(null) }
     var editingQuoteTarget by remember { mutableStateOf<InventoryHoldingUiModel?>(null) }
     var editingDividendTarget by remember { mutableStateOf<Dividend?>(null) }
     var quickBuyTarget by remember { mutableStateOf<InventoryHoldingUiModel?>(null) }
@@ -255,6 +260,13 @@ fun AccountDetailScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
                 actions = {
+                    IconButton(onClick = { showQuickEntrySheet = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = stringResource(R.string.quick_entry_title),
+                            tint = colors.brandAccent,
+                        )
+                    }
                     IconButton(onClick = onOpenRecurringSchedules) {
                         Icon(
                             imageVector = Icons.Rounded.Repeat,
@@ -657,6 +669,57 @@ fun AccountDetailScreen(
             onCalculatePreview = onCalculateDividendPreview,
             onSave = onSaveDividend,
         )
+    }
+
+    if (showQuickEntrySheet) {
+        QuickLedgerEntryBottomSheet(
+            stockDirectory = uiState.stockDirectory,
+            sellableHoldings = uiState.realizedTab.sellableHoldings,
+            onDismissRequest = { showQuickEntrySheet = false },
+            onApplyDraft = { target -> quickEntryTarget = target },
+            onRecordFailedParse = onRecordFailedParse,
+        )
+    }
+
+    quickEntryTarget?.let { target ->
+        when (target) {
+            is QuickEntryTarget.BuyTrade -> AddBuyTradeBottomSheet(
+                recentTenStocks = uiState.recentTenStocks,
+                stockDirectory = uiState.stockDirectory,
+                initialDraft = target.draft,
+                onDismissRequest = { quickEntryTarget = null },
+                onPreviewCost = onPreviewTradeCost,
+                onSubmitTrade = { symbol, name, type, shares, price, date, note, onSuccess, onComplete ->
+                    onExecuteTrade(symbol, name, type, shares, price, date, note, null, onSuccess, onComplete)
+                },
+            )
+
+            is QuickEntryTarget.SellTrade -> AddSellTradeBottomSheet(
+                sellableHoldings = uiState.realizedTab.sellableHoldings,
+                manualLotSelectionEnabled = uiState.manualLotSelectionEnabled,
+                initialDraft = target.draft,
+                onDismissRequest = { quickEntryTarget = null },
+                onPreviewCost = onPreviewTradeCost,
+                onSubmitSell = onExecuteTrade,
+            )
+
+            is QuickEntryTarget.Dividend -> DividendEditorBottomSheet(
+                accountId = uiState.account?.id ?: 0L,
+                initialDividend = null,
+                initialDraft = target.draft,
+                holdings = uiState.unfilteredLongHoldings,
+                onDismissRequest = { quickEntryTarget = null },
+                onCalculatePreview = onCalculateDividendPreview,
+                onSave = onSaveDividend,
+            )
+
+            is QuickEntryTarget.CashFlow -> AddCashFlowBottomSheet(
+                initialDraft = target.draft,
+                onDismissRequest = { quickEntryTarget = null },
+                onPreview = onPreviewCashFlow,
+                onSubmit = onRecordCashFlow,
+            )
+        }
     }
 }
 

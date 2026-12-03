@@ -45,4 +45,6 @@ data class AppPreferences(
     val diagnosticThresholds: DiagnosticThresholds = DiagnosticThresholds(),
     /** 健檢股息覆蓋倍數口徑（僅利息／含本金） */
     val incomeCoverageBasis: IncomeCoverageBasis = IncomeCoverageBasis.INTEREST_ONLY,
+    /** 是否記錄自然語言快速記帳的解析失敗句（僅存本機，預設關閉，供後續 P8-0 評估用） */
+    val failedParseLogEnabled: Boolean = false,
 )

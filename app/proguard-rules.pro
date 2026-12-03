@@ -28,10 +28,12 @@
 
 # 保留專案網路 DTO、備份 DTO、安全導覽路由與序列化／Room 儲存用 Enum 名稱
 -keep class tw.com.investlife.data.backup.** { *; }
+-keep class tw.com.investlife.data.input.** { *; }
 -keep class tw.com.investlife.data.remote.** { *; }
 -keep class tw.com.investlife.ui.navigation.** { *; }
 -keepclassmembers enum tw.com.investlife.domain.model.** { *; }
 -keepclassmembers enum tw.com.investlife.domain.analytics.** { *; }
+-keepclassmembers enum tw.com.investlife.domain.input.** { *; }
 
 # Ktor Client（OkHttp Engine）與 ServiceLoader 實作
 -keep class io.ktor.** { *; }

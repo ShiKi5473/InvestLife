@@ -48,6 +48,7 @@ class UserPreferencesRepositoryTest {
             assertFalse(initial.keepScreenOn)
             assertEquals(ThemeMode.DARK, initial.themeMode)
             assertFalse(initial.biometricLockEnabled)
+            assertFalse(initial.failedParseLogEnabled)
 
             repository.setAdjustCostWithDividendInventory(true)
             repository.setAdjustCostWithDividendRealized(true)
@@ -61,6 +62,7 @@ class UserPreferencesRepositoryTest {
             repository.setKeepScreenOn(true)
             repository.setThemeMode(ThemeMode.LIGHT)
             repository.setBiometricLockEnabled(true)
+            repository.setFailedParseLogEnabled(true)
 
             val updated = repository.getSnapshot()
             assertTrue(updated.adjustCostWithDividendInventory)
@@ -75,6 +77,10 @@ class UserPreferencesRepositoryTest {
             assertTrue(updated.keepScreenOn)
             assertEquals(ThemeMode.LIGHT, updated.themeMode)
             assertTrue(updated.biometricLockEnabled)
+            assertTrue(updated.failedParseLogEnabled)
+
+            repository.setFailedParseLogEnabled(false)
+            assertFalse(repository.getSnapshot().failedParseLogEnabled)
 
             repository.setThemeMode(ThemeMode.SYSTEM)
             assertEquals(ThemeMode.SYSTEM, repository.getSnapshot().themeMode)

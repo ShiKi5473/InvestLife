@@ -92,6 +92,7 @@ import tw.com.investlife.domain.model.HolidayTradingCalendar
 import tw.com.investlife.domain.model.ThemeMode
 import tw.com.investlife.domain.model.WeekendOnlyTradingCalendar
 import tw.com.investlife.domain.repository.AccountRepository
+import tw.com.investlife.domain.repository.FailedParseLogRepository
 import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.TransactionRepository
@@ -101,6 +102,8 @@ import tw.com.investlife.security.LockAvailability
 import tw.com.investlife.ui.components.InvestLifeTopAppBar
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.SettingSwitchRow
+import tw.com.investlife.ui.input.OnDeviceSpeechAvailability
+import tw.com.investlife.ui.input.checkOnDeviceZhTwSupport
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.runSuspendCatching
 import tw.com.investlife.worker.HistoricalBackfillScheduler
@@ -108,6 +111,7 @@ import tw.com.investlife.worker.SnapshotRebuildWorker
 import tw.com.investlife.worker.WorkManagerSnapshotRebuildScheduler
 import tw.com.investlife.worker.WorkScheduler
 import java.time.Instant
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 
@@ -124,6 +128,7 @@ class SettingsViewModel @Inject constructor(
     private val staticBundleSyncService: StaticBundleSyncService,
     private val marketBundleRepository: MarketBundleRepository,
     private val historicalBackfillScheduler: HistoricalBackfillScheduler,
+    private val failedParseLogRepository: FailedParseLogRepository,
 ) : ViewModel() {
     val prefs: StateFlow<AppPreferences> = prefsRepo.preferencesFlow.stateIn(
         scope = viewModelScope,
@@ -161,6 +166,12 @@ class SettingsViewModel @Inject constructor(
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    val failedParseLogCount: StateFlow<Int> = failedParseLogRepository.countFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = 0,
+    )
 
     fun setAdjustDividendInventory(v: Boolean) = viewModelScope.launch {
         prefsRepo.setAdjustCostWithDividendInventory(v)
@@ -225,6 +236,57 @@ class SettingsViewModel @Inject constructor(
 
     fun setYahooFallbackEnabled(v: Boolean) = viewModelScope.launch {
         prefsRepo.setYahooFallbackEnabled(v)
+    }
+
+    fun setFailedParseLogEnabled(v: Boolean) = viewModelScope.launch {
+        prefsRepo.setFailedParseLogEnabled(v)
+    }
+
+    fun defaultFailedParseLogFileName(): String {
+        val stamp = LocalDate.now(WorkScheduler.TAIPEI_ZONE).format(DateTimeFormatter.BASIC_ISO_DATE)
+        return "investlife_failed_parse_$stamp.jsonl"
+    }
+
+    fun exportFailedParseLogToUri(contentResolver: android.content.ContentResolver, uri: Uri) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                runSuspendCatching {
+                    val content = withContext(Dispatchers.IO) { failedParseLogRepository.exportJsonl() }
+                    withContext(Dispatchers.IO) {
+                        contentResolver.openOutputStream(uri)?.use { stream ->
+                            stream.write(content.toByteArray(Charsets.UTF_8))
+                        } ?: error("無法寫入所選檔案")
+                    }
+                }.onSuccess {
+                    _statusMessage.value = context.getString(R.string.settings_failed_parse_export_ok)
+                }.onFailure { e ->
+                    _statusMessage.value = context.getString(
+                        R.string.settings_failed_parse_export_failed_format,
+                        e.message ?: "未知錯誤",
+                    )
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun clearFailedParseLog() {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                runSuspendCatching {
+                    withContext(Dispatchers.IO) { failedParseLogRepository.clear() }
+                }.onSuccess {
+                    _statusMessage.value = context.getString(R.string.settings_failed_parse_cleared)
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
     }
 
     fun syncStaticBundleNow() {
@@ -426,9 +488,16 @@ fun SettingsScreen(
     val spacing = InvestLifeTheme.spacing
     val snackbarHostState = remember { SnackbarHostState() }
     val isBundleStale by viewModel.isBundleStale.collectAsStateWithLifecycle()
+    val failedParseLogCount by viewModel.failedParseLogCount.collectAsStateWithLifecycle()
     val bundleUrlConfigured = remember { viewModel.isBundleUrlConfigured() }
     val dateTimeFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm") }
     val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
+
+    var speechAvailability by remember { mutableStateOf(OnDeviceSpeechAvailability.CHECKING) }
+
+    LaunchedEffect(Unit) {
+        checkOnDeviceZhTwSupport(context) { speechAvailability = it }
+    }
 
     LaunchedEffect(statusMessage) {
         statusMessage?.let { msg ->
@@ -444,6 +513,7 @@ fun SettingsScreen(
 
     LifecycleResumeEffect(Unit) {
         hasNotificationPermission = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        checkOnDeviceZhTwSupport(context) { speechAvailability = it }
         onPauseOrDispose {}
     }
 
@@ -475,6 +545,14 @@ fun SettingsScreen(
     ) { uri ->
         if (uri != null) {
             viewModel.prepareRestoreFromUri(context.contentResolver, uri)
+        }
+    }
+
+    val exportFailedLogLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportFailedParseLogToUri(context.contentResolver, uri)
         }
     }
 
@@ -802,6 +880,92 @@ fun SettingsScreen(
                                     },
                                 ),
                             )
+                        }
+                    }
+                }
+            }
+
+            item(key = "quick_entry_and_voice") {
+                MetricCard(title = stringResource(R.string.settings_card_quick_entry_voice)) {
+                    val voiceStatusText = when (speechAvailability) {
+                        OnDeviceSpeechAvailability.CHECKING ->
+                            stringResource(R.string.settings_voice_status_checking)
+                        OnDeviceSpeechAvailability.AVAILABLE ->
+                            stringResource(R.string.settings_voice_status_ready)
+                        OnDeviceSpeechAvailability.LANGUAGE_NOT_INSTALLED ->
+                            stringResource(R.string.settings_voice_status_not_installed)
+                        OnDeviceSpeechAvailability.UNAVAILABLE ->
+                            stringResource(R.string.settings_voice_status_unavailable)
+                    }
+                    val voiceStatusColor = when (speechAvailability) {
+                        OnDeviceSpeechAvailability.AVAILABLE -> colors.brandAccent
+                        OnDeviceSpeechAvailability.LANGUAGE_NOT_INSTALLED -> colors.warning
+                        else -> colors.textSecondary
+                    }
+                    Text(
+                        text = voiceStatusText,
+                        style = InvestLifeTheme.financialTypography.listValue,
+                        color = voiceStatusColor,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_voice_offline_pack_desc),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textSecondary,
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_LOCALE_SETTINGS))
+                            }.onFailure {
+                                runCatching {
+                                    context.startActivity(Intent(Settings.ACTION_SETTINGS))
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null)
+                        Text(stringResource(R.string.settings_voice_open_language_settings))
+                    }
+
+                    HorizontalDivider(color = colors.cardBorder)
+
+                    SettingSwitchRow(
+                        title = stringResource(R.string.settings_failed_parse_log_title),
+                        subtitle = stringResource(R.string.settings_failed_parse_log_subtitle),
+                        checked = prefs.failedParseLogEnabled,
+                        onCheckedChange = viewModel::setFailedParseLogEnabled,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_failed_parse_log_count_format, failedParseLogCount),
+                        style = InvestLifeTheme.financialTypography.secondaryLabel,
+                        color = colors.textSecondary,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                exportFailedLogLauncher.launch(viewModel.defaultFailedParseLogFileName())
+                            },
+                            enabled = !isBusy && failedParseLogCount > 0,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null)
+                            Text(stringResource(R.string.settings_failed_parse_export_button))
+                        }
+                        OutlinedButton(
+                            onClick = viewModel::clearFailedParseLog,
+                            enabled = !isBusy && failedParseLogCount > 0,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.danger),
+                        ) {
+                            Icon(Icons.Rounded.DeleteForever, contentDescription = null)
+                            Text(stringResource(R.string.settings_failed_parse_clear_button))
                         }
                     }
                 }

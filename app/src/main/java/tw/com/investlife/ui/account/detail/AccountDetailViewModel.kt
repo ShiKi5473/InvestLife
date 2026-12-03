@@ -16,8 +16,10 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withContext
 import tw.com.investlife.data.remote.QuoteRefreshState
 import tw.com.investlife.data.remote.TwseClosingSyncService
+import tw.com.investlife.domain.input.ParseResult
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.CashFlow
@@ -25,6 +27,7 @@ import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.InventoryLot
+import tw.com.investlife.domain.model.LedgerDraft
 import tw.com.investlife.domain.model.PledgeCollateral
 import tw.com.investlife.domain.model.PledgeCollateralSource
 import tw.com.investlife.domain.model.PledgeLoan
@@ -46,7 +49,10 @@ import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.CashFlowRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.DividendRepository
+import tw.com.investlife.domain.repository.FailedParseLogEntry
+import tw.com.investlife.domain.repository.FailedParseLogRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.NoOpFailedParseLogRepository
 import tw.com.investlife.domain.repository.NoOpRecurringScheduleRepository
 import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
 import tw.com.investlife.domain.repository.PledgeRepository
@@ -115,6 +121,7 @@ class AccountDetailViewModel private constructor(
     private val ensureStockQuoteCachedUseCase: EnsureStockQuoteCachedUseCase = EnsureStockQuoteCachedUseCase(stockQuoteRepository),
     private val recurringScheduleRepository: RecurringScheduleRepository = NoOpRecurringScheduleRepository,
     private val recurringScheduleCalculator: RecurringScheduleCalculator = RecurringScheduleCalculator(),
+    private val failedParseLogRepository: FailedParseLogRepository = NoOpFailedParseLogRepository,
 ) : ViewModel() {
 
     @Inject
@@ -145,6 +152,7 @@ class AccountDetailViewModel private constructor(
         twseClosingSyncService: TwseClosingSyncService,
         snapshotInvalidator: SnapshotInvalidator,
         ensureStockQuoteCachedUseCase: EnsureStockQuoteCachedUseCase,
+        failedParseLogRepository: FailedParseLogRepository,
     ) : this(
         accountId = savedStateHandle.toRoute<AppDestination.AccountDetail>().accountId,
         initialTabName = savedStateHandle.toRoute<AppDestination.AccountDetail>().initialTab,
@@ -175,6 +183,7 @@ class AccountDetailViewModel private constructor(
         ensureStockQuoteCachedUseCase = ensureStockQuoteCachedUseCase,
         recurringScheduleRepository = recurringScheduleRepository,
         recurringScheduleCalculator = recurringScheduleCalculator,
+        failedParseLogRepository = failedParseLogRepository,
     )
 
     internal constructor(
@@ -202,6 +211,7 @@ class AccountDetailViewModel private constructor(
         snapshotInvalidator: SnapshotInvalidator = NoOpSnapshotInvalidator,
         recurringScheduleRepository: RecurringScheduleRepository = NoOpRecurringScheduleRepository,
         recurringScheduleCalculator: RecurringScheduleCalculator = RecurringScheduleCalculator(),
+        failedParseLogRepository: FailedParseLogRepository = NoOpFailedParseLogRepository,
     ) : this(
         accountId = accountIdForTest,
         initialTabName = null,
@@ -229,6 +239,7 @@ class AccountDetailViewModel private constructor(
         snapshotInvalidator = snapshotInvalidator,
         recurringScheduleRepository = recurringScheduleRepository,
         recurringScheduleCalculator = recurringScheduleCalculator,
+        failedParseLogRepository = failedParseLogRepository,
     )
 
     private val controlState = MutableStateFlow(
@@ -1523,6 +1534,31 @@ class AccountDetailViewModel private constructor(
 
     fun clearError() {
         errorState.value = null
+    }
+
+    fun recordFailedParseIfEnabled(result: ParseResult) {
+        if (!result.isFailureForLogging || result.rawInput.isBlank()) return
+        viewModelScope.launchCatching(onError = {}) {
+            val prefs = userPreferencesRepository.getSnapshot()
+            if (!prefs.failedParseLogEnabled) return@launchCatching
+            val detectedKind = when (result.draft) {
+                is LedgerDraft.TradeDraft -> "TRADE:${result.draft.tradeType?.name ?: "UNKNOWN"}"
+                is LedgerDraft.DividendDraft -> "DIVIDEND"
+                is LedgerDraft.CashFlowDraft -> "CASH_FLOW:${result.draft.type?.name ?: "UNKNOWN"}"
+                null -> null
+            }
+            val entry = FailedParseLogEntry(
+                timestampEpochMillis = System.currentTimeMillis(),
+                rawInput = result.rawInput.trim(),
+                missingFields = result.missingFields.map { it.name },
+                ambiguousQueries = result.ambiguities.map { it.rawText },
+                rejectionMessage = result.rejectionMessage,
+                detectedKind = detectedKind,
+            )
+            withContext(Dispatchers.IO) {
+                failedParseLogRepository.record(entry)
+            }
+        }
     }
 
     fun refreshQuotesNow() {

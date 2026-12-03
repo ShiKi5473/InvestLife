@@ -1,0 +1,101 @@
+id	input	expected_json
+E001	今天 2330 現買 1000 股 1050	{"kind":"TRADE","stockSymbol":"2330","tradeType":"BUY_CASH","shares":"1000","price":"1050","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+E002	00878 配息每股 0.5	{"kind":"DIVIDEND","stockSymbol":"00878","date":"2026-12-02","cashPerShare":"0.5","missingFields":[]}
+E003	融券回補 2603 兩張 180	{"kind":"TRADE","stockSymbol":"2603","tradeType":"BUY_SHORT","shares":"2000","price":"180","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+E004	昨天 2330 買進 一張 @1050	{"kind":"TRADE","stockSymbol":"2330","tradeType":"BUY_CASH","shares":"1000","price":"1050","date":"2026-12-01","needsLotCheck":false,"missingFields":[]}
+E005	前天 台積電 現買 一千零五十 股 1055元	{"kind":"TRADE","stockSymbol":"2330","tradeType":"BUY_CASH","shares":"1050","price":"1055","date":"2026-11-30","needsLotCheck":false,"missingFields":[]}
+E006	大前天 2317 買 2張 210	{"kind":"TRADE","stockSymbol":"2317","tradeType":"BUY_CASH","shares":"2000","price":"210","date":"2026-11-29","needsLotCheck":false,"missingFields":[]}
+E007	上週一 0050 現買 500股 192.5	{"kind":"TRADE","stockSymbol":"0050","tradeType":"BUY_CASH","shares":"500","price":"192.5","date":"2026-11-23","needsLotCheck":false,"missingFields":[]}
+E008	上週二 006208 買進 1.5張 112	{"kind":"TRADE","stockSymbol":"006208","tradeType":"BUY_CASH","shares":"1500","price":"112","date":"2026-11-24","needsLotCheck":false,"missingFields":[]}
+E009	上週三 00631L 現買 半張 成交價 235	{"kind":"TRADE","stockSymbol":"00631L","tradeType":"BUY_CASH","shares":"500","price":"235","date":"2026-11-25","needsLotCheck":false,"missingFields":[]}
+E010	上週四 00679B 買入 3張 29.8元	{"kind":"TRADE","stockSymbol":"00679B","tradeType":"BUY_CASH","shares":"3000","price":"29.8","date":"2026-11-26","needsLotCheck":false,"missingFields":[]}
+E011	上週五 2454 現股買進 三百股 1320	{"kind":"TRADE","stockSymbol":"2454","tradeType":"BUY_CASH","shares":"300","price":"1320","date":"2026-11-27","needsLotCheck":false,"missingFields":[]}
+E012	11/15 2884 買進 2張 28.5	{"kind":"TRADE","stockSymbol":"2884","tradeType":"BUY_CASH","shares":"2000","price":"28.5","date":"2026-11-15","needsLotCheck":false,"missingFields":[]}
+E013	11月20日 2886 現買 1000股 39.2	{"kind":"TRADE","stockSymbol":"2886","tradeType":"BUY_CASH","shares":"1000","price":"39.2","date":"2026-11-20","needsLotCheck":false,"missingFields":[]}
+E014	2026/10/18 2891 買 5張 36.4	{"kind":"TRADE","stockSymbol":"2891","tradeType":"BUY_CASH","shares":"5000","price":"36.4","date":"2026-10-18","needsLotCheck":false,"missingFields":[]}
+E015	2026年9月3日 2308 現買 1張500股 385	{"kind":"TRADE","stockSymbol":"2308","tradeType":"BUY_CASH","shares":"1500","price":"385","date":"2026-09-03","needsLotCheck":false,"missingFields":[]}
+E016	買 統一 2張 82.5	{"kind":"TRADE","stockSymbol":"1216","tradeType":"BUY_CASH","shares":"2000","price":"82.5","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+E017	買進 長榮 兩張半 212元	{"kind":"TRADE","stockSymbol":"2603","tradeType":"BUY_CASH","shares":"2500","price":"212","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+E018	現買 國泰台灣加權正2 1張 215	{"kind":"TRADE","stockSymbol":"00663L","tradeType":"BUY_CASH","shares":"1000","price":"215","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+E019	今天 6789 買進 1000 股 88.5	{"kind":"TRADE","stockSymbol":"6789","tradeType":"BUY_CASH","shares":"1000","price":"88.5","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+E020	昨天 買進 零股500 台積電 一千零五十元	{"kind":"TRADE","stockSymbol":"2330","tradeType":"BUY_CASH","shares":"500","price":"1050","date":"2026-12-01","needsLotCheck":false,"missingFields":[]}
+E021	今天 2330 現賣 1000 股 1080	{"kind":"TRADE","stockSymbol":"2330","tradeType":"SELL_CASH","shares":"1000","price":"1080","date":"2026-12-02","needsLotCheck":true,"missingFields":[]}
+E022	昨天 賣出 2317 兩張 215	{"kind":"TRADE","stockSymbol":"2317","tradeType":"SELL_CASH","shares":"2000","price":"215","date":"2026-12-01","needsLotCheck":true,"missingFields":[]}
+E023	賣 台塑 1張 42.5	{"kind":"TRADE","stockSymbol":"1301","tradeType":"SELL_CASH","shares":"1000","price":"42.5","date":"2026-12-02","needsLotCheck":true,"missingFields":[]}
+E024	現股賣出 0056 3張 38.4元	{"kind":"TRADE","stockSymbol":"0056","tradeType":"SELL_CASH","shares":"3000","price":"38.4","date":"2026-12-02","needsLotCheck":true,"missingFields":[]}
+E025	上週五 賣 鴻海 500股 @208	{"kind":"TRADE","stockSymbol":"2317","tradeType":"SELL_CASH","shares":"500","price":"208","date":"2026-11-27","needsLotCheck":true,"missingFields":[]}
+E026	11/28 聯發科 現賣 200股 成交價 1350	{"kind":"TRADE","stockSymbol":"2454","tradeType":"SELL_CASH","shares":"200","price":"1350","date":"2026-11-28","needsLotCheck":true,"missingFields":[]}
+E027	前天 賣出 中華電 1張 124	{"kind":"TRADE","stockSymbol":"2412","tradeType":"SELL_CASH","shares":"1000","price":"124","date":"2026-11-30","needsLotCheck":true,"missingFields":[]}
+E028	今天 賣出 00919 五張 24.1	{"kind":"TRADE","stockSymbol":"00919","tradeType":"SELL_CASH","shares":"5000","price":"24.1","date":"2026-12-02","needsLotCheck":true,"missingFields":[]}
+E029	12月1日 萬海 賣出 1張 92	{"kind":"TRADE","stockSymbol":"2615","tradeType":"SELL_CASH","shares":"1000","price":"92","date":"2026-12-01","needsLotCheck":true,"missingFields":[]}
+E030	賣出 廣達 三百股 295元	{"kind":"TRADE","stockSymbol":"2382","tradeType":"SELL_CASH","shares":"300","price":"295","date":"2026-12-02","needsLotCheck":true,"missingFields":[]}
+E031	昨天 現賣 第一金 2張 27.8	{"kind":"TRADE","stockSymbol":"2892","tradeType":"SELL_CASH","shares":"2000","price":"27.8","date":"2026-12-01","needsLotCheck":true,"missingFields":[]}
+E032	2026/11/10 賣出 00713 1.5張 54.6	{"kind":"TRADE","stockSymbol":"00713","tradeType":"SELL_CASH","shares":"1500","price":"54.6","date":"2026-11-10","needsLotCheck":true,"missingFields":[]}
+E033	賣 陽明 半張 73.2	{"kind":"TRADE","stockSymbol":"2609","tradeType":"SELL_CASH","shares":"500","price":"73.2","date":"2026-12-02","needsLotCheck":true,"missingFields":[]}
+E034	上週日 0050 現賣 1000股 195	{"kind":"TRADE","stockSymbol":"0050","tradeType":"SELL_CASH","shares":"1000","price":"195","date":"2026-11-29","needsLotCheck":true,"missingFields":[]}
+E035	現賣 00929 4張 每股 18.75	{"kind":"TRADE","stockSymbol":"00929","tradeType":"SELL_CASH","shares":"4000","price":"18.75","date":"2026-12-02","needsLotCheck":true,"missingFields":[]}
+E036	今天 融資買 2330 1張 1050	{"kind":"TRADE","stockSymbol":"2330","tradeType":"BUY_MARGIN","shares":"1000","price":"1050","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+E037	昨天 融資買進 鴻海 兩張 205元	{"kind":"TRADE","stockSymbol":"2317","tradeType":"BUY_MARGIN","shares":"2000","price":"205","date":"2026-12-01","needsLotCheck":false,"missingFields":[]}
+E038	11/25 2603 融資買 3張 @205	{"kind":"TRADE","stockSymbol":"2603","tradeType":"BUY_MARGIN","shares":"3000","price":"205","date":"2026-11-25","needsLotCheck":false,"missingFields":[]}
+E039	今天 融資賣 2330 1張 1085	{"kind":"TRADE","stockSymbol":"2330","tradeType":"SELL_MARGIN","shares":"1000","price":"1085","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+E040	昨天 融資賣出 2317 兩張 214	{"kind":"TRADE","stockSymbol":"2317","tradeType":"SELL_MARGIN","shares":"2000","price":"214","date":"2026-12-01","needsLotCheck":false,"missingFields":[]}
+E041	上週三 融資賣 長榮 1張 218元	{"kind":"TRADE","stockSymbol":"2603","tradeType":"SELL_MARGIN","shares":"1000","price":"218","date":"2026-11-25","needsLotCheck":false,"missingFields":[]}
+E042	今天 融券賣 2603 1張 210	{"kind":"TRADE","stockSymbol":"2603","tradeType":"SELL_SHORT","shares":"1000","price":"210","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+E043	昨天 放空 2303 兩張 48.5	{"kind":"TRADE","stockSymbol":"2303","tradeType":"SELL_SHORT","shares":"2000","price":"48.5","date":"2026-12-01","needsLotCheck":false,"missingFields":[]}
+E044	11月19日 融券賣出 2382 1張 302	{"kind":"TRADE","stockSymbol":"2382","tradeType":"SELL_SHORT","shares":"1000","price":"302","date":"2026-11-19","needsLotCheck":false,"missingFields":[]}
+E045	融券放空 中鋼 5張 22.8	{"kind":"TRADE","stockSymbol":"2002","tradeType":"SELL_SHORT","shares":"5000","price":"22.8","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+E046	今天 回補 2303 兩張 46.2	{"kind":"TRADE","stockSymbol":"2303","tradeType":"BUY_SHORT","shares":"2000","price":"46.2","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+E047	昨天 融券回補 中鋼 5張 21.5	{"kind":"TRADE","stockSymbol":"2002","tradeType":"BUY_SHORT","shares":"5000","price":"21.5","date":"2026-12-01","needsLotCheck":false,"missingFields":[]}
+E048	前天 融券回補 2382 1張 @288	{"kind":"TRADE","stockSymbol":"2382","tradeType":"BUY_SHORT","shares":"1000","price":"288","date":"2026-11-30","needsLotCheck":false,"missingFields":[]}
+E049	融資買入 3231 四張 118	{"kind":"TRADE","stockSymbol":"3231","tradeType":"BUY_MARGIN","shares":"4000","price":"118","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+E050	2026/11/28 券補 2609 2張 71	{"kind":"TRADE","stockSymbol":"2609","tradeType":"BUY_SHORT","shares":"2000","price":"71","date":"2026-11-28","needsLotCheck":false,"missingFields":[]}
+E051	今天 現沖買 2330 1張 1050	{"kind":"TRADE","stockSymbol":"2330","tradeType":"DAY_TRADE_BUY_FIRST","shares":"1000","price":"1050","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+E052	昨天 現沖買進 長榮 兩張 209	{"kind":"TRADE","stockSymbol":"2603","tradeType":"DAY_TRADE_BUY_FIRST","shares":"2000","price":"209","date":"2026-12-01","needsLotCheck":false,"missingFields":[]}
+E053	今天 現股當沖買 2317 3張 207.5	{"kind":"TRADE","stockSymbol":"2317","tradeType":"DAY_TRADE_BUY_FIRST","shares":"3000","price":"207.5","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+E054	今天 現沖賣 2330 1張 1060	{"kind":"TRADE","stockSymbol":"2330","tradeType":"DAY_TRADE_SELL_FIRST","shares":"1000","price":"1060","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+E055	昨天 現沖賣出 長榮 兩張 213	{"kind":"TRADE","stockSymbol":"2603","tradeType":"DAY_TRADE_SELL_FIRST","shares":"2000","price":"213","date":"2026-12-01","needsLotCheck":false,"missingFields":[]}
+E056	今天 現股當沖賣 2317 3張 211	{"kind":"TRADE","stockSymbol":"2317","tradeType":"DAY_TRADE_SELL_FIRST","shares":"3000","price":"211","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+E057	上週四 現沖買 2609 5張 72.5	{"kind":"TRADE","stockSymbol":"2609","tradeType":"DAY_TRADE_BUY_FIRST","shares":"5000","price":"72.5","date":"2026-11-26","needsLotCheck":false,"missingFields":[]}
+E058	上週四 現沖賣 2609 5張 74.1	{"kind":"TRADE","stockSymbol":"2609","tradeType":"DAY_TRADE_SELL_FIRST","shares":"5000","price":"74.1","date":"2026-11-26","needsLotCheck":false,"missingFields":[]}
+E059	今天 資券當沖 2330 1張 1050	{"kind":"REJECTED","rejected":true}
+E060	昨天 資券沖 長榮 兩張 210	{"kind":"REJECTED","rejected":true}
+E061	融資券當沖 2317 一張 208	{"kind":"REJECTED","rejected":true}
+E062	今天 2330 買進 500股 1050 備註：定期加碼	{"kind":"TRADE","stockSymbol":"2330","tradeType":"BUY_CASH","shares":"500","price":"1050","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+E063	配息 00878 0.55	{"kind":"DIVIDEND","stockSymbol":"00878","date":"2026-12-02","cashPerShare":"0.55","missingFields":[]}
+E064	0056 10/25 除息 1.07 元	{"kind":"DIVIDEND","stockSymbol":"0056","date":"2026-10-25","cashPerShare":"1.07","missingFields":[]}
+E065	2330 配息 4元 持有 2000 股	{"kind":"DIVIDEND","stockSymbol":"2330","date":"2026-12-02","cashPerShare":"4","heldShares":"2000","missingFields":[]}
+E066	2884 現金股利 1.2 股票股利 0.2	{"kind":"DIVIDEND","stockSymbol":"2884","date":"2026-12-02","cashPerShare":"1.2","stockPerShare":"0.2","missingFields":[]}
+E067	台積電 9/12 配息每股 4.0	{"kind":"DIVIDEND","stockSymbol":"2330","date":"2026-09-12","cashPerShare":"4","missingFields":[]}
+E068	00919 除息 0.72	{"kind":"DIVIDEND","stockSymbol":"00919","date":"2026-12-02","cashPerShare":"0.72","missingFields":[]}
+E069	2886 配股 0.3	{"kind":"DIVIDEND","stockSymbol":"2886","date":"2026-12-02","stockPerShare":"0.3","missingFields":[]}
+E070	2891 股利 每股 1.8 元	{"kind":"DIVIDEND","stockSymbol":"2891","date":"2026-12-02","cashPerShare":"1.8","missingFields":[]}
+E071	00929 11月19日 配息 0.11元 五張	{"kind":"DIVIDEND","stockSymbol":"00929","date":"2026-11-19","cashPerShare":"0.11","heldShares":"5000","missingFields":[]}
+E072	2026/8/15 中華電 除息 4.758 元 1張	{"kind":"DIVIDEND","stockSymbol":"2412","date":"2026-08-15","cashPerShare":"4.758","heldShares":"1000","missingFields":[]}
+E073	長榮 配息 10元 兩張	{"kind":"DIVIDEND","stockSymbol":"2603","date":"2026-12-02","cashPerShare":"10","heldShares":"2000","missingFields":[]}
+E074	00713 配息 1.5元 半張	{"kind":"DIVIDEND","stockSymbol":"00713","date":"2026-12-02","cashPerShare":"1.5","heldShares":"500","missingFields":[]}
+E075	2880 配息 1.2 配股 0.1 1張	{"kind":"DIVIDEND","stockSymbol":"2880","date":"2026-12-02","cashPerShare":"1.2","stockPerShare":"0.1","heldShares":"1000","missingFields":[]}
+E076	00679B 除息 每股0.34元	{"kind":"DIVIDEND","stockSymbol":"00679B","date":"2026-12-02","cashPerShare":"0.34","missingFields":[]}
+E077	00850 配息 0.62 昨天	{"kind":"DIVIDEND","stockSymbol":"00850","date":"2026-12-01","cashPerShare":"0.62","missingFields":[]}
+E078	配息 006208 每股 0.789	{"kind":"DIVIDEND","stockSymbol":"006208","date":"2026-12-02","cashPerShare":"0.789","missingFields":[]}
+E079	今天 入金 50000	{"kind":"CASH_FLOW","cashFlowType":"ADD_CAPITAL","amount":"50000","date":"2026-12-02","missingFields":[]}
+E080	昨天 存入 5萬	{"kind":"CASH_FLOW","cashFlowType":"ADD_CAPITAL","amount":"50000","date":"2026-12-01","missingFields":[]}
+E081	新增本金 十萬	{"kind":"CASH_FLOW","cashFlowType":"ADD_CAPITAL","amount":"100000","date":"2026-12-02","missingFields":[]}
+E082	11/25 入金 150,000元	{"kind":"CASH_FLOW","cashFlowType":"ADD_CAPITAL","amount":"150000","date":"2026-11-25","missingFields":[]}
+E083	昨天 提領本金 三萬五	{"kind":"CASH_FLOW","cashFlowType":"WITHDRAW_CAPITAL","amount":"35000","date":"2026-12-01","missingFields":[]}
+E084	提領盈餘 25000元	{"kind":"CASH_FLOW","cashFlowType":"WITHDRAW_PROFIT","amount":"25000","date":"2026-12-02","missingFields":[]}
+E085	前天 回補提領 一萬五	{"kind":"CASH_FLOW","cashFlowType":"REPLENISH","amount":"15000","date":"2026-11-30","missingFields":[]}
+E086	回補提領 10000	{"kind":"CASH_FLOW","cashFlowType":"REPLENISH","amount":"10000","date":"2026-12-02","missingFields":[]}
+E087	2026/12/1 領出盈餘 8000 元	{"kind":"CASH_FLOW","cashFlowType":"WITHDRAW_PROFIT","amount":"8000","date":"2026-12-01","missingFields":[]}
+E088	存入本金 1.5萬	{"kind":"CASH_FLOW","cashFlowType":"ADD_CAPITAL","amount":"15000","date":"2026-12-02","missingFields":[]}
+E089	提領本金 20000	{"kind":"CASH_FLOW","cashFlowType":"WITHDRAW_CAPITAL","amount":"20000","date":"2026-12-02","missingFields":[]}
+E090	今天 提領 50000	{"kind":"CASH_FLOW","amount":"50000","date":"2026-12-02","missingFields":["CASH_FLOW_TYPE"]}
+E091	今天 買 富邦 1張 80	{"kind":"TRADE","tradeType":"BUY_CASH","shares":"1000","price":"80","date":"2026-12-02","needsLotCheck":false,"missingFields":["STOCK_SYMBOL"],"ambiguousSymbols":["0052","0057","006205","006208","00662","00670L","00671R","00675L"]}
+E092	昨天 賣出 國泰 2張 65	{"kind":"TRADE","tradeType":"SELL_CASH","shares":"2000","price":"65","date":"2026-12-01","needsLotCheck":true,"missingFields":["STOCK_SYMBOL"],"ambiguousSymbols":["00663L","00664R","00687B","00830","00878","00881","00922","2882"]}
+E093	現買 正2 1張 215	{"kind":"TRADE","tradeType":"BUY_CASH","shares":"1000","price":"215","date":"2026-12-02","needsLotCheck":false,"missingFields":["STOCK_SYMBOL"],"ambiguousSymbols":["00631L","00663L","00670L","00675L","00680L","00685L","00715L"]}
+E094	買 高股息 2張 22	{"kind":"TRADE","tradeType":"BUY_CASH","shares":"2000","price":"22","date":"2026-12-02","needsLotCheck":false,"missingFields":["STOCK_SYMBOL"],"ambiguousSymbols":["0056","00878","00900","00934"]}
+E095	現買 美債 1張 30	{"kind":"TRADE","tradeType":"BUY_CASH","shares":"1000","price":"30","date":"2026-12-02","needsLotCheck":false,"missingFields":["STOCK_SYMBOL"],"ambiguousSymbols":["00679B","00680L","00687B"]}
+E096	今天 買進 2330	{"kind":"TRADE","stockSymbol":"2330","tradeType":"BUY_CASH","date":"2026-12-02","needsLotCheck":false,"missingFields":["SHARES","PRICE"]}
+E097	現買 1000 股 1050	{"kind":"TRADE","tradeType":"BUY_CASH","shares":"1000","price":"1050","date":"2026-12-02","needsLotCheck":false,"missingFields":["STOCK_SYMBOL"]}
+E098	00878 配息	{"kind":"DIVIDEND","stockSymbol":"00878","date":"2026-12-02","missingFields":["CASH_PER_SHARE"]}
+E099	存入	{"kind":"CASH_FLOW","cashFlowType":"ADD_CAPITAL","date":"2026-12-02","missingFields":["AMOUNT"]}
+E100	今天台股漲好多	{"kind":"NONE","missingFields":["INTENT"]}

@@ -78,6 +78,9 @@ class UserPreferencesRepositoryImpl @Inject constructor(
     override suspend fun setIncomeCoverageBasis(basis: IncomeCoverageBasis) =
         dataSource.setIncomeCoverageBasis(basis)
 
+    override suspend fun setFailedParseLogEnabled(enabled: Boolean) =
+        dataSource.setFailedParseLogEnabled(enabled)
+
     override suspend fun getLastAutoImportedModifiedMillis(): Long =
         dataSource.getLastAutoImportedModifiedMillis()
 

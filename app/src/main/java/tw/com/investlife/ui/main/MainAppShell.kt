@@ -195,6 +195,7 @@ fun MainAppShell(
                 onConfirmPendingDcaTrade = viewModel::executeTradeConfirmingPendingDca,
                 onSkipPendingDca = viewModel::skipPendingDca,
                 onConsumeAutoOpenPendingDca = viewModel::consumeAutoOpenPendingDca,
+                onRecordFailedParse = viewModel::recordFailedParseIfEnabled,
             )
         }
 

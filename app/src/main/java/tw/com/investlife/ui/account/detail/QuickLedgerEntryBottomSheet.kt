@@ -1,0 +1,570 @@
+package tw.com.investlife.ui.account.detail
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.speech.SpeechRecognizer
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import tw.com.investlife.R
+import tw.com.investlife.domain.input.DraftField
+import tw.com.investlife.domain.input.LedgerIntentParser
+import tw.com.investlife.domain.input.ParseResult
+import tw.com.investlife.domain.input.StockLookupEntry
+import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.LedgerDraft
+import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.ui.components.AppBottomSheet
+import tw.com.investlife.ui.components.BadgeTone
+import tw.com.investlife.ui.components.MetricCard
+import tw.com.investlife.ui.components.ProfitLossBadge
+import tw.com.investlife.ui.input.OnDeviceSpeechAvailability
+import tw.com.investlife.ui.input.OnDeviceSpeechSession
+import tw.com.investlife.ui.input.checkOnDeviceZhTwSupport
+import tw.com.investlife.ui.theme.InvestLifeTheme
+import java.time.format.DateTimeFormatter
+
+/**
+ * 依據帳戶目前庫存的開倉批次類型，將泛用賣出草稿（SELL_CASH）沿用 P3 lotOriginTypeById 邏輯調整為實際類型（如帳戶只有融資庫存則轉為 SELL_MARGIN）。
+ */
+fun resolveTradeDraftForAccount(
+    draft: LedgerDraft.TradeDraft,
+    needsLotCheck: Boolean,
+    sellableHoldings: List<SellableHoldingOption>,
+): LedgerDraft.TradeDraft {
+    if (!needsLotCheck || draft.tradeType != TradeType.SELL_CASH) return draft
+    val symbol = draft.stockSymbol?.trim()?.takeIf { it.isNotEmpty() } ?: return draft
+    val sellable = sellableHoldings.firstOrNull { it.stockSymbol.equals(symbol, ignoreCase = true) }
+        ?: return draft
+    val resolvedType = resolveInitialCloseTradeType(sellable, isShortPosition = false)
+    return if (resolvedType != draft.tradeType) {
+        draft.copy(tradeType = resolvedType)
+    } else {
+        draft
+    }
+}
+
+/**
+ * 判斷交易草稿應帶入開倉表單（AddBuyTradeBottomSheet）或平倉表單（AddSellTradeBottomSheet）。
+ */
+fun isOpenTradeSheetType(type: TradeType?): Boolean = when (type) {
+    TradeType.BUY_CASH,
+    TradeType.BUY_MARGIN,
+    TradeType.SELL_SHORT,
+    TradeType.DAY_TRADE_SELL_FIRST,
+    null -> true
+
+    TradeType.SELL_CASH,
+    TradeType.SELL_MARGIN,
+    TradeType.BUY_SHORT,
+    TradeType.DAY_TRADE_BUY_FIRST,
+    TradeType.DAY_TRADE_MARGIN_BUY,
+    TradeType.DAY_TRADE_SHORT_SELL,
+    TradeType.STOCK_DIVIDEND -> false
+}
+
+sealed interface QuickEntryTarget {
+    data class BuyTrade(val draft: LedgerDraft.TradeDraft) : QuickEntryTarget
+    data class SellTrade(val draft: LedgerDraft.TradeDraft) : QuickEntryTarget
+    data class Dividend(val draft: LedgerDraft.DividendDraft) : QuickEntryTarget
+    data class CashFlow(val draft: LedgerDraft.CashFlowDraft) : QuickEntryTarget
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun QuickLedgerEntryBottomSheet(
+    stockDirectory: List<StockSuggestionUiModel>,
+    sellableHoldings: List<SellableHoldingOption>,
+    onDismissRequest: () -> Unit,
+    onApplyDraft: (QuickEntryTarget) -> Unit,
+    onRecordFailedParse: (ParseResult) -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = InvestLifeTheme.colors
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
+
+    var inputText by remember { mutableStateOf("") }
+    var selectedAmbiguityChoice by remember { mutableStateOf<StockLookupEntry?>(null) }
+    var lastLoggedInput by remember { mutableStateOf<String?>(null) }
+
+    var speechAvailability by remember { mutableStateOf(OnDeviceSpeechAvailability.CHECKING) }
+    var micPermissionDenied by remember { mutableStateOf(false) }
+    var isListening by remember { mutableStateOf(false) }
+    var speechErrorText by remember { mutableStateOf<String?>(null) }
+
+    val catalog = remember(stockDirectory) {
+        if (stockDirectory.isEmpty()) {
+            LedgerIntentParser.defaultCatalog()
+        } else {
+            stockDirectory.map { StockLookupEntry(it.symbol, it.name) }
+        }
+    }
+
+    val parseResult = remember(inputText, catalog) {
+        LedgerIntentParser.parse(input = inputText, catalog = catalog)
+    }
+
+    LaunchedEffect(inputText) {
+        selectedAmbiguityChoice = null
+    }
+
+    val effectiveDraft = remember(parseResult, selectedAmbiguityChoice, sellableHoldings) {
+        val choice = selectedAmbiguityChoice
+        val patched = when (val d = parseResult.draft) {
+            is LedgerDraft.TradeDraft -> {
+                val withChoice = if (choice != null && d.stockSymbol == null) {
+                    d.copy(stockSymbol = choice.symbol, stockName = choice.name)
+                } else {
+                    d
+                }
+                resolveTradeDraftForAccount(withChoice, parseResult.needsLotCheck, sellableHoldings)
+            }
+            is LedgerDraft.DividendDraft -> {
+                if (choice != null && d.stockSymbol == null) {
+                    d.copy(stockSymbol = choice.symbol, stockName = choice.name)
+                } else {
+                    d
+                }
+            }
+            is LedgerDraft.CashFlowDraft -> d
+            null -> null
+        }
+        patched
+    }
+
+    val effectiveMissingFields = remember(parseResult, selectedAmbiguityChoice) {
+        if (selectedAmbiguityChoice != null) {
+            parseResult.missingFields.filter { it != DraftField.STOCK_SYMBOL }
+        } else {
+            parseResult.missingFields
+        }
+    }
+
+    fun logFailureIfNeeded(result: ParseResult) {
+        val trimmed = result.rawInput.trim()
+        if (trimmed.length <= 1) return
+        if (result.isFailureForLogging && trimmed != lastLoggedInput) {
+            lastLoggedInput = trimmed
+            onRecordFailedParse(result)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        checkOnDeviceZhTwSupport(context) { availability ->
+            speechAvailability = availability
+        }
+    }
+
+    val voiceErrorMsg = stringResource(R.string.quick_entry_voice_error)
+    val voiceNoMatchMsg = stringResource(R.string.quick_entry_voice_no_match)
+
+    val speechSession = remember(context, voiceErrorMsg, voiceNoMatchMsg) {
+        OnDeviceSpeechSession(
+            context = context,
+            onPartialText = { partial ->
+                speechErrorText = null
+                inputText = partial
+            },
+            onFinalText = { finalText ->
+                speechErrorText = null
+                inputText = finalText
+                val voiceParsed = LedgerIntentParser.parse(input = finalText, catalog = catalog)
+                logFailureIfNeeded(voiceParsed)
+            },
+            onListeningChanged = { listening ->
+                isListening = listening
+            },
+            onError = { errorCode ->
+                speechErrorText = if (
+                    errorCode != SpeechRecognizer.ERROR_NO_MATCH &&
+                    errorCode != SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                ) {
+                    voiceErrorMsg
+                } else {
+                    voiceNoMatchMsg
+                }
+            },
+        )
+    }
+
+    DisposableEffect(speechSession) {
+        onDispose {
+            speechSession.destroy()
+        }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            micPermissionDenied = false
+            speechErrorText = null
+            speechSession.startListening()
+        } else {
+            micPermissionDenied = true
+            isListening = false
+        }
+    }
+
+    val showMicButton = speechAvailability == OnDeviceSpeechAvailability.AVAILABLE && !micPermissionDenied
+
+    AppBottomSheet(
+        onDismissRequest = {
+            logFailureIfNeeded(parseResult)
+            onDismissRequest()
+        },
+        title = stringResource(R.string.quick_entry_title),
+        subtitle = stringResource(R.string.quick_entry_subtitle),
+    ) {
+        OutlinedTextField(
+            value = inputText,
+            onValueChange = {
+                inputText = it
+                speechErrorText = null
+            },
+            label = { Text(stringResource(R.string.quick_entry_input_label)) },
+            placeholder = { Text(stringResource(R.string.quick_entry_input_placeholder)) },
+            minLines = 2,
+            maxLines = 3,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(
+                onDone = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                    logFailureIfNeeded(parseResult)
+                },
+            ),
+            trailingIcon = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (inputText.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                inputText = ""
+                                speechErrorText = null
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.quick_entry_clear_desc),
+                            )
+                        }
+                    }
+                    if (showMicButton) {
+                        IconButton(
+                            onClick = {
+                                if (isListening) {
+                                    speechSession.stopListening()
+                                } else {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.RECORD_AUDIO,
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        speechErrorText = null
+                                        speechSession.startListening()
+                                    } else {
+                                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                contentDescription = stringResource(
+                                    if (isListening) R.string.quick_entry_mic_stop_desc else R.string.quick_entry_mic_start_desc,
+                                ),
+                                tint = if (isListening) colors.danger else colors.brandAccent,
+                            )
+                        }
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        if (isListening) {
+            Text(
+                text = stringResource(R.string.quick_entry_listening_hint),
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.brandAccent,
+            )
+        }
+        speechErrorText?.let { err ->
+            Text(
+                text = err,
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.warning,
+            )
+        }
+
+        if (inputText.isNotBlank()) {
+            MetricCard(
+                title = stringResource(R.string.quick_entry_preview_title),
+                headerTrailing = {
+                    val badgeTone = when {
+                        parseResult.rejectionMessage != null -> BadgeTone.DANGER
+                        effectiveDraft != null && effectiveMissingFields.isEmpty() &&
+                            (parseResult.ambiguities.isEmpty() || selectedAmbiguityChoice != null) -> BadgeTone.BRAND
+                        else -> BadgeTone.WARNING
+                    }
+                    val badgeLabel = when {
+                        parseResult.rejectionMessage != null -> stringResource(R.string.quick_entry_badge_unsupported)
+                        effectiveDraft != null && effectiveMissingFields.isEmpty() &&
+                            (parseResult.ambiguities.isEmpty() || selectedAmbiguityChoice != null) ->
+                            stringResource(R.string.quick_entry_badge_ready)
+                        else -> stringResource(R.string.quick_entry_badge_incomplete)
+                    }
+                    ProfitLossBadge(text = badgeLabel, tone = badgeTone)
+                },
+            ) {
+                if (parseResult.rejectionMessage != null) {
+                    Text(
+                        text = parseResult.rejectionMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.danger,
+                    )
+                } else if (effectiveDraft == null) {
+                    Text(
+                        text = stringResource(R.string.quick_entry_unrecognized_intent),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.danger,
+                    )
+                } else {
+                    if (parseResult.ambiguities.isNotEmpty() && selectedAmbiguityChoice == null) {
+                        val firstAmbiguity = parseResult.ambiguities.first()
+                        Text(
+                            text = stringResource(R.string.quick_entry_ambiguity_prompt, firstAmbiguity.rawText),
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.warning,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            firstAmbiguity.candidates.forEach { candidate ->
+                                FilterChip(
+                                    selected = selectedAmbiguityChoice?.symbol == candidate.symbol,
+                                    onClick = { selectedAmbiguityChoice = candidate },
+                                    label = { Text("${candidate.symbol} ${candidate.name}") },
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = colors.cardBorder)
+                    }
+
+                    when (effectiveDraft) {
+                        is LedgerDraft.TradeDraft -> {
+                            val originalTrade = parseResult.draft as? LedgerDraft.TradeDraft
+                            val lotAdjustedToMargin = parseResult.needsLotCheck &&
+                                originalTrade?.tradeType == TradeType.SELL_CASH &&
+                                effectiveDraft.tradeType == TradeType.SELL_MARGIN
+                            PreviewFieldRow(
+                                label = stringResource(R.string.quick_entry_field_action),
+                                value = effectiveDraft.tradeType?.toQuickLabel(),
+                                isMissing = DraftField.TRADE_TYPE in effectiveMissingFields,
+                            )
+                            if (lotAdjustedToMargin) {
+                                Text(
+                                    text = stringResource(R.string.quick_entry_lot_check_margin_hint),
+                                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                    color = colors.brandAccent,
+                                )
+                            }
+                            PreviewFieldRow(
+                                label = stringResource(R.string.quick_entry_field_stock),
+                                value = effectiveDraft.stockSymbol?.let { sym ->
+                                    listOfNotNull(sym, effectiveDraft.stockName).joinToString(" ")
+                                },
+                                isMissing = DraftField.STOCK_SYMBOL in effectiveMissingFields,
+                            )
+                            PreviewFieldRow(
+                                label = stringResource(R.string.quick_entry_field_shares),
+                                value = effectiveDraft.shares?.let { "${it.stripTrailingZeros().toPlainString()} 股" },
+                                isMissing = DraftField.SHARES in effectiveMissingFields,
+                            )
+                            PreviewFieldRow(
+                                label = stringResource(R.string.quick_entry_field_price),
+                                value = effectiveDraft.price?.let { "NT$ ${it.stripTrailingZeros().toPlainString()}" },
+                                isMissing = DraftField.PRICE in effectiveMissingFields,
+                            )
+                            PreviewFieldRow(
+                                label = stringResource(R.string.quick_entry_field_date),
+                                value = effectiveDraft.date?.format(dateFormatter),
+                                isMissing = DraftField.DATE in effectiveMissingFields,
+                            )
+                        }
+
+                        is LedgerDraft.DividendDraft -> {
+                            PreviewFieldRow(
+                                label = stringResource(R.string.quick_entry_field_action),
+                                value = stringResource(R.string.quick_entry_action_dividend),
+                                isMissing = false,
+                            )
+                            PreviewFieldRow(
+                                label = stringResource(R.string.quick_entry_field_stock),
+                                value = effectiveDraft.stockSymbol?.let { sym ->
+                                    listOfNotNull(sym, effectiveDraft.stockName).joinToString(" ")
+                                },
+                                isMissing = DraftField.STOCK_SYMBOL in effectiveMissingFields,
+                            )
+                            PreviewFieldRow(
+                                label = stringResource(R.string.quick_entry_field_cash_per_share),
+                                value = effectiveDraft.cashPerShare?.let { "${it.stripTrailingZeros().toPlainString()} 元" },
+                                isMissing = DraftField.CASH_PER_SHARE in effectiveMissingFields && effectiveDraft.stockPerShare == null,
+                            )
+                            effectiveDraft.stockPerShare?.let { sps ->
+                                PreviewFieldRow(
+                                    label = stringResource(R.string.quick_entry_field_stock_per_share),
+                                    value = "${sps.stripTrailingZeros().toPlainString()} 股/元",
+                                    isMissing = false,
+                                )
+                            }
+                            effectiveDraft.heldShares?.let { held ->
+                                PreviewFieldRow(
+                                    label = stringResource(R.string.quick_entry_field_shares),
+                                    value = "${held.stripTrailingZeros().toPlainString()} 股",
+                                    isMissing = false,
+                                )
+                            }
+                            PreviewFieldRow(
+                                label = stringResource(R.string.quick_entry_field_ex_date),
+                                value = effectiveDraft.exDate?.format(dateFormatter),
+                                isMissing = false,
+                            )
+                        }
+
+                        is LedgerDraft.CashFlowDraft -> {
+                            PreviewFieldRow(
+                                label = stringResource(R.string.quick_entry_field_action),
+                                value = effectiveDraft.type?.toQuickLabel(),
+                                isMissing = DraftField.CASH_FLOW_TYPE in effectiveMissingFields,
+                            )
+                            PreviewFieldRow(
+                                label = stringResource(R.string.quick_entry_field_amount),
+                                value = effectiveDraft.amount?.let { "NT$ ${it.stripTrailingZeros().toPlainString()}" },
+                                isMissing = DraftField.AMOUNT in effectiveMissingFields,
+                            )
+                            PreviewFieldRow(
+                                label = stringResource(R.string.quick_entry_field_date),
+                                value = effectiveDraft.date?.format(dateFormatter),
+                                isMissing = DraftField.DATE in effectiveMissingFields,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val canApply = effectiveDraft != null && parseResult.rejectionMessage == null
+        Button(
+            onClick = {
+                val targetDraft = effectiveDraft ?: return@Button
+                logFailureIfNeeded(parseResult)
+                val target = when (targetDraft) {
+                    is LedgerDraft.TradeDraft -> if (isOpenTradeSheetType(targetDraft.tradeType)) {
+                        QuickEntryTarget.BuyTrade(targetDraft)
+                    } else {
+                        QuickEntryTarget.SellTrade(targetDraft)
+                    }
+                    is LedgerDraft.DividendDraft -> QuickEntryTarget.Dividend(targetDraft)
+                    is LedgerDraft.CashFlowDraft -> QuickEntryTarget.CashFlow(targetDraft)
+                }
+                onApplyDraft(target)
+                onDismissRequest()
+            },
+            enabled = canApply,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Text(stringResource(R.string.quick_entry_apply_button))
+        }
+    }
+}
+
+@Composable
+private fun PreviewFieldRow(
+    label: String,
+    value: String?,
+    isMissing: Boolean,
+) {
+    val colors = InvestLifeTheme.colors
+    val missingText = stringResource(R.string.quick_entry_field_missing)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = InvestLifeTheme.financialTypography.secondaryLabel,
+            color = if (isMissing) colors.danger else colors.textSecondary,
+        )
+        Text(
+            text = value ?: missingText,
+            style = InvestLifeTheme.financialTypography.listValue,
+            color = if (isMissing || value == null) colors.danger else colors.textPrimary,
+        )
+    }
+}
+
+@Composable
+private fun TradeType.toQuickLabel(): String = when (this) {
+    TradeType.BUY_CASH -> stringResource(R.string.inventory_buy_type_cash_short)
+    TradeType.BUY_MARGIN -> stringResource(R.string.inventory_buy_type_margin_short)
+    TradeType.SELL_SHORT -> stringResource(R.string.inventory_buy_type_short_sell)
+    TradeType.DAY_TRADE_SELL_FIRST -> stringResource(R.string.inventory_buy_type_day_sell_first)
+    TradeType.SELL_CASH -> stringResource(R.string.trade_type_sell_cash)
+    TradeType.SELL_MARGIN -> stringResource(R.string.trade_type_sell_margin)
+    TradeType.BUY_SHORT -> stringResource(R.string.realized_type_buy_short_cover)
+    TradeType.DAY_TRADE_BUY_FIRST -> stringResource(R.string.realized_type_day_trade_buy)
+    TradeType.DAY_TRADE_MARGIN_BUY -> stringResource(R.string.trade_type_day_trade_margin_buy)
+    TradeType.DAY_TRADE_SHORT_SELL -> stringResource(R.string.trade_type_day_trade_short_sell)
+    TradeType.STOCK_DIVIDEND -> stringResource(R.string.quick_entry_action_dividend)
+}
+
+@Composable
+private fun CashFlowType.toQuickLabel(): String = when (this) {
+    CashFlowType.ADD_CAPITAL -> stringResource(R.string.funds_type_add_capital)
+    CashFlowType.REPLENISH -> stringResource(R.string.funds_type_replenish)
+    CashFlowType.WITHDRAW_PROFIT -> stringResource(R.string.funds_type_withdraw_profit_first)
+    CashFlowType.WITHDRAW_CAPITAL -> stringResource(R.string.funds_type_withdraw_capital)
+}

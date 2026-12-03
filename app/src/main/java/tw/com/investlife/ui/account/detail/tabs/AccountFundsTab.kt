@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
 import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.LedgerDraft
 import tw.com.investlife.domain.usecase.CashFlowInputMode
 import tw.com.investlife.domain.usecase.CashFlowPreview
 import tw.com.investlife.ui.account.detail.FundsTabState
@@ -349,12 +350,32 @@ fun AddCashFlowBottomSheet(
     onDismissRequest: () -> Unit,
     onPreview: (CashFlowInputMode, BigDecimal) -> CashFlowPreview,
     onSubmit: (CashFlowInputMode, BigDecimal, LocalDate, String) -> Unit,
+    initialDraft: LedgerDraft.CashFlowDraft? = null,
 ) {
-    var isDepositCategory by remember { mutableStateOf(true) }
-    var selectedMode by remember { mutableStateOf(CashFlowInputMode.ADD_CAPITAL) }
-    var amountInput by remember { mutableStateOf("") }
-    var noteInput by remember { mutableStateOf("") }
-    var date by remember { mutableStateOf(LocalDate.now()) }
+    val (resolvedDeposit, resolvedMode) = remember(initialDraft) {
+        when (initialDraft?.type) {
+            CashFlowType.ADD_CAPITAL, null -> true to CashFlowInputMode.ADD_CAPITAL
+            CashFlowType.REPLENISH -> true to CashFlowInputMode.REPLENISH
+            CashFlowType.WITHDRAW_PROFIT -> false to CashFlowInputMode.WITHDRAW_PROFIT_FIRST
+            CashFlowType.WITHDRAW_CAPITAL -> false to CashFlowInputMode.WITHDRAW_CAPITAL
+        }
+    }
+    var isDepositCategory by remember { mutableStateOf(resolvedDeposit) }
+    var selectedMode by remember { mutableStateOf(resolvedMode) }
+    var amountInput by remember {
+        mutableStateOf(initialDraft?.amount?.stripTrailingZeros()?.toPlainString().orEmpty())
+    }
+    var noteInput by remember {
+        val rawNote = initialDraft?.note.orEmpty()
+        val clipped = if (rawNote.codePointCount(0, rawNote.length) <= CashFlow.MAX_NOTE_LENGTH) {
+            rawNote
+        } else {
+            val endIdx = rawNote.offsetByCodePoints(0, CashFlow.MAX_NOTE_LENGTH)
+            rawNote.substring(0, endIdx)
+        }
+        mutableStateOf(clipped)
+    }
+    var date by remember { mutableStateOf(initialDraft?.date ?: LocalDate.now()) }
     var showDatePicker by remember { mutableStateOf(false) }
 
     val parsedAmount = amountInput.toDecimalInputOrNull()

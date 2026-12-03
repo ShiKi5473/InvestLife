@@ -1,0 +1,16 @@
+id	input	expected_json
+R001	今天 2330 現買 1000 股 1050	{"kind":"TRADE","stockSymbol":"2330","tradeType":"BUY_CASH","shares":"1000","price":"1050","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+R002	00878 配息每股 0.5	{"kind":"DIVIDEND","stockSymbol":"00878","date":"2026-12-02","cashPerShare":"0.5","missingFields":[]}
+R003	融券回補 2603 兩張 180	{"kind":"TRADE","stockSymbol":"2603","tradeType":"BUY_SHORT","shares":"2000","price":"180","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+R004	昨天 買進 台積電 500股 1045元	{"kind":"TRADE","stockSymbol":"2330","tradeType":"BUY_CASH","shares":"500","price":"1045","date":"2026-12-01","needsLotCheck":false,"missingFields":[]}
+R005	現賣 0056 兩張 38.2	{"kind":"TRADE","stockSymbol":"0056","tradeType":"SELL_CASH","shares":"2000","price":"38.2","date":"2026-12-02","needsLotCheck":true,"missingFields":[]}
+R006	12/1 融資買 2317 1張 206	{"kind":"TRADE","stockSymbol":"2317","tradeType":"BUY_MARGIN","shares":"1000","price":"206","date":"2026-12-01","needsLotCheck":false,"missingFields":[]}
+R007	融資賣 2317 1張 212	{"kind":"TRADE","stockSymbol":"2317","tradeType":"SELL_MARGIN","shares":"1000","price":"212","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+R008	放空 長榮 一張 210	{"kind":"TRADE","stockSymbol":"2603","tradeType":"SELL_SHORT","shares":"1000","price":"210","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+R009	現沖買 00631L 1張 230	{"kind":"TRADE","stockSymbol":"00631L","tradeType":"DAY_TRADE_BUY_FIRST","shares":"1000","price":"230","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+R010	現沖賣 00631L 1張 234	{"kind":"TRADE","stockSymbol":"00631L","tradeType":"DAY_TRADE_SELL_FIRST","shares":"1000","price":"234","date":"2026-12-02","needsLotCheck":false,"missingFields":[]}
+R011	資券當沖 2330 1張 1050	{"kind":"REJECTED","rejected":true}
+R012	2884 配息 1.2 配股 0.1	{"kind":"DIVIDEND","stockSymbol":"2884","date":"2026-12-02","cashPerShare":"1.2","stockPerShare":"0.1","missingFields":[]}
+R013	入金 10萬	{"kind":"CASH_FLOW","cashFlowType":"ADD_CAPITAL","amount":"100000","date":"2026-12-02","missingFields":[]}
+R014	提領盈餘 三萬五	{"kind":"CASH_FLOW","cashFlowType":"WITHDRAW_PROFIT","amount":"35000","date":"2026-12-02","missingFields":[]}
+R015	回補提領 20000	{"kind":"CASH_FLOW","cashFlowType":"REPLENISH","amount":"20000","date":"2026-12-02","missingFields":[]}

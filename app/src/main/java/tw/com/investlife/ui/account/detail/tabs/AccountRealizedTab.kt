@@ -48,6 +48,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
+import tw.com.investlife.domain.model.LedgerDraft
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.LotAllocation
@@ -369,6 +370,7 @@ fun AddSellTradeBottomSheet(
     ) -> Unit,
     initialSymbol: String? = null,
     initialTradeType: TradeType = TradeType.SELL_CASH,
+    initialDraft: LedgerDraft.TradeDraft? = null,
 ) {
     val sellTypes = remember {
         listOf(
@@ -379,7 +381,12 @@ fun AddSellTradeBottomSheet(
         )
     }
 
-    var selectedType by remember { mutableStateOf(initialTradeType) }
+    val resolvedInitialSymbol = initialDraft?.stockSymbol ?: initialSymbol
+    val resolvedInitialType = initialDraft?.tradeType
+        ?.takeIf { candidate -> sellTypes.any { it.first == candidate } }
+        ?: initialTradeType
+
+    var selectedType by remember { mutableStateOf(resolvedInitialType) }
     val eligibleOriginTypes = remember(selectedType) {
         selectedType.closableOriginTypes()
     }
@@ -395,32 +402,32 @@ fun AddSellTradeBottomSheet(
 
     var selectedSymbol by remember {
         mutableStateOf(
-            if (initialSymbol != null) {
+            if (resolvedInitialSymbol != null) {
                 typeFilteredHoldings
-                    .firstOrNull { it.stockSymbol.equals(initialSymbol, ignoreCase = true) }
+                    .firstOrNull { it.stockSymbol.equals(resolvedInitialSymbol, ignoreCase = true) }
                     ?.stockSymbol
             } else {
                 typeFilteredHoldings.firstOrNull()?.stockSymbol
             },
         )
     }
-    LaunchedEffect(typeFilteredHoldings, initialSymbol) {
+    LaunchedEffect(typeFilteredHoldings, resolvedInitialSymbol) {
         if (selectedSymbol == null || typeFilteredHoldings.none { it.stockSymbol == selectedSymbol }) {
-            selectedSymbol = if (initialSymbol != null) {
+            selectedSymbol = if (resolvedInitialSymbol != null) {
                 typeFilteredHoldings
-                    .firstOrNull { it.stockSymbol.equals(initialSymbol, ignoreCase = true) }
+                    .firstOrNull { it.stockSymbol.equals(resolvedInitialSymbol, ignoreCase = true) }
                     ?.stockSymbol
             } else {
                 typeFilteredHoldings.firstOrNull()?.stockSymbol
             }
         }
     }
-    var date by remember { mutableStateOf(LocalDate.now()) }
+    var date by remember { mutableStateOf(initialDraft?.date ?: LocalDate.now()) }
     var showDatePicker by remember { mutableStateOf(false) }
 
     val splitAdjuster = remember { ApplyStockSplitUseCase() }
-    val holding = remember(typeFilteredHoldings, selectedSymbol, initialSymbol) {
-        if (initialSymbol != null) {
+    val holding = remember(typeFilteredHoldings, selectedSymbol, resolvedInitialSymbol) {
+        if (resolvedInitialSymbol != null) {
             selectedSymbol?.let { sym ->
                 typeFilteredHoldings.firstOrNull { it.stockSymbol == sym }
             }
@@ -460,13 +467,18 @@ fun AddSellTradeBottomSheet(
     }
 
     // M10：以股票代號（而非會隨報價異動的 holding 物件）作為 remember key，避免即時報價更新時清空使用者輸入
+    val matchesDraftTarget = initialDraft != null &&
+        (resolvedInitialSymbol == null || selectedSymbol.equals(resolvedInitialSymbol, ignoreCase = true)) &&
+        selectedType == resolvedInitialType
     var sharesInput by remember(selectedSymbol, selectedType) {
-        mutableStateOf(effectiveAvailableShares.stripTrailingZeros().toPlainString())
+        val draftShares = if (matchesDraftTarget) initialDraft?.shares else null
+        mutableStateOf((draftShares ?: effectiveAvailableShares).stripTrailingZeros().toPlainString())
     }
     var priceInput by remember(selectedSymbol, selectedType) {
-        mutableStateOf(holding?.latestPrice?.stripTrailingZeros()?.toPlainString().orEmpty())
+        val draftPrice = if (matchesDraftTarget) initialDraft?.price else null
+        mutableStateOf((draftPrice ?: holding?.latestPrice)?.stripTrailingZeros()?.toPlainString().orEmpty())
     }
-    var noteInput by remember { mutableStateOf("") }
+    var noteInput by remember { mutableStateOf(initialDraft?.note.orEmpty()) }
     var isSubmitting by remember { mutableStateOf(false) }
 
     val selectedLotMap = remember(selectedSymbol, manualLotSelectionEnabled, selectedType) {
@@ -618,12 +630,12 @@ fun AddSellTradeBottomSheet(
                 color = colors.textSecondary,
             )
         } else {
-            if (initialSymbol != null && selectedSymbol == null) {
+            if (resolvedInitialSymbol != null && selectedSymbol == null) {
                 val typeLabel = sellTypes.firstOrNull { it.first == selectedType }?.second?.let {
                     stringResource(it)
                 } ?: selectedType.name
                 Text(
-                    text = stringResource(R.string.realized_initial_symbol_unavailable, initialSymbol, typeLabel),
+                    text = stringResource(R.string.realized_initial_symbol_unavailable, resolvedInitialSymbol, typeLabel),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.warning,
                 )

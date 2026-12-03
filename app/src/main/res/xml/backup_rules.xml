@@ -9,4 +9,5 @@
     <exclude domain="database" path="." />
     <exclude domain="sharedpref" path="." />
     <exclude domain="file" path="datastore" />
+    <exclude domain="file" path="nl_parse_failures" />
 </full-backup-content>

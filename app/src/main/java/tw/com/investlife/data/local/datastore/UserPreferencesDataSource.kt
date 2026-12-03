@@ -75,6 +75,7 @@ class UserPreferencesDataSource @Inject constructor(
         val DIAG_NEGATIVE_CARRY_ENABLED = booleanPreferencesKey("diag_negative_carry_enabled")
         val DIAG_NEGATIVE_CARRY_TOLERANCE = stringPreferencesKey("diag_negative_carry_tolerance")
         val DIAG_INCOME_COVERAGE_BASIS = stringPreferencesKey("diag_income_coverage_basis")
+        val FAILED_PARSE_LOG_ENABLED = booleanPreferencesKey("failed_parse_log_enabled")
     }
 
     private fun readPair(
@@ -218,6 +219,7 @@ class UserPreferencesDataSource @Inject constructor(
             latestBundleEodDate = prefs[Keys.LATEST_BUNDLE_EOD_EPOCH_DAY]?.let { LocalDate.ofEpochDay(it) },
             diagnosticThresholds = readThresholds(prefs),
             incomeCoverageBasis = coverageBasis,
+            failedParseLogEnabled = prefs[Keys.FAILED_PARSE_LOG_ENABLED] ?: false,
         )
     }
 
@@ -342,6 +344,10 @@ class UserPreferencesDataSource @Inject constructor(
 
     suspend fun setIncomeCoverageBasis(basis: IncomeCoverageBasis) {
         dataStore.edit { it[Keys.DIAG_INCOME_COVERAGE_BASIS] = basis.name }
+    }
+
+    suspend fun setFailedParseLogEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.FAILED_PARSE_LOG_ENABLED] = enabled }
     }
 
     suspend fun getLastAutoImportedModifiedMillis(): Long =

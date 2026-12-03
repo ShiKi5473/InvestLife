@@ -5,6 +5,7 @@ import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import tw.com.investlife.data.history.DataStoreSnapshotInvalidator
+import tw.com.investlife.data.input.FileFailedParseLogRepository
 import tw.com.investlife.data.local.RoomTransactionRunner
 import tw.com.investlife.data.repository.AccountRepositoryImpl
 import tw.com.investlife.data.repository.CashFlowRepositoryImpl
@@ -27,6 +28,7 @@ import tw.com.investlife.domain.repository.CreditLoanRepository
 import tw.com.investlife.domain.repository.DailySnapshotRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.DividendRepository
+import tw.com.investlife.domain.repository.FailedParseLogRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
 import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.PledgeRepository
@@ -161,4 +163,10 @@ abstract class RepositoryModule {
     abstract fun bindSnapshotRebuildScheduler(
         impl: WorkManagerSnapshotRebuildScheduler,
     ): SnapshotRebuildScheduler
+
+    @Binds
+    @Singleton
+    abstract fun bindFailedParseLogRepository(
+        impl: FileFailedParseLogRepository,
+    ): FailedParseLogRepository
 }

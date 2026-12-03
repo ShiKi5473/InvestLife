@@ -35,6 +35,7 @@ interface UserPreferencesRepository {
     suspend fun setBundleSyncStatus(syncEpochMillis: Long, latestEodDate: LocalDate?) {}
     suspend fun setDiagnosticThresholds(thresholds: DiagnosticThresholds) {}
     suspend fun setIncomeCoverageBasis(basis: IncomeCoverageBasis) {}
+    suspend fun setFailedParseLogEnabled(enabled: Boolean) {}
     suspend fun getLastAutoImportedModifiedMillis(): Long = 0L
     suspend fun setLastAutoImportedModifiedMillis(millis: Long) {}
 }
