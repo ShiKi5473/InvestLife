@@ -26,6 +26,7 @@ import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.PledgeLoan
 import tw.com.investlife.domain.model.PledgeLoanEvent
+import tw.com.investlife.domain.model.PledgeRiskLevel
 import tw.com.investlife.domain.model.RecurringOccurrence
 import tw.com.investlife.domain.model.RecurringOccurrenceStatus
 import tw.com.investlife.domain.model.RecurringSchedule
@@ -428,6 +429,35 @@ class HomeViewModel private constructor(
                 )
             }
 
+        val marginThresholds = prefs.diagnosticThresholds
+        val marginAlertAccounts = accountCards
+            .mapNotNull { card ->
+                val m = card.metrics
+                if (!m.hasMarginOrShortPosition) return@mapNotNull null
+                val riskLevel = LiabilityMath.classifyMarginRiskLevel(
+                    hasPosition = true,
+                    maintenanceRatioPercent = m.maintenanceRatioPercent,
+                    missingQuoteSymbols = m.missingQuoteSymbols,
+                    warningRatioPercent = marginThresholds.marginMaintenanceWarningPercent,
+                    callRatioPercent = marginThresholds.marginMaintenanceCallPercent,
+                )
+                if (riskLevel == PledgeRiskLevel.SAFE) return@mapNotNull null
+                MarginAlertAccountUiModel(
+                    accountId = card.account.id,
+                    accountName = card.account.name,
+                    maintenanceRatioPercent = m.maintenanceRatioPercent,
+                    riskLevel = riskLevel,
+                    warningRatioPercent = marginThresholds.marginMaintenanceWarningPercent,
+                    callRatioPercent = marginThresholds.marginMaintenanceCallPercent,
+                    missingQuoteSymbols = m.missingQuoteSymbols,
+                )
+            }
+            .sortedWith(
+                compareByDescending<MarginAlertAccountUiModel> { it.riskLevel == PledgeRiskLevel.CALL }
+                    .thenBy { it.maintenanceRatioPercent ?: BigDecimal.ZERO }
+                    .thenBy { it.accountId },
+            )
+
         HomePortfolioSnapshot(
             summary = HomeSummaryUiModel(
                 includedAccountCount = includedCards.size,
@@ -443,6 +473,7 @@ class HomeViewModel private constructor(
                 showAnnualizedReturn = prefs.showHomeAnnualizedReturn,
             ),
             accounts = accountCards,
+            marginAlertAccounts = marginAlertAccounts,
             monthlyDividend = MonthlyDividendEstimateUiModel(
                 yearMonthLabel = currentMonth.format(DateTimeFormatter.ofPattern("yyyy/MM")),
                 recordCount = monthlyDividends.size,
@@ -469,6 +500,7 @@ class HomeViewModel private constructor(
             isLoading = false,
             summary = snapshot.summary,
             accounts = snapshot.accounts,
+            marginAlertAccounts = snapshot.marginAlertAccounts,
             monthlyDividend = snapshot.monthlyDividend,
             recentTransactions = snapshot.recentTransactions,
             pendingDcaItems = snapshot.pendingDcaItems,
@@ -592,6 +624,7 @@ class HomeViewModel private constructor(
     private data class HomePortfolioSnapshot(
         val summary: HomeSummaryUiModel,
         val accounts: List<AccountCardUiModel>,
+        val marginAlertAccounts: List<MarginAlertAccountUiModel> = emptyList(),
         val monthlyDividend: MonthlyDividendEstimateUiModel,
         val recentTransactions: List<RecentTransactionUiModel>,
         val pendingDcaItems: List<PendingDcaItem> = emptyList(),

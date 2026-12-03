@@ -31,6 +31,9 @@ import tw.com.investlife.domain.analytics.HoldingTrendScope
 import tw.com.investlife.domain.analytics.PortfolioAnalyticsCalculator
 import tw.com.investlife.domain.analytics.PortfolioDiagnosticsUseCase
 import tw.com.investlife.domain.analytics.PortfolioPosition
+import tw.com.investlife.domain.analytics.StressTestAccountInput
+import tw.com.investlife.domain.analytics.StressTestPledgeInput
+import tw.com.investlife.domain.analytics.UnifiedStressTestUseCase
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AdjustedHoldingSummary
 import tw.com.investlife.domain.model.AppPreferences
@@ -64,10 +67,12 @@ import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TradeLotMatchRepository
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
+import tw.com.investlife.domain.usecase.AccountLedgerData
 import tw.com.investlife.domain.usecase.AllocateDividendUseCase
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.domain.usecase.CalculatePledgeStatusUseCase
+import tw.com.investlife.domain.usecase.LiabilityMath
 import tw.com.investlife.util.runSuspendCatching
 import tw.com.investlife.worker.HistoricalBackfillScheduler
 import tw.com.investlife.worker.HistoricalBackfillWorker
@@ -97,6 +102,7 @@ class AnalyticsViewModel @Inject constructor(
     private val analyticsCalculator: PortfolioAnalyticsCalculator,
     private val calculatePledgeStatusUseCase: CalculatePledgeStatusUseCase,
     private val portfolioDiagnosticsUseCase: PortfolioDiagnosticsUseCase,
+    private val unifiedStressTestUseCase: UnifiedStressTestUseCase,
     private val historicalBackfillScheduler: HistoricalBackfillScheduler,
     private val historicalMarketValueBackfillService: HistoricalMarketValueBackfillService,
     private val stockPriceHistoryRepository: StockPriceHistoryRepository,
@@ -207,11 +213,42 @@ class AnalyticsViewModel @Inject constructor(
                 val quoteMap = market.quotes.associateBy { it.symbol.trim().uppercase() }
                 val priceMap = market.quotes.associate { it.symbol.trim().uppercase() to it.lastPrice }
 
+                val cashFlowsByAccount = ledger.cashFlows.groupBy { it.accountId }
+                val txsByAccount = ledger.transactions.groupBy { it.accountId }
+                val lotsByAccount = ledger.openLots.groupBy { it.accountId }
+                val dividendsByAccount = market.dividends.groupBy { it.accountId }
+                val loansByAccount = pledge.loans.groupBy { it.accountId }
+                val eventsByLoan = pledge.events.groupBy { it.loanId }
+                val creditLoansByAccount = pledge.creditLoans
+                    .filter { it.depositAccountId != null }
+                    .groupBy { it.depositAccountId!! }
+                val creditPaymentsByLoan = pledge.creditPayments.groupBy { it.loanId }
+
+                val ledgerDataByAccount = targetAccounts.associate { account ->
+                    val accountLoans = loansByAccount[account.id].orEmpty()
+                    val accountEvents = accountLoans.flatMap { eventsByLoan[it.id].orEmpty() }
+                    val accountCreditLoans = creditLoansByAccount[account.id].orEmpty()
+                    val accountCreditPayments = accountCreditLoans.flatMap { creditPaymentsByLoan[it.id].orEmpty() }
+                    account.id to AccountLedgerData(
+                        cashFlows = cashFlowsByAccount[account.id].orEmpty(),
+                        transactions = txsByAccount[account.id].orEmpty(),
+                        openLots = lotsByAccount[account.id].orEmpty(),
+                        dividends = dividendsByAccount[account.id].orEmpty(),
+                        splits = market.splits,
+                        pledgeLoans = accountLoans,
+                        pledgeEvents = accountEvents,
+                        creditLoans = accountCreditLoans,
+                        creditPayments = accountCreditPayments,
+                    )
+                }
+
                 val metricsList = targetAccounts.map { account ->
-                    calculateAccountMetricsUseCase(
-                        accountId = account.id,
+                    calculateAccountMetricsUseCase.calculate(
+                        account = account,
+                        data = ledgerDataByAccount.getValue(account.id),
                         currentPrices = priceMap,
                         valuationDate = today,
+                        prefs = market.prefs,
                     )
                 }
 
@@ -292,11 +329,11 @@ class AnalyticsViewModel @Inject constructor(
                 )
 
                 // 投資健檢僅在健檢分頁計算，避免其他分頁多做質押與規則運算
-                val portfolioFacts = if (ctrl.mode == AnalyticsMode.HEALTH) {
+                val accountNameById = targetAccounts.associate { it.id to it.name }
+                val (portfolioFacts, unifiedStressTest) = if (ctrl.mode == AnalyticsMode.HEALTH) {
                     val collateralsByLoan = pledge.collaterals.groupBy { it.loanId }
-                    val eventsByLoan = pledge.events.groupBy { it.loanId }
-                    val pledgeSummaries = pledge.loans
-                        .filter { it.accountId in targetIds }
+                    val targetPledgeLoans = pledge.loans.filter { it.accountId in targetIds }
+                    val pledgeSummaries = targetPledgeLoans
                         .map { loan ->
                             calculatePledgeStatusUseCase(
                                 loan = loan,
@@ -327,7 +364,7 @@ class AnalyticsViewModel @Inject constructor(
                     val positions = adjustedHoldings.mapNotNull { toPortfolioPosition(it, isShort = false) } +
                         adjustedShortHoldings.mapNotNull { toPortfolioPosition(it, isShort = true) }
                     val top1 = holdingsReport.topMarketValue.firstOrNull()
-                    portfolioDiagnosticsUseCase(
+                    val facts = portfolioDiagnosticsUseCase(
                         asOfDate = today,
                         accountMetrics = targetAccounts.zip(metricsList),
                         concentration = ConcentrationSnapshot(
@@ -351,8 +388,44 @@ class AnalyticsViewModel @Inject constructor(
                         incomeCoverageBasis = market.prefs.incomeCoverageBasis,
                         includeUnassignedCreditLoans = ctrl.selectedAccountId == null,
                     )
+                    val unassignedCreditOutstanding = if (ctrl.selectedAccountId == null) {
+                        val unassignedLoans = pledge.creditLoans.filter { it.depositAccountId == null }
+                        val unassignedPayments = unassignedLoans.flatMap { creditPaymentsByLoan[it.id].orEmpty() }
+                        LiabilityMath.creditLoanOutstanding(
+                            loans = unassignedLoans,
+                            payments = unassignedPayments,
+                            asOfDate = today,
+                        )
+                    } else {
+                        BigDecimal.ZERO
+                    }
+                    val stressReport = unifiedStressTestUseCase(
+                        asOfDate = today,
+                        accounts = targetAccounts.zip(metricsList).map { (acc, m) ->
+                            StressTestAccountInput(
+                                account = acc,
+                                ledgerData = ledgerDataByAccount.getValue(acc.id),
+                                baseMetrics = m,
+                            )
+                        },
+                        pledgeInputs = targetPledgeLoans.map { loan ->
+                            StressTestPledgeInput(
+                                accountName = accountNameById[loan.accountId].orEmpty(),
+                                loan = loan,
+                                collaterals = collateralsByLoan[loan.id].orEmpty(),
+                                events = eventsByLoan[loan.id].orEmpty(),
+                            )
+                        },
+                        quotesBySymbol = quoteMap,
+                        allSplits = market.splits,
+                        prefs = market.prefs,
+                        profileResolver = profileResolver,
+                        unassignedCreditLoanOutstanding = unassignedCreditOutstanding,
+                        targetMaintenanceRatioPercent = ctrl.stressTargetMaintenanceRatioPercent,
+                    )
+                    facts to stressReport
                 } else {
-                    null
+                    null to null
                 }
 
                 val dailyValues = if (ctrl.mode == AnalyticsMode.HOLDINGS) {
@@ -375,6 +448,8 @@ class AnalyticsViewModel @Inject constructor(
                     fundsReport = fundsReport,
                     holdingsReport = holdingsReport,
                     portfolioFacts = portfolioFacts,
+                    unifiedStressTest = unifiedStressTest,
+                    stressTargetMaintenanceRatioPercent = ctrl.stressTargetMaintenanceRatioPercent,
                     diagnosticThresholds = market.prefs.diagnosticThresholds,
                     incomeCoverageBasis = market.prefs.incomeCoverageBasis,
                     dailyValues = dailyValues,
@@ -435,6 +510,11 @@ class AnalyticsViewModel @Inject constructor(
         controls.value = controls.value.copy(donutDimension = dimension)
     }
 
+    fun setStressTargetMaintenanceRatio(ratioPercent: BigDecimal) {
+        if (ratioPercent < MIN_STRESS_TARGET_RATIO || ratioPercent > MAX_STRESS_TARGET_RATIO) return
+        controls.value = controls.value.copy(stressTargetMaintenanceRatioPercent = ratioPercent)
+    }
+
     fun saveDiagnosticThresholds(thresholds: DiagnosticThresholds) {
         if (!thresholds.isValid()) return
         viewModelScope.launch {
@@ -465,6 +545,7 @@ class AnalyticsViewModel @Inject constructor(
         val trendScope: HoldingTrendScope = HoldingTrendScope.ALL_HISTORICAL,
         val selectedTrendSymbol: String? = null,
         val donutDimension: DonutDimension = DonutDimension.MARKET_VALUE,
+        val stressTargetMaintenanceRatioPercent: BigDecimal = UnifiedStressTestUseCase.DEFAULT_TARGET_MAINTENANCE_RATIO_PERCENT,
     )
 
     private data class AnalyticsLedgerBundle(
@@ -493,6 +574,9 @@ class AnalyticsViewModel @Inject constructor(
     )
 
     companion object {
+        private val MIN_STRESS_TARGET_RATIO = BigDecimal("100")
+        private val MAX_STRESS_TARGET_RATIO = BigDecimal("500")
+
         /**
          * 將 WorkInfo 轉成畫面狀態。等待重試或排隊時 WorkManager 不保留進度，
          * 優先沿用記憶體內既有進度，否則以本機資料庫估算的進度補上百分比與各股明細。

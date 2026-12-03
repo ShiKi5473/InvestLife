@@ -57,6 +57,7 @@ class CalculatePledgeStatusUseCase @Inject constructor() {
         quotesBySymbol: Map<String, StockQuote>,
         allSplits: List<StockSplit>,
         asOfDate: LocalDate = LocalDate.now(),
+        allowZeroPrice: Boolean = false,
     ): PledgeLoanStatusSummary {
         val eligibleEvents = events.filter { !it.date.isAfter(asOfDate) }
         var totalInterest = BigDecimal.ZERO
@@ -86,7 +87,9 @@ class CalculatePledgeStatusUseCase @Inject constructor() {
                 asOfDate = asOfDate,
                 splits = splitsBySymbol[symbol].orEmpty(),
             )
-            val quotePrice = quotesBySymbol[symbol]?.lastPrice?.takeIf { it > BigDecimal.ZERO }
+            val quotePrice = quotesBySymbol[symbol]?.lastPrice?.takeIf {
+                if (allowZeroPrice) it.signum() >= 0 else it.signum() > 0
+            }
             val hasQuote = quotePrice != null
             val marketValue = if (quotePrice != null) {
                 adjustedShares.multiply(quotePrice).setScale(0, RoundingMode.HALF_UP)

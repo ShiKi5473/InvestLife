@@ -54,4 +54,20 @@ data class AccountMetrics(
     val creditLoanOutstanding: BigDecimal = BigDecimal.ZERO,
     /** 23. 撥入此帳戶之信用貸款累計利息與費用 */
     val creditInterestPaid: BigDecimal = BigDecimal.ZERO,
-)
+    /** 24. 融資買進（BUY_MARGIN）擔保品市值（逐批依分割還原與現價計算，不含現股） */
+    val marginCollateralMarketValue: BigDecimal = BigDecimal.ZERO,
+    /** 25. 融券賣出（SELL_SHORT）空單市值（僅計整戶維持率口徑之融券空單，不含當沖） */
+    val shortMarketValueForMaintenance: BigDecimal = BigDecimal.ZERO,
+    /** 26. 融資融券整戶擔保維持率（%）；分母為 0 或任一相關代號缺報價時為 null */
+    val maintenanceRatioPercent: BigDecimal? = null,
+    /** 27. 計算整戶維持率時缺少有效報價之代號清單（大寫去重排序） */
+    val missingQuoteSymbols: List<String> = emptyList(),
+) {
+    /** 帳戶目前是否持有融資或融券整戶維持率部位 */
+    val hasMarginOrShortPosition: Boolean
+        get() = marginLoanOutstanding.signum() > 0 ||
+            shortCollateralReceivable.signum() > 0 ||
+            marginCollateralMarketValue.signum() > 0 ||
+            shortMarketValueForMaintenance.signum() > 0 ||
+            missingQuoteSymbols.isNotEmpty()
+}

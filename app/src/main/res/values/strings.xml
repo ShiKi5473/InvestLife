@@ -1063,4 +1063,47 @@
     <string name="statement_import_confirm_batch_format">批次匯入已選（%d 筆）</string>
     <string name="statement_import_done_format">已成功匯入 %d 筆成交／股利紀錄</string>
     <string name="statement_import_rejected_day_trade_short_sell">不支援資券當沖（DAY_TRADE_SHORT_SELL），請改由單筆交易手動登錄。</string>
+
+    <!-- P8-6c：融資整戶維持率與統合壓力測試矩陣 -->
+    <string name="health_thresholds_margin_maintenance">融資融券整戶維持率（%，越小越危險）</string>
+    <string name="margin_maintenance_card_title">融資融券整戶維持率</string>
+    <string name="margin_maintenance_banner_format">整戶維持率 %1$s%% · 追繳線 %2$s%%</string>
+    <string name="margin_maintenance_banner_missing_quote_format">整戶維持率無法計算 · 缺報價：%1$s</string>
+    <string name="margin_maintenance_thresholds_format">警戒線 %1$s%% · 追繳線 %2$s%%</string>
+    <string name="margin_maintenance_collateral_mv">融資擔保市值</string>
+    <string name="margin_maintenance_loan_outstanding">未償融資金額</string>
+    <string name="margin_maintenance_short_collateral">融券擔保價款與保證金</string>
+    <string name="margin_maintenance_short_mv">融券市值</string>
+    <string name="margin_maintenance_missing_quotes_format">缺少報價無法計算整戶維持率（不退回成本價）：%s</string>
+    <string name="home_margin_alert_section_title">融資融券維持率預警</string>
+    <string name="home_margin_alert_detail_format">整戶維持率 %1$s%%（警戒線 %2$s%% · 追繳線 %3$s%%）</string>
+    <string name="home_margin_alert_missing_quote_format">整戶維持率無法計算 · 缺報價：%s</string>
+    <string name="margin_notify_call_title">融資追繳警示：%s</string>
+    <string name="margin_notify_call_body">整戶維持率 %1$s%%，已低於追繳線 %2$s%%，請留意補繳擔保品或償還融資。</string>
+    <string name="margin_notify_warning_title">融資警戒預警：%s</string>
+    <string name="margin_notify_warning_body">整戶維持率 %1$s%%，已低於警戒線 %2$s%%，請留意市場波動。</string>
+    <string name="margin_notify_missing_quote_title">融資維持率無法計算：%s</string>
+    <string name="margin_notify_missing_quote_body">缺少 %s 最新報價，無法計算整戶維持率（未退回成本價），請確認行情更新。</string>
+    <string name="stress_matrix_card_title">統合壓力測試矩陣</string>
+    <string name="stress_matrix_base_nav_label">基準總淨資產</string>
+    <string name="stress_matrix_credit_unchanged_format">信貸未償本金維持 NT$ %s（不隨股價變動）</string>
+    <string name="stress_matrix_target_ratio_label">目標安全維持率</string>
+    <string name="stress_matrix_target_custom_chip">自訂</string>
+    <string name="stress_matrix_target_custom_input_label">目標維持率</string>
+    <string name="stress_matrix_target_apply">套用</string>
+    <string name="stress_matrix_target_invalid">請輸入 100–500 之間的數字</string>
+    <string name="stress_matrix_scenario_header">大盤下跌 %s%%</string>
+    <string name="stress_matrix_stressed_nav_label">衝擊後淨資產</string>
+    <string name="stress_matrix_pledge_row_label">質押 · %1$s（%2$s）</string>
+    <string name="stress_matrix_margin_row_label">融資帳戶 · %s</string>
+    <string name="stress_matrix_ratio_text">%s%%</string>
+    <string name="stress_matrix_repay_needed_format">需還款 NT$ %s</string>
+    <string name="stress_matrix_repay_safe">已達目標</string>
+    <string name="stress_matrix_needs_short_cover">需回補融券</string>
+    <string name="stress_matrix_missing_quotes_format">缺報價：%s</string>
+    <string name="stress_matrix_total_repay_format">本情境合計需還款：NT$ %s</string>
+    <string name="stress_matrix_assumptions_title">試算假設說明</string>
+    <string name="stress_matrix_assumption_1">1. 此為單日瞬間衝擊之近似值，未計入盤中流動性折價與交易成本。</string>
+    <string name="stress_matrix_assumption_2">2. 槓桿／反向 ETF 若為連續多日下跌，實際跌幅會因每日重新平衡而與單日倍數不同。</string>
+    <string name="stress_matrix_assumption_3">3. 個股一律以 beta = 1 假設（價格最低為 0，空單於下跌時反向獲利）。</string>
 </resources>

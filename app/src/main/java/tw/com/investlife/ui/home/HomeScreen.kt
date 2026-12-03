@@ -88,6 +88,7 @@ import tw.com.investlife.domain.model.ThemeMode
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.usecase.PendingDcaItem
 import tw.com.investlife.ui.account.detail.AccountDetailTab
+import tw.com.investlife.ui.account.detail.tabs.toBadgeTone
 import tw.com.investlife.ui.components.BadgeTone
 import tw.com.investlife.ui.components.BrandLogoBadge
 import tw.com.investlife.ui.components.FinancialText
@@ -97,6 +98,7 @@ import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PendingDcaSectionCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
+import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
@@ -391,6 +393,17 @@ fun HomeScreen(
                                 isIntradayQuote = uiState.isIntradayQuote,
                                 onOpenPledgeOverview = onLiabilityClick,
                             )
+                        }
+
+                        if (uiState.marginAlertAccounts.isNotEmpty()) {
+                            item(key = "home_margin_alerts", contentType = "MarginAlerts") {
+                                HomeMarginAlertsCard(
+                                    alerts = uiState.marginAlertAccounts,
+                                    onOpenAccountFunds = { accountId ->
+                                        onOpenAccountDetailWithTab(accountId, AccountDetailTab.FUNDS)
+                                    },
+                                )
+                            }
                         }
 
                         if (uiState.pendingDcaItems.isNotEmpty()) {
@@ -1144,6 +1157,77 @@ private fun RecentTransactionRowCard(
                 style = InvestLifeTheme.financialTypography.cardMetric,
                 prefix = "NT$ ",
             )
+        }
+    }
+}
+
+@Composable
+private fun HomeMarginAlertsCard(
+    alerts: List<MarginAlertAccountUiModel>,
+    onOpenAccountFunds: (Long) -> Unit,
+) {
+    val colors = InvestLifeTheme.colors
+    MetricCard(title = stringResource(R.string.home_margin_alert_section_title)) {
+        alerts.forEachIndexed { index, alert ->
+            if (index > 0) {
+                HorizontalDivider(color = colors.cardBorder)
+            }
+            val ratioText = alert.maintenanceRatioPercent
+                ?.let { "${it.formatFinancial(scale = 2)}%" }
+                ?: stringResource(R.string.pledge_ratio_placeholder)
+            val detailText = if (alert.missingQuoteSymbols.isNotEmpty()) {
+                stringResource(
+                    R.string.home_margin_alert_missing_quote_format,
+                    alert.missingQuoteSymbols.joinToString("、"),
+                )
+            } else {
+                stringResource(
+                    R.string.home_margin_alert_detail_format,
+                    alert.maintenanceRatioPercent?.formatFinancial(scale = 2)
+                        ?: stringResource(R.string.pledge_ratio_placeholder),
+                    alert.warningRatioPercent.formatFinancial(),
+                    alert.callRatioPercent.formatFinancial(),
+                )
+            }
+            Surface(
+                onClick = { onOpenAccountFunds(alert.accountId) },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                color = colors.surfaceElevated,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = alert.accountName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = detailText,
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    ProfitLossBadge(
+                        text = ratioText,
+                        tone = alert.riskLevel.toBadgeTone(),
+                        isMasked = false,
+                    )
+                }
+            }
         }
     }
 }

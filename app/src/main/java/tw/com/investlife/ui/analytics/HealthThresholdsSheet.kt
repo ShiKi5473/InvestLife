@@ -174,6 +174,17 @@ private val THRESHOLD_SPECS: List<ThresholdSpec> = listOf(
         getWarning = { it.negativeCarryTolerancePercent },
         setWarning = { t, v -> t.copy(negativeCarryTolerancePercent = v) },
     ),
+    ThresholdSpec(
+        key = "margin_maintenance",
+        titleRes = R.string.health_thresholds_margin_maintenance,
+        unit = "%",
+        direction = ThresholdDirection.LOWER_IS_RISKIER,
+        isPercent = false,
+        getWarning = { it.marginMaintenanceWarningPercent },
+        getDanger = { it.marginMaintenanceCallPercent },
+        setWarning = { t, v -> t.copy(marginMaintenanceWarningPercent = v) },
+        setDanger = { t, v -> t.copy(marginMaintenanceCallPercent = v) },
+    ),
 )
 
 private val ThresholdInputMapSaver = Saver<Map<String, String>, List<String>>(

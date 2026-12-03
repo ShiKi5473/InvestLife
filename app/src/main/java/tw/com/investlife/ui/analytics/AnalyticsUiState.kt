@@ -11,8 +11,11 @@ import tw.com.investlife.domain.analytics.DailyValuePoint
 import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.analytics.HoldingsAnalyticsReport
 import tw.com.investlife.domain.analytics.PortfolioFacts
+import tw.com.investlife.domain.analytics.UnifiedStressTestReport
+import tw.com.investlife.domain.analytics.UnifiedStressTestUseCase
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.IncomeCoverageBasis
+import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -101,6 +104,8 @@ data class AnalyticsUiState(
     val fundsReport: FundsAnalyticsReport? = null,
     val holdingsReport: HoldingsAnalyticsReport? = null,
     val portfolioFacts: PortfolioFacts? = null,
+    val unifiedStressTest: UnifiedStressTestReport? = null,
+    val stressTargetMaintenanceRatioPercent: BigDecimal = UnifiedStressTestUseCase.DEFAULT_TARGET_MAINTENANCE_RATIO_PERCENT,
     val diagnosticThresholds: DiagnosticThresholds = DiagnosticThresholds(),
     val incomeCoverageBasis: IncomeCoverageBasis = IncomeCoverageBasis.INTEREST_ONLY,
     val dailyValues: List<DailyValuePoint> = emptyList(),

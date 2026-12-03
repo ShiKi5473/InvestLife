@@ -3,6 +3,7 @@ package tw.com.investlife.ui.home
 import androidx.compose.runtime.Immutable
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AccountMetrics
+import tw.com.investlife.domain.model.PledgeRiskLevel
 import tw.com.investlife.domain.model.ThemeMode
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.usecase.PendingDcaItem
@@ -68,10 +69,22 @@ data class RecentTransactionUiModel(
 )
 
 @Immutable
+data class MarginAlertAccountUiModel(
+    val accountId: Long,
+    val accountName: String,
+    val maintenanceRatioPercent: BigDecimal?,
+    val riskLevel: PledgeRiskLevel,
+    val warningRatioPercent: BigDecimal,
+    val callRatioPercent: BigDecimal,
+    val missingQuoteSymbols: List<String> = emptyList(),
+)
+
+@Immutable
 data class HomeUiState(
     val isLoading: Boolean = true,
     val summary: HomeSummaryUiModel = HomeSummaryUiModel(),
     val accounts: List<AccountCardUiModel> = emptyList(),
+    val marginAlertAccounts: List<MarginAlertAccountUiModel> = emptyList(),
     val monthlyDividend: MonthlyDividendEstimateUiModel = MonthlyDividendEstimateUiModel(),
     val recentTransactions: List<RecentTransactionUiModel> = emptyList(),
     val pendingDcaItems: List<PendingDcaItem> = emptyList(),

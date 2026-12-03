@@ -1,5 +1,6 @@
 package tw.com.investlife.ui.analytics
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -10,19 +11,31 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -35,7 +48,13 @@ import tw.com.investlife.domain.analytics.DonutSliceData
 import tw.com.investlife.domain.analytics.PledgeStressResult
 import tw.com.investlife.domain.analytics.PortfolioDiagnosticsUseCase
 import tw.com.investlife.domain.analytics.PortfolioFacts
+import tw.com.investlife.domain.analytics.StressTestScenarioResult
+import tw.com.investlife.domain.analytics.StressedMarginAccountRow
+import tw.com.investlife.domain.analytics.StressedPledgeRow
+import tw.com.investlife.domain.analytics.UnifiedStressTestReport
 import tw.com.investlife.domain.model.IncomeCoverageBasis
+import tw.com.investlife.domain.model.PledgeRiskLevel
+import tw.com.investlife.ui.account.detail.tabs.toBadgeTone
 import tw.com.investlife.ui.analytics.charts.HoldingsDonutChart
 import tw.com.investlife.ui.components.BadgeTone
 import tw.com.investlife.ui.components.MetricCard
@@ -44,6 +63,7 @@ import tw.com.investlife.ui.components.ProfitLossBadge
 import tw.com.investlife.ui.components.SHORT_PRIVACY_MASK
 import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
+import tw.com.investlife.util.toDecimalInputOrNull
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -246,6 +266,432 @@ internal fun PledgeStressCard(
                 },
                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                 color = if (stress.callTriggerDropPercent.signum() == 0) colors.danger else colors.textSecondary,
+            )
+        }
+    }
+}
+
+private val STRESS_TARGET_PRESETS: List<BigDecimal> = listOf(
+    BigDecimal("150"),
+    BigDecimal("160"),
+    BigDecimal("170"),
+    BigDecimal("180"),
+)
+
+private val STRESS_TARGET_MIN: BigDecimal = BigDecimal("100")
+private val STRESS_TARGET_MAX: BigDecimal = BigDecimal("500")
+
+/**
+ * 統合壓力測試矩陣：大盤下跌 10%/20%/30%/40% 時之總淨資產、每筆質押與融資整戶維持率及補救金額。
+ */
+@Composable
+internal fun UnifiedStressTestCard(
+    report: UnifiedStressTestReport,
+    isPrivacyMode: Boolean,
+    onSelectTargetRatio: (BigDecimal) -> Unit,
+) {
+    val colors = InvestLifeTheme.colors
+    val focusManager = LocalFocusManager.current
+    val isPreset = STRESS_TARGET_PRESETS.any { it.compareTo(report.targetMaintenanceRatioPercent) == 0 }
+    var customExpanded by rememberSaveable(report.targetMaintenanceRatioPercent) {
+        mutableStateOf(!isPreset)
+    }
+    var customInput by rememberSaveable(report.targetMaintenanceRatioPercent) {
+        mutableStateOf(report.targetMaintenanceRatioPercent.stripTrailingZeros().toPlainString())
+    }
+    val parsedCustom = customInput.toDecimalInputOrNull()
+    val customValid = parsedCustom != null && parsedCustom >= STRESS_TARGET_MIN && parsedCustom <= STRESS_TARGET_MAX
+
+    MetricCard(title = stringResource(R.string.stress_matrix_card_title)) {
+        AmountRow(
+            label = stringResource(R.string.stress_matrix_base_nav_label),
+            amount = report.baseNetAssetValue,
+            isPrivacyMode = isPrivacyMode,
+        )
+        if (report.creditLoanOutstanding.signum() > 0) {
+            val creditAmountStr = if (isPrivacyMode) {
+                SHORT_PRIVACY_MASK
+            } else {
+                report.creditLoanOutstanding.formatFinancial()
+            }
+            Text(
+                text = stringResource(R.string.stress_matrix_credit_unchanged_format, creditAmountStr),
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.textSecondary,
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = stringResource(R.string.stress_matrix_target_ratio_label),
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.textSecondary,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                STRESS_TARGET_PRESETS.forEach { preset ->
+                    FilterChip(
+                        selected = !customExpanded && preset.compareTo(report.targetMaintenanceRatioPercent) == 0,
+                        onClick = {
+                            customExpanded = false
+                            onSelectTargetRatio(preset)
+                        },
+                        label = { Text("${preset.toPlainString()}%") },
+                    )
+                }
+                FilterChip(
+                    selected = customExpanded || !isPreset,
+                    onClick = { customExpanded = !customExpanded },
+                    label = { Text(stringResource(R.string.stress_matrix_target_custom_chip)) },
+                )
+            }
+            if (customExpanded) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = customInput,
+                        onValueChange = { customInput = it },
+                        label = { Text(stringResource(R.string.stress_matrix_target_custom_input_label)) },
+                        suffix = { Text("%") },
+                        singleLine = true,
+                        isError = !customValid,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Decimal,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                focusManager.clearFocus()
+                                if (customValid && parsedCustom != null) {
+                                    onSelectTargetRatio(parsedCustom)
+                                }
+                            },
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        onClick = {
+                            focusManager.clearFocus()
+                            if (customValid && parsedCustom != null) {
+                                onSelectTargetRatio(parsedCustom)
+                            }
+                        },
+                        enabled = customValid,
+                    ) {
+                        Text(stringResource(R.string.stress_matrix_target_apply))
+                    }
+                }
+                if (!customValid) {
+                    Text(
+                        text = stringResource(R.string.stress_matrix_target_invalid),
+                        style = InvestLifeTheme.financialTypography.secondaryLabel,
+                        color = colors.danger,
+                    )
+                }
+            }
+        }
+
+        report.scenarios.forEach { scenario ->
+            HorizontalDivider(color = colors.cardBorder)
+            StressScenarioBlock(
+                scenario = scenario,
+                report = report,
+                isPrivacyMode = isPrivacyMode,
+            )
+        }
+
+        HorizontalDivider(color = colors.cardBorder)
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = stringResource(R.string.stress_matrix_assumptions_title),
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.textPrimary,
+            )
+            Text(
+                text = stringResource(R.string.stress_matrix_assumption_1),
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.textSecondary,
+            )
+            Text(
+                text = stringResource(R.string.stress_matrix_assumption_2),
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.textSecondary,
+            )
+            Text(
+                text = stringResource(R.string.stress_matrix_assumption_3),
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.textSecondary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun StressScenarioBlock(
+    scenario: StressTestScenarioResult,
+    report: UnifiedStressTestReport,
+    isPrivacyMode: Boolean,
+) {
+    val colors = InvestLifeTheme.colors
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = colors.surfaceElevated,
+        border = BorderStroke(1.dp, colors.cardBorder),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.stress_matrix_scenario_header,
+                        scenario.marketDropPercent.formatFinancial(),
+                    ),
+                    style = InvestLifeTheme.financialTypography.listValue,
+                    color = colors.textPrimary,
+                )
+                val changePct = scenario.navChangePercent
+                if (changePct != null) {
+                    ProfitLossBadge(
+                        value = changePct,
+                        isMasked = isPrivacyMode,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.stress_matrix_stressed_nav_label),
+                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                    color = colors.textSecondary,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PrivacyMaskableText(
+                        amount = scenario.stressedNetAssetValue,
+                        style = InvestLifeTheme.financialTypography.listValue,
+                        isMasked = isPrivacyMode,
+                        prefix = "NT$ ",
+                    )
+                    PrivacyMaskableText(
+                        amount = scenario.navChangeAmount,
+                        style = InvestLifeTheme.financialTypography.secondaryLabel,
+                        showPlusSign = true,
+                        trendColoring = true,
+                        isMasked = isPrivacyMode,
+                        prefix = "(",
+                        suffix = ")",
+                    )
+                }
+            }
+
+            if (scenario.creditLoanOutstanding.signum() > 0) {
+                val creditStr = if (isPrivacyMode) SHORT_PRIVACY_MASK else scenario.creditLoanOutstanding.formatFinancial()
+                Text(
+                    text = stringResource(R.string.stress_matrix_credit_unchanged_format, creditStr),
+                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                    color = colors.textSecondary,
+                )
+            }
+
+            scenario.pledgeRows.forEach { row ->
+                StressedPledgeRowView(
+                    row = row,
+                    isPrivacyMode = isPrivacyMode,
+                )
+            }
+
+            scenario.marginAccountRows.forEach { row ->
+                StressedMarginAccountRowView(
+                    row = row,
+                    warningRatioPercent = report.marginWarningRatioPercent,
+                    callRatioPercent = report.marginCallRatioPercent,
+                    isPrivacyMode = isPrivacyMode,
+                )
+            }
+
+            if (scenario.pledgeRows.size + scenario.marginAccountRows.size > 1 &&
+                scenario.totalRequiredRepaymentToTarget.signum() > 0
+            ) {
+                val totalStr = if (isPrivacyMode) {
+                    SHORT_PRIVACY_MASK
+                } else {
+                    scenario.totalRequiredRepaymentToTarget.formatFinancial()
+                }
+                Text(
+                    text = stringResource(R.string.stress_matrix_total_repay_format, totalStr),
+                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                    color = colors.warning,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StressedPledgeRowView(
+    row: StressedPledgeRow,
+    isPrivacyMode: Boolean,
+) {
+    val colors = InvestLifeTheme.colors
+    val ratioText = row.maintenanceRatioPercent?.let {
+        stringResource(R.string.stress_matrix_ratio_text, it.formatFinancial(scale = 1))
+    } ?: stringResource(R.string.pledge_ratio_placeholder)
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(
+                    R.string.stress_matrix_pledge_row_label,
+                    row.lender,
+                    row.accountName,
+                ),
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+            )
+            ProfitLossBadge(
+                text = ratioText,
+                tone = row.riskLevel.toBadgeTone(),
+                isMasked = false,
+            )
+        }
+        val repay = row.requiredRepaymentToTarget
+        if (row.missingQuoteSymbols.isNotEmpty()) {
+            Text(
+                text = stringResource(
+                    R.string.stress_matrix_missing_quotes_format,
+                    row.missingQuoteSymbols.joinToString("、"),
+                ),
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.warning,
+            )
+        } else if (repay != null && repay.signum() > 0) {
+            val repayStr = if (isPrivacyMode) SHORT_PRIVACY_MASK else repay.formatFinancial()
+            Text(
+                text = stringResource(R.string.stress_matrix_repay_needed_format, repayStr),
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.warning,
+            )
+        } else if (repay != null) {
+            Text(
+                text = stringResource(R.string.stress_matrix_repay_safe),
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.textSecondary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun StressedMarginAccountRowView(
+    row: StressedMarginAccountRow,
+    warningRatioPercent: BigDecimal,
+    callRatioPercent: BigDecimal,
+    isPrivacyMode: Boolean,
+) {
+    val colors = InvestLifeTheme.colors
+    val ratioText = row.maintenanceRatioPercent?.let {
+        stringResource(R.string.stress_matrix_ratio_text, it.formatFinancial(scale = 1))
+    } ?: stringResource(R.string.pledge_ratio_placeholder)
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.stress_matrix_margin_row_label, row.accountName),
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (row.needsShortCover) {
+                    ProfitLossBadge(
+                        text = stringResource(R.string.stress_matrix_needs_short_cover),
+                        tone = BadgeTone.DANGER,
+                        isMasked = false,
+                    )
+                }
+                ProfitLossBadge(
+                    text = ratioText,
+                    tone = row.riskLevel.toBadgeTone(),
+                    isMasked = false,
+                )
+            }
+        }
+        val repay = row.requiredMarginRepaymentToTarget
+        if (row.missingQuoteSymbols.isNotEmpty()) {
+            Text(
+                text = stringResource(
+                    R.string.stress_matrix_missing_quotes_format,
+                    row.missingQuoteSymbols.joinToString("、"),
+                ),
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.warning,
+            )
+        } else if (repay != null && repay.signum() > 0) {
+            val repayStr = if (isPrivacyMode) SHORT_PRIVACY_MASK else repay.formatFinancial()
+            val detail = if (row.needsShortCover) {
+                "${stringResource(R.string.stress_matrix_repay_needed_format, repayStr)} · ${stringResource(R.string.stress_matrix_needs_short_cover)}"
+            } else {
+                stringResource(R.string.stress_matrix_repay_needed_format, repayStr)
+            }
+            Text(
+                text = detail,
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = if (row.riskLevel == PledgeRiskLevel.CALL || row.needsShortCover) colors.danger else colors.warning,
+            )
+        } else if (row.needsShortCover) {
+            Text(
+                text = stringResource(R.string.stress_matrix_needs_short_cover),
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.danger,
+            )
+        } else if (repay != null) {
+            val thresholdText = stringResource(
+                R.string.margin_maintenance_thresholds_format,
+                warningRatioPercent.formatFinancial(),
+                callRatioPercent.formatFinancial(),
+            )
+            Text(
+                text = "${stringResource(R.string.stress_matrix_repay_safe)}（$thresholdText）",
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.textSecondary,
             )
         }
     }

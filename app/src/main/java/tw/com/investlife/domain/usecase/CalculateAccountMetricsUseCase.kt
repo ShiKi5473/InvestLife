@@ -132,6 +132,8 @@ class CalculateAccountMetricsUseCase @Inject constructor(
         currentPrices: Map<String, BigDecimal>,
         valuationDate: LocalDate = LocalDate.now(),
         prefs: AppPreferences = AppPreferences(),
+        computeXirr: Boolean = true,
+        allowZeroQuoteInMaintenance: Boolean = false,
     ): AccountMetrics {
         val cashFlows = data.cashFlows.filter { !it.date.isAfter(valuationDate) }
         val transactions = data.transactions.filter { !it.date.isAfter(valuationDate) }
@@ -351,6 +353,66 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             unrealizedPnl = unrealizedPnl.add(shortHolding.totalCostBasis.subtract(coverOutlay))
         }
 
+        // 4b. 融資融券整戶擔保維持率（逐批計算，不可使用合併現股後的 adjustHoldings，且不退回成本價）
+        val splitsByUpperSymbol = splits.groupBy { it.stockSymbol.trim().uppercase() }
+        val upperPrices = currentPrices.entries.associate { (k, v) -> k.trim().uppercase() to v }
+        val missingMaintenanceQuoteSymbols = linkedSetOf<String>()
+        var marginCollateralMarketValue = BigDecimal.ZERO
+        var shortMarketValueForMaintenance = BigDecimal.ZERO
+
+        for (lot in longLots) {
+            val openTx = txById[lot.buyTxId]
+            if (openTx?.tradeType != TradeType.BUY_MARGIN || openTx.leverageAmount.signum() <= 0) continue
+            val sym = lot.stockSymbol.trim().uppercase()
+            val adjusted = applyStockSplitUseCase.adjustLot(
+                lot = lot,
+                splitsForSymbol = splitsByUpperSymbol[sym].orEmpty(),
+                asOfDate = valuationDate,
+            )
+            if (adjusted.adjustedRemainingShares.signum() <= 0) continue
+            val quotePrice = upperPrices[sym]?.takeIf {
+                if (allowZeroQuoteInMaintenance) it.signum() >= 0 else it.signum() > 0
+            }
+            if (quotePrice == null) {
+                missingMaintenanceQuoteSymbols += sym
+            } else {
+                val mv = adjusted.adjustedRemainingShares.multiply(quotePrice).setScale(0, RoundingMode.HALF_UP)
+                marginCollateralMarketValue = marginCollateralMarketValue.add(mv)
+            }
+        }
+
+        for (lot in shortLots) {
+            val openTx = txById[lot.buyTxId]
+            if (openTx?.tradeType != TradeType.SELL_SHORT || openTx.leverageAmount.signum() <= 0) continue
+            val sym = lot.stockSymbol.trim().uppercase()
+            val adjusted = applyStockSplitUseCase.adjustLot(
+                lot = lot,
+                splitsForSymbol = splitsByUpperSymbol[sym].orEmpty(),
+                asOfDate = valuationDate,
+            )
+            if (adjusted.adjustedRemainingShares.signum() <= 0) continue
+            val quotePrice = upperPrices[sym]?.takeIf {
+                if (allowZeroQuoteInMaintenance) it.signum() >= 0 else it.signum() > 0
+            }
+            if (quotePrice == null) {
+                missingMaintenanceQuoteSymbols += sym
+            } else {
+                val mv = adjusted.adjustedRemainingShares.multiply(quotePrice).setScale(0, RoundingMode.HALF_UP)
+                shortMarketValueForMaintenance = shortMarketValueForMaintenance.add(mv)
+            }
+        }
+
+        val missingQuoteSymbols = missingMaintenanceQuoteSymbols.sorted()
+        val maintenanceNumerator = marginCollateralMarketValue.add(shortCollateralReceivable)
+        val maintenanceDenominator = marginLoanOutstanding.add(shortMarketValueForMaintenance)
+        val maintenanceRatioPercent = when {
+            missingQuoteSymbols.isNotEmpty() -> null
+            maintenanceDenominator.signum() <= 0 -> null
+            else -> maintenanceNumerator
+                .multiply(FinancialConstants.HUNDRED)
+                .divide(maintenanceDenominator, 2, RoundingMode.HALF_UP)
+        }
+
         // 5. 彙總其餘指標
         val accountPresentValue = cashBalance
             .add(stockMarketValue)
@@ -386,18 +448,22 @@ class CalculateAccountMetricsUseCase @Inject constructor(
         }
 
         // 6. XIRR（牛頓法 + 二分法退回機制；共用外部現金流口徑，納入不入帳戶現金之質押撥款／還本）
-        val xirrFlows = buildList {
-            ExternalCashFlowBuilder.buildForAccount(
-                account = account,
-                cashFlows = cashFlows,
-                pledgeEvents = pledgeEvents,
-                accountLoanIds = accountLoanIds,
-                creditLoans = accountCreditLoans,
-                creditPayments = accountCreditPayments,
-            ).forEach { add(it.toDatedCashFlow()) }
-            add(DatedCashFlow(date = valuationDate, amount = netAssetValue))
+        val annualizedReturnXirrPercent = if (computeXirr) {
+            val xirrFlows = buildList {
+                ExternalCashFlowBuilder.buildForAccount(
+                    account = account,
+                    cashFlows = cashFlows,
+                    pledgeEvents = pledgeEvents,
+                    accountLoanIds = accountLoanIds,
+                    creditLoans = accountCreditLoans,
+                    creditPayments = accountCreditPayments,
+                ).forEach { add(it.toDatedCashFlow()) }
+                add(DatedCashFlow(date = valuationDate, amount = netAssetValue))
+            }
+            XirrCalculator.calculateXirrPercent(xirrFlows)
+        } else {
+            BigDecimal.ZERO
         }
-        val annualizedReturnXirrPercent = XirrCalculator.calculateXirrPercent(xirrFlows)
 
         return AccountMetrics(
             accountPresentValue = accountPresentValue,
@@ -423,6 +489,10 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             shortMarketValue = shortMarketValue,
             creditLoanOutstanding = creditLoanOutstanding,
             creditInterestPaid = creditInterestPaid,
+            marginCollateralMarketValue = marginCollateralMarketValue,
+            shortMarketValueForMaintenance = shortMarketValueForMaintenance,
+            maintenanceRatioPercent = maintenanceRatioPercent,
+            missingQuoteSymbols = missingQuoteSymbols,
         )
     }
 }

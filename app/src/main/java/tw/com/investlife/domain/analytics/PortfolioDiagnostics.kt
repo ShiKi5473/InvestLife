@@ -149,6 +149,10 @@ data class DiagnosticThresholds(
     val negativeCarryEnabled: Boolean = true,
     /** 負利差容忍門檻（%）：TWR − APR < 此值時 → WARNING */
     val negativeCarryTolerancePercent: BigDecimal = BigDecimal.ZERO,
+    /** 融資融券整戶維持率警戒線（%，低於此值 → WARNING） */
+    val marginMaintenanceWarningPercent: BigDecimal = BigDecimal("140"),
+    /** 融資融券整戶維持率追繳線（%，低於此值 → CALL） */
+    val marginMaintenanceCallPercent: BigDecimal = BigDecimal("130"),
 ) {
     /**
      * 門檻是否合理：全部大於 0、百分比類（不含負債比與倍數）不超過 100，
@@ -165,6 +169,7 @@ data class DiagnosticThresholds(
             sectorConcentrationWarningPercent, sectorConcentrationDangerPercent,
             overlapExposureWarningPercent, overlapExposureDangerPercent,
             runwayWarningMonths, runwayDangerMonths,
+            marginMaintenanceWarningPercent, marginMaintenanceCallPercent,
         )
         if (all.any { it.signum() <= 0 }) return false
         val percents = listOf(
@@ -188,7 +193,8 @@ data class DiagnosticThresholds(
             overlapExposureWarningPercent < overlapExposureDangerPercent &&
             pledgeStressDangerDropPercent < pledgeStressWarningDropPercent &&
             incomeCoverageDangerRatio < incomeCoverageWarningRatio &&
-            runwayDangerMonths < runwayWarningMonths
+            runwayDangerMonths < runwayWarningMonths &&
+            marginMaintenanceCallPercent < marginMaintenanceWarningPercent
     }
 }
 

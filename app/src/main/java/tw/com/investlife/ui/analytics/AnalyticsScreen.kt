@@ -108,6 +108,7 @@ fun AnalyticsScreen(
     onSaveThresholds: (DiagnosticThresholds) -> Unit = {},
     onSaveIncomeCoverageBasis: (IncomeCoverageBasis) -> Unit = {},
     onResetThresholds: () -> Unit = {},
+    onSelectStressTargetRatio: (BigDecimal) -> Unit = {},
     backfillState: HistoryBackfillUiState = HistoryBackfillUiState(),
     onStartHistoryBackfill: () -> Unit = {},
 ) {
@@ -356,6 +357,20 @@ fun AnalyticsScreen(
                                 PledgeStressCard(
                                     stressResults = facts.pledgeStress,
                                     isPrivacyMode = uiState.isPrivacyMode,
+                                )
+                            }
+                        }
+                        val stressReport = uiState.unifiedStressTest
+                        if (stressReport != null &&
+                            (stressReport.baseNetAssetValue.signum() != 0 ||
+                                stressReport.creditLoanOutstanding.signum() > 0 ||
+                                stressReport.scenarios.any { it.pledgeRows.isNotEmpty() || it.marginAccountRows.isNotEmpty() })
+                        ) {
+                            item(key = "health_unified_stress_matrix_card", contentType = "HealthUnifiedStress") {
+                                UnifiedStressTestCard(
+                                    report = stressReport,
+                                    isPrivacyMode = uiState.isPrivacyMode,
+                                    onSelectTargetRatio = onSelectStressTargetRatio,
                                 )
                             }
                         }

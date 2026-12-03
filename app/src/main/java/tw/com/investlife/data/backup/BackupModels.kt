@@ -623,6 +623,8 @@ data class DiagnosticThresholdsBackupDto(
     @Serializable(with = BigDecimalSerializer::class) val runwayDangerMonths: BigDecimal = BigDecimal("3"),
     val negativeCarryEnabled: Boolean = true,
     @Serializable(with = BigDecimalSerializer::class) val negativeCarryTolerancePercent: BigDecimal = BigDecimal.ZERO,
+    @Serializable(with = BigDecimalSerializer::class) val marginMaintenanceWarningPercent: BigDecimal = BigDecimal("140"),
+    @Serializable(with = BigDecimalSerializer::class) val marginMaintenanceCallPercent: BigDecimal = BigDecimal("130"),
 )
 
 fun DiagnosticThresholds.toBackupDto() = DiagnosticThresholdsBackupDto(
@@ -647,6 +649,8 @@ fun DiagnosticThresholds.toBackupDto() = DiagnosticThresholdsBackupDto(
     runwayDangerMonths = runwayDangerMonths,
     negativeCarryEnabled = negativeCarryEnabled,
     negativeCarryTolerancePercent = negativeCarryTolerancePercent,
+    marginMaintenanceWarningPercent = marginMaintenanceWarningPercent,
+    marginMaintenanceCallPercent = marginMaintenanceCallPercent,
 )
 
 fun DiagnosticThresholdsBackupDto.toDomain() = DiagnosticThresholds(
@@ -671,6 +675,8 @@ fun DiagnosticThresholdsBackupDto.toDomain() = DiagnosticThresholds(
     runwayDangerMonths = runwayDangerMonths,
     negativeCarryEnabled = negativeCarryEnabled,
     negativeCarryTolerancePercent = negativeCarryTolerancePercent,
+    marginMaintenanceWarningPercent = marginMaintenanceWarningPercent,
+    marginMaintenanceCallPercent = marginMaintenanceCallPercent,
 )
 
 fun PledgeLoanEntity.toBackupDto() = PledgeLoanBackupDto(

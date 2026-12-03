@@ -7,6 +7,7 @@ import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.PledgeLoanEvent
 import tw.com.investlife.domain.model.PledgeLoanEventType
+import tw.com.investlife.domain.model.PledgeRiskLevel
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.model.TradeType
@@ -241,5 +242,26 @@ object LiabilityMath {
             restored = lot.originalShares
         }
         return restored
+    }
+
+    /**
+     * 依融資融券整戶維持率、缺報價與警戒／追繳門檻判定風險等級。
+     */
+    fun classifyMarginRiskLevel(
+        hasPosition: Boolean,
+        maintenanceRatioPercent: BigDecimal?,
+        missingQuoteSymbols: List<String>,
+        warningRatioPercent: BigDecimal,
+        callRatioPercent: BigDecimal,
+    ): PledgeRiskLevel {
+        if (!hasPosition) return PledgeRiskLevel.SAFE
+        if (maintenanceRatioPercent == null) {
+            return if (missingQuoteSymbols.isNotEmpty()) PledgeRiskLevel.WARNING else PledgeRiskLevel.SAFE
+        }
+        return when {
+            maintenanceRatioPercent < callRatioPercent -> PledgeRiskLevel.CALL
+            maintenanceRatioPercent < warningRatioPercent -> PledgeRiskLevel.WARNING
+            else -> PledgeRiskLevel.SAFE
+        }
     }
 }

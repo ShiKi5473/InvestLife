@@ -482,6 +482,29 @@ class AccountDetailViewModel private constructor(
                 }
             }
 
+        val marginThresholds = prefs.diagnosticThresholds
+        val marginMaintenance = if (metrics.hasMarginOrShortPosition) {
+            MarginMaintenanceUiModel(
+                maintenanceRatioPercent = metrics.maintenanceRatioPercent,
+                riskLevel = LiabilityMath.classifyMarginRiskLevel(
+                    hasPosition = true,
+                    maintenanceRatioPercent = metrics.maintenanceRatioPercent,
+                    missingQuoteSymbols = metrics.missingQuoteSymbols,
+                    warningRatioPercent = marginThresholds.marginMaintenanceWarningPercent,
+                    callRatioPercent = marginThresholds.marginMaintenanceCallPercent,
+                ),
+                warningRatioPercent = marginThresholds.marginMaintenanceWarningPercent,
+                callRatioPercent = marginThresholds.marginMaintenanceCallPercent,
+                marginCollateralMarketValue = metrics.marginCollateralMarketValue,
+                marginLoanOutstanding = metrics.marginLoanOutstanding,
+                shortCollateralReceivable = metrics.shortCollateralReceivable,
+                shortMarketValueForMaintenance = metrics.shortMarketValueForMaintenance,
+                missingQuoteSymbols = metrics.missingQuoteSymbols,
+            )
+        } else {
+            null
+        }
+
         val fundsTab = FundsTabState(
             totalDeposited = totalDeposited,
             totalWithdrawn = totalWithdrawn,
@@ -490,6 +513,7 @@ class AccountDetailViewModel private constructor(
             withdrawableProfit = metrics.withdrawableProfit,
             pledgeLoanOutstanding = metrics.pledgeLoanOutstanding,
             marginLoanOutstanding = metrics.marginLoanOutstanding,
+            marginMaintenance = marginMaintenance,
             items = filteredCashFlows,
         )
 
@@ -1023,6 +1047,7 @@ class AccountDetailViewModel private constructor(
             realizedTab = realizedTab,
             dividendTab = dividendTab,
             pledgeTab = pledgeTab,
+            marginMaintenance = marginMaintenance,
             unfilteredLongHoldings = rawHoldings,
             pledgeableHoldings = pledgeableHoldings,
             autoOpenPendingDca = autoOpenPendingDca,

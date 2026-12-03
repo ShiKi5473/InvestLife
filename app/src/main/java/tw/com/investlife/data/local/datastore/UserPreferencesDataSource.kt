@@ -74,6 +74,8 @@ class UserPreferencesDataSource @Inject constructor(
         val DIAG_RUNWAY_DANGER = stringPreferencesKey("diag_runway_danger")
         val DIAG_NEGATIVE_CARRY_ENABLED = booleanPreferencesKey("diag_negative_carry_enabled")
         val DIAG_NEGATIVE_CARRY_TOLERANCE = stringPreferencesKey("diag_negative_carry_tolerance")
+        val DIAG_MARGIN_MAINTENANCE_WARNING = stringPreferencesKey("diag_margin_maintenance_warning")
+        val DIAG_MARGIN_MAINTENANCE_CALL = stringPreferencesKey("diag_margin_maintenance_call")
         val DIAG_INCOME_COVERAGE_BASIS = stringPreferencesKey("diag_income_coverage_basis")
         val FAILED_PARSE_LOG_ENABLED = booleanPreferencesKey("failed_parse_log_enabled")
     }
@@ -158,6 +160,11 @@ class UserPreferencesDataSource @Inject constructor(
         val negativeCarryTolerance = prefs[Keys.DIAG_NEGATIVE_CARRY_TOLERANCE]?.toBigDecimalOrNull()
             ?.takeIf { it >= BigDecimal("-100") && it <= FinancialConstants.HUNDRED }
             ?: d.negativeCarryTolerancePercent
+        val (marginWarn, marginCall) = readPair(
+            prefs, Keys.DIAG_MARGIN_MAINTENANCE_WARNING, Keys.DIAG_MARGIN_MAINTENANCE_CALL,
+            d.marginMaintenanceWarningPercent, d.marginMaintenanceCallPercent,
+            higherIsRiskier = false,
+        )
         return DiagnosticThresholds(
             singleStockWarningPercent = singleWarn,
             singleStockDangerPercent = singleDanger,
@@ -180,6 +187,8 @@ class UserPreferencesDataSource @Inject constructor(
             runwayDangerMonths = runwayDanger,
             negativeCarryEnabled = negativeCarryEnabled,
             negativeCarryTolerancePercent = negativeCarryTolerance,
+            marginMaintenanceWarningPercent = marginWarn,
+            marginMaintenanceCallPercent = marginCall,
         )
     }
 
@@ -339,6 +348,8 @@ class UserPreferencesDataSource @Inject constructor(
             prefs[Keys.DIAG_RUNWAY_DANGER] = thresholds.runwayDangerMonths.toPlainString()
             prefs[Keys.DIAG_NEGATIVE_CARRY_ENABLED] = thresholds.negativeCarryEnabled
             prefs[Keys.DIAG_NEGATIVE_CARRY_TOLERANCE] = thresholds.negativeCarryTolerancePercent.toPlainString()
+            prefs[Keys.DIAG_MARGIN_MAINTENANCE_WARNING] = thresholds.marginMaintenanceWarningPercent.toPlainString()
+            prefs[Keys.DIAG_MARGIN_MAINTENANCE_CALL] = thresholds.marginMaintenanceCallPercent.toPlainString()
         }
     }
 

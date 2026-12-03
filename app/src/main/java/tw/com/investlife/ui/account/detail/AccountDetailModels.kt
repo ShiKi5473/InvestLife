@@ -102,6 +102,19 @@ data class StockSuggestionUiModel(
 )
 
 @Immutable
+data class MarginMaintenanceUiModel(
+    val maintenanceRatioPercent: BigDecimal?,
+    val riskLevel: PledgeRiskLevel,
+    val warningRatioPercent: BigDecimal,
+    val callRatioPercent: BigDecimal,
+    val marginCollateralMarketValue: BigDecimal,
+    val marginLoanOutstanding: BigDecimal,
+    val shortCollateralReceivable: BigDecimal,
+    val shortMarketValueForMaintenance: BigDecimal,
+    val missingQuoteSymbols: List<String> = emptyList(),
+)
+
+@Immutable
 data class FundsTabState(
     val totalDeposited: BigDecimal = BigDecimal.ZERO,
     val totalWithdrawn: BigDecimal = BigDecimal.ZERO,
@@ -110,6 +123,7 @@ data class FundsTabState(
     val withdrawableProfit: BigDecimal = BigDecimal.ZERO,
     val pledgeLoanOutstanding: BigDecimal = BigDecimal.ZERO,
     val marginLoanOutstanding: BigDecimal = BigDecimal.ZERO,
+    val marginMaintenance: MarginMaintenanceUiModel? = null,
     val items: List<CashFlow> = emptyList(),
 )
 
@@ -256,6 +270,7 @@ data class AccountDetailUiState(
     val realizedTab: RealizedTabState = RealizedTabState(),
     val dividendTab: DividendTabState = DividendTabState(),
     val pledgeTab: PledgeTabState = PledgeTabState(),
+    val marginMaintenance: MarginMaintenanceUiModel? = null,
     val unfilteredLongHoldings: List<InventoryHoldingUiModel> = emptyList(),
     val pledgeableHoldings: List<PledgeableHoldingOption> = emptyList(),
     val autoOpenPendingDca: PendingDcaItem? = null,

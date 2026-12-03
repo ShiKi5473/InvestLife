@@ -1,5 +1,6 @@
 package tw.com.investlife.ui.account.detail
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -53,6 +54,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -99,8 +101,11 @@ import tw.com.investlife.ui.account.detail.tabs.AddSellTradeBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.DividendEditorBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.PledgeLoanEditorBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.UpdateQuotePriceBottomSheet
+import tw.com.investlife.ui.account.detail.tabs.toBadgeTone
 import tw.com.investlife.ui.components.AppBottomSheet
 import tw.com.investlife.ui.components.LoadingStateCard
+import tw.com.investlife.ui.components.ProfitLossBadge
+import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -446,6 +451,18 @@ fun AccountDetailScreen(
                         onSelectDateRange = onSelectDateRange,
                         onOpenStockSearch = { showStockSearchSheet = true },
                         onOpenSortSheet = { showSortSheet = true },
+                        modifier = Modifier.padding(
+                            horizontal = spacing.screenHorizontal,
+                            vertical = 4.dp,
+                        ),
+                    )
+                }
+
+                val marginMaintenance = uiState.marginMaintenance
+                if (uiState.selectedTab == AccountDetailTab.INVENTORY && marginMaintenance != null) {
+                    MarginMaintenanceStatusStrip(
+                        model = marginMaintenance,
+                        onClick = { onSelectTab(AccountDetailTab.FUNDS) },
                         modifier = Modifier.padding(
                             horizontal = spacing.screenHorizontal,
                             vertical = 4.dp,
@@ -1041,6 +1058,64 @@ private fun SortOptionRow(
                 } else {
                     InvestLifeTheme.colors.textPrimary
                 },
+            )
+        }
+    }
+}
+
+@Composable
+private fun MarginMaintenanceStatusStrip(
+    model: MarginMaintenanceUiModel,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = InvestLifeTheme.colors
+    val ratioText = model.maintenanceRatioPercent
+        ?.let { "${it.formatFinancial(scale = 2)}%" }
+        ?: stringResource(R.string.pledge_ratio_placeholder)
+    val summaryText = if (model.missingQuoteSymbols.isNotEmpty()) {
+        stringResource(
+            R.string.margin_maintenance_banner_missing_quote_format,
+            model.missingQuoteSymbols.joinToString("、"),
+        )
+    } else {
+        stringResource(
+            R.string.margin_maintenance_banner_format,
+            model.maintenanceRatioPercent?.formatFinancial(scale = 2)
+                ?: stringResource(R.string.pledge_ratio_placeholder),
+            model.callRatioPercent.formatFinancial(),
+        )
+    }
+    Surface(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = colors.surfaceElevated,
+        border = BorderStroke(1.dp, colors.cardBorder),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = summaryText,
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = if (model.riskLevel == tw.com.investlife.domain.model.PledgeRiskLevel.SAFE) {
+                    colors.textSecondary
+                } else {
+                    colors.textPrimary
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            ProfitLossBadge(
+                text = ratioText,
+                tone = model.riskLevel.toBadgeTone(),
+                isMasked = false,
             )
         }
     }

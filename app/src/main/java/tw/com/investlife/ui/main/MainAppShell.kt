@@ -279,6 +279,7 @@ fun MainAppShell(
                 onSaveThresholds = viewModel::saveDiagnosticThresholds,
                 onSaveIncomeCoverageBasis = viewModel::saveIncomeCoverageBasis,
                 onResetThresholds = viewModel::resetDiagnosticThresholds,
+                onSelectStressTargetRatio = viewModel::setStressTargetMaintenanceRatio,
                 backfillState = backfillState,
                 onStartHistoryBackfill = viewModel::startHistoryBackfill,
             )

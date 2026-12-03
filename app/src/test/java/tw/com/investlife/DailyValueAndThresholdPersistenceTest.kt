@@ -111,11 +111,15 @@ class DailyValueAndThresholdPersistenceTest {
                 singleStockDangerPercent = BigDecimal("45"),
                 drawdownWarningPercent = BigDecimal("12"),
                 drawdownDangerPercent = BigDecimal("25"),
+                marginMaintenanceWarningPercent = BigDecimal("150"),
+                marginMaintenanceCallPercent = BigDecimal("135"),
             )
             repository.setDiagnosticThresholds(custom)
             val stored = repository.getSnapshot().diagnosticThresholds
             assertEquals(0, BigDecimal("25.5").compareTo(stored.singleStockWarningPercent))
             assertEquals(0, BigDecimal("25").compareTo(stored.drawdownDangerPercent))
+            assertEquals(0, BigDecimal("150").compareTo(stored.marginMaintenanceWarningPercent))
+            assertEquals(0, BigDecimal("135").compareTo(stored.marginMaintenanceCallPercent))
 
             try {
                 repository.setDiagnosticThresholds(
@@ -125,6 +129,18 @@ class DailyValueAndThresholdPersistenceTest {
             } catch (expected: IllegalArgumentException) {
                 // 拒絕寫入後仍維持先前的設定
                 assertEquals(0, BigDecimal("25.5").compareTo(repository.getSnapshot().diagnosticThresholds.singleStockWarningPercent))
+            }
+
+            try {
+                repository.setDiagnosticThresholds(
+                    custom.copy(
+                        marginMaintenanceWarningPercent = BigDecimal("130"),
+                        marginMaintenanceCallPercent = BigDecimal("140"),
+                    ),
+                )
+                fail("追繳線高於等於警戒線應被拒絕")
+            } catch (expected: IllegalArgumentException) {
+                assertEquals(0, BigDecimal("150").compareTo(repository.getSnapshot().diagnosticThresholds.marginMaintenanceWarningPercent))
             }
         } finally {
             scope.cancel()
@@ -212,6 +228,8 @@ class DailyValueAndThresholdPersistenceTest {
         assertEquals(0, BigDecimal("60").compareTo(decodedLegacyThresholds.sectorConcentrationDangerPercent))
         assertEquals(0, BigDecimal("35").compareTo(decodedLegacyThresholds.overlapExposureWarningPercent))
         assertEquals(0, BigDecimal("50").compareTo(decodedLegacyThresholds.overlapExposureDangerPercent))
+        assertEquals(0, BigDecimal("140").compareTo(decodedLegacyThresholds.marginMaintenanceWarningPercent))
+        assertEquals(0, BigDecimal("130").compareTo(decodedLegacyThresholds.marginMaintenanceCallPercent))
         assertTrue(decodedLegacyThresholds.isValid())
     }
 

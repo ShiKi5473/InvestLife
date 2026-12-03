@@ -60,6 +60,7 @@ import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
 import tw.com.investlife.ui.components.SHORT_PRIVACY_MASK
+import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.ThousandsSeparatorVisualTransformation
 import tw.com.investlife.util.toDecimalInputOrNull
@@ -232,6 +233,117 @@ fun AccountFundsTab(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        state.marginMaintenance?.let { margin ->
+            item(key = "funds_margin_maintenance", contentType = "MarginMaintenance") {
+                val ratioText = margin.maintenanceRatioPercent
+                    ?.let { "${it.formatFinancial(scale = 2)}%" }
+                    ?: stringResource(R.string.pledge_ratio_placeholder)
+                MetricCard(
+                    title = stringResource(R.string.margin_maintenance_card_title),
+                    headerTrailing = {
+                        ProfitLossBadge(
+                            text = ratioText,
+                            tone = margin.riskLevel.toBadgeTone(),
+                            isMasked = false,
+                        )
+                    },
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.margin_maintenance_thresholds_format,
+                            margin.warningRatioPercent.formatFinancial(),
+                            margin.callRatioPercent.formatFinancial(),
+                        ),
+                        style = InvestLifeTheme.financialTypography.secondaryLabel,
+                        color = colors.textSecondary,
+                    )
+                    HorizontalDivider(color = colors.cardBorder)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.margin_maintenance_collateral_mv),
+                                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                color = colors.textSecondary,
+                            )
+                            PrivacyMaskableText(
+                                amount = margin.marginCollateralMarketValue,
+                                style = InvestLifeTheme.financialTypography.listValue,
+                                isMasked = isPrivacyMode,
+                                prefix = "NT$ ",
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.End,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.margin_maintenance_loan_outstanding),
+                                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                color = colors.textSecondary,
+                            )
+                            PrivacyMaskableText(
+                                amount = margin.marginLoanOutstanding,
+                                style = InvestLifeTheme.financialTypography.listValue,
+                                isMasked = isPrivacyMode,
+                                prefix = "NT$ ",
+                            )
+                        }
+                    }
+                    if (margin.shortCollateralReceivable.signum() > 0 ||
+                        margin.shortMarketValueForMaintenance.signum() > 0
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.margin_maintenance_short_collateral),
+                                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                    color = colors.textSecondary,
+                                )
+                                PrivacyMaskableText(
+                                    amount = margin.shortCollateralReceivable,
+                                    style = InvestLifeTheme.financialTypography.listValue,
+                                    isMasked = isPrivacyMode,
+                                    prefix = "NT$ ",
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.End,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.margin_maintenance_short_mv),
+                                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                    color = colors.textSecondary,
+                                )
+                                PrivacyMaskableText(
+                                    amount = margin.shortMarketValueForMaintenance,
+                                    style = InvestLifeTheme.financialTypography.listValue,
+                                    isMasked = isPrivacyMode,
+                                    prefix = "NT$ ",
+                                )
+                            }
+                        }
+                    }
+                    if (margin.missingQuoteSymbols.isNotEmpty()) {
+                        Text(
+                            text = stringResource(
+                                R.string.margin_maintenance_missing_quotes_format,
+                                margin.missingQuoteSymbols.joinToString("、"),
+                            ),
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = colors.warning,
+                        )
                     }
                 }
             }
