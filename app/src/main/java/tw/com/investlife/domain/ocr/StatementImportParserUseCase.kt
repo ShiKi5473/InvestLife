@@ -558,7 +558,8 @@ class StatementImportParserUseCase private constructor(
         isNoiseSummaryLine(line) ||
             STATUS_BAR_LINE_REGEX.containsMatchIn(line) ||
             ACCOUNT_HEADER_LINE_REGEX.containsMatchIn(line) ||
-            BOTTOM_NAV_LINE_REGEX.containsMatchIn(line)
+            BOTTOM_NAV_LINE_REGEX.containsMatchIn(line) ||
+            UI_CHROME_LINE_REGEX.containsMatchIn(line)
 
     private fun resolveStockInCard(
         lines: List<String>,
@@ -566,7 +567,8 @@ class StatementImportParserUseCase private constructor(
         catalog: List<StockLookupEntry>,
     ): String? {
         val cleanedText = lines.joinToString("\n") { line ->
-            LETTER_ORDER_CODE_REGEX.replace(ACCOUNT_PAIR_REGEX.replace(line, " "), " ")
+            val withoutDates = ANY_DATE_REGEX.replace(line, " ")
+            LETTER_ORDER_CODE_REGEX.replace(ACCOUNT_PAIR_REGEX.replace(withoutDates, " "), " ")
         }
         val codeMatches = STOCK_CODE_REGEX.findAll(cleanedText).toList()
         codeMatches.firstOrNull { catalogBySymbol.containsKey(it.value.uppercase()) }?.let {
@@ -598,7 +600,10 @@ class StatementImportParserUseCase private constructor(
             val isExact: Boolean,
             val score: Double,
             val nameLen: Int,
-        )
+        ) {
+            val effectiveRankScore: Double
+                get() = nameLen.toDouble() * score + if (isExact) 0.25 else 0.0
+        }
 
         val scored = mutableListOf<ScoredEntry>()
         for (entry in catalog) {
@@ -620,8 +625,8 @@ class StatementImportParserUseCase private constructor(
 
         return scored
             .sortedWith(
-                compareByDescending<ScoredEntry> { it.isExact }
-                    .thenByDescending { it.score }
+                compareByDescending<ScoredEntry> { it.effectiveRankScore }
+                    .thenByDescending { it.isExact }
                     .thenByDescending { it.nameLen },
             )
             .map { it.entry }
@@ -833,8 +838,7 @@ class StatementImportParserUseCase private constructor(
                 '：' -> sb.append(':')
                 '｜' -> sb.append('|')
                 '\u3000' -> sb.append(' ')
-                '臺' -> sb.append('台')
-                else -> sb.append(ch)
+                else -> sb.append(SIMPLIFIED_TO_TRADITIONAL_CHAR_MAP[ch] ?: ch)
             }
         }
         // 受控將數字前後誤認的 O/o 修正為 0（如 O0631L -> 00631L、1,OOO -> 1,000、235.5O -> 235.50）
@@ -861,9 +865,84 @@ class StatementImportParserUseCase private constructor(
 
         private val REJECTED_KEYWORDS = listOf("融資券當沖", "資券當沖", "資券沖", "券資沖")
 
+        private val SIMPLIFIED_TO_TRADITIONAL_CHAR_MAP: Map<Char, Char> = mapOf(
+            '臺' to '台',
+            '现' to '現',
+            '卖' to '賣',
+            '买' to '買',
+            '资' to '資',
+            '冲' to '沖',
+            '责' to '責',
+            '员' to '員',
+            '页' to '頁',
+            '贵' to '貴',
+            '贯' to '貫',
+            '单' to '單',
+            '价' to '價',
+            '数' to '數',
+            '续' to '續',
+            '镇' to '鎮',
+            '费' to '費',
+            '税' to '稅',
+            '证' to '證',
+            '计' to '計',
+            '账' to '帳',
+            '号' to '號',
+            '净' to '淨',
+            '湾' to '灣',
+            '权' to '權',
+            '楼' to '樓',
+            '进' to '進',
+            '银' to '銀',
+            '电' to '電',
+            '积' to '積',
+            '鸿' to '鴻',
+            '联' to '聯',
+            '发' to '發',
+            '华' to '華',
+            '国' to '國',
+            '丰' to '豐',
+            '广' to '廣',
+            '达' to '達',
+            '长' to '長',
+            '荣' to '榮',
+            '阳' to '陽',
+            '纬' to '緯',
+            '创' to '創',
+            '产' to '產',
+            '业' to '業',
+            '债' to '債',
+            '领' to '領',
+            '备' to '備',
+            '注' to '註',
+            '币' to '幣',
+            '别' to '別',
+            '实' to '實',
+            '总' to '總',
+            '汇' to '匯',
+            '补' to '補',
+            '当' to '當',
+            '还' to '還',
+            '仓' to '倉',
+            '开' to '開',
+            '损' to '損',
+            '万' to '萬',
+            '块' to '塊',
+            '张' to '張',
+            '个' to '個',
+            '选' to '選',
+            '报' to '報',
+            '复' to '複',
+            '托' to '託',
+            '筛' to '篩',
+            '关' to '關',
+        )
+
         private val OCR_TYPO_REPLACEMENTS: List<Pair<String, String>> = listOf(
             "現責" to "現賣",
             "現貰" to "現賣",
+            "現貴" to "現賣",
+            "現貫" to "現賣",
             "現員" to "現買",
             "現頁" to "現買",
             "資責" to "資賣",
@@ -882,7 +961,7 @@ class StatementImportParserUseCase private constructor(
             "手績費" to "手續費",
             "交易税" to "交易稅",
         )
-        private val OCR_TRAILING_SUBTOTAL_TYPO_REGEX = Regex("""(?<=[\s\d])台計\b""")
+        private val OCR_TRAILING_SUBTOTAL_TYPO_REGEX = Regex("""(?<=[\s\d])台計(?=$|\s)""")
 
         private val NOISE_LINE_KEYWORDS = listOf(
             "合計", "總計", "小計", "系統公告", "系統時間", "委託編號", "委託書號",
@@ -957,6 +1036,7 @@ class StatementImportParserUseCase private constructor(
         private val STATUS_BAR_LINE_REGEX = Regex("""^\d{1,2}:\d{2}\s+.*(?:VPN|5G|4G|Wi-?Fi|%|\.\d{2})""", RegexOption.IGNORE_CASE)
         private val ACCOUNT_HEADER_LINE_REGEX = Regex("""(?:帳務\s+\d{4}\s+\d{5,}|\b\d{4}\s+\d{6,}\b)""")
         private val BOTTOM_NAV_LINE_REGEX = Regex("""自選.*報價.*下單""")
+        private val UI_CHROME_LINE_REGEX = Regex("""(?:證券.*期權|對帳單.*交割款|幣別.*台幣|^[Q\s]*篩選)""")
 
         private val ROW_TRAILING_NOISE_REGEXES = listOf(
             Regex("""(?:實收退保證金|保證金|借券費|證交稅|手續費)\s*[+-]?\s*\d+(?:,\d{3})*(?:\.\d+)?"""),

@@ -18,6 +18,8 @@ import tw.com.investlife.domain.ai.LlmGenerationResult
 import tw.com.investlife.domain.ai.LlmLedgerDraftMapper
 import tw.com.investlife.domain.ai.OnDeviceLlmEngine
 import tw.com.investlife.domain.ai.OnDeviceModelInfo
+import tw.com.investlife.domain.input.LedgerIntentParser
+import tw.com.investlife.domain.input.StockLookupEntry
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.LedgerDraft
 import tw.com.investlife.domain.model.TradeType
@@ -419,5 +421,50 @@ class StatementImportParserUseCaseTest {
         assertEquals(1, outcome.candidates.size)
         val trade = outcome.candidates.single().draft as LedgerDraft.TradeDraft
         assertEquals("00685L", trade.stockSymbol)
+    }
+
+    @Test
+    fun parse_cathayMbrokerRealOcrWithSimplifiedZe_extracts00685LSellCash() = runTest {
+        val parser = StatementImportParserUseCase()
+        // 完整重現實機 ML Kit 辨識輸出：含簡體「現责」(U+8D23) 與帳號列「个帳 8888 5860647 V」
+        val realCathayWithSimplifiedZe = """
+            13:47 VPN B.l9
+            个帳 8888 5860647 V
+            證券 期權 複委託
+            |對帳單 交割款 已實現 維:
+            Q篩選關出一
+            日期|股名|成交服數 |淨收付
+            群益臺灣
+            2026/11/30 加樓正2 1,000 8,739
+            現责
+            成交單價8.75 成交慎金8,750
+            手鎮費3 交易稅 8
+            稅款 委託書號A5448
+            幣別 台幣 備註
+            元大台
+            淨收付金額 64,27 台計
+            自選 報價 下單 帳務 更多
+        """.trimIndent()
+
+        // 模擬完整股票目錄中可能出現的短字誤撞候選，仍應優先命中 00685L 群益臺灣加權正2
+        val catalogWithDecoy = LedgerIntentParser.defaultCatalog() + StockLookupEntry("9999", "台幣")
+        val outcome = parser.parse(
+            rawOcrText = realCathayWithSimplifiedZe,
+            catalog = catalogWithDecoy,
+            useOnDeviceLlm = false,
+        )
+
+        assertNull("Should not reject normal statement: ${outcome.rejectedReason}", outcome.rejectedReason)
+        assertEquals(StatementParseSource.RULE_BASED, outcome.source)
+        assertEquals(1, outcome.candidates.size)
+
+        val candidate = outcome.candidates.single()
+        val trade = candidate.draft as LedgerDraft.TradeDraft
+        assertEquals("00685L", trade.stockSymbol)
+        assertEquals(TradeType.SELL_CASH, trade.tradeType)
+        assertBigDecimalEquals("1000", trade.shares, "shares")
+        assertBigDecimalEquals("8.75", trade.price, "price")
+        assertEquals(LocalDate.of(2026, 11, 30), trade.date)
+        assertTrue(candidate.needsLotCheck)
     }
 }
