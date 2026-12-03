@@ -1,5 +1,6 @@
 package tw.com.investlife
 
+import android.content.ComponentCallbacks2
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -69,17 +70,20 @@ class OnDeviceLlmLifecycleManagerTest {
         val mgrScope = TestScope(dispatcher)
         val engine = FakeLlmEngine()
         engine.load("/tmp/m.litertlm", "m.litertlm")
+        var fakeElapsedMs = 1_000L
 
         val manager = OnDeviceLlmLifecycleManager(
             engine = engine,
             scope = mgrScope,
             unloadDelayMillis = 90_000L,
+            clockElapsedMillis = { fakeElapsedMs },
         )
 
         // 進入背景 45 秒後回到前景 -> 不應 unload
         manager.onAppBackgrounded()
         runCurrent()
         assertTrue(manager.hasPendingUnload())
+        fakeElapsedMs += 45_000L
         advanceTimeBy(45_000L)
         runCurrent()
         assertTrue(engine.isLoaded())
@@ -87,6 +91,7 @@ class OnDeviceLlmLifecycleManagerTest {
         manager.onAppForegrounded()
         runCurrent()
         assertFalse(manager.hasPendingUnload())
+        fakeElapsedMs += 60_000L
         advanceTimeBy(60_000L)
         runCurrent()
         assertTrue(engine.isLoaded())
@@ -95,12 +100,63 @@ class OnDeviceLlmLifecycleManagerTest {
         // 再次進入背景滿 90 秒 -> 自動釋放
         manager.onAppBackgrounded()
         runCurrent()
+        fakeElapsedMs += 89_999L
         advanceTimeBy(89_999L)
         runCurrent()
         assertTrue(engine.isLoaded())
 
+        fakeElapsedMs += 1L
         advanceTimeBy(1L)
         runCurrent()
+        assertFalse(engine.isLoaded())
+        assertEquals(1, engine.unloadCount)
+    }
+
+    @Test
+    fun appFreezer_pausedCoroutineDelay_unloadsImmediatelyOnForegroundAfter95Seconds() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val mgrScope = TestScope(dispatcher)
+        val engine = FakeLlmEngine()
+        engine.load("/tmp/m.litertlm", "m.litertlm")
+        var fakeElapsedMs = 10_000L
+
+        val manager = OnDeviceLlmLifecycleManager(
+            engine = engine,
+            scope = mgrScope,
+            unloadDelayMillis = 90_000L,
+            clockElapsedMillis = { fakeElapsedMs },
+        )
+
+        manager.onAppBackgrounded()
+        runCurrent()
+        assertTrue(engine.isLoaded())
+
+        // 模擬 Android 16 App Freezer 凍結背景行程：elapsedRealtime 前進 95 秒，但協程排程完全沒推進
+        fakeElapsedMs += 95_000L
+        manager.onAppForegrounded()
+        runCurrent()
+
+        assertFalse(engine.isLoaded())
+        assertEquals(1, engine.unloadCount)
+    }
+
+    @Test
+    fun trimMemoryBackground_unloadsImmediately() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val mgrScope = TestScope(dispatcher)
+        val engine = FakeLlmEngine()
+        engine.load("/tmp/m.litertlm", "m.litertlm")
+
+        val manager = OnDeviceLlmLifecycleManager(
+            engine = engine,
+            scope = mgrScope,
+            unloadDelayMillis = 90_000L,
+            clockElapsedMillis = { 1_000L },
+        )
+
+        manager.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+        runCurrent()
+
         assertFalse(engine.isLoaded())
         assertEquals(1, engine.unloadCount)
     }

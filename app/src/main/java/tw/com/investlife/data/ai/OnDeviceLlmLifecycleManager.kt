@@ -2,7 +2,10 @@ package tw.com.investlife.data.ai
 
 import android.app.Activity
 import android.app.Application
+import android.content.ComponentCallbacks2
+import android.content.res.Configuration
 import android.os.Bundle
+import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -22,18 +25,36 @@ class OnDeviceLlmLifecycleManager(
     private val engine: OnDeviceLlmEngine,
     private val scope: CoroutineScope,
     unloadDelayMillis: Long = DEFAULT_UNLOAD_DELAY_MS,
+    private val clockElapsedMillis: () -> Long = {
+        runCatching { SystemClock.elapsedRealtime() }.getOrElse { System.nanoTime() / 1_000_000L }
+    },
 ) {
 
     val unloadDelayMillis: Long = unloadDelayMillis.coerceIn(MIN_UNLOAD_DELAY_MS, MAX_UNLOAD_DELAY_MS)
 
     private val lock = Any()
     private var pendingUnloadJob: Job? = null
+    private var backgroundedAtElapsedMs: Long? = null
     private val startedActivities = AtomicInteger(0)
 
     fun onAppForegrounded() {
+        var shouldUnloadNow = false
         synchronized(lock) {
             pendingUnloadJob?.cancel()
             pendingUnloadJob = null
+            val bgAt = backgroundedAtElapsedMs
+            backgroundedAtElapsedMs = null
+            if (bgAt != null) {
+                val elapsed = (clockElapsedMillis() - bgAt).coerceAtLeast(0L)
+                if (elapsed >= unloadDelayMillis && engine.isLoaded()) {
+                    shouldUnloadNow = true
+                }
+            }
+        }
+        if (shouldUnloadNow) {
+            scope.launch {
+                engine.unload()
+            }
         }
     }
 
@@ -41,9 +62,34 @@ class OnDeviceLlmLifecycleManager(
         synchronized(lock) {
             pendingUnloadJob?.cancel()
             pendingUnloadJob = null
-            if (!engine.isLoaded()) return
+            if (!engine.isLoaded()) {
+                backgroundedAtElapsedMs = null
+                return
+            }
+            backgroundedAtElapsedMs = clockElapsedMillis()
             pendingUnloadJob = scope.launch {
                 delay(unloadDelayMillis)
+                synchronized(lock) {
+                    backgroundedAtElapsedMs = null
+                }
+                engine.unload()
+            }
+        }
+    }
+
+    fun onTrimMemory(level: Int) {
+        if (level < ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) return
+        var shouldUnloadNow = false
+        synchronized(lock) {
+            pendingUnloadJob?.cancel()
+            pendingUnloadJob = null
+            backgroundedAtElapsedMs = null
+            if (engine.isLoaded()) {
+                shouldUnloadNow = true
+            }
+        }
+        if (shouldUnloadNow) {
+            scope.launch {
                 engine.unload()
             }
         }
@@ -54,6 +100,20 @@ class OnDeviceLlmLifecycleManager(
     }
 
     fun registerWith(application: Application) {
+        application.registerComponentCallbacks(
+            object : ComponentCallbacks2 {
+                override fun onTrimMemory(level: Int) {
+                    this@OnDeviceLlmLifecycleManager.onTrimMemory(level)
+                }
+
+                override fun onConfigurationChanged(newConfig: Configuration) = Unit
+
+                @Deprecated("Deprecated in Java")
+                override fun onLowMemory() {
+                    this@OnDeviceLlmLifecycleManager.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+                }
+            },
+        )
         application.registerActivityLifecycleCallbacks(
             object : Application.ActivityLifecycleCallbacks {
                 override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
