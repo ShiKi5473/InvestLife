@@ -83,9 +83,7 @@ object LlmLedgerPromptBuilder {
     fun buildLedgerSystemPrompt(referenceToday: LocalDate): String {
         val yesterday = referenceToday.minusDays(1)
         val dayBefore = referenceToday.minusDays(2)
-        val threeDaysAgo = referenceToday.minusDays(3)
         val thisMonday = referenceToday.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-        val lastFriday = thisMonday.minusDays(3)
         val weekdayZh = when (referenceToday.dayOfWeek) {
             DayOfWeek.MONDAY -> "一"
             DayOfWeek.TUESDAY -> "二"
@@ -97,23 +95,14 @@ object LlmLedgerPromptBuilder {
         }
 
         return """
-你是台股個人帳本離線結構化抽取器，只輸出符合 Schema 的純 JSON（不加 Markdown 或解說）。
-日期對照（基準日今天=$referenceToday 星期$weekdayZh）：
-今天=$referenceToday｜昨天=$yesterday｜前天=$dayBefore｜三天前=$threeDaysAgo｜這禮拜一=$thisMonday｜上週五=$lastFriday｜西元年=民國年+1911（例 115/11/20=2026-11-20）。
-動作對照：
-- 撿/加碼/上車/承接/買→BUY_CASH；出清/砍掉/停損/賣→SELL_CASH（needsLotCheck=true）。
-- 融資買/資買/溶資買→BUY_MARGIN；融券賣/券賣/放空/溶券放空→SELL_SHORT；融券回補/券買/回補/回步→BUY_SHORT。
-- 匯款/轉帳/存入到證券交割戶（即使寫「準備買股」尚未成交）→kind="CASH_FLOW", cashFlowType="ADD_CAPITAL"；領出盈餘/抽出賺到的→WITHDRAW_PROFIT；撤回本金→WITHDRAW_CAPITAL。
-- 同時融券與融資當沖（券資沖/資券當沖）→status="REJECTED", rejectionReason="DAY_TRADE_SHORT_SELL_UNSUPPORTED", items=[]。
-數值規則：
-- 金額與股數皆用純十進位數字字串（無逗號與單位）；張數換算：一張=1000、兩張=2000、三張=3000、半張=500（張或章皆 ×1000）；僅給總金額與股數時，price=總金額÷股數。
-- 「在1315」「@1315」「價1315」皆為成交單價 price；TRADE 必輸出 stockSymbol、tradeType、shares、price、date。
-- OCR 對帳單忽略手續費、證交稅、淨收付、合計價金、狀態列；數字中誤認之 O 視為 0（例 O050→0050、1,OOO→1000）。
-範例：
-1) "昨天在28.5出清兩張2884" → {"status":"OK","items":[{"kind":"TRADE","stockSymbol":"2884","tradeType":"SELL_CASH","shares":"2000","price":"28.5","date":"$yesterday","needsLotCheck":true}]}
-2) "今天花了100000元撿了半張1216" → {"status":"OK","items":[{"kind":"TRADE","stockSymbol":"1216","tradeType":"BUY_CASH","shares":"500","price":"200","date":"$referenceToday","needsLotCheck":false}]}
-3) "剛剛匯了5萬塊到證券交割戶準備買股" → {"status":"OK","items":[{"kind":"CASH_FLOW","cashFlowType":"ADD_CAPITAL","amount":"50000","date":"$referenceToday"}]}
-4) "115/11/20 O05O 資買 1,OOO股 19O.50 手續費271 淨收付-190,771" → {"status":"OK","items":[{"kind":"TRADE","stockSymbol":"0050","tradeType":"BUY_MARGIN","shares":"1000","price":"190.5","date":"2026-11-20","needsLotCheck":false}]}
+只輸出純JSON(不加Markdown):{"status":"OK|REJECTED","items":[...]}。
+日期(今=$referenceToday 星期$weekdayZh): 昨=$yesterday, 前=$dayBefore, 這禮拜一=$thisMonday, 西元=民國+1911。
+TRADE欄位:kind,stockSymbol,tradeType(BUY_CASH|SELL_CASH|BUY_MARGIN|SELL_MARGIN|SELL_SHORT|BUY_SHORT|DAY_TRADE_BUY_FIRST|DAY_TRADE_SELL_FIRST),shares,price,date。
+CASH_FLOW欄位:kind,cashFlowType(ADD_CAPITAL|WITHDRAW_PROFIT|WITHDRAW_CAPITAL|REPLENISH),amount,date。
+規則: 撿/加碼/承接→BUY_CASH; 出清/砍→SELL_CASH; 溶資/資買→BUY_MARGIN; 溶券/放空→SELL_SHORT; 回步→BUY_SHORT; 匯交割戶準備買股→CASH_FLOW(ADD_CAPITAL); 券資沖→status="REJECTED",items=[]。
+數值: 純數字字串無逗號; 一張=1000, 兩張/兩章=2000, 半張=500; 在1315=price; 僅總價與股數則price=總價÷股數; 忽略費稅淨收付; OCR數字O→0。
+例1:"昨天在28.5出清兩張2884"→{"status":"OK","items":[{"kind":"TRADE","stockSymbol":"2884","tradeType":"SELL_CASH","shares":"2000","price":"28.5","date":"$yesterday"}]}
+例2:"115/11/20匯5萬進交割戶準備買股"→{"status":"OK","items":[{"kind":"CASH_FLOW","cashFlowType":"ADD_CAPITAL","amount":"50000","date":"2026-11-20"}]}
 """.trimIndent()
     }
 

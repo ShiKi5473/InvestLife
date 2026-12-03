@@ -4,7 +4,6 @@ import android.content.Context
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
-import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
@@ -52,22 +51,10 @@ class LiteRtLmEngine @Inject constructor(
     private val _state = MutableStateFlow<LlmEngineState>(LlmEngineState.Unloaded)
     override val state: StateFlow<LlmEngineState> = _state.asStateFlow()
 
-    private data class PrefaceCacheKey(
-        val systemPrompt: String,
-        val enableThinking: Boolean,
-        val useConstrainedJson: Boolean,
-        val topK: Int,
-        val topP: Double,
-        val temperature: Double,
-        val maxOutputTokens: Int,
-    )
-
     private var activeEngine: Engine? = null
     private var activeModelName: String? = null
     private var activeModelPath: String? = null
     private var activeBackendName: String = ""
-    private var cachedPrefaceKey: PrefaceCacheKey? = null
-    private var cachedTemplateConversation: Conversation? = null
 
     override fun isLoaded(): Boolean = activeEngine != null
 
@@ -130,28 +117,31 @@ class LiteRtLmEngine @Inject constructor(
         return try {
             runSuspendCatching {
                 withContext(Dispatchers.IO) {
-                    val useConstrainedJson = request.responseFormat == LlmResponseFormat.JSON &&
-                        !request.jsonSchema.isNullOrBlank()
-                    if (useConstrainedJson) {
-                        val constrainedAttempt = runCatching {
-                            runSingleConversation(
-                                engine = engine,
-                                backendName = backendName,
-                                request = request,
-                                useConstrainedJson = true,
-                            )
-                        }
-                        val constrainedResult = constrainedAttempt.getOrNull()
-                        if (constrainedResult != null && constrainedResult.text.isNotBlank()) {
-                            return@withContext constrainedResult
-                        }
-                    }
-                    runSingleConversation(
+                    val fastResult = runSingleConversation(
                         engine = engine,
                         backendName = backendName,
                         request = request,
                         useConstrainedJson = false,
                     )
+                    val needsConstrainedFallback = request.responseFormat == LlmResponseFormat.JSON &&
+                        !request.jsonSchema.isNullOrBlank() &&
+                        (!fastResult.text.contains('{') || !fastResult.text.contains('}'))
+                    if (!needsConstrainedFallback) {
+                        return@withContext fastResult
+                    }
+                    val constrainedAttempt = runCatching {
+                        runSingleConversation(
+                            engine = engine,
+                            backendName = backendName,
+                            request = request,
+                            useConstrainedJson = true,
+                        )
+                    }.getOrNull()
+                    if (constrainedAttempt != null && constrainedAttempt.text.isNotBlank()) {
+                        constrainedAttempt
+                    } else {
+                        fastResult
+                    }
                 }
             }
         } finally {
@@ -172,28 +162,23 @@ class LiteRtLmEngine @Inject constructor(
         request: LlmGenerationRequest,
         useConstrainedJson: Boolean,
     ): LlmGenerationResult {
-        val topK = request.topK.coerceAtLeast(1)
-        val topP = request.topP.coerceIn(0.0, 1.0)
-        val temperature = request.temperature.coerceAtLeast(0.0)
-        val maxTokens = request.maxOutputTokens.coerceAtLeast(16)
-
         val thinkingConfig = ThinkingConfig(
             enableThinking = request.enableThinking,
             thinkingTokenBudget = if (request.enableThinking) -1 else 0,
         )
         val extraContext = mapOf("enable_thinking" to request.enableThinking)
-        val baseConfig = ConversationConfig(
+        val conversationConfig = ConversationConfig(
             systemInstruction = Contents.of(request.systemPrompt),
             samplerConfig = SamplerConfig(
-                topK = topK,
-                topP = topP,
-                temperature = temperature,
+                topK = request.topK.coerceAtLeast(1),
+                topP = request.topP.coerceIn(0.0, 1.0),
+                temperature = request.temperature.coerceAtLeast(0.0),
             ),
             extraContext = extraContext,
-            maxOutputToken = maxTokens,
+            maxOutputToken = request.maxOutputTokens.coerceAtLeast(16),
             thinkingConfig = thinkingConfig,
             enableResponseFormat = useConstrainedJson,
-            prefillPrefaceOnInit = true,
+            prefillPrefaceOnInit = false,
         )
         val responseFormat = if (useConstrainedJson) {
             ResponseFormat.json(request.jsonSchema!!)
@@ -201,30 +186,14 @@ class LiteRtLmEngine @Inject constructor(
             null
         }
 
-        val cacheKey = PrefaceCacheKey(
-            systemPrompt = request.systemPrompt,
-            enableThinking = request.enableThinking,
-            useConstrainedJson = useConstrainedJson,
-            topK = topK,
-            topP = topP,
-            temperature = temperature,
-            maxOutputTokens = maxTokens,
-        )
-        val conversation = acquireConversationWithPrefaceCache(
-            engine = engine,
-            cacheKey = cacheKey,
-            prefillConfig = baseConfig,
-        )
-
         val startNano = System.nanoTime()
         var firstTokenNano: Long? = null
         var streamedPieceCount = 0
         val outputBuilder = StringBuilder()
-        var nativeTtftSec: Double? = null
         var nativeDecodeTokens = 0
         var nativeDecodeTps = 0.0
 
-        conversation.use { conv ->
+        engine.createConversation(conversationConfig).use { conv ->
             conv.sendMessageAsync(
                 Message.user(request.userPrompt),
                 extraContext = extraContext,
@@ -242,9 +211,6 @@ class LiteRtLmEngine @Inject constructor(
             }
 
             runCatching { conv.getBenchmarkInfo() }.getOrNull()?.let { info ->
-                if (info.timeToFirstTokenInSecond > 0.0) {
-                    nativeTtftSec = info.timeToFirstTokenInSecond
-                }
                 if (info.lastDecodeTokenCount > 0) {
                     nativeDecodeTokens = info.lastDecodeTokenCount
                 }
@@ -256,11 +222,8 @@ class LiteRtLmEngine @Inject constructor(
 
         val endNano = System.nanoTime()
         val totalLatencyMillis = ((endNano - startNano) / NANOS_PER_MILLI).coerceAtLeast(1L)
-        val measuredTtftMillis = firstTokenNano?.let { ((it - startNano) / NANOS_PER_MILLI).coerceAtLeast(1L) }
+        val ttftMillis = firstTokenNano?.let { ((it - startNano) / NANOS_PER_MILLI).coerceAtLeast(1L) }
             ?: totalLatencyMillis
-        val ttftMillis = nativeTtftSec?.let {
-            BigDecimal.valueOf(it).multiply(MILLIS_PER_SECOND).setScale(0, RoundingMode.HALF_UP).toLong()
-        } ?: measuredTtftMillis
 
         val finalText = outputBuilder.toString().trim()
         val estimatedTokens = if (nativeDecodeTokens > 0) {
@@ -347,41 +310,7 @@ class LiteRtLmEngine @Inject constructor(
         }
     }
 
-    private fun acquireConversationWithPrefaceCache(
-        engine: Engine,
-        cacheKey: PrefaceCacheKey,
-        prefillConfig: ConversationConfig,
-    ): Conversation {
-        val cloned = runCatching {
-            val existing = cachedTemplateConversation
-            val template = if (existing != null && cachedPrefaceKey == cacheKey && existing.isAlive) {
-                existing
-            } else {
-                clearPrefaceCacheLocked()
-                val created = engine.createConversation(prefillConfig)
-                cachedTemplateConversation = created
-                cachedPrefaceKey = cacheKey
-                created
-            }
-            template.clone()
-        }.getOrNull()
-        if (cloned != null) return cloned
-
-        clearPrefaceCacheLocked()
-        return engine.createConversation(prefillConfig.copy(prefillPrefaceOnInit = false))
-    }
-
-    private fun clearPrefaceCacheLocked() {
-        val template = cachedTemplateConversation
-        cachedTemplateConversation = null
-        cachedPrefaceKey = null
-        if (template != null) {
-            runCatching { template.close() }
-        }
-    }
-
     private fun closeEngineLocked() {
-        clearPrefaceCacheLocked()
         val engine = activeEngine
         activeEngine = null
         activeModelName = null

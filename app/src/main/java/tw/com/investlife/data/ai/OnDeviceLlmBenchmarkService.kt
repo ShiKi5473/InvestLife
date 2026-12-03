@@ -258,7 +258,7 @@ class OnDeviceLlmBenchmarkService internal constructor(
         private val GATE_MAX_MEMORY_MB = BigDecimal("4096")
 
         private const val CANDIDATE_CATALOG_HINT =
-            "2330 台積電, 2317 鴻海, 2454 聯發科, 2603 長榮, 00631L 元大台灣50正2, 0050 元大台灣50"
+            "2330台積電,2317鴻海,2454聯發科,2603長榮,00631L元大台灣50正2"
 
         internal val BENCHMARK_CASES: List<BenchmarkCaseSpec> = listOf(
             BenchmarkCaseSpec(

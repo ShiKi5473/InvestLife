@@ -185,7 +185,7 @@ class LlmLedgerDraftMapperTest {
         val prompt = LlmLedgerPromptBuilder.buildLedgerSystemPrompt(LocalDate.of(2026, 12, 2))
         assertTrue(prompt.contains("星期三"))
         assertTrue(prompt.contains("這禮拜一=2026-11-30"))
-        assertTrue(prompt.contains("上週五=2026-11-27"))
+        assertTrue(prompt.contains("昨=2026-12-01"))
 
         val parsedSchema = Json.parseToJsonElement(LlmLedgerPromptBuilder.LEDGER_RESPONSE_JSON_SCHEMA)
         assertTrue(parsedSchema.toString().contains("DAY_TRADE_BUY_FIRST"))
