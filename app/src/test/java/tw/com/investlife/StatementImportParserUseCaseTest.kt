@@ -77,6 +77,7 @@ class StatementImportParserUseCaseTest {
 
         var loadCalled = false
         var generateCalled = false
+        var lastRequest: LlmGenerationRequest? = null
         private var loaded = false
 
         override suspend fun load(
@@ -92,6 +93,7 @@ class StatementImportParserUseCaseTest {
 
         override suspend fun generate(request: LlmGenerationRequest): Result<LlmGenerationResult> {
             generateCalled = true
+            lastRequest = request
             return Result.success(
                 LlmGenerationResult(
                     text = responseJson,
@@ -573,5 +575,286 @@ class StatementImportParserUseCaseTest {
         assertTrue(candidate.isSuspectedDuplicate)
         assertFalse(candidate.selected)
         assertTrue(candidate.duplicateHint?.contains("3000") == true)
+    }
+
+    @Test
+    fun parse_cathayStatementScreenshot1WithPartialCollapsedCardAndXianJiaTypo_extractsBuyCash() = runTest {
+        val parser = StatementImportParserUseCase()
+        val screenshot1Ocr = """
+            20:38 A l 4G 75
+            帳務
+            總覽 台股 海外股票 海外債券 境外 SN
+            成交 |庫存 對帳單 交割款 已實
+            Y全部買賣別 |本月
+            2026年
+            T三至/EEFr
+            成交服數 1,000 v
+            淨收付金額 -9,303
+            賈賣別 現賈
+            00685L 12/02
+            群益臺灣加檯正 2
+            成交服數 1,000
+            淨收付金額 -8,983
+            買賣別 現賈
+            成交價 8.98
+            成本 8,980
+            手鎮費 3
+            交易稅
+            稅款
+            委託畫號 bE466
+            行情 選股 定期投資 下單 帳務 我的
+        """.trimIndent()
+
+        val outcome = parser.parse(
+            rawOcrText = screenshot1Ocr,
+            referenceToday = LocalDate.of(2026, 12, 4),
+            useOnDeviceLlm = false,
+        )
+
+        assertNull("Should not reject normal statement: ${outcome.rejectedReason}", outcome.rejectedReason)
+        assertEquals(StatementParseSource.RULE_BASED, outcome.source)
+        assertEquals(1, outcome.candidates.size)
+
+        val candidate = outcome.candidates.single()
+        val trade = candidate.draft as LedgerDraft.TradeDraft
+        assertEquals("00685L", trade.stockSymbol)
+        assertEquals(TradeType.BUY_CASH, trade.tradeType)
+        assertBigDecimalEquals("1000", trade.shares, "shares")
+        assertBigDecimalEquals("8.98", trade.price, "price")
+        assertEquals(LocalDate.of(2026, 12, 2), trade.date)
+        assertFalse(candidate.needsLotCheck)
+    }
+
+    @Test
+    fun parse_cathayStatementScreenshot2WithChengJiaoChangTypo_extractsBuyCash() = runTest {
+        val parser = StatementImportParserUseCase()
+        val screenshot2Ocr = """
+            20:34 A l 4G 76
+            帳務
+            總覽 台股 海外股票 海外債券 境外 SN
+            證券-敦南二分公司3290454
+            成交 庫存 對帳單 交割款 已實
+            了 全部買賣別 本月
+            對帳單明細 D匯出
+            2026年
+            00685L 12/02
+            群益臺灣加樓正2
+            成交服數 1,000
+            淨收付金額 -9,303
+            買賣別 現買
+            成交償 9.3
+            成本 9,300
+            手鎖費 3
+            交易稅
+            稅款
+            委記書號 aJ531
+            行情 選股 定期投資 下單 帳務 我的
+        """.trimIndent()
+
+        val outcome = parser.parse(
+            rawOcrText = screenshot2Ocr,
+            referenceToday = LocalDate.of(2026, 12, 4),
+            useOnDeviceLlm = false,
+        )
+
+        assertNull("Should not reject normal statement: ${outcome.rejectedReason}", outcome.rejectedReason)
+        assertEquals(StatementParseSource.RULE_BASED, outcome.source)
+        assertEquals(1, outcome.candidates.size)
+
+        val candidate = outcome.candidates.single()
+        val trade = candidate.draft as LedgerDraft.TradeDraft
+        assertEquals("00685L", trade.stockSymbol)
+        assertEquals(TradeType.BUY_CASH, trade.tradeType)
+        assertBigDecimalEquals("1000", trade.shares, "shares")
+        assertBigDecimalEquals("9.3", trade.price, "price")
+        assertEquals(LocalDate.of(2026, 12, 2), trade.date)
+        assertFalse(candidate.needsLotCheck)
+    }
+
+    @Test
+    fun parse_twoExpandedCathayCardsInOneScreenshot_extractsBothCleanly() = runTest {
+        val parser = StatementImportParserUseCase()
+        val twoExpandedCards = """
+            2026年
+            00685L 12/02
+            群益臺灣加權正2
+            成交股數 1,000
+            淨收付金額 -9,303
+            買賣別 現買
+            成交價 9.3
+            成本 9,300
+            手續費 3
+            00685L 12/02
+            群益臺灣加權正2
+            成交股數 1,000
+            淨收付金額 -8,983
+            買賣別 現買
+            成交價 8.98
+            成本 8,980
+            手續費 3
+        """.trimIndent()
+
+        val outcome = parser.parse(
+            rawOcrText = twoExpandedCards,
+            referenceToday = LocalDate.of(2026, 12, 4),
+            useOnDeviceLlm = false,
+        )
+
+        assertNull(outcome.rejectedReason)
+        assertEquals(2, outcome.candidates.size)
+        val first = outcome.candidates[0].draft as LedgerDraft.TradeDraft
+        val second = outcome.candidates[1].draft as LedgerDraft.TradeDraft
+        assertBigDecimalEquals("9.3", first.price, "first price")
+        assertBigDecimalEquals("8.98", second.price, "second price")
+        assertEquals(LocalDate.of(2026, 12, 2), first.date)
+        assertEquals(LocalDate.of(2026, 12, 2), second.date)
+    }
+
+    @Test
+    fun parse_expandedCardAboveCollapsedCardWithDifferentShares_doesNotOverwriteShares() = runTest {
+        val parser = StatementImportParserUseCase()
+        val expandedThenCollapsed = """
+            2026年
+            00685L 12/02
+            群益臺灣加權正2
+            成交股數 1,000
+            淨收付金額 -8,983
+            買賣別 現買
+            成交價 8.98
+            成本 8,980
+            手續費 3
+            00685L 12/01
+            群益臺灣加權正2
+            成交股數 2,000
+            淨收付金額 -17,500
+            買賣別 現買
+        """.trimIndent()
+
+        val outcome = parser.parse(
+            rawOcrText = expandedThenCollapsed,
+            referenceToday = LocalDate.of(2026, 12, 4),
+            useOnDeviceLlm = false,
+        )
+
+        assertNull(outcome.rejectedReason)
+        assertEquals(1, outcome.candidates.size)
+        val trade = outcome.candidates.single().draft as LedgerDraft.TradeDraft
+        assertBigDecimalEquals("1000", trade.shares, "shares")
+        assertBigDecimalEquals("8.98", trade.price, "price")
+        assertEquals(LocalDate.of(2026, 12, 2), trade.date)
+    }
+
+    @Test
+    fun parse_garbledPriceLabelWithCostAndShares_derivesPriceFromCost() = runTest {
+        val parser = StatementImportParserUseCase()
+        val garbledPriceOcr = """
+            2026年
+            00685L 12/02
+            群益臺灣加權正2
+            成交股數 1,000
+            淨收付金額 -9,303
+            買賣別 現買
+            成文X 9.3
+            成本 9,300
+            手續費 3
+        """.trimIndent()
+
+        val outcome = parser.parse(
+            rawOcrText = garbledPriceOcr,
+            referenceToday = LocalDate.of(2026, 12, 4),
+            useOnDeviceLlm = false,
+        )
+
+        assertNull(outcome.rejectedReason)
+        assertEquals(1, outcome.candidates.size)
+        val trade = outcome.candidates.single().draft as LedgerDraft.TradeDraft
+        assertEquals(TradeType.BUY_CASH, trade.tradeType)
+        assertBigDecimalEquals("1000", trade.shares, "shares")
+        assertBigDecimalEquals("9.3", trade.price, "price")
+    }
+
+    @Test
+    fun parse_buyMisreadAsSellWithNegativeNetAmountAndCost_correctsToBuyCash() = runTest {
+        val parser = StatementImportParserUseCase()
+        val misreadSideOcr = """
+            2026年
+            00685L 12/02
+            群益臺灣加權正2
+            成交股數 1,000
+            淨收付金額 -8,983
+            買賣別 現賣
+            成交價 8.98
+            成本 8,980
+            手續費 3
+        """.trimIndent()
+
+        val outcome = parser.parse(
+            rawOcrText = misreadSideOcr,
+            referenceToday = LocalDate.of(2026, 12, 4),
+            useOnDeviceLlm = false,
+        )
+
+        assertNull(outcome.rejectedReason)
+        assertEquals(1, outcome.candidates.size)
+        val candidate = outcome.candidates.single()
+        val trade = candidate.draft as LedgerDraft.TradeDraft
+        assertEquals(TradeType.BUY_CASH, trade.tradeType)
+        assertFalse(candidate.needsLotCheck)
+    }
+
+    @Test
+    fun parse_onDeviceLlmReceivesNormalizedChromeFilteredPromptAndOcrSystemPrompt() = runTest {
+        val fakeEngine = FakeOnDeviceLlmEngine(
+            responseJson = """
+                {
+                  "status": "OK",
+                  "items": [
+                    {
+                      "kind": "TRADE",
+                      "stockSymbol": "00685L",
+                      "tradeType": "BUY_CASH",
+                      "shares": "1000",
+                      "price": "9.3",
+                      "date": "2026-12-02"
+                    }
+                  ]
+                }
+            """.trimIndent(),
+        )
+        val parser = StatementImportParserUseCase(fakeEngine)
+        val rawCathayOcr = """
+            20:34 A l 4G 76
+            帳務
+            總覽 台股 海外股票 海外債券 境外 SN
+            證券-敦南二分公司3290454
+            2026年
+            00685L 12/02
+            群益臺灣加樓正2
+            成交服數 1,000
+            淨收付金額 -9,303
+            買賣別 現賈
+            成交償 9.3
+            成本 9,300
+            手鎖費 3
+            行情 選股 定期投資 下單 帳務 我的
+        """.trimIndent()
+
+        val outcome = parser.parse(
+            rawOcrText = rawCathayOcr,
+            referenceToday = LocalDate.of(2026, 12, 4),
+            useOnDeviceLlm = true,
+            preferredModel = dummyModel,
+            preferLlmOverRules = true,
+        )
+
+        assertEquals(StatementParseSource.ON_DEVICE_LLM, outcome.source)
+        val req = fakeEngine.lastRequest
+        assertNotNull(req)
+        assertTrue(req!!.systemPrompt.contains("台灣券商成交單/股利通知書OCR解析器"))
+        assertTrue(req.systemPrompt.contains("絕不可回傳REJECTED"))
+        assertFalse(req.userPrompt.contains("總覽 台股 海外股票"))
+        assertFalse(req.userPrompt.contains("行情 選股 定期投資"))
+        assertTrue(req.userPrompt.contains("現買"))
+        assertTrue(req.userPrompt.contains("成交價"))
     }
 }

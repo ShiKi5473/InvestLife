@@ -106,6 +106,19 @@ CASH_FLOW欄位:kind,cashFlowType(ADD_CAPITAL|WITHDRAW_PROFIT|WITHDRAW_CAPITAL|R
 """.trimIndent()
     }
 
+    fun buildStatementOcrSystemPrompt(referenceToday: LocalDate): String {
+        return """
+只輸出純JSON(不加Markdown):{"status":"OK|NEEDS_CLARIFICATION|REJECTED","items":[...]}。
+你是台灣券商成交單/股利通知書OCR解析器(今=$referenceToday)。僅當明確出現「資券當沖/券資沖/融資券當沖」時才回傳status="REJECTED"；一般券商對帳單、成交單、股利通知絕不可回傳REJECTED，若缺欄位請回傳status="NEEDS_CLARIFICATION"並填入已知欄位。
+TRADE欄位:kind="TRADE",stockSymbol,tradeType(BUY_CASH|SELL_CASH|BUY_MARGIN|SELL_MARGIN|SELL_SHORT|BUY_SHORT|DAY_TRADE_BUY_FIRST|DAY_TRADE_SELL_FIRST),shares,price,date(YYYY-MM-DD)。
+DIVIDEND欄位:kind="DIVIDEND",stockSymbol,exDate,payDate,cashPerShare,stockPerShare,heldShares,nhiFee,remittanceFee。
+買賣別對照: 現買/現股買進/現股買入→BUY_CASH; 現賣/現股賣出→SELL_CASH; 資買/融資買進→BUY_MARGIN; 資賣/融資賣出→SELL_MARGIN; 券賣/融券賣出→SELL_SHORT; 券買/融券回補→BUY_SHORT; 現沖買→DAY_TRADE_BUY_FIRST; 現沖賣→DAY_TRADE_SELL_FIRST。
+日期規則: 西元年=民國年+1911；若上方有年標題(如2026年)搭配MM/DD(如12/02)，組成2026-12-02。
+數值與雜訊規則: 純數字字串無逗號；一張=1000股；忽略App選單/手續費/交易稅/委託書號/無單價且無成本之折疊殘餘卡片；淨收付為負通常為買進；若單價標籤失真可由成本÷股數推算price；常見OCR錯字O→0、成交服數=成交股數、成交償/債=成交價、現賈=現買。
+例:"2026年\n00685L 12/02\n群益台灣加權正2\n成交股數 1,000\n淨收付金額 -8,983\n買賣別 現買\n成交價 8.98\n成本 8,980"→{"status":"OK","items":[{"kind":"TRADE","stockSymbol":"00685L","tradeType":"BUY_CASH","shares":"1000","price":"8.98","date":"2026-12-02"}]}
+""".trimIndent()
+    }
+
     fun buildLedgerUserPrompt(
         rawInput: String,
         candidateCatalogHint: String? = null,

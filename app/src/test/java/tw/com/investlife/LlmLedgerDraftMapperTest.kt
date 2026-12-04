@@ -192,6 +192,16 @@ class LlmLedgerDraftMapperTest {
     }
 
     @Test
+    fun statementOcrPromptBuilder_includesAntiFalseRejectedGuardrailAndTradeDividendExamples() {
+        val prompt = LlmLedgerPromptBuilder.buildStatementOcrSystemPrompt(LocalDate.of(2026, 12, 4))
+        assertTrue(prompt.contains("絕不可回傳REJECTED"))
+        assertTrue(prompt.contains("BUY_CASH"))
+        assertTrue(prompt.contains("SELL_CASH"))
+        assertTrue(prompt.contains("DIVIDEND"))
+        assertTrue(prompt.contains("2026-12-02"))
+    }
+
+    @Test
     fun mapAndVerify_omittedDate_fallsBackToDefaultDate() {
         val defaultToday = LocalDate.of(2026, 12, 2)
         val cfResult = LlmLedgerDraftMapper.mapAndVerify(
