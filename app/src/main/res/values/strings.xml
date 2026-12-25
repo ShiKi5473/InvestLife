@@ -540,7 +540,7 @@
     <string name="settings_pin_inventory_bar">庫存損益頁固定頂部摘要條</string>
     <string name="settings_global_privacy_mask">全域隱私遮罩</string>
     <string name="settings_prevent_recents_title">隱藏多工畫面預覽截圖</string>
-    <string name="settings_prevent_recents_subtitle">切換多工頁面時顯示毛玻璃隱私遮罩，防止洩漏資產金額</string>
+    <string name="settings_prevent_recents_subtitle">多工縮圖與返回 App 時不顯示先前畫面，防止洩漏資產金額</string>
     <string name="settings_keep_screen_on">瀏覽時保持螢幕恆亮</string>
     <string name="settings_biometric_title">生物辨識與裝置 PIN 鎖定</string>
     <string name="settings_biometric_subtitle">離開 App 超過 30 秒返回時自動重新上鎖</string>

@@ -77,7 +77,7 @@ import javax.inject.Inject
 /**
  * 單一 Activity 進入點（Poco F7 Ultra / Android 16 / API 36）：
  * - Edge-to-Edge 全螢幕顯示
- * - 背景多工毛玻璃與品牌隱私遮罩（避免系統預設全黑畫面）
+ * - 背景毛玻璃與品牌隱私遮罩，並禁止系統保存畫面快照（多工縮圖改為純色）
  * - 生物辨識與系統 PIN 鎖定（背景超過 30 秒自動上鎖）
  * - 螢幕恆亮旗標控制 (FLAG_KEEP_SCREEN_ON)
  */
@@ -105,7 +105,8 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setRecentsScreenshotEnabled(true)
+        // 系統會在毛玻璃遮罩畫出前就保存畫面快照，並用於多工縮圖與返回時的啟動畫面；讀到設定前先不保存
+        setRecentsScreenshotEnabled(false)
 
         biometricLockManager = BiometricLockManager(this)
         if (savedInstanceState != null) {
@@ -116,7 +117,10 @@ class MainActivity : FragmentActivity() {
         }
 
         lifecycleScope.launch {
-            userPreferencesRepository.preferencesFlow.collect { isBiometricLockEnabled = it.biometricLockEnabled }
+            userPreferencesRepository.preferencesFlow.collect {
+                isBiometricLockEnabled = it.biometricLockEnabled
+                setRecentsScreenshotEnabled(!it.preventRecentsScreenshot)
+            }
         }
 
         // fail-closed：於非同步讀取偏好設定完成前維持鎖定狀態，避免啟動或重建時閃現帳務內容
