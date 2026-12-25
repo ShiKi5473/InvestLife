@@ -262,7 +262,9 @@ class RecurringScheduleProcessor @Inject constructor(
             payments = existingPayments,
             asOfDate = scheduledFor,
         )
-        if (outstanding.signum() <= 0) {
+        // 補處理逾期的期別時，貸款可能已在較晚的日期結清
+        val unpaidPrincipal = LiabilityMath.creditLoanOutstanding(loans = listOf(loan), payments = existingPayments)
+        if (outstanding.signum() <= 0 || unpaidPrincipal.signum() <= 0) {
             recurringScheduleRepository.updateOccurrenceStatus(
                 schedule.id,
                 dueDate,

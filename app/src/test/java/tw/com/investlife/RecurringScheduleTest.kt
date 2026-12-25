@@ -266,6 +266,48 @@ class RecurringScheduleTest {
     }
 
     @Test
+    fun processor_overdueCreditRepayment_isSkippedWhenLoanWasPaidOffLater() = runTest {
+        val env = TestRecurringEnv()
+        env.creditRepo.saveLoanWithTiers(
+            loan = CreditLoan(
+                id = 10L,
+                name = "日常信貸",
+                bank = "富邦",
+                principal = BigDecimal("120000"),
+                startDate = LocalDate.of(2026, 1, 5),
+                termMonths = 12,
+                paymentDay = 5,
+            ),
+            tiers = listOf(CreditLoanRateTier(loanId = 10L, fromPeriod = 1, annualRate = BigDecimal("0.024"))),
+        )
+        env.creditRepo.upsertPayment(
+            CreditLoanPayment(loanId = 10L, paidDate = LocalDate.of(2026, 2, 20), principal = BigDecimal("120000")),
+        )
+        env.recurringRepo.upsertSchedule(
+            RecurringSchedule(
+                id = 1L,
+                scheduleType = RecurringScheduleType.CREDIT_LOAN_REPAYMENT,
+                targetId = 10L,
+                fundSource = CreditLoanFundSource.EXTERNAL_FUNDS,
+                frequencyType = RecurringFrequencyType.MONTHLY_DAYS,
+                daysSpec = "5",
+                holidayPolicy = RecurringHolidayPolicy.CALENDAR_DAY,
+                startDate = LocalDate.of(2026, 2, 5),
+            ),
+        )
+
+        // 2/5 到期時 App 沒有執行，2/25 才補處理，期間已全部結清
+        val summary = env.processor.processDue(today = LocalDate.of(2026, 2, 25), isPostClose = false)
+
+        assertEquals(0, summary.creditPaymentsCreated)
+        assertEquals(1, env.creditRepo.getPaymentsByLoan(10L).size)
+        assertEquals(
+            RecurringOccurrenceStatus.SKIPPED,
+            env.recurringRepo.getOccurrence(1L, LocalDate.of(2026, 2, 5))?.status,
+        )
+    }
+
+    @Test
     fun calculateDcaShares_respectsOddVsRegularMinFeeAndSmallBudgetReturnsZero() {
         val account = Account(
             id = 1L,

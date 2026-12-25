@@ -105,6 +105,44 @@ class CreditLoanPrepaymentTest {
     }
 
     @Test
+    fun amounts_neverExceedWhatIsLeftAfterAllRecordedPayments() {
+        // 第 1 期拖到第 2 期繳款日之後才還，剩餘 30,000 − 21,487 = 8,513
+        val latePayment = CreditLoanPayment(
+            loanId = 10L,
+            periodNo = 1,
+            paidDate = LocalDate.of(2026, 3, 10),
+            principal = BigDecimal("21487"),
+            interest = BigDecimal("75"),
+        )
+        val capped = nextPayable(prepayment(LocalDate.of(2026, 1, 5), "1170000"), latePayment)
+        assertAmounts(principal = "8513", interest = "75", capped)
+        assertMoney("8588", capped.scheduledPayment)
+        assertMoney("0", capped.endingBalance)
+
+        // 已全部結清，不論結清日在繳款日之前或之後
+        for (payoffDate in listOf(LocalDate.of(2026, 2, 3), LocalDate.of(2026, 2, 20))) {
+            assertAmounts(principal = "0", interest = "0", nextPayable(prepayment(payoffDate, "1200000")))
+        }
+    }
+
+    @Test
+    fun prepaymentOnPeriodStart_accruesNoInterestForShortOrMonthEndPeriods() {
+        // 撥款日 1/25、每月 5 日繳款：撥款日當天還本
+        val shortFirstPeriod = loan.copy(startDate = LocalDate.of(2026, 1, 25))
+        assertMoney(
+            "1500",
+            nextPayable(prepayment(LocalDate.of(2026, 1, 25)), loan = shortFirstPeriod).scheduledInterest,
+        )
+        // 每月 31 日繳款：1/31 繳第 1 期並還本，第 2 期（2/28）只以剩餘 581,438 計息
+        val monthEnd = loan.copy(startDate = LocalDate.of(2025, 12, 31), paymentDay = 31)
+        val firstPeriod = calculator.generateSchedule(monthEnd, tiers).first()
+        assertMoney(
+            "1454",
+            nextPayable(payment(firstPeriod), prepayment(LocalDate.of(2026, 1, 31)), loan = monthEnd).scheduledInterest,
+        )
+    }
+
+    @Test
     fun withoutPrepayment_usesScheduledAmounts() {
         assertEquals(schedule[0], nextPayable())
         assertEquals(schedule[1], nextPayable(payment(schedule[0])))
