@@ -19,6 +19,7 @@ import tw.com.investlife.R
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.util.runSuspendCatching
+import java.math.BigDecimal
 import java.time.LocalDate
 
 /**
@@ -35,14 +36,8 @@ class DividendReminderWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         val result = runSuspendCatching {
             val today = LocalDate.now(WorkScheduler.TAIPEI_ZONE)
-            val tomorrow = today.plusDays(1)
-            val allDividends = dividendRepository.observeAll().first()
-
-            val exToday = distinctStocks(allDividends.filter { it.exDate == today })
-            val exTomorrow = distinctStocks(allDividends.filter { it.exDate == tomorrow })
-            val payToday = allDividends.filter { it.payDate == today }
-
-            if (exToday.isEmpty() && exTomorrow.isEmpty() && payToday.isEmpty()) {
+            val reminders = buildReminders(dividendRepository.observeAll().first(), today)
+            if (reminders.isEmpty()) {
                 return@runSuspendCatching
             }
 
@@ -62,33 +57,7 @@ class DividendReminderWorker @AssistedInject constructor(
                 return@runSuspendCatching
             }
 
-            if (exToday.isNotEmpty()) {
-                val symbols = exToday.joinToString("、") { "${it.stockSymbol} ${it.stockName}".trim() }
-                postNotification(
-                    id = NOTIFICATION_ID_EX_TODAY,
-                    title = "今日除權息提醒 (${exToday.size} 檔)",
-                    body = "今日為 $symbols 之除權息交易日。",
-                )
-            }
-
-            if (exTomorrow.isNotEmpty()) {
-                val symbols = exTomorrow.joinToString("、") { "${it.stockSymbol} ${it.stockName}".trim() }
-                postNotification(
-                    id = NOTIFICATION_ID_EX_TOMORROW,
-                    title = "明日除權息預告 (${exTomorrow.size} 檔)",
-                    body = "$symbols 將於明日除權息，請留意持倉規劃。",
-                )
-            }
-
-            if (payToday.isNotEmpty()) {
-                val totalCash = payToday.fold(java.math.BigDecimal.ZERO) { acc, d -> acc.add(d.netCash) }
-                val symbols = distinctStocks(payToday).joinToString("、") { it.stockSymbol }
-                postNotification(
-                    id = NOTIFICATION_ID_PAY_TODAY,
-                    title = "今日股利發放通知 (${payToday.size} 筆)",
-                    body = "$symbols 今日入帳，實收現金股利合計 NT$ ${totalCash.toPlainString()}。",
-                )
-            }
+            reminders.forEach(::postNotification)
         }
         workScheduler.scheduleDividendCheckAt0830(ExistingWorkPolicy.REPLACE)
         return if (result.isSuccess) Result.success() else Result.failure()
@@ -109,7 +78,7 @@ class DividendReminderWorker @AssistedInject constructor(
         }
     }
 
-    private fun postNotification(id: Int, title: String, body: String) {
+    private fun postNotification(reminder: DividendReminder) {
         if (ContextCompat.checkSelfPermission(
                 applicationContext,
                 Manifest.permission.POST_NOTIFICATIONS,
@@ -119,23 +88,71 @@ class DividendReminderWorker @AssistedInject constructor(
         }
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentTitle(reminder.title)
+            .setContentText(reminder.body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(reminder.body))
             .setAutoCancel(true)
             .build()
 
-        NotificationManagerCompat.from(applicationContext).notify(id, notification)
+        NotificationManagerCompat.from(applicationContext).notify(reminder.id, notification)
     }
 
     companion object {
-        /** 股利依帳戶各記一筆，同一檔股票在通知中只列一次 */
-        internal fun distinctStocks(dividends: List<Dividend>): List<Dividend> =
-            dividends.distinctBy { it.stockSymbol.trim().uppercase() }
-
         const val CHANNEL_ID = "investlife_dividend_channel"
         private const val NOTIFICATION_ID_EX_TODAY = 1001
         private const val NOTIFICATION_ID_EX_TOMORROW = 1002
         private const val NOTIFICATION_ID_PAY_TODAY = 1003
+
+        /** 股利依帳戶各記一筆；通知中同一檔股票只列一次，入帳金額則合計所有帳戶 */
+        internal fun buildReminders(dividends: List<Dividend>, today: LocalDate): List<DividendReminder> = buildList {
+            val exToday = distinctStocks(dividends.filter { it.exDate == today })
+            if (exToday.isNotEmpty()) {
+                add(
+                    DividendReminder(
+                        id = NOTIFICATION_ID_EX_TODAY,
+                        title = "今日除權息提醒 (${exToday.size} 檔)",
+                        body = "今日為 ${exToday.joinToString("、") { it.label() }} 之除權息交易日。",
+                    ),
+                )
+            }
+
+            val exTomorrow = distinctStocks(dividends.filter { it.exDate == today.plusDays(1) })
+            if (exTomorrow.isNotEmpty()) {
+                add(
+                    DividendReminder(
+                        id = NOTIFICATION_ID_EX_TOMORROW,
+                        title = "明日除權息預告 (${exTomorrow.size} 檔)",
+                        body = "${exTomorrow.joinToString("、") { it.label() }} 將於明日除權息，請留意持倉規劃。",
+                    ),
+                )
+            }
+
+            val payToday = dividends.filter { it.payDate == today }
+            if (payToday.isNotEmpty()) {
+                val totalCash = payToday.fold(BigDecimal.ZERO) { acc, d -> acc.add(d.netCash) }
+                val symbols = distinctStocks(payToday).joinToString("、") { it.stockSymbol }
+                add(
+                    DividendReminder(
+                        id = NOTIFICATION_ID_PAY_TODAY,
+                        title = "今日股利發放通知 (${payToday.size} 筆)",
+                        body = "$symbols 今日入帳，實收現金股利合計 NT$ ${totalCash.toPlainString()}。",
+                    ),
+                )
+            }
+        }
+
+        /** 同一檔股票有多筆時，優先保留有填股票名稱的紀錄 */
+        private fun distinctStocks(dividends: List<Dividend>): List<Dividend> =
+            dividends.groupBy { it.stockSymbol.trim().uppercase() }.values.map { records ->
+                records.firstOrNull { it.stockName.isNotBlank() && it.stockName != it.stockSymbol } ?: records.first()
+            }
+
+        private fun Dividend.label(): String = "$stockSymbol $stockName".trim()
     }
 }
+
+internal data class DividendReminder(
+    val id: Int,
+    val title: String,
+    val body: String,
+)
