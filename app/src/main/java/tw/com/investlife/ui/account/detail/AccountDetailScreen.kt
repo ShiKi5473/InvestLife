@@ -2,6 +2,7 @@ package tw.com.investlife.ui.account.detail
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DocumentScanner
@@ -38,7 +40,8 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -76,6 +79,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.withResumed
+import java.math.BigDecimal
+import java.time.LocalDate
 import tw.com.investlife.R
 import tw.com.investlife.domain.input.ParseResult
 import tw.com.investlife.domain.model.Dividend
@@ -106,11 +111,11 @@ import tw.com.investlife.ui.account.detail.tabs.UpdateQuotePriceBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.toBadgeTone
 import tw.com.investlife.ui.components.AppBottomSheet
 import tw.com.investlife.ui.components.LoadingStateCard
+import tw.com.investlife.ui.components.OverflowMenu
+import tw.com.investlife.ui.components.OverflowMenuItem
 import tw.com.investlife.ui.components.ProfitLossBadge
 import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
-import java.math.BigDecimal
-import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -125,7 +130,6 @@ fun AccountDetailScreen(
     onUpdateRealizedSort: (RealizedSortOption) -> Unit,
     onUpdateDividendSort: (DividendSortOption) -> Unit,
     onTogglePrivacy: () -> Unit,
-    onTogglePinInventorySummaryBar: () -> Unit,
     onPersistManualOrder: (List<String>) -> Unit,
     onPreviewCashFlow: (CashFlowInputMode, BigDecimal) -> CashFlowPreview,
     onRecordCashFlow: (CashFlowInputMode, BigDecimal, LocalDate, String) -> Unit,
@@ -295,43 +299,6 @@ fun AccountDetailScreen(
                             tint = colors.brandAccent,
                         )
                     }
-                    IconButton(
-                        onClick = {
-                            onResetStatementImport()
-                            showStatementImportSheet = true
-                        },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DocumentScanner,
-                            contentDescription = stringResource(R.string.statement_import_action),
-                            tint = colors.brandAccent,
-                        )
-                    }
-                    IconButton(onClick = onOpenRecurringSchedules) {
-                        Icon(
-                            imageVector = Icons.Rounded.Repeat,
-                            contentDescription = stringResource(R.string.recurring_shortcut_button),
-                            tint = colors.textSecondary,
-                        )
-                    }
-                    IconButton(
-                        onClick = onRefreshQuotes,
-                        enabled = !uiState.isRefreshingQuotes,
-                    ) {
-                        if (uiState.isRefreshingQuotes) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.brandAccent,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = stringResource(R.string.quote_refresh_action),
-                                tint = colors.textSecondary,
-                            )
-                        }
-                    }
                     IconButton(onClick = onTogglePrivacy) {
                         Icon(
                             imageVector = if (uiState.isPrivacyMode) {
@@ -345,6 +312,30 @@ fun AccountDetailScreen(
                             tint = colors.textSecondary,
                         )
                     }
+                    OverflowMenu(
+                        contentDescription = stringResource(R.string.common_more_actions),
+                        items = listOf(
+                            OverflowMenuItem(
+                                label = stringResource(R.string.statement_import_action),
+                                icon = Icons.Rounded.DocumentScanner,
+                                onClick = {
+                                    onResetStatementImport()
+                                    showStatementImportSheet = true
+                                },
+                            ),
+                            OverflowMenuItem(
+                                label = stringResource(R.string.recurring_shortcut_button),
+                                icon = Icons.Rounded.Repeat,
+                                onClick = onOpenRecurringSchedules,
+                            ),
+                            OverflowMenuItem(
+                                label = stringResource(R.string.quote_refresh_action),
+                                icon = Icons.Rounded.Refresh,
+                                enabled = !uiState.isRefreshingQuotes,
+                                onClick = onRefreshQuotes,
+                            ),
+                        ),
+                    )
                 },
             )
         },
@@ -488,7 +479,6 @@ fun AccountDetailScreen(
                     AccountDetailTab.INVENTORY -> AccountInventoryTab(
                         state = uiState.inventoryTab,
                         isPrivacyMode = uiState.isPrivacyMode,
-                        onTogglePinSummaryBar = onTogglePinInventorySummaryBar,
                         onPersistManualOrder = onPersistManualOrder,
                         onEditStockQuote = { editingQuoteTarget = it },
                         isManualSort = uiState.holdingSortField == HoldingSortField.MANUAL,
@@ -847,12 +837,48 @@ private fun SharedFilterToolbar(
                 )
             }
         }
-        items(DateRangeFilter.entries, key = { it.name }) { range ->
-            FilterChip(
-                selected = dateRangeFilter == range,
-                onClick = { onSelectDateRange(range) },
-                label = { Text(stringResource(range.labelRes)) },
-            )
+        item(key = "date_range_chip") {
+            DateRangeChip(selected = dateRangeFilter, onSelect = onSelectDateRange)
+        }
+    }
+}
+
+@Composable
+private fun DateRangeChip(selected: DateRangeFilter, onSelect: (DateRangeFilter) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(
+            selected = selected != DateRangeFilter.ALL,
+            onClick = { expanded = true },
+            label = {
+                Text(
+                    stringResource(
+                        if (selected == DateRangeFilter.ALL) R.string.detail_all_dates else selected.labelRes,
+                    ),
+                )
+            },
+            trailingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.ArrowDropDown,
+                    contentDescription = stringResource(R.string.detail_date_range_desc),
+                )
+            },
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DateRangeFilter.entries.forEach { range ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(range.labelRes)) },
+                    trailingIcon = if (range == selected) {
+                        { Icon(Icons.Rounded.Check, contentDescription = stringResource(R.string.common_selected)) }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelect(range)
+                    },
+                )
+            }
         }
     }
 }
@@ -1087,8 +1113,6 @@ private fun MarginMaintenanceStatusStrip(
     } else {
         stringResource(
             R.string.margin_maintenance_banner_format,
-            model.maintenanceRatioPercent?.formatFinancial(scale = 2)
-                ?: stringResource(R.string.pledge_ratio_placeholder),
             model.callRatioPercent.formatFinancial(),
         )
     }

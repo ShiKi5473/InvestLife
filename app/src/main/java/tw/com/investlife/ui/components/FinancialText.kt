@@ -55,6 +55,10 @@ fun BigDecimal.formatFinancial(
 fun BigDecimal.formatPrice(): String =
     formatFinancial(scale = stripTrailingZeros().scale().coerceIn(0, 2))
 
+/** 股數：加千分位，零股小數有值才顯示。 */
+fun BigDecimal.formatShares(): String =
+    formatFinancial(scale = stripTrailingZeros().scale().coerceAtLeast(0))
+
 /**
  * 強制套用等寬數字 (`fontFeatureSettings = "tnum"`) 的數值顯示元件（BigDecimal 版本）。
  */

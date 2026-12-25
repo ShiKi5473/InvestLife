@@ -173,7 +173,6 @@ fun MainAppShell(
                 onUpdateRealizedSort = viewModel::updateRealizedSort,
                 onUpdateDividendSort = viewModel::updateDividendSort,
                 onTogglePrivacy = viewModel::togglePrivacyMode,
-                onTogglePinInventorySummaryBar = viewModel::togglePinInventorySummaryBar,
                 onPersistManualOrder = viewModel::persistManualHoldingOrder,
                 onPreviewCashFlow = viewModel::previewCashFlow,
                 onRecordCashFlow = viewModel::recordCashFlow,

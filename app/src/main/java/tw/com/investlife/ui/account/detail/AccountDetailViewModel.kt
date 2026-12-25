@@ -1118,13 +1118,6 @@ class AccountDetailViewModel private constructor(
         launchCatching { userPreferencesRepository.togglePrivacyMask() }
     }
 
-    fun togglePinInventorySummaryBar() {
-        launchCatching {
-            val current = uiState.value.inventoryTab.pinSummaryBar
-            userPreferencesRepository.setPinInventorySummaryBar(!current)
-        }
-    }
-
     fun persistManualHoldingOrder(orderedSymbols: List<String>) {
         controlState.value = controlState.value.copy(
             holdingSortField = HoldingSortField.MANUAL,

@@ -14,21 +14,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
 import tw.com.investlife.ui.components.BadgeTone
+import tw.com.investlife.ui.components.InlineLabeledAmount
 import tw.com.investlife.ui.components.LabeledAmount
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
+import tw.com.investlife.ui.components.QuoteStatusText
 import tw.com.investlife.ui.theme.InvestLifeTheme
-import tw.com.investlife.worker.WorkScheduler
-import java.time.Instant
-import java.time.format.DateTimeFormatter
 
 @Composable
 internal fun HomeHeroSummaryCard(
@@ -66,18 +64,10 @@ internal fun HomeHeroSummaryCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = stringResource(R.string.home_invested_capital),
-                        style = InvestLifeTheme.financialTypography.secondaryLabel,
-                        color = colors.textSecondary,
-                    )
-                    PrivacyMaskableText(
-                        amount = summary.totalInvestedCapital,
-                        style = InvestLifeTheme.financialTypography.secondaryLabel,
-                        color = colors.textSecondary,
-                    )
-                }
+                InlineLabeledAmount(
+                    label = stringResource(R.string.home_invested_capital),
+                    amount = summary.totalInvestedCapital,
+                )
                 if (summary.totalLiabilities.signum() > 0) {
                     LiabilityChip(summary, onOpenLiabilities)
                 }
@@ -139,22 +129,4 @@ private fun LiabilityChip(summary: HomeSummaryUiModel, onClick: () -> Unit) {
             )
         }
     }
-}
-
-@Composable
-private fun QuoteStatusText(isRefreshing: Boolean, updatedMillis: Long?, isIntraday: Boolean) {
-    val timeFormatter = remember { DateTimeFormatter.ofPattern("MM/dd HH:mm") }
-    val text = when {
-        isRefreshing -> stringResource(R.string.quote_refreshing)
-        updatedMillis != null -> stringResource(
-            if (isIntraday) R.string.quote_updated_intraday else R.string.quote_updated_closing,
-            Instant.ofEpochMilli(updatedMillis).atZone(WorkScheduler.TAIPEI_ZONE).format(timeFormatter),
-        )
-        else -> return
-    }
-    Text(
-        text = text,
-        style = InvestLifeTheme.financialTypography.secondaryLabel,
-        color = InvestLifeTheme.colors.textMuted,
-    )
 }

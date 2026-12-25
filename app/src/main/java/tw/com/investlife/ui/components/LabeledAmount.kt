@@ -66,6 +66,35 @@ fun LabeledAmount(
     }
 }
 
+/** 標籤與金額排在同一行的次要數字；隱藏金額時仍看得到標籤。 */
+@Composable
+fun InlineLabeledAmount(
+    label: String,
+    amount: BigDecimal,
+    modifier: Modifier = Modifier,
+    isMasked: Boolean = InvestLifeTheme.isPrivacyMode,
+) {
+    val style = InvestLifeTheme.financialTypography.secondaryLabel
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = label,
+            style = style,
+            color = InvestLifeTheme.colors.textSecondary,
+            modifier = Modifier.alignByBaseline(),
+        )
+        PrivacyMaskableText(
+            amount = amount,
+            modifier = Modifier.alignByBaseline(),
+            style = style,
+            color = InvestLifeTheme.colors.textSecondary,
+            isMasked = isMasked,
+        )
+    }
+}
+
 /** 不帶底色的漲跌幅文字，用於數字較多的列表；需要強調時改用 [ProfitLossBadge]。 */
 @Composable
 fun TrendPercentText(

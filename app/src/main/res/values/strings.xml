@@ -74,7 +74,6 @@
     <string name="pledge_funds_source_tap_hint">點擊前往質押借款分頁管理</string>
     <string name="pledge_maturity_alerts_count">即將到期 / 預警</string>
     <string name="home_outstanding_liabilities">未償借款</string>
-    <string name="inventory_pledged_badge">已質押 %s 股</string>
     <string name="sell_pledged_cap_notice">已質押 %s 股不可賣出</string>
     <string name="pledge_leverage_summary">自有本金 %1$s · 質押 %2$s · 融資 %3$s</string>
     <string name="pledge_own_capital">自有本金</string>
@@ -103,6 +102,12 @@
     <string name="common_hide_amount">隱藏金額</string>
     <string name="common_amount_hidden">金額已隱藏</string>
     <string name="common_hidden">已隱藏</string>
+    <string name="common_more_actions">更多操作</string>
+    <string name="common_selected">已選取</string>
+    <string name="common_expanded">已展開</string>
+    <string name="common_collapsed">已收合</string>
+    <string name="common_show_less">收合</string>
+    <string name="common_show_all_format">顯示全部 %d 筆</string>
 
     <!-- 帳戶明細頁與篩選／排序 Enum (L7) -->
     <string name="tab_funds">帳戶資金</string>
@@ -117,7 +122,7 @@
     <string name="filter_one_year">近一年</string>
     <string name="sort_dir_desc">由大到小</string>
     <string name="sort_dir_asc">由小到大</string>
-    <string name="sort_holding_manual">手動排序（長按拖曳）</string>
+    <string name="sort_holding_manual">手動排序</string>
     <string name="sort_holding_symbol">股票代號</string>
     <string name="sort_holding_name">股票名稱</string>
     <string name="sort_holding_price">即時股價</string>
@@ -147,7 +152,9 @@
 
     <string name="detail_default_title">帳戶明細</string>
     <string name="detail_stock_multi_selected">個股 (%d)</string>
-    <string name="detail_stock_multi">多選個股</string>
+    <string name="detail_stock_multi">個股</string>
+    <string name="detail_all_dates">全部期間</string>
+    <string name="detail_date_range_desc">選擇期間</string>
     <string name="detail_search_sheet_title">股票多選搜尋</string>
     <string name="detail_clear_all">清除全選</string>
     <string name="detail_search_hint">搜尋代號或名稱</string>
@@ -409,9 +416,7 @@
     <string name="inventory_action_cover">回補</string>
     <string name="inventory_action_dividend">股利</string>
     <string name="inventory_action_quote">報價</string>
-    <string name="inventory_lots_header">持有批次明細 (%d 筆)</string>
-    <string name="inventory_expand_lots">展開批次與操作</string>
-    <string name="inventory_collapse_lots">收合批次與操作</string>
+    <string name="inventory_lots_header">持有批次（%d 筆）</string>
     <string name="inventory_manual_sort_disabled_by_filter">篩選啟用中，已暫停手動拖曳排序</string>
     <string name="realized_initial_symbol_unavailable">%1$s 目前無符合「%2$s」的可沖銷批次，請切換交易類型或選擇其他標的。</string>
 
@@ -740,24 +745,21 @@
     <string name="inventory_empty_title">尚無持有庫存</string>
     <string name="inventory_empty_desc">點擊右下角「+ 新增買進」記錄買進、融資買進、融券賣出或當沖交易。</string>
     <string name="inventory_short_section_header">融券／先賣部位</string>
-    <string name="inventory_summary_card_title">庫存損益摘要</string>
-    <string name="inventory_unpin_summary_desc">取消固定摘要條</string>
-    <string name="inventory_pin_summary_desc">固定摘要條</string>
+    <string name="inventory_summary_card_title">庫存市值</string>
     <string name="inventory_today_pnl_label">今日損益</string>
-    <string name="inventory_cumulative_pnl_label">累積損益</string>
-    <string name="inventory_mv_cost_label">市值／成本</string>
-    <string name="inventory_drag_handle_desc">長按拖曳排序</string>
-    <string name="inventory_current_price_prefix">"現價 "</string>
-    <string name="inventory_short_liability_badge">空單負債</string>
-    <string name="inventory_yield_badge_format">殖利率 %s%%</string>
-    <string name="inventory_edit_quote_desc">更新即時報價</string>
-    <string name="inventory_shares_avg_cost_label">股數／均價</string>
-    <string name="inventory_avg_cost_prefix">"均價 "</string>
-    <string name="inventory_short_liability_mv_label">空單負債市值</string>
-    <string name="inventory_holding_mv_label">持有市值</string>
-    <string name="inventory_cost_prefix">"成本 "</string>
+    <string name="inventory_drag_hint">長按持股可拖曳排序</string>
+    <string name="inventory_move_up">上移</string>
+    <string name="inventory_move_down">下移</string>
+    <string name="inventory_cost_label">成本</string>
+    <string name="inventory_mv_label">市值</string>
+    <string name="inventory_short_mv_label">負債市值</string>
+    <string name="inventory_yield_label">殖利率</string>
+    <string name="inventory_pledged_label">部分股數已質押</string>
+    <string name="inventory_pledged_shares_label">已質押股數</string>
+    <string name="inventory_current_price_format">現價 %s</string>
+    <string name="inventory_holding_line_format">%1$s 股 · 均價 %2$s</string>
     <string name="inventory_unrealized_pnl_label">未實現損益</string>
-    <string name="inventory_lot_line_format">%1$s 股 · 成本 %2$s</string>
+    <string name="inventory_lot_line_format">%1$s · %2$s 股 @ %3$s</string>
     <string name="inventory_buy_type_cash_short">現買</string>
     <string name="inventory_buy_type_margin_short">資買</string>
     <string name="inventory_buy_type_short_sell">券賣</string>
@@ -1094,7 +1096,7 @@
     <!-- P8-6c：融資整戶維持率與統合壓力測試矩陣 -->
     <string name="health_thresholds_margin_maintenance">融資融券整戶維持率（%，越小越危險）</string>
     <string name="margin_maintenance_card_title">融資融券整戶維持率</string>
-    <string name="margin_maintenance_banner_format">整戶維持率 %1$s%% · 追繳線 %2$s%%</string>
+    <string name="margin_maintenance_banner_format">整戶維持率 · 追繳線 %1$s%%</string>
     <string name="margin_maintenance_banner_missing_quote_format">整戶維持率無法計算 · 缺報價：%1$s</string>
     <string name="margin_maintenance_thresholds_format">警戒線 %1$s%% · 追繳線 %2$s%%</string>
     <string name="margin_maintenance_collateral_mv">融資擔保市值</string>
