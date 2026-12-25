@@ -21,10 +21,10 @@
 Android 只允許用同一把金鑰簽章的 APK 覆蓋安裝。**金鑰遺失或更換後，已安裝的 App 就無法再更新**，只能移除重裝，
 因此請把金鑰檔與密碼備份在電腦以外的地方，並且不要放進版本庫（這個 repo 是公開的）。
 
-1. 產生金鑰（密碼會在執行時詢問；檔案放在專案資料夾以外）：
+1. 產生金鑰（使用 Android Studio 內附的 keytool；密碼會在執行時詢問，檔案放在專案資料夾以外）：
 
    ```powershell
-   & "$env:JAVA_HOME\bin\keytool.exe" -genkeypair -v -keystore "$HOME\investlife-release.jks" -alias investlife `
+   & "$env:ProgramFiles\Android\Android Studio\jbr\bin\keytool.exe" -genkeypair -v -keystore "$HOME\investlife-release.jks" -alias investlife `
      -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=InvestLife"
    ```
 
