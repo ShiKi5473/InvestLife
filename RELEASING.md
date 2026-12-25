@@ -34,14 +34,13 @@ Android 只允許用同一把金鑰簽章的 APK 覆蓋安裝。**金鑰遺失�
    [Convert]::ToBase64String([IO.File]::ReadAllBytes("$HOME\investlife-release.jks")) | Set-Clipboard
    ```
 
-3. 在 GitHub repo 的 Settings → Secrets and variables → Actions 新增四個 secrets：
+3. 在 GitHub repo 的 Settings → Secrets and variables → Actions 新增三個 secrets：
 
    | 名稱 | 內容 |
    |---|---|
    | `RELEASE_KEYSTORE_BASE64` | 上一步複製的內容 |
    | `RELEASE_KEYSTORE_PASSWORD` | 產生金鑰時輸入的密碼 |
    | `RELEASE_KEY_ALIAS` | `investlife` |
-   | `RELEASE_KEY_PASSWORD` | 與 `RELEASE_KEYSTORE_PASSWORD` 相同 |
 
 ## 從 Android Studio 安裝的版本換成 GitHub 版本
 
