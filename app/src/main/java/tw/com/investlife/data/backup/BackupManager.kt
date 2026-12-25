@@ -95,9 +95,19 @@ class BackupManager @Inject constructor(
             }
         }
 
+    /** 匯出後立即以還原時的規則檢查，避免要還原時才發現備份不能用 */
+    suspend fun exportVerifiedBackup(now: LocalDateTime = LocalDateTime.now()): BackupExport {
+        val json = exportBackupJson(now)
+        return BackupExport(
+            json = json,
+            verificationError = validateBackupJson(json).exceptionOrNull()?.let { it.message ?: it.toString() },
+        )
+    }
+
     fun validateBackupJson(rawJson: String): Result<ValidatedBackup> = runCatching {
         require(rawJson.isNotBlank()) { "備份檔案內容為空" }
-        val payload = backupJson.decodeFromString<BackupPayload>(rawJson)
+        val rawPayload = backupJson.decodeFromString<BackupPayload>(rawJson)
+        val payload = rawPayload.repairDeletedOwnerReferences()
 
         require(payload.schemaVersion in 1..CURRENT_BACKUP_SCHEMA_VERSION) {
             "不支援的備份 Schema 版本 (${payload.schemaVersion})，目前僅支援 v1..v$CURRENT_BACKUP_SCHEMA_VERSION"
@@ -335,6 +345,7 @@ class BackupManager @Inject constructor(
             transactionCount = payload.transactions.size,
             dividendCount = payload.dividends.size,
             payload = payload,
+            droppedScheduleCount = rawPayload.recurringSchedules.size - payload.recurringSchedules.size,
         )
     }
 

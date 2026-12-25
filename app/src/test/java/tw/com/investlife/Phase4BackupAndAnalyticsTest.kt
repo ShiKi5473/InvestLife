@@ -11,6 +11,7 @@ import tw.com.investlife.ui.analytics.charts.formatAnalyticsBottomLabel
 import tw.com.investlife.ui.analytics.charts.formatAnalyticsMarkerLabel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tw.com.investlife.data.backup.BackupManager
@@ -614,18 +615,25 @@ class Phase4BackupAndAnalyticsTest {
         assertEquals(false, restoredPrefs.diagnosticThresholds.negativeCarryEnabled)
         assertEquals(0, BigDecimal("-1.5").compareTo(restoredPrefs.diagnosticThresholds.negativeCarryTolerancePercent))
 
-        // 驗證非法資料阻擋：負數金額、fromPeriod < 1、第一段 != 1、未指定帳戶卻 ACCOUNT_CASH
+        // 驗證非法資料阻擋：負數金額、fromPeriod < 1、第一段 != 1
         assertTrue(manager.validateBackupJson(json.replace("\"interest\": \"1250\"", "\"interest\": \"-1\"")).isFailure)
         assertTrue(manager.validateBackupJson(json.replace("\"fromPeriod\": 1,", "\"fromPeriod\": 2,")).isFailure)
         assertTrue(manager.validateBackupJson(json.replace("\"fromPeriod\": 13,", "\"fromPeriod\": 0,")).isFailure)
-        assertTrue(manager.validateBackupJson(json.replace("\"depositAccountId\": 1", "\"depositAccountId\": null")).isFailure)
+        // 撥入帳戶已刪除的舊備份：帳戶扣款的還款改列外部資金後可還原
+        val withoutAccount = manager.validateBackupJson(json.replace("\"depositAccountId\": 1", "\"depositAccountId\": null"))
+            .getOrThrow()
+        assertEquals(
+            listOf(CreditLoanFundSource.EXTERNAL_FUNDS),
+            withoutAccount.payload.creditLoanPayments.map { it.fundSource },
+        )
     }
 
-    @Test
-    fun recurringBackup_roundTripsAndRejectsInvalidPayloads() = runTest {
-        val accountDao = FakeAccountDao()
-        val creditLoanDao = FakeCreditLoanDao()
-        val recurringDao = FakeRecurringScheduleDao()
+    /** 帳戶 1、撥入該帳戶的信貸 20、以帳戶 1 買進的定期定額 1（含一筆執行紀錄）、信貸 20 的帳戶扣款排程 2 */
+    private suspend fun seededRecurringBackup(
+        accountDao: AccountDao,
+        creditLoanDao: CreditLoanDao,
+        recurringDao: RecurringScheduleDao,
+    ): BackupManager {
         val manager = BackupManager(
             transactionRunner = object : DatabaseTransactionRunner {
                 override suspend fun <T> invoke(block: suspend () -> T): T = block()
@@ -707,6 +715,15 @@ class Phase4BackupAndAnalyticsTest {
                 ),
             ),
         )
+        return manager
+    }
+
+    @Test
+    fun recurringBackup_roundTripsAndRejectsInvalidPayloads() = runTest {
+        val accountDao = FakeAccountDao()
+        val creditLoanDao = FakeCreditLoanDao()
+        val recurringDao = FakeRecurringScheduleDao()
+        val manager = seededRecurringBackup(accountDao, creditLoanDao, recurringDao)
 
         val json = manager.exportBackupJson(LocalDateTime.of(2026, 4, 1, 9, 0))
         val validated = manager.validateBackupJson(json).getOrThrow()
@@ -724,6 +741,64 @@ class Phase4BackupAndAnalyticsTest {
         assertTrue(manager.validateBackupJson(json.replace("\"amount\": \"5000\"", "\"amount\": \"0\"")).isFailure)
         assertTrue(manager.validateBackupJson(json.replace("\"daysSpec\": \"5\"", "\"daysSpec\": \"\"")).isFailure)
         assertTrue(manager.validateBackupJson(json.replace("\"scheduleId\": 1", "\"scheduleId\": 999")).isFailure)
+    }
+
+    @Test
+    fun backup_afterCreditLoanDeletedByOlderVersion_dropsOrphanScheduleAndRestores() = runTest {
+        val accountDao = FakeAccountDao()
+        val creditLoanDao = FakeCreditLoanDao()
+        val recurringDao = FakeRecurringScheduleDao()
+        val manager = seededRecurringBackup(accountDao, creditLoanDao, recurringDao)
+        // 舊版只刪信貸主檔（利率由外鍵連帶刪除），還款排程會殘留
+        creditLoanDao.deleteLoanById(20L)
+        creditLoanDao.deleteAllRateTiers()
+
+        val export = manager.exportVerifiedBackup(LocalDateTime.of(2026, 4, 1, 9, 0))
+        assertNull(export.verificationError)
+        val validated = manager.validateBackupJson(export.json).getOrThrow()
+        assertEquals(1, validated.droppedScheduleCount)
+
+        manager.wipeAllAccountData()
+        manager.restoreValidatedBackup(validated)
+        assertEquals(listOf(1L), recurringDao.getAllSchedules().map { it.id })
+        assertEquals(1, recurringDao.getAllOccurrences().size)
+    }
+
+    @Test
+    fun backup_afterAccountDeletedByOlderVersion_dropsDcaAndKeepsLoanWithExternalFunds() = runTest {
+        val accountDao = FakeAccountDao()
+        val creditLoanDao = FakeCreditLoanDao()
+        val recurringDao = FakeRecurringScheduleDao()
+        val manager = seededRecurringBackup(accountDao, creditLoanDao, recurringDao)
+        // 舊版刪除帳戶：信貸的撥入帳戶由外鍵設為 null，排程不受影響
+        accountDao.deleteById(1L)
+        val loan = creditLoanDao.getAllLoans().single()
+        creditLoanDao.deleteAllLoans()
+        creditLoanDao.insertAllLoans(listOf(loan.copy(depositAccountId = null)))
+
+        val export = manager.exportVerifiedBackup(LocalDateTime.of(2026, 4, 1, 9, 0))
+        assertNull(export.verificationError)
+        val validated = manager.validateBackupJson(export.json).getOrThrow()
+        assertEquals(1, validated.droppedScheduleCount)
+
+        manager.wipeAllAccountData()
+        manager.restoreValidatedBackup(validated)
+        val restored = recurringDao.getAllSchedules().single()
+        assertEquals(2L, restored.id)
+        assertEquals(CreditLoanFundSource.EXTERNAL_FUNDS, restored.fundSource)
+        assertTrue(recurringDao.getAllOccurrences().isEmpty())
+    }
+
+    @Test
+    fun exportVerifiedBackup_reportsReasonWhenBackupCannotBeRestored() = runTest {
+        val creditLoanDao = FakeCreditLoanDao()
+        val manager = seededRecurringBackup(FakeAccountDao(), creditLoanDao, FakeRecurringScheduleDao())
+        // 信貸缺少利率設定：匯出仍產生檔案，但須告知無法還原
+        creditLoanDao.deleteAllRateTiers()
+
+        val export = manager.exportVerifiedBackup(LocalDateTime.of(2026, 4, 1, 9, 0))
+        assertTrue(export.json.isNotBlank())
+        assertFalse(export.verificationError.isNullOrBlank())
     }
 }
 

@@ -42,6 +42,14 @@ object BiometricLockPolicy {
         else -> LockAvailability.TemporarilyUnavailable
     }
 
+    /** App 離開前景滿 [timeoutMillis] 後回來需重新驗證 */
+    fun hasBackgroundTimeoutElapsed(
+        backgroundedAtElapsedMillis: Long?,
+        nowElapsedMillis: Long,
+        timeoutMillis: Long,
+    ): Boolean = backgroundedAtElapsedMillis != null &&
+        nowElapsedMillis - backgroundedAtElapsedMillis >= timeoutMillis
+
     fun resolveGateState(
         biometricLockEnabled: Boolean,
         canAuthenticateStatus: Int,

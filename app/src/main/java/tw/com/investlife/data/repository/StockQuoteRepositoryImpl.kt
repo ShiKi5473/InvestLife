@@ -7,6 +7,7 @@ import tw.com.investlife.data.mapper.toDomain
 import tw.com.investlife.data.mapper.toEntity
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.repository.StockQuoteRepository
+import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -20,6 +21,12 @@ class StockQuoteRepositoryImpl @Inject constructor(
     override suspend fun count(): Int = dao.count()
 
     override suspend fun maxUpdatedAt(): Long? = dao.maxUpdatedAt()
+
+    override suspend fun getMarketsUpdatedForClose(
+        tradingDate: LocalDate,
+        releasedAtEpochMillis: Long,
+        minQuoteCount: Int,
+    ): Set<String> = dao.getMarketsUpdatedForClose(tradingDate, releasedAtEpochMillis, minQuoteCount).toSet()
 
     override suspend fun getBySymbols(symbols: Collection<String>): List<StockQuote> {
         val normalized = symbols.map { it.trim().uppercase() }.filter { it.isNotEmpty() }.distinct()

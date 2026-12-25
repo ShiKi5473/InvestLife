@@ -275,6 +275,7 @@ fun StockQuoteCacheEntity.toDomain(): StockQuote = StockQuote(
     changePercent = changePercent,
     dividendYieldPercent = dividendYieldPercent,
     updatedAtEpochMillis = updatedAtEpochMillis,
+    quoteDate = quoteDate,
 )
 
 fun StockQuote.toEntity(): StockQuoteCacheEntity = StockQuoteCacheEntity(
@@ -287,6 +288,7 @@ fun StockQuote.toEntity(): StockQuoteCacheEntity = StockQuoteCacheEntity(
     changePercent = changePercent,
     dividendYieldPercent = dividendYieldPercent,
     updatedAtEpochMillis = updatedAtEpochMillis,
+    quoteDate = quoteDate,
 )
 
 fun PledgeLoanEntity.toDomain(): PledgeLoan = PledgeLoan(

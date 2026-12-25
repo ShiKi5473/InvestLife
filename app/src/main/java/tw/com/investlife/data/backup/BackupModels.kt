@@ -272,7 +272,53 @@ data class ValidatedBackup(
     val transactionCount: Int,
     val dividendCount: Int,
     val payload: BackupPayload,
+    /** 對應帳戶或信貸已不存在、還原時略過的定期排程數 */
+    val droppedScheduleCount: Int = 0,
 )
+
+/** @property verificationError 匯出內容未通過還原檢查的原因；null 表示可還原 */
+data class BackupExport(
+    val json: String,
+    val verificationError: String?,
+)
+
+/**
+ * 舊版刪除帳戶或信貸時不會清理定期排程，也不會調整「帳戶扣款」的還款，匯出的備份因此無法還原。
+ * 只修正這類已知狀態；其他不合法的內容仍由 [BackupManager.validateBackupJson] 拒絕。
+ */
+internal fun BackupPayload.repairDeletedOwnerReferences(): BackupPayload {
+    val accountIds = accounts.map { it.id }.toSet()
+    val loanIds = creditLoans.map { it.id }.toSet()
+    val loanIdsWithoutAccount = creditLoans.filter { it.depositAccountId == null }.map { it.id }.toSet()
+
+    val (keptSchedules, droppedSchedules) = recurringSchedules.partition { schedule ->
+        when (schedule.scheduleType) {
+            RecurringScheduleType.STOCK_DCA -> schedule.targetId in accountIds
+            RecurringScheduleType.CREDIT_LOAN_REPAYMENT -> schedule.targetId in loanIds
+        }
+    }
+    val droppedScheduleIds = droppedSchedules.map { it.id }.toSet()
+
+    return copy(
+        creditLoanPayments = creditLoanPayments.map { payment ->
+            if (payment.loanId in loanIdsWithoutAccount) {
+                payment.copy(fundSource = CreditLoanFundSource.EXTERNAL_FUNDS)
+            } else {
+                payment
+            }
+        },
+        recurringSchedules = keptSchedules.map { schedule ->
+            if (schedule.scheduleType == RecurringScheduleType.CREDIT_LOAN_REPAYMENT &&
+                schedule.targetId in loanIdsWithoutAccount
+            ) {
+                schedule.copy(fundSource = CreditLoanFundSource.EXTERNAL_FUNDS)
+            } else {
+                schedule
+            }
+        },
+        recurringOccurrences = recurringOccurrences.filter { it.scheduleId !in droppedScheduleIds },
+    )
+}
 
 fun AccountEntity.toBackupDto() = AccountBackupDto(
     id, name, note, initialCapital, initialDate, feeDiscount,

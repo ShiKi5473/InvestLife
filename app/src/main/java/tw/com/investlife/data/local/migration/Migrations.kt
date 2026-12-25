@@ -147,4 +147,31 @@ object Migrations {
             )
         }
     }
+
+    /**
+     * v9：
+     * - `stock_quote_cache` 新增行情日期，區分「價格屬於哪個交易日」與「何時寫入」。
+     * - 清除舊版刪除帳戶／信貸後殘留的定期排程，並將已無撥入帳戶的「帳戶扣款」改列外部資金，
+     *   避免匯出的備份無法還原。遷移期間外鍵未啟用，因此執行紀錄需自行刪除。
+     */
+    val MIGRATION_8_9 = object : Migration(8, 9) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `stock_quote_cache` ADD COLUMN `quoteDate` INTEGER")
+            db.execSQL(
+                "DELETE FROM `recurring_schedules` WHERE `scheduleType` = 'STOCK_DCA' AND `targetId` NOT IN (SELECT `id` FROM `accounts`)",
+            )
+            db.execSQL(
+                "DELETE FROM `recurring_schedules` WHERE `scheduleType` = 'CREDIT_LOAN_REPAYMENT' AND `targetId` NOT IN (SELECT `id` FROM `credit_loans`)",
+            )
+            db.execSQL(
+                "DELETE FROM `recurring_occurrences` WHERE `scheduleId` NOT IN (SELECT `id` FROM `recurring_schedules`)",
+            )
+            db.execSQL(
+                "UPDATE `recurring_schedules` SET `fundSource` = 'EXTERNAL_FUNDS' WHERE `scheduleType` = 'CREDIT_LOAN_REPAYMENT' AND `fundSource` = 'ACCOUNT_CASH' AND `targetId` IN (SELECT `id` FROM `credit_loans` WHERE `depositAccountId` IS NULL)",
+            )
+            db.execSQL(
+                "UPDATE `credit_loan_payments` SET `fundSource` = 'EXTERNAL_FUNDS' WHERE `fundSource` = 'ACCOUNT_CASH' AND `loanId` IN (SELECT `id` FROM `credit_loans` WHERE `depositAccountId` IS NULL)",
+            )
+        }
+    }
 }

@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
@@ -31,7 +32,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -40,6 +43,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -48,6 +53,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.rememberLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import dagger.hilt.android.AndroidEntryPoint
@@ -61,6 +67,7 @@ import tw.com.investlife.security.BiometricLockManager
 import tw.com.investlife.security.BiometricLockPolicy
 import tw.com.investlife.security.LockAvailability
 import tw.com.investlife.security.LockGateState
+import tw.com.investlife.security.SecondaryWindowHider
 import tw.com.investlife.ui.components.BrandLogoBadge
 import tw.com.investlife.ui.main.MainAppShell
 import tw.com.investlife.ui.main.MainViewModel
@@ -81,8 +88,13 @@ class MainActivity : FragmentActivity() {
     lateinit var userPreferencesRepository: UserPreferencesRepository
 
     private lateinit var biometricLockManager: BiometricLockManager
+    private val secondaryWindowHider = SecondaryWindowHider()
 
     private var isLocked by mutableStateOf(true)
+
+    /** 本次 Activity 是否曾解鎖。解鎖過才建立主畫面，之後重新上鎖只遮蔽、不移除，以保留填寫中的內容 */
+    private var hasUnlockedOnce by mutableStateOf(false)
+    private var isBiometricLockEnabled = false
     private var isAuthStateResolved by mutableStateOf(false)
     private var lockGateState by mutableStateOf<LockGateState>(LockGateState.ReadyToAuthenticate)
     private var lockError by mutableStateOf<String?>(null)
@@ -103,6 +115,10 @@ class MainActivity : FragmentActivity() {
             hasPerformedInitialAuth = savedInstanceState.getBoolean(KEY_HAS_PERFORMED_INITIAL_AUTH, false)
         }
 
+        lifecycleScope.launch {
+            userPreferencesRepository.preferencesFlow.collect { isBiometricLockEnabled = it.biometricLockEnabled }
+        }
+
         // fail-closed：於非同步讀取偏好設定完成前維持鎖定狀態，避免啟動或重建時閃現帳務內容
         lifecycleScope.launch {
             val prefs = userPreferencesRepository.preferencesFlow.first()
@@ -113,27 +129,25 @@ class MainActivity : FragmentActivity() {
             lockGateState = resolvedGate
             when (resolvedGate) {
                 LockGateState.Unlocked -> {
-                    isLocked = false
-                    lockError = null
+                    markUnlocked()
                     hasPerformedInitialAuth = true
                     isAuthStateResolved = true
                 }
                 LockGateState.ReadyToAuthenticate -> {
                     if (savedInstanceState == null || isLocked) {
-                        isLocked = true
+                        markLocked()
                         hasPerformedInitialAuth = true
                         isAuthStateResolved = true
                         requestUnlock()
                     } else {
-                        isLocked = false
+                        markUnlocked()
                         isAuthStateResolved = true
                     }
                 }
                 LockGateState.NeedsEnrollment,
                 LockGateState.TemporarilyUnavailable,
                 LockGateState.Unsupported -> {
-                    isLocked = true
-                    lockError = gateErrorMessage(resolvedGate)
+                    markLocked(gateErrorMessage(resolvedGate))
                     hasPerformedInitialAuth = true
                     isAuthStateResolved = true
                 }
@@ -164,40 +178,65 @@ class MainActivity : FragmentActivity() {
                 darkTheme = isDarkTheme,
                 isPrivacyMode = uiState.isPrivacyMode,
             ) {
-                if (!isAuthStateResolved || isLocked) {
+                val isGateVisible = !isAuthStateResolved || isLocked
+                if (hasUnlockedOnce) {
+                    // 上鎖期間主畫面停在 CREATED：停止收集資料、自動刷新與返回鍵處理
+                    val shellLifecycleOwner = rememberLifecycleOwner(
+                        maxLifecycle = if (isGateVisible) Lifecycle.State.CREATED else Lifecycle.State.RESUMED,
+                    )
+                    CompositionLocalProvider(LocalLifecycleOwner provides shellLifecycleOwner) {
+                        LaunchedEffect(shellLifecycleOwner, uiState.autoRefreshQuotesEnabled) {
+                            if (!uiState.autoRefreshQuotesEnabled) return@LaunchedEffect
+                            shellLifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                                viewModel.refreshQuotesSmartly()
+                                while (isActive) {
+                                    delay(60_000L)
+                                    viewModel.refreshQuotesSmartly()
+                                }
+                            }
+                        }
+                        val showRecentsCover = isInRecentsOrPaused && uiState.preventRecentsScreenshot
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .blur(if (showRecentsCover) 24.dp else 0.dp)
+                                    .placedWhen(!isGateVisible),
+                            ) {
+                                MainAppShell()
+                            }
+                            if (showRecentsCover) {
+                                RecentsPrivacyOverlay(
+                                    isDark = isDarkTheme,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (isGateVisible) {
+                    val focusManager = LocalFocusManager.current
+                    LaunchedEffect(Unit) {
+                        // 主畫面的輸入框若保有焦點，鍵盤輸入仍會寫入
+                        focusManager.clearFocus(force = true)
+                    }
+                    // 上鎖後主畫面仍可能開出新的對話框（例如選完備份檔返回後的還原確認），一出現就隱藏
+                    // 解鎖與移除此區塊之間仍可能執行到這裡，須再確認 isLocked，否則剛恢復的視窗會一直隱藏
+                    SideEffect { if (isLocked) secondaryWindowHider.hide() }
+                    LaunchedEffect(Unit) {
+                        repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            while (isActive) {
+                                delay(LOCKED_WINDOW_CHECK_INTERVAL_MS)
+                                if (isLocked) secondaryWindowHider.hide()
+                            }
+                        }
+                    }
+                    BackHandler { moveTaskToBack(true) }
                     BiometricGateOverlay(
                         gateState = lockGateState,
                         errorMessage = lockError,
                         onUnlockClick = { if (isAuthStateResolved) recheckAndUnlock() },
                         onOpenEnrollClick = { openBiometricEnrollment() },
                     )
-                } else {
-                    val lifecycleOwner = LocalLifecycleOwner.current
-                    LaunchedEffect(lifecycleOwner, uiState.autoRefreshQuotesEnabled) {
-                        if (!uiState.autoRefreshQuotesEnabled) return@LaunchedEffect
-                        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                            viewModel.refreshQuotesSmartly()
-                            while (isActive) {
-                                delay(60_000L)
-                                viewModel.refreshQuotesSmartly()
-                            }
-                        }
-                    }
-                    val showRecentsCover = isInRecentsOrPaused && uiState.preventRecentsScreenshot
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .blur(if (showRecentsCover) 24.dp else 0.dp),
-                        ) {
-                            MainAppShell()
-                        }
-                        if (showRecentsCover) {
-                            RecentsPrivacyOverlay(
-                                isDark = isDarkTheme,
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -223,6 +262,12 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onDestroy() {
+        // 同一程序可能還有另一個 MainActivity，不能讓它的視窗一直隱藏
+        secondaryWindowHider.restore()
+        super.onDestroy()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(KEY_IS_LOCKED, isLocked)
@@ -232,8 +277,16 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
-        val backgroundAt = backgroundedAtElapsedMillis
+        val timedOut = BiometricLockPolicy.hasBackgroundTimeoutElapsed(
+            backgroundedAtElapsedMillis = backgroundedAtElapsedMillis,
+            nowElapsedMillis = SystemClock.elapsedRealtime(),
+            timeoutMillis = BACKGROUND_RELOCK_TIMEOUT_MS,
+        )
         backgroundedAtElapsedMillis = null
+        // 必須在第一個畫面繪出前上鎖；等下方非同步讀完設定才上鎖會先閃過帳務內容。設定尚未讀到時視為需上鎖
+        if (timedOut && (isBiometricLockEnabled || !isAuthStateResolved)) {
+            markLocked()
+        }
 
         lifecycleScope.launch {
             val prefs = userPreferencesRepository.preferencesFlow.first()
@@ -244,29 +297,37 @@ class MainActivity : FragmentActivity() {
             lockGateState = resolvedGate
             when (resolvedGate) {
                 LockGateState.Unlocked -> {
-                    isLocked = false
-                    lockError = null
+                    markUnlocked()
                     isAuthStateResolved = true
                 }
                 LockGateState.ReadyToAuthenticate -> {
                     isAuthStateResolved = true
-                    val timedOut = backgroundAt != null &&
-                        (SystemClock.elapsedRealtime() - backgroundAt) >= BACKGROUND_RELOCK_TIMEOUT_MS
                     if (timedOut || isLocked) {
-                        isLocked = true
-                        lockError = null
+                        markLocked()
                         requestUnlock()
                     }
                 }
                 LockGateState.NeedsEnrollment,
                 LockGateState.TemporarilyUnavailable,
                 LockGateState.Unsupported -> {
-                    isLocked = true
-                    lockError = gateErrorMessage(resolvedGate)
+                    markLocked(gateErrorMessage(resolvedGate))
                     isAuthStateResolved = true
                 }
             }
         }
+    }
+
+    private fun markLocked(error: String? = null) {
+        isLocked = true
+        lockError = error
+        secondaryWindowHider.hide()
+    }
+
+    private fun markUnlocked() {
+        isLocked = false
+        lockError = null
+        hasUnlockedOnce = true
+        secondaryWindowHider.restore()
     }
 
     private fun recheckAndUnlock() {
@@ -278,10 +339,7 @@ class MainActivity : FragmentActivity() {
             )
             lockGateState = resolvedGate
             when (resolvedGate) {
-                LockGateState.Unlocked -> {
-                    isLocked = false
-                    lockError = null
-                }
+                LockGateState.Unlocked -> markUnlocked()
                 LockGateState.ReadyToAuthenticate -> {
                     lockError = null
                     requestUnlock()
@@ -289,8 +347,7 @@ class MainActivity : FragmentActivity() {
                 LockGateState.NeedsEnrollment,
                 LockGateState.TemporarilyUnavailable,
                 LockGateState.Unsupported -> {
-                    isLocked = true
-                    lockError = gateErrorMessage(resolvedGate)
+                    markLocked(gateErrorMessage(resolvedGate))
                 }
             }
         }
@@ -315,10 +372,7 @@ class MainActivity : FragmentActivity() {
 
     private fun requestUnlock() {
         val availability = biometricLockManager.authenticate(
-            onSuccess = {
-                isLocked = false
-                lockError = null
-            },
+            onSuccess = { markUnlocked() },
             onError = { message ->
                 lockError = message
             },
@@ -332,16 +386,24 @@ class MainActivity : FragmentActivity() {
                 canAuthenticateStatus = biometricLockManager.canAuthenticateStatus(),
             )
             lockGateState = fallbackGate
-            isLocked = true
-            lockError = gateErrorMessage(fallbackGate)
+            markLocked(gateErrorMessage(fallbackGate))
         }
     }
 
     companion object {
         private const val BACKGROUND_RELOCK_TIMEOUT_MS = 30_000L
+        private const val LOCKED_WINDOW_CHECK_INTERVAL_MS = 100L
         private const val KEY_IS_LOCKED = "key_is_locked"
         private const val KEY_BACKGROUNDED_AT_ELAPSED = "key_backgrounded_at_elapsed"
         private const val KEY_HAS_PERFORMED_INITIAL_AUTH = "key_has_performed_initial_auth"
+    }
+}
+
+/** 不放置時不會繪製、不接收觸控也不提供無障礙內容，但仍保留在 composition 內 */
+private fun Modifier.placedWhen(isPlaced: Boolean): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    layout(placeable.width, placeable.height) {
+        if (isPlaced) placeable.place(0, 0)
     }
 }
 

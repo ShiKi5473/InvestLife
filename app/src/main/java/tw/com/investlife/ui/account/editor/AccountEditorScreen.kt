@@ -55,6 +55,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.withResumed
 import tw.com.investlife.R
 import tw.com.investlife.ui.components.ErrorStateCard
 import tw.com.investlife.ui.components.FeeDiscountField
@@ -90,9 +92,11 @@ fun AccountEditorScreen(
     onClearError: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(uiState.isSaved) {
         if (uiState.isSaved) {
-            onNavigateBack()
+            // 不在 RESUMED 時導覽會被忽略，等解鎖後再返回
+            lifecycleOwner.lifecycle.withResumed { onNavigateBack() }
         }
     }
 

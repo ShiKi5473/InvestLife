@@ -5,6 +5,7 @@ import androidx.room.Query
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 import tw.com.investlife.data.local.entity.StockQuoteCacheEntity
+import java.time.LocalDate
 
 data class SymbolMarketRow(
     val symbol: String,
@@ -21,6 +22,15 @@ interface StockQuoteCacheDao {
 
     @Query("SELECT MAX(updatedAtEpochMillis) FROM stock_quote_cache")
     suspend fun maxUpdatedAt(): Long?
+
+    @Query(
+        "SELECT market FROM stock_quote_cache WHERE quoteDate >= :tradingDate AND updatedAtEpochMillis >= :releasedAtEpochMillis GROUP BY market HAVING COUNT(*) >= :minQuoteCount",
+    )
+    suspend fun getMarketsUpdatedForClose(
+        tradingDate: LocalDate,
+        releasedAtEpochMillis: Long,
+        minQuoteCount: Int,
+    ): List<String>
 
     @Query("SELECT * FROM stock_quote_cache WHERE symbol IN (:symbols)")
     suspend fun getBySymbols(symbols: List<String>): List<StockQuoteCacheEntity>

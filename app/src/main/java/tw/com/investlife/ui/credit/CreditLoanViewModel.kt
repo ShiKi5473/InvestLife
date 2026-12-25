@@ -19,14 +19,17 @@ import tw.com.investlife.domain.model.CreditLoanFundSource
 import tw.com.investlife.domain.model.CreditLoanPayment
 import tw.com.investlife.domain.model.CreditLoanRateTier
 import tw.com.investlife.domain.model.FinancialConstants
+import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.CreditLoanRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
+import tw.com.investlife.domain.repository.RecurringScheduleRepository
 import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.SnapshotRebuildScheduler
 import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.domain.usecase.CreditLoanScheduleCalculator
 import tw.com.investlife.domain.usecase.CreditLoanSchedulePeriod
+import tw.com.investlife.domain.usecase.DeleteCreditLoanUseCase
 import tw.com.investlife.domain.usecase.LiabilityMath
 import tw.com.investlife.util.launchCatching
 import java.math.BigDecimal
@@ -64,6 +67,8 @@ class CreditLoanViewModel @Inject constructor(
     private val transactionRunner: DatabaseTransactionRunner,
     private val snapshotInvalidator: SnapshotInvalidator,
     private val snapshotRebuildScheduler: SnapshotRebuildScheduler,
+    private val recurringScheduleRepository: RecurringScheduleRepository,
+    private val deleteCreditLoanUseCase: DeleteCreditLoanUseCase,
 ) : ViewModel() {
 
     private val errorState = MutableStateFlow<String?>(null)
@@ -171,6 +176,16 @@ class CreditLoanViewModel @Inject constructor(
             if (loan.depositAccountId == null && existingPayments.any { it.fundSource == CreditLoanFundSource.ACCOUNT_CASH }) {
                 throw IllegalArgumentException("此貸款已有帳戶現金還款紀錄，無法取消指定撥入帳戶")
             }
+            if (loan.id > 0L && loan.depositAccountId == null) {
+                val hasAccountCashSchedule = recurringScheduleRepository.getAllSchedules().any {
+                    it.scheduleType == RecurringScheduleType.CREDIT_LOAN_REPAYMENT &&
+                        it.targetId == loan.id &&
+                        it.fundSource == CreditLoanFundSource.ACCOUNT_CASH
+                }
+                require(!hasAccountCashSchedule) {
+                    "此貸款有從帳戶扣款的定期還款排程，請先將排程改為外部資金，再取消指定撥入帳戶"
+                }
+            }
 
             transactionRunner {
                 creditLoanRepository.saveLoanWithTiers(loan, normalizedTiers)
@@ -186,15 +201,19 @@ class CreditLoanViewModel @Inject constructor(
                 snapshotRebuildScheduler.scheduleDebounced()
             }
             onSuccess()
+
+            // 原撥入帳戶刪除時還款會改列外部資金；改指定新帳戶後，撥款會計入該帳戶但這些還款不會扣款
+            val externalPaymentCount = existingPayments.count { it.fundSource == CreditLoanFundSource.EXTERNAL_FUNDS }
+            if (existing != null && existing.depositAccountId == null && loan.depositAccountId != null && externalPaymentCount > 0) {
+                errorState.value = "已指定撥入帳戶。先前 $externalPaymentCount 筆外部資金還款不會從該帳戶扣除，若當時由帳戶扣款，請逐筆修改資金來源"
+            }
         }
     }
 
     fun deleteLoan(loanId: Long) {
         viewModelScope.launchCatching(onError = { errorState.value = it.message }) {
             val existing = creditLoanRepository.getLoanById(loanId) ?: return@launchCatching
-            transactionRunner {
-                creditLoanRepository.deleteLoanById(loanId)
-            }
+            deleteCreditLoanUseCase(loanId)
             if (existing.depositAccountId != null) {
                 snapshotInvalidator.markDirty(existing.startDate)
                 snapshotRebuildScheduler.scheduleDebounced()

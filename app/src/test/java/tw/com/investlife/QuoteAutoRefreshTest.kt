@@ -248,12 +248,25 @@ class QuoteAutoRefreshTest {
     }
 
     @Test
-    fun shouldSkipQuoteCacheOverwrite_guardsPopulatedCacheAgainstStaleApiDate() {
-        val expected = LocalDate.of(2026, 11, 30)
-        val stale = LocalDate.of(2026, 11, 27)
-        assertTrue(TwseClosingSyncService.shouldSkipQuoteCacheOverwrite(200, stale, expected))
-        assertFalse(TwseClosingSyncService.shouldSkipQuoteCacheOverwrite(199, stale, expected))
-        assertFalse(TwseClosingSyncService.shouldSkipQuoteCacheOverwrite(500, expected, expected))
+    fun isOlderThanCached_onlyProtectsCacheWithNewerQuoteDate() {
+        val friday = LocalDate.of(2026, 11, 27)
+        val monday = LocalDate.of(2026, 11, 30)
+        fun quote(date: LocalDate?) = StockQuote(
+            symbol = "2330",
+            name = "台積電",
+            market = "TSE",
+            lastPrice = BigDecimal("1500"),
+            previousClose = BigDecimal("1490"),
+            changeAmount = BigDecimal("10"),
+            changePercent = BigDecimal("0.67"),
+            quoteDate = date,
+        )
+        assertTrue(TwseClosingSyncService.isOlderThanCached(incoming = quote(friday), cached = quote(monday)))
+        assertFalse(TwseClosingSyncService.isOlderThanCached(incoming = quote(monday), cached = quote(monday)))
+        assertFalse(TwseClosingSyncService.isOlderThanCached(incoming = quote(monday), cached = quote(friday)))
+        // 手動輸入或舊版快取沒有行情日期：一律以官方資料更新
+        assertFalse(TwseClosingSyncService.isOlderThanCached(incoming = quote(friday), cached = quote(null)))
+        assertFalse(TwseClosingSyncService.isOlderThanCached(incoming = quote(friday), cached = null))
     }
 
     @Test

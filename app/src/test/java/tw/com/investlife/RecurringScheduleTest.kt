@@ -30,6 +30,7 @@ import tw.com.investlife.domain.model.RecurringHolidayPolicy
 import tw.com.investlife.domain.model.RecurringOccurrenceStatus
 import tw.com.investlife.domain.model.RecurringSchedule
 import tw.com.investlife.domain.model.RecurringScheduleType
+import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.TradingCalendar
 import tw.com.investlife.domain.model.UserMetadataOverride
@@ -46,6 +47,7 @@ import tw.com.investlife.domain.usecase.RecurringScheduleCalculator
 import tw.com.investlife.domain.usecase.RecurringScheduleProcessor
 import java.math.BigDecimal
 import java.time.LocalDate
+import java.time.ZoneId
 
 class RecurringScheduleTest {
 
@@ -337,6 +339,93 @@ class RecurringScheduleTest {
         assertEquals(TradeType.BUY_CASH, tx?.tradeType)
         assertEquals("006208", env.quoteRepo.getQuoteBySymbol("006208")?.symbol)
         assertEquals(1, env.notifications.dcaDoneNotices.size)
+    }
+
+    private suspend fun autoDcaEnv(today: LocalDate): TestRecurringEnv {
+        val env = TestRecurringEnv(holidays = emptySet())
+        env.accountRepo.upsertAccount(
+            Account(id = 1L, name = "交割戶", initialCapital = BigDecimal("100000"), initialDate = LocalDate.of(2026, 1, 1)),
+        )
+        env.recurringRepo.upsertSchedule(
+            RecurringSchedule(
+                id = 5L,
+                scheduleType = RecurringScheduleType.STOCK_DCA,
+                targetId = 1L,
+                stockSymbol = "0050",
+                shares = BigDecimal("50"),
+                frequencyType = RecurringFrequencyType.MONTHLY_DAYS,
+                daysSpec = today.dayOfMonth.toString(),
+                holidayPolicy = RecurringHolidayPolicy.NEXT_TRADING_DAY,
+                executionMode = RecurringExecutionMode.AUTO_EXECUTE,
+                startDate = today.withDayOfMonth(1),
+            ),
+        )
+        return env
+    }
+
+    private fun quote0050(date: LocalDate, updatedAtHour: Int) = StockQuote(
+        symbol = "0050",
+        name = "元大台灣50",
+        market = "TSE",
+        lastPrice = BigDecimal("101"),
+        previousClose = BigDecimal("100"),
+        changeAmount = BigDecimal("1"),
+        changePercent = BigDecimal("1"),
+        updatedAtEpochMillis = LocalDate.of(2026, 4, 6).atTime(updatedAtHour, 0)
+            .atZone(ZoneId.of("Asia/Taipei")).toInstant().toEpochMilli(),
+        quoteDate = date,
+    )
+
+    @Test
+    fun autoDca_onUnscheduledClosure_staysPendingInsteadOfUsingOlderPrice() = runTest {
+        // 臨時休市：官方資料仍停在 4/2，當日晚間重新下載後寫入時間雖新、行情日期仍舊
+        val today = LocalDate.of(2026, 4, 6)
+        val lastTradingDay = LocalDate.of(2026, 4, 2)
+        val env = autoDcaEnv(today)
+        env.priceHistoryRepo.upsertCloses(
+            listOf(HistoricalClose(symbol = "0050", date = lastTradingDay, close = BigDecimal("100"))),
+        )
+        env.quoteRepo.upsertQuotes(listOf(quote0050(date = lastTradingDay, updatedAtHour = 18)))
+
+        val result = env.processor.processDue(today = today, isPostClose = true)
+
+        assertEquals(0, result.dcaAutoExecuted)
+        assertTrue(env.store.transactions.isEmpty())
+        assertEquals(RecurringOccurrenceStatus.PENDING, env.recurringRepo.getOccurrence(5L, today)?.status)
+    }
+
+    @Test
+    fun autoDca_withoutOfficialPriceSource_staysPending() = runTest {
+        // 興櫃或手動輸入：歷史表中的價格來自快取，不是官方收盤價
+        val today = LocalDate.of(2026, 4, 6)
+        val env = autoDcaEnv(today)
+        env.quoteRepo.upsertQuotes(listOf(quote0050(date = today, updatedAtHour = 18).copy(quoteDate = null)))
+        env.priceHistoryRepo.upsertCloses(listOf(HistoricalClose(symbol = "0050", date = today, close = BigDecimal("100"))))
+
+        assertEquals(setOf("0050"), env.processor.getDueAutoDcaSymbols(today))
+        assertTrue(env.processor.getDueAutoDcaSymbols(today.minusDays(1)).isEmpty())
+        assertEquals(0, env.processor.processDue(today = today, isPostClose = true).dcaAutoExecuted)
+        assertEquals(RecurringOccurrenceStatus.PENDING, env.recurringRepo.getOccurrence(5L, today)?.status)
+    }
+
+    @Test
+    fun autoDca_acceptsClosingQuoteButNotIntradayQuoteOfThatDay() = runTest {
+        val today = LocalDate.of(2026, 4, 6)
+        val env = autoDcaEnv(today)
+
+        env.quoteRepo.upsertQuotes(listOf(quote0050(date = today, updatedAtHour = 10)))
+        assertEquals(0, env.processor.processDue(today = today, isPostClose = true).dcaAutoExecuted)
+        assertTrue(env.store.transactions.isEmpty())
+
+        // 13:30–14:15 仍可能是盤中來源的委買價
+        env.quoteRepo.upsertQuotes(listOf(quote0050(date = today, updatedAtHour = 14)))
+        assertEquals(0, env.processor.processDue(today = today, isPostClose = true).dcaAutoExecuted)
+
+        env.quoteRepo.upsertQuotes(listOf(quote0050(date = today, updatedAtHour = 15)))
+        assertEquals(1, env.processor.processDue(today = today, isPostClose = true).dcaAutoExecuted)
+        val tx = env.store.transactions.values.single()
+        assertEquals(today, tx.date)
+        assertEquals(0, BigDecimal("101").compareTo(tx.price))
     }
 
     @Test

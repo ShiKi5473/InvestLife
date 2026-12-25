@@ -12,6 +12,18 @@ import tw.com.investlife.security.LockGateState
 class BiometricLockPolicyTest {
 
     @Test
+    fun hasBackgroundTimeoutElapsed_relocksOnlyAfterTimeoutInBackground() {
+        fun elapsed(backgroundedAt: Long?, now: Long) = BiometricLockPolicy.hasBackgroundTimeoutElapsed(
+            backgroundedAtElapsedMillis = backgroundedAt,
+            nowElapsedMillis = now,
+            timeoutMillis = 30_000L,
+        )
+        assertFalse(elapsed(backgroundedAt = null, now = 100_000L))
+        assertFalse(elapsed(backgroundedAt = 100_000L, now = 129_999L))
+        assertTrue(elapsed(backgroundedAt = 100_000L, now = 130_000L))
+    }
+
+    @Test
     fun availabilityFromStatus_mapsEveryBiometricErrorCode() {
         assertEquals(
             LockAvailability.Available,

@@ -76,6 +76,7 @@ import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.domain.usecase.CalculateDividendNhiUseCase
 import tw.com.investlife.domain.usecase.CalculatePledgeStatusUseCase
+import tw.com.investlife.domain.usecase.CalculateTodayPnlUseCase
 import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
 import tw.com.investlife.domain.usecase.CashFlowInputMode
 import tw.com.investlife.domain.usecase.CashFlowPreview
@@ -93,6 +94,7 @@ import tw.com.investlife.domain.usecase.StockSymbolClassifier
 import tw.com.investlife.domain.usecase.TradeCostBreakdown
 import tw.com.investlife.ui.navigation.AppDestination
 import tw.com.investlife.util.launchCatching
+import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -273,6 +275,7 @@ class AccountDetailViewModel private constructor(
             } ?: AccountDetailTab.INVENTORY,
         ),
     )
+    private val calculateTodayPnlUseCase = CalculateTodayPnlUseCase(applyStockSplitUseCase)
     private val errorState = MutableStateFlow<String?>(null)
     private val isUserRefreshingState = MutableStateFlow(false)
     private val _statementImportState = MutableStateFlow(
@@ -437,6 +440,14 @@ class AccountDetailViewModel private constructor(
         val quoteMap = market.quotes.associateBy { it.symbol }
         val priceMap = market.quotes.associate { it.symbol to it.lastPrice }
         val prefs = market.prefs
+        val quotesByNormalizedSymbol = market.quotes.associateBy { CalculateTodayPnlUseCase.normalize(it.symbol) }
+        val todayPnlBySymbol = calculateTodayPnlUseCase(
+            openLots = ledger.openLots,
+            transactions = ledger.transactions,
+            splits = market.splits,
+            quotes = quotesByNormalizedSymbol,
+            asOfDate = today,
+        )
 
         val metrics = calculateAccountMetricsUseCase(
             accountId = account.id,
@@ -611,7 +622,8 @@ class AccountDetailViewModel private constructor(
             } else {
                 BigDecimal.ZERO
             }
-            val todayPnl = summary.totalShares.multiply(dailyChangeAmount).setScale(0, RoundingMode.HALF_UP)
+            val todayPnl = todayPnlBySymbol[CalculateTodayPnlUseCase.normalize(summary.stockSymbol)]?.heldLong
+                ?: BigDecimal.ZERO
             val minSortOrder = summary.lots.minOfOrNull { it.lot.customSortOrder } ?: 0
 
             InventoryHoldingUiModel(
@@ -666,7 +678,8 @@ class AccountDetailViewModel private constructor(
             } else {
                 BigDecimal.ZERO
             }
-            val todayPnl = summary.totalShares.multiply(dailyChangeAmount).setScale(0, RoundingMode.HALF_UP).negate()
+            val todayPnl = todayPnlBySymbol[CalculateTodayPnlUseCase.normalize(summary.stockSymbol)]?.heldShort
+                ?: BigDecimal.ZERO
             val minSortOrder = summary.lots.minOfOrNull { it.lot.customSortOrder } ?: 0
 
             InventoryHoldingUiModel(
@@ -711,12 +724,27 @@ class AccountDetailViewModel private constructor(
             .subtract(filteredShortHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.totalCost) })
         val invUnrealizedTotal = filteredHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.unrealizedPnl) }
             .add(filteredShortHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.unrealizedPnl) })
+        // 當日已平倉的標的不會出現在持股清單，但仍屬今日損益；與持股相同，以開倉日套用日期篩選
+        val marketDate = CalculateTodayPnlUseCase.marketDate(market.quotes, today)
+        val closedTodaySymbols = ledger.matches
+            .filter { match ->
+                !match.closeDate.isBefore(marketDate) &&
+                    (ctrl.selectedStockSymbols.isEmpty() || match.stockSymbol in ctrl.selectedStockSymbols) &&
+                    ctrl.dateRangeFilter.matches(match.openDate, today)
+            }
+            .map { it.stockSymbol }
+        val visibleSymbols = (filteredHoldings + filteredShortHoldings).map { it.stockSymbol } + closedTodaySymbols
+        val visibleTodayPnl = visibleSymbols
+            .map(CalculateTodayPnlUseCase::normalize)
+            .distinct()
+            .mapNotNull { todayPnlBySymbol[it] }
         val invTodayPnl = filteredHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.todayPnl) }
             .add(filteredShortHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.todayPnl) })
-        val invPrevValue = invMarketTotal.subtract(invTodayPnl)
-        val invTodayPercent = if (invPrevValue > BigDecimal.ZERO) {
+            .add(visibleTodayPnl.fold(BigDecimal.ZERO) { acc, item -> acc.add(item.closed) })
+        val invTodayPnlBase = visibleTodayPnl.fold(BigDecimal.ZERO) { acc, item -> acc.add(item.base) }
+        val invTodayPercent = if (invTodayPnlBase > BigDecimal.ZERO) {
             invTodayPnl.multiply(FinancialConstants.HUNDRED)
-                .divide(invPrevValue, 2, RoundingMode.HALF_UP)
+                .divide(invTodayPnlBase, 2, RoundingMode.HALF_UP)
         } else {
             BigDecimal.ZERO
         }
@@ -727,12 +755,11 @@ class AccountDetailViewModel private constructor(
             BigDecimal.ZERO
         }
 
-        val upperQuotesForDca = market.quotes.associateBy { it.symbol.trim().uppercase() }
         val accountPendingDcaItems = recurringScheduleCalculator.buildPendingDcaItems(
             schedules = recurringBundle.first.filter { it.targetId == account.id },
             occurrences = recurringBundle.second,
             accountsById = mapOf(account.id to account),
-            quotesBySymbol = upperQuotesForDca,
+            quotesBySymbol = quotesByNormalizedSymbol,
             feeRoundingMode = market.prefs.feeRoundingMode,
             today = today,
         )
@@ -1287,6 +1314,10 @@ class AccountDetailViewModel private constructor(
             } else {
                 BigDecimal.ZERO
             }
+            // 既有報價若是今天的，手動修正也屬於今天，並保留原寫入時間以免被當成官方收盤價；
+            // 否則無從得知價格日期，不沿用舊日期
+            val todayQuote = stockQuoteRepository.getQuoteBySymbol(normalizedSymbol)
+                ?.takeIf { it.quoteDate == LocalDate.now(WorkScheduler.TAIPEI_ZONE) }
             stockQuoteRepository.upsertQuotes(
                 listOf(
                     StockQuote(
@@ -1298,7 +1329,8 @@ class AccountDetailViewModel private constructor(
                         changeAmount = dailyChange,
                         changePercent = changePercent,
                         dividendYieldPercent = dividendYieldPercent,
-                        updatedAtEpochMillis = System.currentTimeMillis(),
+                        updatedAtEpochMillis = todayQuote?.updatedAtEpochMillis ?: System.currentTimeMillis(),
+                        quoteDate = todayQuote?.quoteDate,
                     ),
                 ),
             )

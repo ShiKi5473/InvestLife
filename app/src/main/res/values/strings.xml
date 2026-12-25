@@ -556,6 +556,10 @@
     <string name="settings_wipe_all_button">" 一鍵清除所有帳戶資料"</string>
     <string name="settings_restore_dialog_title">確認從備份檔案還原？</string>
     <string name="settings_restore_dialog_msg_format">備份版本：Schema v%1$d\n匯出時間：%2$s\n包含 %3$d 個帳戶、%4$d 筆交易與 %5$d 筆股利。\n\n確認後將覆寫現有資料庫內容（於單一交易內原子執行）。</string>
+    <string name="settings_restore_dropped_schedules_format">有 %1$d 筆定期排程對應的帳戶或信貸已刪除，還原時會略過。</string>
+    <string name="settings_backup_problem_title">備份未完成</string>
+    <string name="settings_backup_not_restorable_format">檔案已匯出，但內容無法用於還原，請先不要清除或覆寫現有資料。\n\n原因：%1$s</string>
+    <string name="settings_backup_export_failed_format">備份檔未能寫入，請先不要清除或覆寫現有資料。\n\n原因：%1$s</string>
     <string name="settings_restore_confirm_button">確認覆寫還原</string>
     <string name="settings_restore_backup_first_button">先備份</string>
     <string name="settings_wipe_dialog_title">危險操作：清除所有帳戶資料</string>
@@ -642,7 +646,7 @@
     <string name="home_dividend_records_format">%d 筆</string>
     <string name="home_dividend_stock_prefix">"配股 "</string>
     <string name="home_delete_account_title_format">刪除帳戶「%s」？</string>
-    <string name="home_delete_account_msg">此操作將同步刪除該帳戶下所有交易、庫存、資金進出與股利紀錄，且無法復原。</string>
+    <string name="home_delete_account_msg">此操作將同步刪除該帳戶下所有交易、庫存、資金進出、股利紀錄與定期定額排程，且無法復原。\n\n撥入此帳戶的信貸會保留，原本從此帳戶扣款的還款紀錄與還款排程會改列為外部資金。</string>
     <string name="home_summary_card_title_format">計入彙總帳戶 (%d 戶)</string>
     <string name="home_total_invested_capital">總投入本金</string>
     <string name="home_today_pnl">今日損益</string>
@@ -830,7 +834,7 @@
     <string name="credit_loan_schedule_button">攤還表</string>
     <string name="credit_loan_add_payment_button">登錄還款</string>
     <string name="credit_loan_delete_loan_desc">刪除信貸</string>
-    <string name="credit_loan_delete_loan_confirm">確定要刪除「%1$s（%2$s）」與其所有分段利率及還款紀錄？</string>
+    <string name="credit_loan_delete_loan_confirm">確定要刪除「%1$s（%2$s）」與其所有分段利率、還款紀錄及定期還款排程？</string>
     <string name="credit_loan_payments_header_format">還款紀錄（%d 筆）</string>
     <string name="credit_loan_payments_empty">尚無已登錄之還款紀錄</string>
     <string name="credit_loan_payment_row_title_format">%1$s · 本金 NT$ %2$s</string>

@@ -939,7 +939,121 @@ class MigrationTest {
         migratedDb.close()
     }
 
+    @Test
+    fun migrate8To9_addsQuoteDateAndCleansUpReferencesToDeletedOwners() {
+        helper.createDatabase(TEST_DB_V9, 8).apply {
+            execSQL(
+                """
+                INSERT INTO accounts (
+                    id, name, note, initialCapital, initialDate,
+                    feeDiscount, minFeeRegular, minFeeOddLot,
+                    marginRate, shortRate, shortFeeRate,
+                    marginLoanRatio, shortDepositRatio,
+                    includeInSummary, sortOrder
+                ) VALUES (1, '國泰證券', '', '500000', 20089, '0.28', '20', '1', '0.0625', '0.002', '0.0008', '0.6', '0.9', 1, 0)
+                """.trimIndent(),
+            )
+            execSQL(
+                """
+                INSERT INTO stock_quote_cache (
+                    symbol, name, market, lastPrice, previousClose,
+                    changeAmount, changePercent, dividendYieldPercent, updatedAtEpochMillis
+                ) VALUES ('2330', '台積電', 'TSE', '1500', '1490', '10', '0.67', '1.2', 1780000000000)
+                """.trimIndent(),
+            )
+            // 信貸 1 撥入帳戶 1；信貸 2 的撥入帳戶已刪除
+            for ((loanId, depositAccountId) in listOf(1 to "1", 2 to "NULL")) {
+                execSQL(
+                    "INSERT INTO credit_loans (id, name, bank, principal, startDate, termMonths, paymentDay, depositAccountId) " +
+                        "VALUES ($loanId, '信貸$loanId', '台新', '300000', 20420, 24, 5, $depositAccountId)",
+                )
+                execSQL(
+                    "INSERT INTO credit_loan_payments (id, loanId, periodNo, paidDate, principal, interest, fundSource) " +
+                        "VALUES ($loanId, $loanId, 1, 20450, '12000', '600', 'ACCOUNT_CASH')",
+                )
+            }
+            // 11：有效定期定額；12：帳戶已刪除；21、22：對應信貸仍在；23：信貸已刪除
+            val schedules = listOf(
+                Triple(11, "STOCK_DCA", 1),
+                Triple(12, "STOCK_DCA", 2),
+                Triple(21, "CREDIT_LOAN_REPAYMENT", 1),
+                Triple(22, "CREDIT_LOAN_REPAYMENT", 2),
+                Triple(23, "CREDIT_LOAN_REPAYMENT", 3),
+            )
+            for ((id, type, targetId) in schedules) {
+                execSQL(
+                    "INSERT INTO recurring_schedules (id, scheduleType, targetId, fundSource, frequencyType, daysSpec, startDate) " +
+                        "VALUES ($id, '$type', $targetId, 'ACCOUNT_CASH', 'MONTHLY_DAYS', '5', 20420)",
+                )
+                execSQL(
+                    "INSERT INTO recurring_occurrences (scheduleId, dueDate, scheduledFor, createdAt) " +
+                        "VALUES ($id, 20428, 20428, 1730000000000)",
+                )
+            }
+            close()
+        }
+
+        val migratedDb = helper.runMigrationsAndValidate(TEST_DB_V9, 9, true, Migrations.MIGRATION_8_9)
+
+        migratedDb.query("SELECT lastPrice, quoteDate FROM stock_quote_cache WHERE symbol = '2330'").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("1500", cursor.getString(0))
+            assertTrue(cursor.isNull(1))
+        }
+        migratedDb.query("SELECT id, fundSource FROM recurring_schedules ORDER BY id").use { cursor ->
+            val rows = generateSequence { if (cursor.moveToNext()) cursor.getInt(0) to cursor.getString(1) else null }.toList()
+            assertEquals(listOf(11 to "ACCOUNT_CASH", 21 to "ACCOUNT_CASH", 22 to "EXTERNAL_FUNDS"), rows)
+        }
+        migratedDb.query("SELECT scheduleId FROM recurring_occurrences ORDER BY scheduleId").use { cursor ->
+            val rows = generateSequence { if (cursor.moveToNext()) cursor.getInt(0) else null }.toList()
+            assertEquals(listOf(11, 21, 22), rows)
+        }
+        migratedDb.query("SELECT fundSource FROM credit_loan_payments ORDER BY id").use { cursor ->
+            val rows = generateSequence { if (cursor.moveToNext()) cursor.getString(0) else null }.toList()
+            assertEquals(listOf("ACCOUNT_CASH", "EXTERNAL_FUNDS"), rows)
+        }
+        migratedDb.close()
+    }
+
+    @Test
+    fun migrate2To9_chainedMigrationKeepsAccounts() {
+        helper.createDatabase(TEST_DB_CHAIN_2_TO_9, 2).apply {
+            execSQL(
+                """
+                INSERT INTO accounts (
+                    id, name, note, initialCapital, initialDate,
+                    feeDiscount, minFeeRegular, minFeeOddLot,
+                    marginRate, shortRate, shortFeeRate,
+                    includeInSummary, sortOrder
+                ) VALUES (1, '國泰證券', '主力戶', '500000.50', 20089, '0.28', '20', '1', '0.0625', '0.002', '0.0008', 1, 0)
+                """.trimIndent(),
+            )
+            close()
+        }
+
+        val migratedDb = helper.runMigrationsAndValidate(
+            TEST_DB_CHAIN_2_TO_9,
+            9,
+            true,
+            Migrations.MIGRATION_2_3,
+            Migrations.MIGRATION_3_4,
+            Migrations.MIGRATION_4_5,
+            Migrations.MIGRATION_5_6,
+            Migrations.MIGRATION_6_7,
+            Migrations.MIGRATION_7_8,
+            Migrations.MIGRATION_8_9,
+        )
+        migratedDb.query("SELECT name, initialCapital FROM accounts WHERE id = 1").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("國泰證券", cursor.getString(0))
+            assertEquals("500000.50", cursor.getString(1))
+        }
+        migratedDb.close()
+    }
+
     companion object {
+        private const val TEST_DB_CHAIN_2_TO_9 = "investlife-migration-test-2-to-9"
+        private const val TEST_DB_V9 = "investlife-migration-test-v9"
         private const val TEST_DB_CHAIN_2_TO_8 = "investlife-migration-test-2-to-8"
         private const val TEST_DB_V8 = "investlife-migration-test-v8"
         private const val TEST_DB_CHAIN_2_TO_7 = "investlife-migration-test-2-to-7"

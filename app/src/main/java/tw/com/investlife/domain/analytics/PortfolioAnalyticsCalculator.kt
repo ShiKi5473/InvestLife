@@ -14,6 +14,8 @@ import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.model.Transaction
+import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
+import tw.com.investlife.domain.usecase.CalculateTodayPnlUseCase
 import tw.com.investlife.domain.usecase.StockSymbolClassifier
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -374,13 +376,20 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
             val todayPnl: BigDecimal,
         )
 
+        val todayPnlBySymbol = CalculateTodayPnlUseCase(ApplyStockSplitUseCase())(
+            openLots = holdings.flatMap { summary -> summary.lots.map { it.lot } },
+            transactions = transactions,
+            splits = splits,
+            quotes = quotes.values.associateBy { CalculateTodayPnlUseCase.normalize(it.symbol) },
+            asOfDate = today,
+        )
         val evals = holdings.map { summary ->
             val quote = quotes[summary.stockSymbol]
             val price = quote?.lastPrice ?: summary.averageUnitCost.max(BigDecimal.ZERO)
-            val dailyChange = quote?.changeAmount ?: BigDecimal.ZERO
             val marketValue = summary.totalShares.multiply(price).setScale(0, RoundingMode.HALF_UP)
             val pnl = marketValue.subtract(summary.totalCostBasis)
-            val todayPnl = summary.totalShares.multiply(dailyChange).setScale(0, RoundingMode.HALF_UP)
+            val todayPnl = todayPnlBySymbol[CalculateTodayPnlUseCase.normalize(summary.stockSymbol)]?.heldLong
+                ?: BigDecimal.ZERO
             val profile = profileResolver.resolve(summary.stockSymbol)
             HoldingEval(
                 symbol = summary.stockSymbol,

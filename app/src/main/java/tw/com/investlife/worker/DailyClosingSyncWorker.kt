@@ -34,6 +34,7 @@ class DailyClosingSyncWorker @AssistedInject constructor(
             closingSyncService.syncClosingPricesAndWriteSnapshots(
                 valuationDate = valuationDate,
                 isFinalAttempt = isFinalAttempt,
+                additionalSymbols = recurringScheduleProcessor.getDueAutoDcaSymbols(valuationDate),
             )
             recurringScheduleProcessor.processDue(
                 today = valuationDate,

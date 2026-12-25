@@ -50,6 +50,8 @@ import tw.com.investlife.domain.usecase.AccountLedgerData
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.domain.usecase.CalculateDividendNhiUseCase
+import tw.com.investlife.domain.usecase.CalculateTodayPnlUseCase
+import tw.com.investlife.domain.usecase.DeleteAccountUseCase
 import tw.com.investlife.domain.usecase.ExternalCashFlowBuilder
 import tw.com.investlife.domain.usecase.LiabilityMath
 import tw.com.investlife.domain.usecase.PendingDcaItem
@@ -74,13 +76,14 @@ class HomeViewModel private constructor(
     pledgeRepository: PledgeRepository,
     private val userPreferencesRepository: UserPreferencesRepository,
     private val calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
-    private val applyStockSplitUseCase: ApplyStockSplitUseCase,
+    applyStockSplitUseCase: ApplyStockSplitUseCase,
     private val calculateDividendNhiUseCase: CalculateDividendNhiUseCase,
     private val twseClosingSyncService: TwseClosingSyncService?,
     refreshStateFlow: Flow<QuoteRefreshState>,
     creditLoanRepository: CreditLoanRepository = NoOpCreditLoanRepository,
     private val recurringScheduleRepository: RecurringScheduleRepository = NoOpRecurringScheduleRepository,
     private val recurringScheduleCalculator: RecurringScheduleCalculator = RecurringScheduleCalculator(),
+    private val deleteAccountUseCase: DeleteAccountUseCase,
 ) : ViewModel() {
 
     @Inject
@@ -101,6 +104,7 @@ class HomeViewModel private constructor(
         calculateDividendNhiUseCase: CalculateDividendNhiUseCase,
         recurringScheduleCalculator: RecurringScheduleCalculator,
         twseClosingSyncService: TwseClosingSyncService,
+        deleteAccountUseCase: DeleteAccountUseCase,
     ) : this(
         accountRepository = accountRepository,
         cashFlowRepository = cashFlowRepository,
@@ -119,6 +123,7 @@ class HomeViewModel private constructor(
         creditLoanRepository = creditLoanRepository,
         recurringScheduleRepository = recurringScheduleRepository,
         recurringScheduleCalculator = recurringScheduleCalculator,
+        deleteAccountUseCase = deleteAccountUseCase,
     )
 
     internal constructor(
@@ -138,6 +143,7 @@ class HomeViewModel private constructor(
         creditLoanRepository: CreditLoanRepository = NoOpCreditLoanRepository,
         recurringScheduleRepository: RecurringScheduleRepository = NoOpRecurringScheduleRepository,
         recurringScheduleCalculator: RecurringScheduleCalculator = RecurringScheduleCalculator(),
+        deleteAccountUseCase: DeleteAccountUseCase,
     ) : this(
         accountRepository = accountRepository,
         cashFlowRepository = cashFlowRepository,
@@ -156,8 +162,10 @@ class HomeViewModel private constructor(
         creditLoanRepository = creditLoanRepository,
         recurringScheduleRepository = recurringScheduleRepository,
         recurringScheduleCalculator = recurringScheduleCalculator,
+        deleteAccountUseCase = deleteAccountUseCase,
     )
 
+    private val calculateTodayPnlUseCase = CalculateTodayPnlUseCase(applyStockSplitUseCase)
     private val actionErrorState = MutableStateFlow<String?>(null)
     private val isUserRefreshingState = MutableStateFlow(false)
 
@@ -225,7 +233,6 @@ class HomeViewModel private constructor(
 
         val cashFlowsByAccount = bundle.allCashFlows.groupBy { it.accountId }
         val txsByAccount = bundle.allTransactions.groupBy { it.accountId }
-        val txsById = bundle.allTransactions.associateBy { it.id }
         val lotsByAccount = bundle.openLots.groupBy { it.accountId }
         val dividendsByAccount = bundle.allDividends.groupBy { it.accountId }
         val loansByAccount = bundle.pledgeLoans.groupBy { it.accountId }
@@ -233,6 +240,15 @@ class HomeViewModel private constructor(
         val creditLoansByAccount = bundle.creditLoans.filter { it.depositAccountId != null }.groupBy { it.depositAccountId!! }
         val creditPaymentsByLoan = bundle.creditPayments.groupBy { it.loanId }
 
+        val todayPnlByAccount = bundle.accounts.associate { account ->
+            account.id to calculateTodayPnlUseCase(
+                openLots = lotsByAccount[account.id].orEmpty(),
+                transactions = txsByAccount[account.id].orEmpty(),
+                splits = bundle.allSplits,
+                quotes = quoteMap,
+                asOfDate = today,
+            ).values
+        }
         val accountCards = bundle.accounts.map { account ->
             val accountLoans = loansByAccount[account.id].orEmpty()
             val accountEvents = accountLoans.flatMap { eventsByLoan[it.id].orEmpty() }
@@ -256,18 +272,11 @@ class HomeViewModel private constructor(
                 valuationDate = today,
                 prefs = prefs,
             )
-            val todayPnl = calculateAccountTodayPnl(
-                accountLots = accountLots,
-                openLotTxsById = txsById,
-                allSplits = bundle.allSplits,
-                quoteMap = quoteMap,
-                asOfDate = today,
-                applyStockSplitUseCase = applyStockSplitUseCase,
-            )
             AccountCardUiModel(
                 account = account,
                 metrics = metrics,
-                todayPnl = todayPnl,
+                todayPnl = todayPnlByAccount[account.id].orEmpty()
+                    .fold(BigDecimal.ZERO) { acc, item -> acc.add(item.total) },
             )
         }
 
@@ -307,10 +316,12 @@ class HomeViewModel private constructor(
         } else {
             BigDecimal.ZERO
         }
-        val prevDayStockValue = totalStockValue.subtract(totalTodayPnl)
-        val todayPnlPercent = if (prevDayStockValue > BigDecimal.ZERO) {
+        val todayPnlBase = includedCards
+            .flatMap { todayPnlByAccount[it.account.id].orEmpty() }
+            .fold(BigDecimal.ZERO) { acc, item -> acc.add(item.base) }
+        val todayPnlPercent = if (todayPnlBase > BigDecimal.ZERO) {
             totalTodayPnl.multiply(FinancialConstants.HUNDRED)
-                .divide(prevDayStockValue, 2, RoundingMode.HALF_UP)
+                .divide(todayPnlBase, 2, RoundingMode.HALF_UP)
         } else {
             BigDecimal.ZERO
         }
@@ -554,7 +565,7 @@ class HomeViewModel private constructor(
 
     fun deleteAccount(accountId: Long) {
         launchCatching {
-            accountRepository.deleteAccountById(accountId)
+            deleteAccountUseCase(accountId)
         }
     }
 
@@ -632,37 +643,4 @@ class HomeViewModel private constructor(
         val themeMode: tw.com.investlife.domain.model.ThemeMode,
         val quoteMaxUpdatedMillis: Long?,
     )
-
-    companion object {
-        internal fun calculateAccountTodayPnl(
-            accountLots: List<InventoryLot>,
-            openLotTxsById: Map<Long, Transaction>,
-            allSplits: List<StockSplit>,
-            quoteMap: Map<String, StockQuote>,
-            asOfDate: LocalDate,
-            applyStockSplitUseCase: ApplyStockSplitUseCase,
-        ): BigDecimal {
-            if (accountLots.isEmpty()) return BigDecimal.ZERO
-            val (longLots, shortLots) = ApplyStockSplitUseCase.partitionLongShort(accountLots, openLotTxsById)
-            val longHoldings = applyStockSplitUseCase.adjustHoldings(
-                lots = longLots,
-                allSplits = allSplits,
-                asOfDate = asOfDate,
-            )
-            val shortHoldings = applyStockSplitUseCase.adjustHoldings(
-                lots = shortLots,
-                allSplits = allSplits,
-                asOfDate = asOfDate,
-            )
-            val longTodayPnl = longHoldings.fold(BigDecimal.ZERO) { acc, holding ->
-                val dailyChange = quoteMap[holding.stockSymbol.trim().uppercase()]?.changeAmount ?: BigDecimal.ZERO
-                acc.add(holding.totalShares.multiply(dailyChange).setScale(0, RoundingMode.HALF_UP))
-            }
-            val shortTodayPnl = shortHoldings.fold(BigDecimal.ZERO) { acc, holding ->
-                val dailyChange = quoteMap[holding.stockSymbol.trim().uppercase()]?.changeAmount ?: BigDecimal.ZERO
-                acc.add(holding.totalShares.multiply(dailyChange).setScale(0, RoundingMode.HALF_UP).negate())
-            }
-            return longTodayPnl.add(shortTodayPnl)
-        }
-    }
 }

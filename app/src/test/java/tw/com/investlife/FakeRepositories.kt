@@ -709,6 +709,19 @@ class FakeStockQuoteRepository(
     override suspend fun maxUpdatedAt(): Long? =
         quotesMap.values.maxOfOrNull { it.updatedAtEpochMillis }
 
+    override suspend fun getMarketsUpdatedForClose(
+        tradingDate: LocalDate,
+        releasedAtEpochMillis: Long,
+        minQuoteCount: Int,
+    ): Set<String> = quotesMap.values
+        .filter { quote ->
+            quote.quoteDate?.isBefore(tradingDate) == false && quote.updatedAtEpochMillis >= releasedAtEpochMillis
+        }
+        .groupingBy { it.market }
+        .eachCount()
+        .filterValues { it >= minQuoteCount }
+        .keys
+
     override suspend fun getBySymbols(symbols: Collection<String>): List<StockQuote> =
         symbols.map { it.trim().uppercase() }
             .distinct()

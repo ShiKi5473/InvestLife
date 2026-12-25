@@ -41,12 +41,11 @@ class AutoImportStartupRunner @Inject constructor(
             val rawJson = importFile.readText(Charsets.UTF_8)
             val validated = backupManager.validateBackupJson(rawJson).getOrThrow()
 
-            // 還原前先備份既有資料作為本地復原點
-            runSuspendCatching {
-                val preBackupJson = backupManager.exportBackupJson()
-                File(baseDir, "pre_auto_import_${System.currentTimeMillis()}.json")
-                    .writeText(preBackupJson, Charsets.UTF_8)
-            }
+            // 還原前先備份既有資料作為本地復原點；備份失敗或無法還原時中止，保留現有資料
+            val preBackup = backupManager.exportVerifiedBackup()
+            File(baseDir, "pre_auto_import_${System.currentTimeMillis()}.json")
+                .writeText(preBackup.json, Charsets.UTF_8)
+            check(preBackup.verificationError == null) { "現有資料的復原點無法還原：${preBackup.verificationError}" }
 
             backupManager.restoreValidatedBackup(validated)
 

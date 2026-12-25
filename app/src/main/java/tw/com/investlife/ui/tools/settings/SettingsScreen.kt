@@ -173,6 +173,10 @@ class SettingsViewModel @Inject constructor(
     private val _pendingRestoreBackup = MutableStateFlow<ValidatedBackup?>(null)
     val pendingRestoreBackup: StateFlow<ValidatedBackup?> = _pendingRestoreBackup.asStateFlow()
 
+    /** 匯出失敗或匯出的備份無法還原；須由使用者確認，以免誤以為已有備份而清除或覆寫資料 */
+    private val _exportProblem = MutableStateFlow<String?>(null)
+    val exportProblem: StateFlow<String?> = _exportProblem.asStateFlow()
+
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
@@ -275,11 +279,7 @@ class SettingsViewModel @Inject constructor(
             try {
                 runSuspendCatching {
                     val content = withContext(Dispatchers.IO) { failedParseLogRepository.exportJsonl() }
-                    withContext(Dispatchers.IO) {
-                        contentResolver.openOutputStream(uri)?.use { stream ->
-                            stream.write(content.toByteArray(Charsets.UTF_8))
-                        } ?: error("無法寫入所選檔案")
-                    }
+                    withContext(Dispatchers.IO) { contentResolver.overwriteText(uri, content) }
                 }.onSuccess {
                     _statusMessage.value = context.getString(R.string.settings_failed_parse_export_ok)
                 }.onFailure { e ->
@@ -347,21 +347,34 @@ class SettingsViewModel @Inject constructor(
             _isBusy.value = true
             try {
                 runSuspendCatching {
-                    val json = withContext(Dispatchers.IO) { backupManager.exportBackupJson() }
-                    withContext(Dispatchers.IO) {
-                        contentResolver.openOutputStream(uri)?.use { stream ->
-                            stream.write(json.toByteArray(Charsets.UTF_8))
-                        } ?: error("無法寫入所選檔案")
+                    val export = withContext(Dispatchers.IO) { backupManager.exportVerifiedBackup() }
+                    withContext(Dispatchers.IO) { contentResolver.overwriteText(uri, export.json) }
+                    export
+                }.onSuccess { export ->
+                    if (export.verificationError == null) {
+                        _statusMessage.value = "備份匯出成功"
+                    } else {
+                        reportExportProblem(
+                            context.getString(R.string.settings_backup_not_restorable_format, export.verificationError),
+                        )
                     }
-                }.onSuccess {
-                    _statusMessage.value = "備份匯出成功"
                 }.onFailure { e ->
-                    _statusMessage.value = "備份匯出失敗：${e.message}"
+                    reportExportProblem(context.getString(R.string.settings_backup_export_failed_format, e.message ?: "未知錯誤"))
                 }
             } finally {
                 _isBusy.value = false
             }
         }
+    }
+
+    private fun reportExportProblem(message: String) {
+        // 從還原對話框選擇「先備份」時，備份沒有成功就不該能直接覆寫
+        _pendingRestoreBackup.value = null
+        _exportProblem.value = message
+    }
+
+    fun dismissExportProblem() {
+        _exportProblem.value = null
     }
 
     fun prepareRestoreFromUri(contentResolver: android.content.ContentResolver, uri: Uri) {
@@ -607,6 +620,11 @@ class SettingsViewModel @Inject constructor(
     }
 }
 
+/** 覆寫既有檔案時須截斷（"wt"），否則新內容較短時檔尾會殘留舊內容 */
+private fun android.content.ContentResolver.overwriteText(uri: Uri, text: String) {
+    openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: error("無法寫入所選檔案")
+}
+
 @Composable
 fun SettingsScreen(
     prefs: AppPreferences,
@@ -621,6 +639,7 @@ fun SettingsScreen(
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
     val snackbarHostState = remember { SnackbarHostState() }
+    val exportProblem by viewModel.exportProblem.collectAsStateWithLifecycle()
     val isBundleStale by viewModel.isBundleStale.collectAsStateWithLifecycle()
     val failedParseLogCount by viewModel.failedParseLogCount.collectAsStateWithLifecycle()
     val installedModels by viewModel.installedModels.collectAsStateWithLifecycle()
@@ -1375,21 +1394,41 @@ fun SettingsScreen(
         }
     }
 
+    exportProblem?.let { message ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissExportProblem,
+            title = { Text(stringResource(R.string.settings_backup_problem_title)) },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = viewModel::dismissExportProblem) {
+                    Text(stringResource(R.string.common_confirm))
+                }
+            },
+        )
+    }
+
     pendingRestoreBackup?.let { validated ->
         AlertDialog(
             onDismissRequest = { if (!isBusy) viewModel.cancelRestoreBackup() },
             title = { Text(stringResource(R.string.settings_restore_dialog_title)) },
             text = {
-                Text(
-                    stringResource(
-                        R.string.settings_restore_dialog_msg_format,
-                        validated.schemaVersion,
-                        validated.exportedAt,
-                        validated.accountCount,
-                        validated.transactionCount,
-                        validated.dividendCount,
-                    ),
+                val message = stringResource(
+                    R.string.settings_restore_dialog_msg_format,
+                    validated.schemaVersion,
+                    validated.exportedAt,
+                    validated.accountCount,
+                    validated.transactionCount,
+                    validated.dividendCount,
                 )
+                val droppedNote = if (validated.droppedScheduleCount > 0) {
+                    "\n\n" + stringResource(
+                        R.string.settings_restore_dropped_schedules_format,
+                        validated.droppedScheduleCount,
+                    )
+                } else {
+                    ""
+                }
+                Text(message + droppedNote)
             },
             confirmButton = {
                 Button(

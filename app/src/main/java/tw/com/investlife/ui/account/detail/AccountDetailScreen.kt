@@ -74,6 +74,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.withResumed
 import tw.com.investlife.R
 import tw.com.investlife.domain.input.ParseResult
 import tw.com.investlife.domain.model.Dividend
@@ -244,10 +246,14 @@ fun AccountDetailScreen(
     var quickDividendTarget by remember { mutableStateOf<InventoryHoldingUiModel?>(null) }
     var confirmingDcaItem by remember { mutableStateOf<PendingDcaItem?>(null) }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(uiState.autoOpenPendingDca) {
         val autoItem = uiState.autoOpenPendingDca ?: return@LaunchedEffect
-        confirmingDcaItem = autoItem
-        onConsumeAutoOpenPendingDca()
+        // App 上鎖時畫面不在 RESUMED，等解鎖後才開啟買進表單
+        lifecycleOwner.lifecycle.withResumed {
+            confirmingDcaItem = autoItem
+            onConsumeAutoOpenPendingDca()
+        }
     }
 
     val colors = InvestLifeTheme.colors

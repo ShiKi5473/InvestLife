@@ -11,6 +11,7 @@ import tw.com.investlife.domain.model.RecurringOccurrence
 import tw.com.investlife.domain.model.RecurringOccurrenceStatus
 import tw.com.investlife.domain.model.RecurringSchedule
 import tw.com.investlife.domain.model.RecurringScheduleType
+import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.CreditLoanRepository
@@ -28,6 +29,7 @@ import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
 import java.math.BigDecimal
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -46,6 +48,7 @@ data class RecurringProcessSummary(
  * - 使用 [processMutex] 防止 App 啟動與背景同步同時重入。
  * - 每條排程獨立包在一個 [DatabaseTransactionRunner] 交易中，搭配 `INSERT OR IGNORE` 主鍵 `(scheduleId, dueDate)` 確保冪等。
  * - `AUTO_EXECUTE` 定期定額僅在盤後同步／資料包同步成功後（`isPostClose == true`）以收盤價檢查帳戶現金並下單。
+ * - 執行日當天沒有收盤價（臨時休市、資料未更新）時不下單，保留待確認由使用者決定。
  */
 @Singleton
 class RecurringScheduleProcessor @Inject constructor(
@@ -68,6 +71,27 @@ class RecurringScheduleProcessor @Inject constructor(
     private val notificationDispatcher: RecurringNotificationDispatcher = NoOpRecurringNotificationDispatcher,
 ) {
     private val processMutex = Mutex()
+
+    /** 截至 [today] 應自動買進的標的；尚未持有時，收盤同步也必須取得它們的當日收盤價 */
+    suspend fun getDueAutoDcaSymbols(today: LocalDate): Set<String> {
+        val calendar = marketBundleRepository.loadTradingCalendar()
+        return recurringScheduleRepository.getEnabledSchedules()
+            .filter {
+                it.scheduleType == RecurringScheduleType.STOCK_DCA &&
+                    it.executionMode == RecurringExecutionMode.AUTO_EXECUTE
+            }
+            .filter { schedule ->
+                recurringScheduleRepository.getPendingOccurrencesForScheduleUpTo(schedule.id, today).isNotEmpty() ||
+                    scheduleCalculator.expandDueDates(
+                        schedule = schedule,
+                        fromDate = schedule.lastProcessedDate?.plusDays(1) ?: schedule.startDate,
+                        today = today,
+                        calendar = calendar,
+                    ).isNotEmpty()
+            }
+            .mapNotNull { it.stockSymbol?.trim()?.uppercase()?.takeIf(String::isNotEmpty) }
+            .toSet()
+    }
 
     suspend fun processDue(
         today: LocalDate = LocalDate.now(TAIPEI_ZONE),
@@ -98,6 +122,9 @@ class RecurringScheduleProcessor @Inject constructor(
             var earliestDirtyDate: LocalDate? = null
 
             transactionRunner {
+                // 讀取清單後，使用者可能已刪除帳戶或信貸而連帶刪除此排程
+                if (recurringScheduleRepository.getScheduleById(schedule.id) == null) return@transactionRunner
+
                 for (due in dueInstances) {
                     val inserted = recurringScheduleRepository.insertOccurrenceIgnore(
                         RecurringOccurrence(
@@ -304,12 +331,17 @@ class RecurringScheduleProcessor @Inject constructor(
             return AutoDcaResult.Failed
         }
 
+        val quote = stockQuoteRepository.getQuoteBySymbol(symbol)
+        if (quote != null && quote.quoteDate == null) {
+            // 興櫃或手動輸入的報價沒有官方收盤價可核對，留待使用者確認
+            return AutoDcaResult.DeferredNoPrice
+        }
         val closePrice = stockPriceHistoryRepository.getCloses(
             symbols = listOf(symbol),
-            from = occurrence.scheduledFor.minusDays(5),
+            from = occurrence.scheduledFor,
             to = occurrence.scheduledFor,
-        ).lastOrNull { !it.date.isAfter(occurrence.scheduledFor) }?.close
-            ?: stockQuoteRepository.getQuoteBySymbol(symbol)?.lastPrice?.takeIf { it.signum() > 0 }
+        ).firstOrNull()?.close
+            ?: quote?.closingPriceOn(occurrence.scheduledFor)
 
         if (closePrice == null || closePrice.signum() <= 0) {
             return AutoDcaResult.DeferredNoPrice
@@ -413,6 +445,12 @@ class RecurringScheduleProcessor @Inject constructor(
         }
     }
 
+    /** 官方收盤價公布後取得的 [date] 價格；盤中價（可能只是委買價）或其他交易日的價格都不能用來自動下單 */
+    private fun StockQuote.closingPriceOn(date: LocalDate): BigDecimal? {
+        val closeReleasedAtMillis = date.atTime(OFFICIAL_CLOSE_RELEASE).atZone(TAIPEI_ZONE).toInstant().toEpochMilli()
+        return lastPrice.takeIf { quoteDate == date && updatedAtEpochMillis >= closeReleasedAtMillis }
+    }
+
     private data class CreditRepayOutcome(
         val createdPayment: Boolean = false,
         val dirtyDate: LocalDate? = null,
@@ -429,5 +467,8 @@ class RecurringScheduleProcessor @Inject constructor(
 
     companion object {
         val TAIPEI_ZONE: ZoneId = ZoneId.of("Asia/Taipei")
+
+        /** 此時間後不再抓取盤中報價，當日價格只會來自官方收盤資料 */
+        private val OFFICIAL_CLOSE_RELEASE: LocalTime = LocalTime.of(14, 15)
     }
 }

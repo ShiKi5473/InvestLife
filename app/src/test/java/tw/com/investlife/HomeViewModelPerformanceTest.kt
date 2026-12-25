@@ -38,6 +38,7 @@ import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.domain.usecase.CalculateDividendNhiUseCase
 import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
 import tw.com.investlife.domain.usecase.CashFlowInputMode
+import tw.com.investlife.domain.usecase.DeleteAccountUseCase
 import tw.com.investlife.domain.usecase.ExecuteTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
 import tw.com.investlife.domain.usecase.RecordCashFlowUseCase
@@ -182,6 +183,12 @@ class HomeViewModelPerformanceTest {
             applyStockSplitUseCase = applySplit,
             calculateDividendNhiUseCase = calcNhi,
             refreshStateFlow = refreshFlow,
+            deleteAccountUseCase = DeleteAccountUseCase(
+                accountRepository = accountRepo,
+                creditLoanRepository = FakeCreditLoanRepository(),
+                recurringScheduleRepository = FakeRecurringScheduleRepository(),
+                transactionRunner = FakeDatabaseTransactionRunner(store),
+            ),
         )
 
         val collectorJob = launch(UnconfinedTestDispatcher(testScheduler)) {
