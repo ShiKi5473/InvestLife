@@ -105,6 +105,7 @@ import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.security.BiometricLockManager
+import tw.com.investlife.domain.update.AppUpdateState
 import tw.com.investlife.security.LockAvailability
 import tw.com.investlife.ui.components.InvestLifeTopAppBar
 import tw.com.investlife.ui.components.MetricCard
@@ -112,6 +113,7 @@ import tw.com.investlife.ui.components.SettingSwitchRow
 import tw.com.investlife.ui.input.OnDeviceSpeechAvailability
 import tw.com.investlife.ui.input.checkOnDeviceZhTwSupport
 import tw.com.investlife.ui.theme.InvestLifeTheme
+import tw.com.investlife.ui.update.updateFailureMessage
 import tw.com.investlife.util.runSuspendCatching
 import tw.com.investlife.worker.HistoricalBackfillScheduler
 import tw.com.investlife.worker.SnapshotRebuildWorker
@@ -261,6 +263,10 @@ class SettingsViewModel @Inject constructor(
 
     fun setYahooFallbackEnabled(v: Boolean) = viewModelScope.launch {
         prefsRepo.setYahooFallbackEnabled(v)
+    }
+
+    fun setAutoUpdateCheckEnabled(v: Boolean) = viewModelScope.launch {
+        prefsRepo.setAutoUpdateCheckEnabled(v)
     }
 
     fun setFailedParseLogEnabled(v: Boolean) = viewModelScope.launch {
@@ -632,6 +638,8 @@ fun SettingsScreen(
     statusMessage: String?,
     isBusy: Boolean,
     viewModel: SettingsViewModel,
+    updateState: AppUpdateState,
+    onCheckForUpdate: () -> Unit,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1342,6 +1350,49 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Rounded.UploadFile, contentDescription = null)
                         Text(stringResource(R.string.settings_ai_import_model_button))
+                    }
+                }
+            }
+
+            item(key = "app_update") {
+                MetricCard(title = stringResource(R.string.settings_card_app_update)) {
+                    Text(
+                        text = stringResource(R.string.settings_current_version_format, BuildConfig.VERSION_NAME),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textSecondary,
+                    )
+                    SettingSwitchRow(
+                        title = stringResource(R.string.settings_auto_update_check_title),
+                        subtitle = stringResource(R.string.settings_auto_update_check_subtitle),
+                        checked = prefs.autoUpdateCheckEnabled,
+                        onCheckedChange = viewModel::setAutoUpdateCheckEnabled,
+                    )
+                    val isChecking = updateState == AppUpdateState.Checking
+                    val checkResult = when {
+                        updateState == AppUpdateState.UpToDate -> stringResource(R.string.settings_update_up_to_date)
+                        updateState is AppUpdateState.Failed && updateState.release == null ->
+                            updateFailureMessage(updateState.reason)
+                        else -> null
+                    }
+                    if (checkResult != null) {
+                        Text(
+                            text = checkResult,
+                            style = InvestLifeTheme.financialTypography.secondaryLabel,
+                            color = if (updateState is AppUpdateState.Failed) colors.danger else colors.brandAccent,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onCheckForUpdate,
+                        enabled = !isChecking,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.Sync, contentDescription = null)
+                        Text(
+                            stringResource(
+                                if (isChecking) R.string.settings_update_checking else R.string.settings_check_update_button,
+                            ),
+                        )
                     }
                 }
             }

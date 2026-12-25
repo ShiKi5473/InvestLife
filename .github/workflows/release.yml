@@ -1,0 +1,80 @@
+name: Release
+
+# 推送 v1.2.3 形式的標籤時，建置已簽章的 APK 並建立 GitHub Release。流程說明見 RELEASING.md
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: 確認版本號並取出更新說明
+        run: |
+          version=$(sed -n 's/^val appVersionName = "\(.*\)"$/\1/p' app/build.gradle.kts | tr -d '\r')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::標籤 $GITHUB_REF_NAME 與 app/build.gradle.kts 的版本 $version 不一致"
+            exit 1
+          fi
+          tr -d '\r' < CHANGELOG.md | awk -v heading="## $version" '
+            $0 == heading { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' > "$RUNNER_TEMP/notes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+            echo "::error::CHANGELOG.md 沒有「## $version」的內容"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: 還原發佈金鑰
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::尚未設定 RELEASE_KEYSTORE_BASE64，請依 RELEASING.md 設定 secrets"
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: 執行測試
+        run: bash ./gradlew :app:testDebugUnitTest --console=plain
+
+      - name: 建置已簽章的 APK
+        env:
+          INVESTLIFE_KEYSTORE_FILE: ${{ runner.temp }}/release.jks
+          INVESTLIFE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          INVESTLIFE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          INVESTLIFE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          bash ./gradlew :app:assembleRelease --console=plain
+          apk="$RUNNER_TEMP/InvestLife-$VERSION.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs "$apk"
+
+      - name: 建立 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/InvestLife-$VERSION.apk" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "InvestLife $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+
+      - name: 移除金鑰檔
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"

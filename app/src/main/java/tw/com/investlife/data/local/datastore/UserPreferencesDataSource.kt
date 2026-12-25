@@ -49,6 +49,9 @@ class UserPreferencesDataSource @Inject constructor(
         val YAHOO_FALLBACK_ENABLED = booleanPreferencesKey("yahoo_fallback_enabled")
         val LAST_BUNDLE_SYNC_EPOCH_MILLIS = longPreferencesKey("last_bundle_sync_epoch_millis")
         val LATEST_BUNDLE_EOD_EPOCH_DAY = longPreferencesKey("latest_bundle_eod_epoch_day")
+        val AUTO_UPDATE_CHECK_ENABLED = booleanPreferencesKey("auto_update_check_enabled")
+        val LAST_UPDATE_CHECK_EPOCH_MILLIS = longPreferencesKey("last_update_check_epoch_millis")
+        val SKIPPED_UPDATE_VERSION = stringPreferencesKey("skipped_update_version")
         val LAST_AUTO_IMPORTED_MODIFIED_MILLIS =
             longPreferencesKey("last_auto_imported_modified_millis")
 
@@ -229,6 +232,9 @@ class UserPreferencesDataSource @Inject constructor(
             diagnosticThresholds = readThresholds(prefs),
             incomeCoverageBasis = coverageBasis,
             failedParseLogEnabled = prefs[Keys.FAILED_PARSE_LOG_ENABLED] ?: false,
+            autoUpdateCheckEnabled = prefs[Keys.AUTO_UPDATE_CHECK_ENABLED] ?: true,
+            lastUpdateCheckEpochMillis = prefs[Keys.LAST_UPDATE_CHECK_EPOCH_MILLIS],
+            skippedUpdateVersion = prefs[Keys.SKIPPED_UPDATE_VERSION],
         )
     }
 
@@ -311,6 +317,18 @@ class UserPreferencesDataSource @Inject constructor(
 
     suspend fun setYahooFallbackEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.YAHOO_FALLBACK_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoUpdateCheckEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTO_UPDATE_CHECK_ENABLED] = enabled }
+    }
+
+    suspend fun setLastUpdateCheck(epochMillis: Long) {
+        dataStore.edit { it[Keys.LAST_UPDATE_CHECK_EPOCH_MILLIS] = epochMillis }
+    }
+
+    suspend fun setSkippedUpdateVersion(version: String) {
+        dataStore.edit { it[Keys.SKIPPED_UPDATE_VERSION] = version }
     }
 
     suspend fun setBundleSyncStatus(syncEpochMillis: Long, latestEodDate: LocalDate?) {

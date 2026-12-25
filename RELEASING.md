@@ -1,0 +1,53 @@
+# 發佈新版本
+
+推送 `v1.2.3` 形式的標籤後，[release.yml](.github/workflows/release.yml) 會執行測試、建置已簽章的 APK，並建立 GitHub Release。
+手機上的 App 會從最新的 Release 取得更新。
+
+## 每次發佈
+
+1. 修改 `app/build.gradle.kts` 的 `appVersionName`，例如 `1.2.0`。
+2. 在 `CHANGELOG.md` 新增同名段落 `## 1.2.0`，內容會顯示在 App 的更新提示中。
+3. 合併到 `main` 後推送標籤：
+
+   ```
+   git tag v1.2.0
+   git push origin v1.2.0
+   ```
+
+版本號、標籤與更新紀錄不一致時，工作流程會直接失敗，不會發佈。
+
+## 第一次設定：簽章金鑰
+
+Android 只允許用同一把金鑰簽章的 APK 覆蓋安裝。**金鑰遺失或更換後，已安裝的 App 就無法再更新**，只能移除重裝，
+因此請把金鑰檔與密碼備份在電腦以外的地方，並且不要放進版本庫（這個 repo 是公開的）。
+
+1. 產生金鑰（密碼會在執行時詢問；檔案放在專案資料夾以外）：
+
+   ```powershell
+   & "$env:JAVA_HOME\bin\keytool.exe" -genkeypair -v -keystore "$HOME\investlife-release.jks" -alias investlife `
+     -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=InvestLife"
+   ```
+
+2. 複製金鑰檔的 Base64 內容到剪貼簿：
+
+   ```powershell
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("$HOME\investlife-release.jks")) | Set-Clipboard
+   ```
+
+3. 在 GitHub repo 的 Settings → Secrets and variables → Actions 新增四個 secrets：
+
+   | 名稱 | 內容 |
+   |---|---|
+   | `RELEASE_KEYSTORE_BASE64` | 上一步複製的內容 |
+   | `RELEASE_KEYSTORE_PASSWORD` | 產生金鑰時輸入的密碼 |
+   | `RELEASE_KEY_ALIAS` | `investlife` |
+   | `RELEASE_KEY_PASSWORD` | 與 `RELEASE_KEYSTORE_PASSWORD` 相同 |
+
+## 從 Android Studio 安裝的版本換成 GitHub 版本
+
+兩者的簽章不同，第一次必須在 App 內匯出備份、移除 App、安裝 GitHub 上的 APK，再還原備份。之後就能在 App 內直接更新。
+
+## 安裝時的系統提示
+
+- 第一次在 App 內更新時，系統會要求允許 InvestLife 安裝應用程式。
+- Google Play Protect 可能顯示「沒有看過這個應用程式」，可選擇掃描或直接安裝。

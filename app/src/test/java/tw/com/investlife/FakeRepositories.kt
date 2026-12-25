@@ -653,6 +653,18 @@ class FakeUserPreferencesRepository(
         state.value = state.value.copy(failedParseLogEnabled = enabled)
     }
 
+    override suspend fun setAutoUpdateCheckEnabled(enabled: Boolean) {
+        state.value = state.value.copy(autoUpdateCheckEnabled = enabled)
+    }
+
+    override suspend fun setLastUpdateCheck(epochMillis: Long) {
+        state.value = state.value.copy(lastUpdateCheckEpochMillis = epochMillis)
+    }
+
+    override suspend fun setSkippedUpdateVersion(version: String) {
+        state.value = state.value.copy(skippedUpdateVersion = version)
+    }
+
     override suspend fun getLastAutoImportedModifiedMillis(): Long = lastAutoImportedModifiedMillis
 
     override suspend fun setLastAutoImportedModifiedMillis(millis: Long) {

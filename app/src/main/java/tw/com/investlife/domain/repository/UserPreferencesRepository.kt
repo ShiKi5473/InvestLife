@@ -36,6 +36,9 @@ interface UserPreferencesRepository {
     suspend fun setDiagnosticThresholds(thresholds: DiagnosticThresholds) {}
     suspend fun setIncomeCoverageBasis(basis: IncomeCoverageBasis) {}
     suspend fun setFailedParseLogEnabled(enabled: Boolean) {}
+    suspend fun setAutoUpdateCheckEnabled(enabled: Boolean) {}
+    suspend fun setLastUpdateCheck(epochMillis: Long) {}
+    suspend fun setSkippedUpdateVersion(version: String) {}
     suspend fun getLastAutoImportedModifiedMillis(): Long = 0L
     suspend fun setLastAutoImportedModifiedMillis(millis: Long) {}
 }

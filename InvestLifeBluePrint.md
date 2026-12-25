@@ -2,7 +2,7 @@
 
 > 最後更新：2026-12-02  
 > 套件名稱：`tw.com.investlife` · Target / Compile / Min SDK：**API 36 (Android 16)**  
-> 資料庫版本：**Room `version = 8`**（`exportSchema = true`，Schema 位於 `app/schemas/`）  
+> 資料庫版本：**Room `version = 9`**（`exportSchema = true`，Schema 位於 `app/schemas/`）  
 > 備份格式：**JSON Schema v2**（向下相容 v1）
 
 ---
@@ -35,7 +35,7 @@
    - Room 透過 `RoomConverters` 將 `BigDecimal` 以 `toPlainString()` 存入 `TEXT` 欄位，確保毫釐不失真。
 3. **日期與列舉儲存**：`LocalDate` 以 `epochDay`（`Long`）儲存；Enum 以 `.name` 字串儲存（ProGuard 已保留 `domain.model.**`、`domain.analytics.**` 與序列化 DTO）。
 4. **多表原子寫入**：凡涉及跨表寫入或刪除（如下單撮合、配股寫入、盈餘優先拆筆提領、質押借款連同擔保品與初始撥款建立、備份還原），一律包在 `DatabaseTransactionRunner`（`RoomTransactionRunner`）之單一資料庫交易內執行。
-5. **資料庫遷移鐵律**：**絕對禁止使用 `fallbackToDestructiveMigration`**。每次升級 DB 版本都必須遞增 `@Database(version = ...)`、匯出新版本 `schemas/<v>.json`、撰寫具體 `Migration`（如 `Migrations.MIGRATION_2_3`）並通過 `MigrationTest` 驗證舊資料無損。注意：`v1 → v2` 沒有定義 `Migration`，因此不支援從 v1 升級；支援的正式遷移鏈自 **v2** 起（`2 → 3 → 4 → 5 → 6 → 7 → 8`），並由 `MigrationTest` 驗證單步與鏈式升級。
+5. **資料庫遷移鐵律**：**絕對禁止使用 `fallbackToDestructiveMigration`**。每次升級 DB 版本都必須遞增 `@Database(version = ...)`、匯出新版本 `schemas/<v>.json`、撰寫具體 `Migration`（如 `Migrations.MIGRATION_2_3`）並通過 `MigrationTest` 驗證舊資料無損。注意：`v1 → v2` 沒有定義 `Migration`，因此不支援從 v1 升級；支援的正式遷移鏈自 **v2** 起（`2 → 3 → 4 → 5 → 6 → 7 → 8 → 9`），並由 `MigrationTest` 驗證單步與鏈式升級。
 
 ---
 
@@ -45,13 +45,13 @@
 ├── InvestLifeApplication.kt       # Hilt + HiltWorkerFactory 入口
 ├── MainActivity.kt                # Fail-closed 生物辨識鎖、多工毛玻璃隱私遮罩、Edge-to-Edge
 ├── di/
-│   ├── DatabaseModule.kt          # Room DB（invest_life.db + MIGRATION_2_3..MIGRATION_7_8）與 15 個 DAO
+│   ├── DatabaseModule.kt          # Room DB（invest_life.db + MIGRATION_2_3..MIGRATION_8_9）與 15 個 DAO
 │   ├── DataStoreModule.kt         # Preferences DataStore 與 UserPreferencesRepository
 │   ├── NetworkModule.kt           # Ktor HttpClient (OkHttp) + kotlinx.serialization Json
 │   └── RepositoryModule.kt        # 介面與 Repository 實作 + DatabaseTransactionRunner 綁定
 ├── data/
 │   ├── local/
-│   │   ├── InvestLifeDatabase.kt  # version = 8，共 25 張 Entity 資料表
+│   │   ├── InvestLifeDatabase.kt  # version = 9，共 25 張 Entity 資料表
 │   │   ├── RoomTransactionRunner.kt
 │   │   ├── converter/RoomConverters.kt
 │   │   ├── migration/Migrations.kt
@@ -62,7 +62,8 @@
 │   ├── repository/                # 15 個 RepositoryImpl
 │   ├── remote/                    # TwseClosingSyncService（TWSE + TPEx OpenAPI 同步；14:30 收盤同步時將持股當日收盤價寫入 stock_price_history）
 │   ├── backup/                    # BackupModels / BackupManager (v2，含逐日收盤價與下載紀錄) / AutoImportStartupRunner
-│   └── history/                   # HistoricalPriceParser（證交所／櫃買月資料）、HistoricalMarketValueBackfillService（歷史市值回補）
+│   ├── history/                   # HistoricalPriceParser（證交所／櫃買月資料）、HistoricalMarketValueBackfillService（歷史市值回補）
+│   └── update/                    # GitHubReleaseService、AppUpdateManager、ApkVerifier（App 內更新，發佈流程見 RELEASING.md）
 ├── domain/
 │   ├── model/                     # Account, AccountMetrics, CashFlow, Transaction, InventoryLot,
 │   │                              # TradeLotMatch, Dividend, StockSplit, StockQuote, DailySnapshot,
@@ -98,7 +99,7 @@
 
 ---
 
-## 4. 資料庫模型（Room v8，共 25 張資料表）
+## 4. 資料庫模型（Room v9，共 25 張資料表）
 
 | 資料表 | Entity 類別 | 說明與關鍵欄位 |
 |---|---|---|
@@ -162,4 +163,6 @@
 | `{DATA_BUNDLE_BASE_URL}/manifest.json`、`.csv.gz`、`metadata.json.gz`、`calendar/YYYY.json` | `StaticBundleSyncService` | 否（下載整包於手機端過濾） | 設定開關（預設關閉） | 靜態資料包同步：歷史收盤、`IR0001`、產業與 ETF 成分、休市日曆 |
 | `mis.twse.com.tw/stock/api/getStockInfo.jsp` | `TwseClosingSyncService` | **是（唯一允許例外）** | 盤中／收盤公布前自動刷新 | 即時盤中價更新（限持股與質押擔保標的） |
 | `query1.finance.yahoo.com/v8/finance/chart/{symbol}.{TW\|TWO}` | `TwseClosingSyncService` | 是（單檔備援） | **預設關閉**（需設定頁顯式開啟） | MIS 漏失標的之最後備援報價 |
+| `www.twse.com.tw/rwd/zh/exRight/TWT49U`、`www.tpex.org.tw/www/zh-tw/bulletin/exDailyQ` | `TwseClosingSyncService` | 否（查整天） | 啟用 | 除權息當日的漲跌基準價 |
+| `api.github.com/repos/ShiKi5473/InvestLife/releases/latest` 與 Release 下載網址 | `GitHubReleaseService` | 否 | 啟用（可於設定頁關閉自動檢查） | 檢查與下載 App 新版本 |
 | `twse.com.tw/.../STOCK_DAY` & `tpex.org.tw/.../tradingStock` | `HistoricalMarketValueBackfillService` | 是（逐檔按月） | 手動備援（外部資料包開啟時降級至設定頁進階區） | 舊有逐檔歷史收盤價回補 |

@@ -81,6 +81,15 @@ class UserPreferencesRepositoryImpl @Inject constructor(
     override suspend fun setFailedParseLogEnabled(enabled: Boolean) =
         dataSource.setFailedParseLogEnabled(enabled)
 
+    override suspend fun setAutoUpdateCheckEnabled(enabled: Boolean) =
+        dataSource.setAutoUpdateCheckEnabled(enabled)
+
+    override suspend fun setLastUpdateCheck(epochMillis: Long) =
+        dataSource.setLastUpdateCheck(epochMillis)
+
+    override suspend fun setSkippedUpdateVersion(version: String) =
+        dataSource.setSkippedUpdateVersion(version)
+
     override suspend fun getLastAutoImportedModifiedMillis(): Long =
         dataSource.getLastAutoImportedModifiedMillis()
 

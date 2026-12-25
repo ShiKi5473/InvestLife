@@ -47,4 +47,10 @@ data class AppPreferences(
     val incomeCoverageBasis: IncomeCoverageBasis = IncomeCoverageBasis.INTEREST_ONLY,
     /** 是否記錄自然語言快速記帳的解析失敗句（僅存本機，預設關閉，供後續 P8-0 評估用） */
     val failedParseLogEnabled: Boolean = false,
+    /** 是否在開啟 App 時自動檢查 GitHub 上的新版本 */
+    val autoUpdateCheckEnabled: Boolean = true,
+    /** 上次成功檢查更新的時間（epoch millis） */
+    val lastUpdateCheckEpochMillis: Long? = null,
+    /** 使用者選擇略過的版本，不再自動提示 */
+    val skippedUpdateVersion: String? = null,
 )

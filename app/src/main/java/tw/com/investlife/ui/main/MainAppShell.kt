@@ -5,6 +5,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.navigation.compose.NavHost
@@ -34,6 +36,8 @@ import tw.com.investlife.ui.tools.settings.SettingsScreen
 import tw.com.investlife.ui.tools.settings.SettingsViewModel
 import tw.com.investlife.ui.tools.splits.StockSplitManageScreen
 import tw.com.investlife.ui.tools.splits.StockSplitManageViewModel
+import tw.com.investlife.ui.update.AppUpdateDialog
+import tw.com.investlife.ui.update.AppUpdateViewModel
 
 /**
  * 單一 Activity 導覽根圖（連接首頁儀表板、帳戶編輯、帳戶四大分頁、視覺化投資分析與系統工具）
@@ -120,6 +124,11 @@ fun MainAppShell(
                 onPullToRefreshQuotes = viewModel::refreshQuotesFromPull,
                 onClearError = viewModel::clearErrorMessage,
             )
+
+            // 只在首頁自動提示，不打斷其他頁面填寫中的內容
+            val updateViewModel: AppUpdateViewModel = hiltViewModel()
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { updateViewModel.checkIfDue() }
+            AppUpdateDialogHost(updateViewModel)
         }
 
         composable<AppDestination.AccountEditor> {
@@ -321,14 +330,32 @@ fun MainAppShell(
             val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
             val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
+            val updateViewModel: AppUpdateViewModel = hiltViewModel()
+            val updateState by updateViewModel.state.collectAsStateWithLifecycle()
+
             SettingsScreen(
                 prefs = prefs,
                 pendingRestoreBackup = pendingRestore,
                 statusMessage = statusMessage,
                 isBusy = isBusy,
                 viewModel = viewModel,
+                updateState = updateState,
+                onCheckForUpdate = updateViewModel::checkNow,
                 onNavigateBack = dropUnlessResumed { navController.popBackStack() },
             )
+            AppUpdateDialogHost(updateViewModel)
         }
     }
+}
+
+@Composable
+private fun AppUpdateDialogHost(viewModel: AppUpdateViewModel) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    AppUpdateDialog(
+        state = state,
+        onDownload = viewModel::download,
+        onCancelDownload = viewModel::cancelDownload,
+        onSkipVersion = viewModel::skipAvailableVersion,
+        onDismiss = viewModel::dismiss,
+    )
 }

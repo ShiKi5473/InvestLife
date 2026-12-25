@@ -14,3 +14,7 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# 發佈金鑰絕不可進版本庫
+*.jks
+*.keystore

@@ -9,6 +9,11 @@ plugins {
     alias(libs.plugins.room)
 }
 
+// 發佈新版時只需修改這裡，並推送同名標籤（例如 v1.1.0）；次版號與修訂號須小於 100
+val appVersionName = "1.1.0"
+val appVersionCode = appVersionName.split(".").map(String::toInt)
+    .let { (major, minor, patch) -> major * 10_000 + minor * 100 + patch }
+
 android {
     namespace = "tw.com.investlife"
     compileSdk = 36
@@ -17,8 +22,8 @@ android {
         applicationId = "tw.com.investlife"
         minSdk = 36
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -35,10 +40,29 @@ android {
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
         buildConfigField("String", "DATA_BUNDLE_BASE_URL", "\"$escapedBundleUrl\"")
+        buildConfigField("String", "UPDATE_REPOSITORY", "\"ShiKi5473/InvestLife\"")
+    }
+
+    signingConfigs {
+        // 發佈金鑰只從環境變數讀取，不放進版本庫；未設定時 release 不簽章
+        val keystorePath = System.getenv("INVESTLIFE_KEYSTORE_FILE")
+        if (!keystorePath.isNullOrBlank()) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("INVESTLIFE_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("INVESTLIFE_KEY_ALIAS")
+                keyPassword = System.getenv("INVESTLIFE_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
+            // minSdk 36 的手機都是 arm64；不包模擬器用的程式庫可大幅縮小下載大小
+            ndk {
+                abiFilters += "arm64-v8a"
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
