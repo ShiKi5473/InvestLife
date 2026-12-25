@@ -32,6 +32,7 @@ data class CreditLoanSchedulePeriod(
  * - 利率換段時，依台灣銀行慣例以剩餘本金與剩餘期數重算月付金。
  * - 每期利息四捨五入到元；最後一期吸收尾差，確保各期表定本金總和等於借款本金。
  * - 任意日期的未償本金以 `principal − Σ 已登錄還款本金` 計算，不以表定金額代替。
+ * - 攤還表不反映提前還本；實際應繳金額以 [payablePeriod] 換算。
  */
 class CreditLoanScheduleCalculator @Inject constructor() {
 
@@ -99,7 +100,7 @@ class CreditLoanScheduleCalculator @Inject constructor() {
             }
 
             val monthlyRate = annualRate.divide(TWELVE, BigDecimalMath.MATH_CONTEXT)
-            val interest = (remainingBalance * monthlyRate).setScale(0, RoundingMode.HALF_UP)
+            val interest = monthlyInterest(remainingBalance, annualRate)
             val isGrace = periodNo <= effectiveGrace
 
             val principal: BigDecimal = when {
@@ -195,6 +196,28 @@ class CreditLoanScheduleCalculator @Inject constructor() {
         return schedule.firstOrNull { !it.dueDate.isBefore(asOfDate) } ?: schedule.last()
     }
 
+    /**
+     * 依帳上未償本金 [outstandingPrincipal] 換算 [period] 實際應繳金額。
+     * 提前還本後利息改以未償本金計算；銀行重算月付或縮短年限的方式各異，本金沿用表定金額，但不超過未償本金。
+     * 帳上本金不低於該期期初餘額時（例如漏記先前還款）沿用表定金額。
+     */
+    fun payablePeriod(
+        period: CreditLoanSchedulePeriod,
+        outstandingPrincipal: BigDecimal,
+    ): CreditLoanSchedulePeriod {
+        val openingBalance = period.endingBalance + period.scheduledPrincipal
+        if (outstandingPrincipal >= openingBalance) return period
+        val outstanding = outstandingPrincipal.coerceAtLeast(BigDecimal.ZERO)
+        val principal = period.scheduledPrincipal.coerceAtMost(outstanding)
+        val interest = monthlyInterest(outstanding, period.annualRate)
+        return period.copy(
+            scheduledPrincipal = principal,
+            scheduledInterest = interest,
+            scheduledPayment = principal + interest,
+            endingBalance = outstanding - principal,
+        )
+    }
+
     fun activeAnnualRate(
         loan: CreditLoan,
         rateTiers: List<CreditLoanRateTier>,
@@ -203,6 +226,9 @@ class CreditLoanScheduleCalculator @Inject constructor() {
         val period = currentScheduledPeriod(loan, rateTiers, asOfDate)
         return period?.annualRate ?: activeTierRateForPeriod(rateTiers, 1)
     }
+
+    private fun monthlyInterest(balance: BigDecimal, annualRate: BigDecimal): BigDecimal =
+        (balance * annualRate.divide(TWELVE, BigDecimalMath.MATH_CONTEXT)).setScale(0, RoundingMode.HALF_UP)
 
     private companion object {
         val TWELVE: BigDecimal = BigDecimal("12")

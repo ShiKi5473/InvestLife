@@ -15,6 +15,7 @@ import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.model.CreditLoan
 import tw.com.investlife.domain.model.CreditLoanFundSource
+import tw.com.investlife.domain.model.CreditLoanPayment
 import tw.com.investlife.domain.model.CreditLoanRateTier
 import tw.com.investlife.domain.model.EtfSectorWeight
 import tw.com.investlife.domain.model.EtfTopHolding
@@ -46,6 +47,7 @@ import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
 import tw.com.investlife.domain.usecase.RecurringScheduleCalculator
 import tw.com.investlife.domain.usecase.RecurringScheduleProcessor
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -197,6 +199,58 @@ class RecurringScheduleTest {
         assertEquals(0, secondRun.creditPaymentsCreated)
         assertEquals(2, env.creditRepo.getPaymentsByLoan(10L).size)
         assertEquals(2, env.notifications.creditNotices.size)
+    }
+
+    @Test
+    fun processor_creditRepaymentAfterPrepayment_chargesInterestOnOutstandingPrincipal() = runTest {
+        val env = TestRecurringEnv()
+        env.accountRepo.upsertAccount(
+            Account(id = 1L, name = "主帳戶", initialCapital = BigDecimal("100000"), initialDate = LocalDate.of(2026, 1, 1)),
+        )
+        env.creditRepo.saveLoanWithTiers(
+            loan = CreditLoan(
+                id = 10L,
+                name = "日常信貸",
+                bank = "富邦",
+                principal = BigDecimal("1200000"),
+                startDate = LocalDate.of(2026, 1, 5),
+                termMonths = 60,
+                paymentDay = 5,
+                depositAccountId = 1L,
+            ),
+            tiers = listOf(CreditLoanRateTier(loanId = 10L, fromPeriod = 1, annualRate = BigDecimal("0.03"))),
+        )
+        // 提前還本不屬於任何一期
+        env.creditRepo.upsertPayment(
+            CreditLoanPayment(
+                loanId = 10L,
+                paidDate = LocalDate.of(2026, 1, 20),
+                principal = BigDecimal("600000"),
+                interest = BigDecimal.ZERO,
+            ),
+        )
+        env.recurringRepo.upsertSchedule(
+            RecurringSchedule(
+                id = 1L,
+                scheduleType = RecurringScheduleType.CREDIT_LOAN_REPAYMENT,
+                targetId = 10L,
+                fundSource = CreditLoanFundSource.ACCOUNT_CASH,
+                frequencyType = RecurringFrequencyType.MONTHLY_DAYS,
+                daysSpec = "5",
+                holidayPolicy = RecurringHolidayPolicy.CALENDAR_DAY,
+                startDate = LocalDate.of(2026, 2, 5),
+            ),
+        )
+
+        env.processor.processDue(today = LocalDate.of(2026, 3, 5), isPostClose = false)
+
+        val payments = env.creditRepo.getPaymentsByLoan(10L).filter { it.periodNo != null }.sortedBy { it.periodNo }
+        assertEquals(listOf(1, 2), payments.map { it.periodNo })
+        assertEquals(0, BigDecimal("1500").compareTo(payments[0].interest))
+        // 第 2 期依扣除第 1 期本金後的餘額計息
+        val remaining = BigDecimal("600000").subtract(payments[0].principal)
+        val expectedInterest = remaining.multiply(BigDecimal("0.0025")).setScale(0, RoundingMode.HALF_UP)
+        assertEquals(0, expectedInterest.compareTo(payments[1].interest))
     }
 
     @Test

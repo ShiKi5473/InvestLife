@@ -420,12 +420,12 @@ class PortfolioDiagnosticsUseCase @Inject constructor(
 
         var creditMonthlyInterest = BigDecimal.ZERO
         var creditMonthlyPrincipal = BigDecimal.ZERO
-        for ((loan, _) in activeCreditLoans) {
+        for ((loan, outstanding) in activeCreditLoans) {
             val period = creditScheduleCalculator.currentScheduledPeriod(
                 loan = loan,
                 rateTiers = tiersByLoan[loan.id].orEmpty(),
                 asOfDate = asOfDate,
-            )
+            )?.let { creditScheduleCalculator.payablePeriod(it, outstanding) }
             if (period != null) {
                 creditMonthlyInterest = creditMonthlyInterest.add(period.scheduledInterest)
                 creditMonthlyPrincipal = creditMonthlyPrincipal.add(period.scheduledPrincipal)
