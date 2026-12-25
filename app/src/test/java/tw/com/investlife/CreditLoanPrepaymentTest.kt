@@ -1,19 +1,14 @@
 package tw.com.investlife
 
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import tw.com.investlife.domain.analytics.PortfolioDiagnosticsUseCase
 import tw.com.investlife.domain.model.CreditLoan
@@ -24,8 +19,8 @@ import tw.com.investlife.domain.model.CreditLoanRateTier
 import tw.com.investlife.domain.model.IncomeCoverageBasis
 import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
 import tw.com.investlife.domain.repository.NoOpSnapshotRebuildScheduler
-import tw.com.investlife.domain.usecase.CreditLoanSchedulePeriod
 import tw.com.investlife.domain.usecase.CreditLoanScheduleCalculator
+import tw.com.investlife.domain.usecase.CreditLoanSchedulePeriod
 import tw.com.investlife.domain.usecase.DeleteCreditLoanUseCase
 import tw.com.investlife.ui.credit.CreditLoanViewModel
 import java.math.BigDecimal
@@ -35,17 +30,8 @@ import java.time.LocalDate
 @OptIn(ExperimentalCoroutinesApi::class)
 class CreditLoanPrepaymentTest {
 
-    private val testDispatcher = StandardTestDispatcher()
-
-    @Before
-    fun setupDispatcher() {
-        Dispatchers.setMain(testDispatcher)
-    }
-
-    @After
-    fun tearDownDispatcher() {
-        Dispatchers.resetMain()
-    }
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
 
     private val calculator = CreditLoanScheduleCalculator()
     private val loan = CreditLoan(
@@ -261,7 +247,7 @@ class CreditLoanPrepaymentTest {
     }
 
     @Test
-    fun paymentForm_prefillsAmountsAfterPrepayment() = runTest(testDispatcher) {
+    fun paymentForm_prefillsAmountsAfterPrepayment() = runTest(mainDispatcherRule.dispatcher) {
         val creditRepo = FakeCreditLoanRepository()
         creditRepo.saveLoanWithTiers(loan, tiers)
         creditRepo.upsertPayment(prepayment(LocalDate.of(2026, 1, 5)))
@@ -278,7 +264,7 @@ class CreditLoanPrepaymentTest {
             snapshotRebuildScheduler = NoOpSnapshotRebuildScheduler,
             recurringScheduleRepository = recurringRepo,
             deleteCreditLoanUseCase = DeleteCreditLoanUseCase(creditRepo, recurringRepo, runner),
-        )
+        ).also(mainDispatcherRule::track)
 
         val card = viewModel.uiState.first { !it.isLoading }.loans.single()
         viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()

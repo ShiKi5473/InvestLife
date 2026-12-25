@@ -1,29 +1,21 @@
 package tw.com.investlife
 
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.model.Dividend
-import tw.com.investlife.domain.model.PledgeCollateral
 import tw.com.investlife.domain.model.PledgeCollateralSource
-import tw.com.investlife.domain.model.PledgeLoan
 import tw.com.investlife.domain.model.PledgeLoanEvent
 import tw.com.investlife.domain.model.PledgeLoanEventType
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.PledgeLoanType
-import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.DirtyMark
@@ -48,17 +40,8 @@ import java.time.LocalDate
 @OptIn(ExperimentalCoroutinesApi::class)
 class SnapshotWriteHookTest {
 
-    private val testDispatcher = StandardTestDispatcher()
-
-    @Before
-    fun setupDispatcher() {
-        Dispatchers.setMain(testDispatcher)
-    }
-
-    @After
-    fun tearDownDispatcher() {
-        Dispatchers.resetMain()
-    }
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
 
     private class RecordingInvalidator : SnapshotInvalidator {
         val calls = mutableListOf<LocalDate>()
@@ -248,7 +231,7 @@ class SnapshotWriteHookTest {
             calculateDividendNhiUseCase = calcNhi,
             calculatePledgeStatusUseCase = calcPledge,
             snapshotInvalidator = invalidator,
-        )
+        ).also(mainDispatcherRule::track)
 
         // 4. AccountDetailViewModel.deleteCashFlow -> 同 groupId 最早 date
         detailVm.deleteCashFlow(cf2Id)
@@ -337,7 +320,7 @@ class SnapshotWriteHookTest {
             accountIdForTest = accountId,
             accountRepository = accountRepo,
             snapshotInvalidator = invalidator,
-        )
+        ).also(mainDispatcherRule::track)
         advanceUntilIdle()
         editorVm.onNameChange("只改名稱")
         editorVm.saveAccount()
@@ -357,7 +340,7 @@ class SnapshotWriteHookTest {
             splitRepository = splitRepo,
             transactionRepository = txRepo,
             snapshotInvalidator = invalidator,
-        )
+        ).also(mainDispatcherRule::track)
         advanceUntilIdle()
         splitVm.addSplit("2330", BigDecimal("2"), BigDecimal("1"), LocalDate.of(2026, 6, 1))
         advanceUntilIdle()

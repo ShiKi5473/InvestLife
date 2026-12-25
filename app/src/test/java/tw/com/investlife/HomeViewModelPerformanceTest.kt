@@ -1,22 +1,17 @@
 package tw.com.investlife
 
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import tw.com.investlife.data.remote.QuoteRefreshState
 import tw.com.investlife.domain.model.Account
@@ -49,17 +44,8 @@ import java.time.LocalDate
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModelPerformanceTest {
 
-    private val testDispatcher = StandardTestDispatcher()
-
-    @Before
-    fun setupDispatcher() {
-        Dispatchers.setMain(testDispatcher)
-    }
-
-    @After
-    fun tearDownDispatcher() {
-        Dispatchers.resetMain()
-    }
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
 
     private class CountingCashFlowRepository(
         private val delegate: CashFlowRepository,
@@ -189,7 +175,7 @@ class HomeViewModelPerformanceTest {
                 recurringScheduleRepository = FakeRecurringScheduleRepository(),
                 transactionRunner = FakeDatabaseTransactionRunner(store),
             ),
-        )
+        ).also(mainDispatcherRule::track)
 
         val collectorJob = launch(UnconfinedTestDispatcher(testScheduler)) {
             vm.uiState.collect {}

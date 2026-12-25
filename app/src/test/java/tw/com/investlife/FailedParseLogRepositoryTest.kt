@@ -1,21 +1,15 @@
 package tw.com.investlife
 
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.Json
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -42,17 +36,8 @@ class FailedParseLogRepositoryTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
-    private val testDispatcher = StandardTestDispatcher()
-
-    @Before
-    fun setupDispatcher() {
-        Dispatchers.setMain(testDispatcher)
-    }
-
-    @After
-    fun tearDownDispatcher() {
-        Dispatchers.resetMain()
-    }
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
 
     @Test
     fun fileFailedParseLogRepository_recordsReadsExportsClearsAndCapsAtMax() = runTest {
@@ -217,7 +202,7 @@ class FailedParseLogRepositoryTest {
             calculateDividendNhiUseCase = calcNhi,
             calculatePledgeStatusUseCase = calcPledge,
             failedParseLogRepository = recordingLogRepo,
-        )
+        ).also(mainDispatcherRule::track)
 
         val failedResult = LedgerIntentParser.parse("今天 買進 2330")
         val completeResult = LedgerIntentParser.parse("今天 2330 現買 1000 股 1050")

@@ -1,19 +1,14 @@
 package tw.com.investlife
 
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.PledgeLoan
@@ -34,17 +29,8 @@ import java.time.LocalDate
 @OptIn(ExperimentalCoroutinesApi::class)
 class UiBugFixTests {
 
-    private val testDispatcher = StandardTestDispatcher()
-
-    @Before
-    fun setupDispatcher() {
-        Dispatchers.setMain(testDispatcher)
-    }
-
-    @After
-    fun tearDownDispatcher() {
-        Dispatchers.resetMain()
-    }
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
 
     @Test
     fun resolveInitialTradeTypes_handlesCashMarginShortAndDayTrade() {
@@ -126,7 +112,7 @@ class UiBugFixTests {
             override suspend fun deleteAccountById(id: Long) = Unit
         }
 
-        val vm = AccountEditorViewModel(accountIdForTest = 5L, accountRepository = failingRepo)
+        val vm = AccountEditorViewModel(accountIdForTest = 5L, accountRepository = failingRepo).also(mainDispatcherRule::track)
         advanceUntilIdle()
 
         assertTrue(vm.uiState.value.loadFailed)
