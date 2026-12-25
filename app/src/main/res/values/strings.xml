@@ -1136,6 +1136,4 @@
     <string name="stress_matrix_assumption_1">1. 此為單日瞬間衝擊之近似值，未計入盤中流動性折價與交易成本。</string>
     <string name="stress_matrix_assumption_2">2. 槓桿／反向 ETF 若為連續多日下跌，實際跌幅會因每日重新平衡而與單日倍數不同。</string>
     <string name="stress_matrix_assumption_3">3. 個股一律以 beta = 1 假設（價格最低為 0，空單於下跌時反向獲利）。</string>
-    <string name="settings_static_bundle_not_configured">尚未設定資料包網址（local.properties 的 investlife.dataBundleBaseUrl）</string>
-    <string name="analytics_history_backfill_from_bundle_button">從資料包補齊</string>
 </resources>

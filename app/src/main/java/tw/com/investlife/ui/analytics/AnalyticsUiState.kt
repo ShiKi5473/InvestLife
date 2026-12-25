@@ -4,11 +4,11 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import tw.com.investlife.R
 import tw.com.investlife.domain.analytics.AnalyticsPeriod
+import tw.com.investlife.domain.analytics.DailyValuePoint
+import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.analytics.DonutDimension
 import tw.com.investlife.domain.analytics.FundsAnalyticsReport
 import tw.com.investlife.domain.analytics.HoldingTrendScope
-import tw.com.investlife.domain.analytics.DailyValuePoint
-import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.analytics.HoldingsAnalyticsReport
 import tw.com.investlife.domain.analytics.PortfolioFacts
 import tw.com.investlife.domain.analytics.UnifiedStressTestReport
@@ -111,7 +111,6 @@ data class AnalyticsUiState(
     val dailyValues: List<DailyValuePoint> = emptyList(),
     /** 目前帳戶範圍內最早一筆交易日（判斷是否需要回補歷史市值） */
     val firstTransactionDate: LocalDate? = null,
-    val staticBundleEnabled: Boolean = false,
     val hasLoadError: Boolean = false,
     val errorMessage: String? = null,
 )

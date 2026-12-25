@@ -33,7 +33,9 @@ android {
                 propsFile.inputStream().use(::load)
             }
         }
+        // 資料包由公開的 InvestLife-data 每日發布；local.properties 只用於改指向其他測試來源
         val rawBundleUrl = localProps.getProperty("investlife.dataBundleBaseUrl", "")
+            .ifBlank { "https://github.com/ShiKi5473/InvestLife-data/releases/download/data-latest" }
             .trim()
             .trimEnd('/')
         val escapedBundleUrl = rawBundleUrl

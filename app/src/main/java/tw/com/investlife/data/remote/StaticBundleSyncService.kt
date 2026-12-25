@@ -192,7 +192,7 @@ class StaticBundleSyncService private constructor(
         if (baseUrl.isEmpty()) {
             return@withLock BundleSyncResult(
                 success = false,
-                errorMessage = "尚未於 local.properties 設定 investlife.dataBundleBaseUrl",
+                errorMessage = "這個版本沒有設定資料包來源",
             )
         }
 

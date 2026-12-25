@@ -104,8 +104,8 @@ import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
-import tw.com.investlife.security.BiometricLockManager
 import tw.com.investlife.domain.update.AppUpdateState
+import tw.com.investlife.security.BiometricLockManager
 import tw.com.investlife.security.LockAvailability
 import tw.com.investlife.ui.components.InvestLifeTopAppBar
 import tw.com.investlife.ui.components.MetricCard
@@ -169,8 +169,6 @@ class SettingsViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = false,
     )
-
-    fun isBundleUrlConfigured(): Boolean = BuildConfig.DATA_BUNDLE_BASE_URL.isNotBlank()
 
     private val _pendingRestoreBackup = MutableStateFlow<ValidatedBackup?>(null)
     val pendingRestoreBackup: StateFlow<ValidatedBackup?> = _pendingRestoreBackup.asStateFlow()
@@ -258,6 +256,7 @@ class SettingsViewModel @Inject constructor(
             val calendar = runSuspendCatching { marketBundleRepository.loadTradingCalendar() }.getOrNull()
                 ?: WeekendOnlyTradingCalendar
             workScheduler.scheduleStaticBundleSyncAt1930(ExistingWorkPolicy.KEEP, calendar)
+            workScheduler.triggerImmediateStaticBundleSync()
         }
     }
 
@@ -654,7 +653,6 @@ fun SettingsScreen(
     val llmEngineState by viewModel.llmEngineState.collectAsStateWithLifecycle()
     val benchmarkProgress by viewModel.benchmarkProgress.collectAsStateWithLifecycle()
     val benchmarkReport by viewModel.benchmarkReport.collectAsStateWithLifecycle()
-    val bundleUrlConfigured = remember { viewModel.isBundleUrlConfigured() }
     val dateTimeFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm") }
     val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
 
@@ -966,13 +964,6 @@ fun SettingsScreen(
                         checked = prefs.staticBundleEnabled,
                         onCheckedChange = viewModel::setStaticBundleEnabled,
                     )
-                    if (!bundleUrlConfigured) {
-                        Text(
-                            text = stringResource(R.string.settings_static_bundle_not_configured),
-                            style = InvestLifeTheme.financialTypography.secondaryLabel,
-                            color = colors.warning,
-                        )
-                    }
                     val lastSyncLabel = prefs.lastBundleSyncEpochMillis?.let { millis ->
                         val formatted = Instant.ofEpochMilli(millis)
                             .atZone(WorkScheduler.TAIPEI_ZONE)
@@ -1003,7 +994,7 @@ fun SettingsScreen(
                     }
                     OutlinedButton(
                         onClick = viewModel::syncStaticBundleNow,
-                        enabled = !isBusy && bundleUrlConfigured,
+                        enabled = !isBusy,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
                     ) {

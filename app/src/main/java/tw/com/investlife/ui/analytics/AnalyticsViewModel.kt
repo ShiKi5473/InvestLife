@@ -2,6 +2,7 @@ package tw.com.investlife.ui.analytics
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.WorkInfo
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -14,13 +15,12 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.scan
-import tw.com.investlife.data.history.HistoricalMarketValueBackfillService
-import java.time.YearMonth
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import tw.com.investlife.data.history.HistoricalMarketValueBackfillService
 import tw.com.investlife.domain.analytics.AnalyticsPeriod
 import tw.com.investlife.domain.analytics.AssetProfileResolver
 import tw.com.investlife.domain.analytics.ConcentrationSnapshot
@@ -76,11 +76,10 @@ import tw.com.investlife.domain.usecase.LiabilityMath
 import tw.com.investlife.util.runSuspendCatching
 import tw.com.investlife.worker.HistoricalBackfillScheduler
 import tw.com.investlife.worker.HistoricalBackfillWorker
-import tw.com.investlife.worker.WorkScheduler
-import androidx.work.WorkInfo
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
+import java.time.YearMonth
 import javax.inject.Inject
 
 @HiltViewModel
@@ -107,7 +106,6 @@ class AnalyticsViewModel @Inject constructor(
     private val historicalMarketValueBackfillService: HistoricalMarketValueBackfillService,
     private val stockPriceHistoryRepository: StockPriceHistoryRepository,
     private val marketBundleRepository: MarketBundleRepository,
-    private val workScheduler: WorkScheduler,
     creditLoanRepository: CreditLoanRepository = NoOpCreditLoanRepository,
 ) : ViewModel() {
 
@@ -132,12 +130,9 @@ class AnalyticsViewModel @Inject constructor(
             initialValue = HistoryBackfillUiState(),
         )
 
+    /** 資料包只含當月收盤價且會自動同步，補不到更早的缺漏；手動回補一律逐檔下載。 */
     fun startHistoryBackfill() {
-        if (uiState.value.staticBundleEnabled) {
-            workScheduler.triggerImmediateStaticBundleSync()
-        } else {
-            historicalBackfillScheduler.enqueue()
-        }
+        historicalBackfillScheduler.enqueue()
     }
 
     private val controls = MutableStateFlow(AnalyticsControls())
@@ -454,7 +449,6 @@ class AnalyticsViewModel @Inject constructor(
                     incomeCoverageBasis = market.prefs.incomeCoverageBasis,
                     dailyValues = dailyValues,
                     firstTransactionDate = filteredTxs.minOfOrNull { it.date },
-                    staticBundleEnabled = market.prefs.staticBundleEnabled,
                 )
             }.getOrElse {
                 AnalyticsUiState(

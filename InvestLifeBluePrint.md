@@ -162,9 +162,9 @@
 |---|---|---|---|---|
 | `openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL` | `TwseClosingSyncService` | 否（全市場整批） | 啟用 | 上市每日收盤行情與快照估值 |
 | `tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes` | `TwseClosingSyncService` | 否（全市場整批） | 啟用 | 上櫃每日收盤行情與快照估值 |
-| `{DATA_BUNDLE_BASE_URL}/manifest.json`、`.csv.gz`、`metadata.json.gz`、`calendar/YYYY.json` | `StaticBundleSyncService` | 否（下載整包於手機端過濾） | 設定開關（預設關閉） | 靜態資料包同步：歷史收盤、`IR0001`、產業與 ETF 成分、休市日曆 |
+| `{DATA_BUNDLE_BASE_URL}/manifest.json`、`.csv.gz`、`metadata.json.gz`、`calendar/YYYY.json` | `StaticBundleSyncService` | 否（下載整包於手機端過濾） | 設定開關（預設關閉）；網址內建為公開的 InvestLife-data Release，可用 `local.properties` 的 `investlife.dataBundleBaseUrl` 覆寫 | 靜態資料包同步：歷史收盤、`IR0001`、產業與 ETF 成分、休市日曆 |
 | `mis.twse.com.tw/stock/api/getStockInfo.jsp` | `TwseClosingSyncService` | **是（唯一允許例外）** | 盤中／收盤公布前自動刷新 | 即時盤中價更新（限持股與質押擔保標的） |
 | `query1.finance.yahoo.com/v8/finance/chart/{symbol}.{TW\|TWO}` | `TwseClosingSyncService` | 是（單檔備援） | **預設關閉**（需設定頁顯式開啟） | MIS 漏失標的之最後備援報價 |
 | `www.twse.com.tw/rwd/zh/exRight/TWT49U`、`www.tpex.org.tw/www/zh-tw/bulletin/exDailyQ` | `TwseClosingSyncService` | 否（查整天） | 啟用 | 除權息當日的漲跌基準價 |
 | `api.github.com/repos/ShiKi5473/InvestLife/releases/latest` 與 Release 下載網址 | `GitHubReleaseService` | 否 | 啟用（可於設定頁關閉自動檢查） | 檢查與下載 App 新版本 |
-| `twse.com.tw/.../STOCK_DAY` & `tpex.org.tw/.../tradingStock` | `HistoricalMarketValueBackfillService` | 是（逐檔按月） | 手動備援（外部資料包開啟時降級至設定頁進階區） | 舊有逐檔歷史收盤價回補 |
+| `twse.com.tw/.../STOCK_DAY` & `tpex.org.tw/.../tradingStock` | `HistoricalMarketValueBackfillService` | 是（逐檔按月） | 手動（資料包只含當月，更早的歷史一律由此回補） | 舊有逐檔歷史收盤價回補 |
