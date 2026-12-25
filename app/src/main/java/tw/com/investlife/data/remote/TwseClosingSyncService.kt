@@ -52,6 +52,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -719,13 +720,22 @@ class TwseClosingSyncService private constructor(
         } else {
             stockQuoteRepository.observeAllQuotes().first().associateBy { it.symbol }
         }
+        val exRightsReferences = fetchExRightsReferences(twseDate, tpexDate)
+        val lastCloses = loadLastClosesForUnchanged(incomingQuotes, existingBySymbol)
         val quotesToWrite = incomingQuotes.mapNotNull { incoming ->
             val existing = existingBySymbol[incoming.symbol]
-            when {
-                isOlderThanCached(incoming, existing) -> null
-                existing != null && existing.dividendYieldPercent > BigDecimal.ZERO ->
-                    keepReferencePrice(incoming, existing).copy(dividendYieldPercent = existing.dividendYieldPercent)
-                else -> keepReferencePrice(incoming, existing)
+            if (isOlderThanCached(incoming, existing)) return@mapNotNull null
+            val symbol = incoming.symbol.uppercase()
+            val resolved = resolveReferencePrice(
+                incoming = incoming,
+                cached = existing,
+                exRightsReference = exRightsReferences[symbol],
+                lastClose = lastCloses[symbol],
+            )
+            if (existing != null && existing.dividendYieldPercent > BigDecimal.ZERO) {
+                resolved.copy(dividendYieldPercent = existing.dividendYieldPercent)
+            } else {
+                resolved
             }
         }
         if (quotesToWrite.isNotEmpty()) {
@@ -746,6 +756,52 @@ class TwseClosingSyncService private constructor(
             officialCloses = officialCloses,
             symbolsWithoutClose = listedSymbols.map { it.trim().uppercase() }.toSet() - officialCloses.keys,
         )
+    }
+
+    /** 除權息當日的漲跌基準價；下載失敗時不影響報價同步，退回沿用盤中取得的昨收 */
+    private suspend fun fetchExRightsReferences(twseDate: LocalDate?, tpexDate: LocalDate?): Map<String, BigDecimal> {
+        suspend fun fetch(url: String, parse: (String) -> Map<String, BigDecimal>?): Map<String, BigDecimal> =
+            runSuspendCatching {
+                parse(httpClient.get(url) { header("User-Agent", BROWSER_USER_AGENT) }.bodyAsText())
+            }.getOrNull().orEmpty()
+
+        val twse = twseDate?.format(DateTimeFormatter.BASIC_ISO_DATE)?.let { date ->
+            fetch(
+                "https://www.twse.com.tw/rwd/zh/exRight/TWT49U?startDate=$date&endDate=$date&response=json",
+                ExRightsReferenceParser::parseTwse,
+            )
+        }.orEmpty()
+        val tpex = tpexDate?.format(TPEX_QUERY_DATE)?.let { date ->
+            fetch(
+                "https://www.tpex.org.tw/www/zh-tw/bulletin/exDailyQ?startDate=$date&endDate=$date&response=json",
+                ExRightsReferenceParser::parseTpex,
+            )
+        }.orEmpty()
+        return twse + tpex
+    }
+
+    /** 官方漲跌為 0、快取昨收卻不同的標的，取其前一個已知收盤價，用來分辨是真的平盤還是不比價 */
+    private suspend fun loadLastClosesForUnchanged(
+        incomingQuotes: List<StockQuote>,
+        existingBySymbol: Map<String, StockQuote>,
+    ): Map<String, BigDecimal> {
+        val candidates = incomingQuotes.filter { incoming ->
+            val cached = existingBySymbol[incoming.symbol]
+            incoming.quoteDate != null && incoming.changeAmount.signum() == 0 &&
+                cached?.quoteDate == incoming.quoteDate &&
+                cached?.previousClose?.compareTo(incoming.lastPrice) != 0
+        }.associate { it.symbol.uppercase() to it.quoteDate!! }
+        if (candidates.isEmpty()) return emptyMap()
+        return runSuspendCatching {
+            stockPriceHistoryRepository.getCloses(
+                symbols = candidates.keys,
+                from = candidates.values.min().minusDays(LAST_CLOSE_LOOKBACK_DAYS),
+                to = candidates.values.max(),
+            )
+                .filter { it.date.isBefore(candidates.getValue(it.symbol)) }
+                .groupBy { it.symbol }
+                .mapValues { (_, closes) -> closes.maxBy { it.date }.close }
+        }.getOrDefault(emptyMap())
     }
 
     internal fun parseApiDate(rawDate: String): LocalDate? {
@@ -817,6 +873,13 @@ class TwseClosingSyncService private constructor(
         /** 往回檢查並補算缺少快照的天數，涵蓋一般連假 */
         private const val SNAPSHOT_REPAIR_DAYS = 14L
 
+        /** 往回尋找前一個收盤價的天數，涵蓋連假；更早的價格可能是停止交易前的，不能用來判斷平盤 */
+        private const val LAST_CLOSE_LOOKBACK_DAYS = 14L
+
+        private val TPEX_QUERY_DATE = DateTimeFormatter.ofPattern("yyyy/MM/dd")
+        private const val BROWSER_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"
+
         /** 同一市場至少有這麼多檔更新才算已寫入官方收盤，避免把手動修改的報價當成官方資料 */
         internal const val OFFICIAL_CLOSE_MIN_QUOTES = 20
 
@@ -830,12 +893,22 @@ class TwseClosingSyncService private constructor(
 
         /**
          * 除權息或恢復交易當日，官方漲跌欄為「不比價」而解析為 0，昨收會被誤算成今日收盤價。
-         * 盤中已取得同一天的昨收時沿用該值。
+         * 優先採用官方公布的除權息基準價 [exRightsReference]，其次沿用盤中取得的同一天昨收。
+         * 今日收盤價與前一個收盤價 [lastClose] 相同代表真的平盤，不沿用快取，以免留下手動修改過的昨收。
          */
-        internal fun keepReferencePrice(incoming: StockQuote, cached: StockQuote?): StockQuote {
-            if (cached == null || cached.quoteDate == null || cached.quoteDate != incoming.quoteDate) return incoming
-            val reference = cached.previousClose
-            if (incoming.changeAmount.signum() != 0 || reference.signum() <= 0) return incoming
+        internal fun resolveReferencePrice(
+            incoming: StockQuote,
+            cached: StockQuote?,
+            exRightsReference: BigDecimal? = null,
+            lastClose: BigDecimal? = null,
+        ): StockQuote {
+            if (incoming.changeAmount.signum() != 0) return incoming
+            val reference = exRightsReference
+                ?: cached
+                    ?.takeIf { it.quoteDate != null && it.quoteDate == incoming.quoteDate }
+                    ?.takeUnless { lastClose != null && lastClose.compareTo(incoming.lastPrice) == 0 }
+                    ?.previousClose
+            if (reference == null || reference.signum() <= 0) return incoming
             val change = incoming.lastPrice.subtract(reference)
             return incoming.copy(
                 previousClose = reference,

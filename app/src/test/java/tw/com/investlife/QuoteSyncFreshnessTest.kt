@@ -11,11 +11,14 @@ import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tw.com.investlife.data.history.SnapshotWriteLock
+import tw.com.investlife.data.remote.ExRightsReferenceParser
 import tw.com.investlife.data.remote.TwseClosingSyncService
 import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.HistoricalClose
 import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.TradeType
@@ -57,6 +60,7 @@ class QuoteSyncFreshnessTest {
 
     private var requestCount = 0
     private val requestedMisChannels = mutableListOf<String>()
+    private val requestedExRightsDates = mutableListOf<String>()
     private val dirtyDates = mutableListOf<LocalDate>()
     private val recordingInvalidator = object : SnapshotInvalidator {
         override suspend fun markDirty(fromDate: LocalDate) {
@@ -66,8 +70,23 @@ class QuoteSyncFreshnessTest {
         override suspend fun clearIfUnchanged(mark: DirtyMark) = Unit
     }
 
-    private fun service(twse: String, tpex: String, mis: String = "{}"): TwseClosingSyncService {
+    private fun service(
+        twse: String,
+        tpex: String,
+        mis: String = "{}",
+        exRightsTwse: String = "{}",
+        exRightsTpex: String = "{}",
+    ): TwseClosingSyncService {
         val engine = MockEngine { req ->
+            val exRights = when {
+                req.url.encodedPath.endsWith("/TWT49U") -> exRightsTwse
+                req.url.encodedPath.endsWith("/exDailyQ") -> exRightsTpex
+                else -> null
+            }
+            if (exRights != null) {
+                requestedExRightsDates += req.url.parameters["startDate"].orEmpty()
+                return@MockEngine respond(exRights)
+            }
             requestCount++
             val body = when {
                 req.url.host.startsWith("mis.") -> {
@@ -154,11 +173,11 @@ class QuoteSyncFreshnessTest {
             """{"Code":"T$i","Name":"T$i","ClosingPrice":"10","Change":"0","Date":"$rocDate"}"""
         }.dropLast(1) + """,{"Code":"2330","Name":"台積電","ClosingPrice":"$price","Change":"$change","Date":"$rocDate"}]"""
 
-    private fun tpex(price: String, rocDate: String) =
+    private fun tpex(price: String, rocDate: String, change: String = "1") =
         (1..25).joinToString(",", prefix = "[", postfix = "]") { i ->
             """{"SecuritiesCompanyCode":"O$i","CompanyName":"O$i","Close":"10","Change":"0","Date":"$rocDate"}"""
         }.dropLast(1) +
-            """,{"SecuritiesCompanyCode":"6488","CompanyName":"環球晶","Close":"$price","Change":"1","Date":"$rocDate"}]"""
+            """,{"SecuritiesCompanyCode":"6488","CompanyName":"環球晶","Close":"$price","Change":"$change","Date":"$rocDate"}]"""
 
     private val today = LocalDate.of(2026, 12, 23)
     private val yesterday = LocalDate.of(2026, 12, 22)
@@ -423,23 +442,72 @@ class QuoteSyncFreshnessTest {
     }
 
     @Test
-    fun keepReferencePrice_onlyUsesSameDayQuoteWhenOfficialChangeIsMissing() {
+    fun exDividendClose_usesOfficialReferenceWhenAppWasNotOpenedIntraday() = runTest {
+        seedDirectory(yesterday, at1420.minusDays(1))
+        seedHolding("2330")
+        seedHolding("6488")
+        val exRightsTwse = """{"stat":"OK","fields":["資料日期","股票代號","除權息前收盤價","開盤競價基準"],
+            "data":[["115年12月23日","2330","1,510.00","1,500.00"]]}"""
+        val exRightsTpex = """{"tables":[{"fields":["除權息日期","代號","開始交易基準價"],
+            "data":[["115/12/23","6488","298.00"]]}]}"""
+        service(
+            twse = twse("1490", "1151223", change = "0.0000"),
+            tpex = tpex("295", "1151223", change = "除息 "),
+            exRightsTwse = exRightsTwse,
+            exRightsTpex = exRightsTpex,
+        ).refreshQuotesSmartly(force = false, now = at1420)
+
+        assertEquals(listOf("20261223", "2026/12/23"), requestedExRightsDates)
+        val listed = quoteRepo.getQuoteBySymbol("2330")!!
+        assertEquals(0, listed.previousClose.compareTo(BigDecimal("1500")))
+        assertEquals(0, listed.changeAmount.compareTo(BigDecimal("-10")))
+        val otc = quoteRepo.getQuoteBySymbol("6488")!!
+        assertEquals(0, otc.previousClose.compareTo(BigDecimal("298")))
+        assertEquals(0, otc.changeAmount.compareTo(BigDecimal("-3")))
+    }
+
+    @Test
+    fun flatClose_replacesManuallyEditedPreviousClose() = runTest {
+        seedDirectory(yesterday, at1420.minusDays(1))
+        seedHolding("2330")
+        history.upsertCloses(listOf(HistoricalClose(symbol = "2330", date = yesterday, close = BigDecimal("100"))))
+        val edited = quote("2330", "TSE", "101", today, at1420.minusHours(2)).copy(previousClose = BigDecimal("102"))
+        quoteRepo.upsertQuotes(listOf(edited))
+        service(twse("100", "1151223", change = "0"), tpex("400", "1151223"))
+            .refreshQuotesSmartly(force = false, now = at1420)
+
+        val stored = quoteRepo.getQuoteBySymbol("2330")!!
+        assertEquals(0, stored.previousClose.compareTo(BigDecimal("100")))
+        assertEquals(0, stored.changeAmount.signum())
+    }
+
+    @Test
+    fun exRightsParser_rejectsUnexpectedResponses() {
+        assertNull(ExRightsReferenceParser.parseTwse("<html>blocked</html>"))
+        assertNull(ExRightsReferenceParser.parseTwse("""{"stat":"OK","fields":["代號"],"data":[["2330"]]}"""))
+        assertNull(ExRightsReferenceParser.parseTpex("[]"))
+        assertEquals(emptyMap<String, BigDecimal>(), ExRightsReferenceParser.parseTwse("""{"stat":"很抱歉，沒有符合條件的資料!"}"""))
+        assertEquals(emptyMap<String, BigDecimal>(), ExRightsReferenceParser.parseTpex("""{"tables":[{"fields":[],"data":[]}]}"""))
+    }
+
+    @Test
+    fun resolveReferencePrice_onlyUsesSameDayQuoteWhenOfficialChangeIsMissing() {
         val official = quote("2330", "TSE", "397", today, at1420)
         fun cached(date: LocalDate?, previousClose: String) =
             quote("2330", "TSE", "400", today, at1420).copy(quoteDate = date, previousClose = BigDecimal(previousClose))
 
         // 前一天或沒有行情日期的昨收不是今天的參考價
-        assertEquals(official, TwseClosingSyncService.keepReferencePrice(official, null))
-        assertEquals(official, TwseClosingSyncService.keepReferencePrice(official, cached(yesterday, "416.75")))
-        assertEquals(official, TwseClosingSyncService.keepReferencePrice(official, cached(null, "416.75")))
-        assertEquals(official, TwseClosingSyncService.keepReferencePrice(official, cached(today, "0")))
+        assertEquals(official, TwseClosingSyncService.resolveReferencePrice(official, null))
+        assertEquals(official, TwseClosingSyncService.resolveReferencePrice(official, cached(yesterday, "416.75")))
+        assertEquals(official, TwseClosingSyncService.resolveReferencePrice(official, cached(null, "416.75")))
+        assertEquals(official, TwseClosingSyncService.resolveReferencePrice(official, cached(today, "0")))
 
         // 官方有漲跌時以官方為準
         val changed = official.copy(previousClose = BigDecimal("399"), changeAmount = BigDecimal("-2"))
-        assertEquals(changed, TwseClosingSyncService.keepReferencePrice(changed, cached(today, "416.75")))
+        assertEquals(changed, TwseClosingSyncService.resolveReferencePrice(changed, cached(today, "416.75")))
 
         // 平盤收盤：漲跌仍為 0
-        val flat = TwseClosingSyncService.keepReferencePrice(official, cached(today, "397"))
+        val flat = TwseClosingSyncService.resolveReferencePrice(official, cached(today, "397"))
         assertEquals(0, flat.changeAmount.signum())
         assertEquals(0, flat.changePercent.signum())
     }
