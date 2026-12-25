@@ -11,7 +11,7 @@ import java.time.LocalDate
 import javax.inject.Inject
 
 /**
- * 台股股票代號分類輔助（00 開頭視為 ETF；00xxxB 為債券 ETF、00xxxD 為主動式債券 ETF）
+ * 台股股票代號分類輔助（00 開頭視為 ETF；00xxxB 為債券 ETF、00xxxC 為外幣計價債券 ETF、00xxxD 為主動式債券 ETF）
  */
 object StockSymbolClassifier {
     fun isEtf(stockSymbol: String): Boolean =
@@ -19,7 +19,7 @@ object StockSymbolClassifier {
 
     /** 含主動式；槓桿型（L）與反向型（R）債券 ETF 不適用停徵證交稅，不列入 */
     fun isBondEtf(stockSymbol: String): Boolean =
-        isEtf(stockSymbol) && (stockSymbol.trim().endsWith("B", ignoreCase = true) || isActiveBondEtf(stockSymbol))
+        isEtf(stockSymbol) && stockSymbol.trim().uppercase().last() in "BCD"
 
     fun isActiveBondEtf(stockSymbol: String): Boolean =
         isEtf(stockSymbol) && stockSymbol.trim().endsWith("D", ignoreCase = true)

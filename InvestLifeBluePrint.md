@@ -134,7 +134,7 @@
 ## 5. 核心會計與業務模型重點
 
 - **交易稅負（`CalculateTradeCostUseCase` & `ExecuteTradeUseCase`）**：
-  - 依實際配對沖銷批次判定台股證交稅：僅現股買進（`BUY_CASH`、`DAY_TRADE_BUY_FIRST`）且同日沖銷之股數套用 `0.15%`；跨日賣出或資券／先賣當沖（`DAY_TRADE_SHORT_SELL`）套用 `0.3%`；減半稅率適用至 `FinancialConstants.DAY_TRADE_TAX_REDUCED_UNTIL`（2027-12-31），之後恢復 `0.3%`；債券 ETF（代號 `00xxxB`）免徵證交稅至 `BOND_ETF_TAX_EXEMPT_UNTIL`（2036-12-31），主動式債券 ETF（`00xxxD`）自 `ACTIVE_BOND_ETF_TAX_EXEMPT_FROM`（2027-01-01）起適用，槓桿型與反向型不適用。
+  - 依實際配對沖銷批次判定台股證交稅：僅現股買進（`BUY_CASH`、`DAY_TRADE_BUY_FIRST`）且同日沖銷之股數套用 `0.15%`；跨日賣出或資券／先賣當沖（`DAY_TRADE_SHORT_SELL`）套用 `0.3%`；減半稅率適用至 `FinancialConstants.DAY_TRADE_TAX_REDUCED_UNTIL`（2027-12-31），之後恢復 `0.3%`；債券 ETF（代號 `00xxxB`，外幣計價為 `00xxxC`）免徵證交稅至 `BOND_ETF_TAX_EXEMPT_UNTIL`（2036-12-31），主動式債券 ETF（`00xxxD`）自 `ACTIVE_BOND_ETF_TAX_EXEMPT_FROM`（2027-01-01）起適用，槓桿型與反向型不適用。
 - **股利分配與配股（`AllocateDividendUseCase` & `RecordStockDividendUseCase`）**：
   - 依除息前剩餘尚未賣出與已賣出比例分配已實現含息損益與庫存降成本，避免重複扣抵；配股（`STOCK_DIVIDEND`）以 0 成本建立批次入庫，已沖銷部分之配股禁止編輯／刪除。
 - **融資融券現金與負債模型（`ExecuteTradeUseCase` & `CalculateAccountMetricsUseCase`）**：
@@ -144,6 +144,8 @@
   - `cashBalance` 納入 `affectsAccountCash = true` 之 `DRAW`（+）、`REPAY` / `INTEREST` / `FEE`（-）；撥款／還本不列入 `investedCapital` 與 XIRR 外部現金流，以真實 `netAssetValue = accountPresentValue - (pledgeLoanOutstanding + marginLoanOutstanding)` 計算淨資產與報酬率；`withdrawableProfit` 扣除累計融資／質押利息與費用。
   - 現股／融資賣出及先賣當沖於 UseCase 與賣出表單雙重扣除尚未解除之 `ACCOUNT_INVENTORY` 質押股數（含分割調整），防止誤賣已質押股票。
   - 盤後同步成功（`twseOk && tpexOk` 且非休市重複日）寫入快照後觸發 `PledgeRiskNotifier`，針對低於警戒／追繳線或 7 天內到期借款發送通知。
+- **信貸應繳金額（`CreditLoanScheduleCalculator`）**：
+  - 攤還表依原始條件產生，不反映提前還本；自動還款、還款表單與健檢以帳上未償本金換算應繳金額。本息平均攤還維持月付金、以省下的利息多還本金，當月提前還的本金依天數計息至還款日。
 - **安全與隱私防護**：
   - `allowBackup="false"` 並於 `full_backup_content.xml` / `data_extraction_rules.xml` 排除資料庫與設定檔；
   - `MainActivity` 採 fail-closed 非同步偏好檢查並於 `onSaveInstanceState` 保存鎖定與背景計時狀態；

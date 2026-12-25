@@ -273,9 +273,12 @@ class RecurringScheduleProcessor @Inject constructor(
 
         val rateTiers = creditLoanRepository.getRateTiersByLoan(loan.id)
         val fullSchedule = creditScheduleCalculator.generateSchedule(loan, rateTiers)
-        val usedPeriods = existingPayments.mapNotNull { it.periodNo }.toSet()
-        val matchedPeriod = (fullSchedule.firstOrNull { it.periodNo !in usedPeriods } ?: fullSchedule.lastOrNull())
-            ?.let { creditScheduleCalculator.payablePeriod(it, outstanding) }
+        val matchedPeriod = creditScheduleCalculator.nextPayablePeriod(
+            loan = loan,
+            schedule = fullSchedule,
+            payments = existingPayments,
+            paymentDate = scheduledFor,
+        )
 
         val principalToPay = (matchedPeriod?.scheduledPrincipal ?: BigDecimal.ZERO)
             .coerceAtMost(outstanding)

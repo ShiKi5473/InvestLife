@@ -103,14 +103,7 @@ class CreditLoanViewModel @Inject constructor(
                 asOfDate = today,
             )
             val activeApr = scheduleCalculator.activeAnnualRate(loan, loanTiers, today)
-            val paidPeriodNos = loanPayments.mapNotNull { it.periodNo }.toSet()
-            // 下一期接在所有已登錄的還款之後，包含日期在未來的還款
-            val outstandingAfterPayments = LiabilityMath.creditLoanOutstanding(
-                loans = listOf(loan),
-                payments = loanPayments,
-            )
-            val nextPeriod = (schedule.firstOrNull { it.periodNo !in paidPeriodNos } ?: schedule.lastOrNull())
-                ?.let { scheduleCalculator.payablePeriod(it, outstandingAfterPayments) }
+            val nextPeriod = scheduleCalculator.nextPayablePeriod(loan, schedule, loanPayments)
 
             CreditLoanCardUiModel(
                 loan = loan,

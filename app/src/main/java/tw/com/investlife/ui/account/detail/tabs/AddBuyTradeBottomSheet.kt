@@ -50,6 +50,7 @@ import tw.com.investlife.R
 import tw.com.investlife.domain.model.LedgerDraft
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.TwStockCatalog
+import tw.com.investlife.domain.usecase.StockSymbolClassifier
 import tw.com.investlife.domain.usecase.TradeCostBreakdown
 import tw.com.investlife.ui.account.detail.StockFilterOption
 import tw.com.investlife.ui.account.detail.StockSuggestionUiModel
@@ -337,6 +338,7 @@ fun AddBuyTradeBottomSheet(
         if (matchedStock != null) {
             MatchedStockDetailCard(
                 item = matchedStock,
+                tradeDate = date,
                 parsedPrice = parsedPrice,
                 onFillReferencePrice = { refPrice ->
                     priceInput = refPrice.stripTrailingZeros().toPlainString()
@@ -629,6 +631,7 @@ private fun StockSuggestionRow(
 @Composable
 private fun MatchedStockDetailCard(
     item: StockSuggestionUiModel,
+    tradeDate: LocalDate,
     parsedPrice: BigDecimal?,
     onFillReferencePrice: (BigDecimal) -> Unit,
 ) {
@@ -659,7 +662,12 @@ private fun MatchedStockDetailCard(
                     modifier = Modifier.weight(1f),
                 )
                 val taxLabel = stringResource(
-                    if (item.isEtf) R.string.inventory_tax_badge_etf else R.string.inventory_tax_badge_stock,
+                    when {
+                        StockSymbolClassifier.isBondEtfTaxExempt(item.symbol, tradeDate) ->
+                            R.string.inventory_tax_badge_bond_etf_exempt
+                        item.isEtf -> R.string.inventory_tax_badge_etf
+                        else -> R.string.inventory_tax_badge_stock
+                    },
                 )
                 val badgeText = buildString {
                     if (item.marketLabel.isNotEmpty()) {

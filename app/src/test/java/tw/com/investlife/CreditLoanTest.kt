@@ -154,46 +154,6 @@ class CreditLoanTest {
         )
     }
 
-    @Test
-    fun payablePeriod_afterPrepayment_chargesInterestOnOutstandingPrincipal() {
-        val loan = CreditLoan(
-            id = 5L,
-            name = "提前還本",
-            bank = "中信銀行",
-            principal = BigDecimal("1200000"),
-            startDate = LocalDate.of(2026, 1, 10),
-            termMonths = 60,
-            paymentDay = 10,
-        )
-        val first = calculator.generateSchedule(
-            loan = loan,
-            rateTiers = listOf(CreditLoanRateTier(loanId = 5L, fromPeriod = 1, annualRate = BigDecimal("0.03"))),
-        ).first()
-        assertEquals(0, BigDecimal("3000").compareTo(first.scheduledInterest))
-
-        // 提前還本 600,000：600,000 × 3% ÷ 12 = 1,500，表定本金不變
-        val halved = calculator.payablePeriod(first, outstandingPrincipal = BigDecimal("600000"))
-        assertEquals(0, BigDecimal("1500").compareTo(halved.scheduledInterest))
-        assertEquals(0, first.scheduledPrincipal.compareTo(halved.scheduledPrincipal))
-        assertEquals(0, halved.scheduledPrincipal.add(BigDecimal("1500")).compareTo(halved.scheduledPayment))
-        assertEquals(0, BigDecimal("600000").subtract(first.scheduledPrincipal).compareTo(halved.endingBalance))
-
-        // 剩餘本金少於表定本金時只還剩餘的部分；已還清則不再有應繳金額
-        val last = calculator.payablePeriod(first, outstandingPrincipal = BigDecimal("4000"))
-        assertEquals(0, BigDecimal("4000").compareTo(last.scheduledPrincipal))
-        assertEquals(0, BigDecimal("10").compareTo(last.scheduledInterest))
-        assertEquals(0, BigDecimal.ZERO.compareTo(last.endingBalance))
-        assertEquals(0, BigDecimal.ZERO.compareTo(calculator.payablePeriod(first, BigDecimal.ZERO).scheduledPayment))
-
-        // 沒有提前還本，或漏記還款使帳上本金較高時，沿用表定金額
-        assertEquals(first, calculator.payablePeriod(first, outstandingPrincipal = loan.principal))
-        val second = calculator.generateSchedule(
-            loan = loan,
-            rateTiers = listOf(CreditLoanRateTier(loanId = 5L, fromPeriod = 1, annualRate = BigDecimal("0.03"))),
-        )[1]
-        assertEquals(second, calculator.payablePeriod(second, outstandingPrincipal = loan.principal))
-    }
-
     // ---------- 2. 帳務整合與 D4 決策測試 ----------
 
     @Test

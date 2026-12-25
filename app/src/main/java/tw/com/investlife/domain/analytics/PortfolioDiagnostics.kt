@@ -421,11 +421,16 @@ class PortfolioDiagnosticsUseCase @Inject constructor(
         var creditMonthlyInterest = BigDecimal.ZERO
         var creditMonthlyPrincipal = BigDecimal.ZERO
         for ((loan, outstanding) in activeCreditLoans) {
+            // 本期已繳時改看下一期，才與已扣除該筆本金的未償餘額一致
             val period = creditScheduleCalculator.currentScheduledPeriod(
                 loan = loan,
                 rateTiers = tiersByLoan[loan.id].orEmpty(),
                 asOfDate = asOfDate,
-            )?.let { creditScheduleCalculator.payablePeriod(it, outstanding) }
+                paidPeriodNos = creditPayments
+                    .filter { it.loanId == loan.id && !it.paidDate.isAfter(asOfDate) }
+                    .mapNotNull { it.periodNo }
+                    .toSet(),
+            )?.let { creditScheduleCalculator.payablePeriod(loan.amortization, it, outstanding) }
             if (period != null) {
                 creditMonthlyInterest = creditMonthlyInterest.add(period.scheduledInterest)
                 creditMonthlyPrincipal = creditMonthlyPrincipal.add(period.scheduledPrincipal)

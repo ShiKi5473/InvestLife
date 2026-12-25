@@ -801,6 +801,7 @@
     <string name="inventory_suggestion_type_stock">個股</string>
     <string name="inventory_suggestion_held_format">庫存 %s 股</string>
     <string name="inventory_tax_badge_etf">ETF 證交稅 0.1%</string>
+    <string name="inventory_tax_badge_bond_etf_exempt">債券 ETF 免證交稅</string>
     <string name="inventory_tax_badge_stock">現股證交稅 0.3%</string>
     <string name="inventory_ref_price_prefix">"參考收盤價 NT$ "</string>
     <string name="inventory_fill_ref_price_button">帶入參考價</string>
@@ -908,10 +909,10 @@
     <string name="credit_loan_payment_fee_label">其他費用 (TWD)</string>
     <string name="credit_loan_payment_fund_source_label">扣款資金來源</string>
     <string name="credit_loan_fund_account_disabled_hint">未指定撥入帳戶時，僅能使用外部資金還款</string>
-    <string name="credit_loan_payment_prefill_button">帶入第 %d 期表定試算</string>
+    <string name="credit_loan_payment_prefill_button">帶入第 %d 期應繳試算</string>
     <string name="credit_loan_payment_save_button">儲存還款紀錄</string>
     <string name="credit_loan_schedule_title_format">攤還試算表 · %s</string>
-    <string name="credit_loan_schedule_summary_format">共 %1$d 期 · 總利息約 NT$ %2$s</string>
+    <string name="credit_loan_schedule_summary_format">共 %1$d 期 · 總利息約 NT$ %2$s（依原始條件，未計入提前還本）</string>
     <string name="credit_loan_schedule_period_format">第 %d 期</string>
     <string name="credit_loan_schedule_grace_badge">寬限</string>
     <string name="credit_loan_schedule_row_format">應還本 %1$s · 息 %2$s · 合 %3$s</string>

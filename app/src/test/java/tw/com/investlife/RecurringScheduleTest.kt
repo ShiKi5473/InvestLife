@@ -202,7 +202,7 @@ class RecurringScheduleTest {
     }
 
     @Test
-    fun processor_creditRepaymentAfterPrepayment_chargesInterestOnOutstandingPrincipal() = runTest {
+    fun processor_creditRepaymentAfterPrepayment_keepsMonthlyPaymentUntilLoanIsRepaid() = runTest {
         val env = TestRecurringEnv()
         env.accountRepo.upsertAccount(
             Account(id = 1L, name = "主帳戶", initialCapital = BigDecimal("100000"), initialDate = LocalDate.of(2026, 1, 1)),
@@ -242,15 +242,27 @@ class RecurringScheduleTest {
             ),
         )
 
-        env.processor.processDue(today = LocalDate.of(2026, 3, 5), isPostClose = false)
+        env.processor.processDue(today = LocalDate.of(2031, 1, 5), isPostClose = false)
 
-        val payments = env.creditRepo.getPaymentsByLoan(10L).filter { it.periodNo != null }.sortedBy { it.periodNo }
-        assertEquals(listOf(1, 2), payments.map { it.periodNo })
-        assertEquals(0, BigDecimal("1500").compareTo(payments[0].interest))
+        val allPayments = env.creditRepo.getPaymentsByLoan(10L)
+        val payments = allPayments.filter { it.periodNo != null }.sortedBy { it.periodNo }
+        // 第 1 期：600,000 在 1/20 還款前仍計息 15/31 個月
+        assertEquals(0, BigDecimal("2226").compareTo(payments[0].interest))
         // 第 2 期依扣除第 1 期本金後的餘額計息
         val remaining = BigDecimal("600000").subtract(payments[0].principal)
         val expectedInterest = remaining.multiply(BigDecimal("0.0025")).setScale(0, RoundingMode.HALF_UP)
         assertEquals(0, expectedInterest.compareTo(payments[1].interest))
+
+        // 每月扣款維持原月付金，最後一筆只還剩餘本金，之後不再扣款
+        assertTrue(payments.dropLast(1).all { it.totalCashOutflow.compareTo(BigDecimal("21562")) == 0 })
+        assertTrue(payments.last().totalCashOutflow < BigDecimal("21562"))
+        assertEquals(0, BigDecimal("1200000").compareTo(allPayments.sumOf { it.principal }))
+        assertEquals(29, payments.size)
+        val statuses = env.recurringRepo.getAllOccurrences().sortedBy { it.dueDate }.map { it.status }
+        assertEquals(
+            List(29) { RecurringOccurrenceStatus.DONE } + List(31) { RecurringOccurrenceStatus.SKIPPED },
+            statuses,
+        )
     }
 
     @Test

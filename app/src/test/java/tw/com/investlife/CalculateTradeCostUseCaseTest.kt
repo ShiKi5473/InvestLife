@@ -187,6 +187,8 @@ class CalculateTradeCostUseCaseTest {
         // 停徵期限延長至 2036-12-31
         assertEquals(BigDecimal.ZERO, taxOnSell("00679B", LocalDate.of(2028, 1, 3)))
         assertEquals(BigDecimal.ZERO, taxOnSell("00679B", LocalDate.of(2036, 12, 31)))
+        // 外幣計價的債券 ETF 同樣停徵
+        assertEquals(BigDecimal.ZERO, taxOnSell("00687C", LocalDate.of(2026, 12, 31)))
         // 期限屆滿後恢復課徵 0.1% ETF 證交稅 = 100
         assertEquals(BigDecimal("100"), taxOnSell("00679B", LocalDate.of(2037, 1, 2)))
     }
