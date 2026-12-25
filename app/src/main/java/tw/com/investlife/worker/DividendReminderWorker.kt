@@ -16,6 +16,7 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.flow.first
 import tw.com.investlife.R
+import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.util.runSuspendCatching
 import java.time.LocalDate
@@ -37,8 +38,8 @@ class DividendReminderWorker @AssistedInject constructor(
             val tomorrow = today.plusDays(1)
             val allDividends = dividendRepository.observeAll().first()
 
-            val exToday = allDividends.filter { it.exDate == today }
-            val exTomorrow = allDividends.filter { it.exDate == tomorrow }
+            val exToday = distinctStocks(allDividends.filter { it.exDate == today })
+            val exTomorrow = distinctStocks(allDividends.filter { it.exDate == tomorrow })
             val payToday = allDividends.filter { it.payDate == today }
 
             if (exToday.isEmpty() && exTomorrow.isEmpty() && payToday.isEmpty()) {
@@ -81,7 +82,7 @@ class DividendReminderWorker @AssistedInject constructor(
 
             if (payToday.isNotEmpty()) {
                 val totalCash = payToday.fold(java.math.BigDecimal.ZERO) { acc, d -> acc.add(d.netCash) }
-                val symbols = payToday.joinToString("、") { it.stockSymbol }
+                val symbols = distinctStocks(payToday).joinToString("、") { it.stockSymbol }
                 postNotification(
                     id = NOTIFICATION_ID_PAY_TODAY,
                     title = "今日股利發放通知 (${payToday.size} 筆)",
@@ -128,6 +129,10 @@ class DividendReminderWorker @AssistedInject constructor(
     }
 
     companion object {
+        /** 股利依帳戶各記一筆，同一檔股票在通知中只列一次 */
+        internal fun distinctStocks(dividends: List<Dividend>): List<Dividend> =
+            dividends.distinctBy { it.stockSymbol.trim().uppercase() }
+
         const val CHANNEL_ID = "investlife_dividend_channel"
         private const val NOTIFICATION_ID_EX_TODAY = 1001
         private const val NOTIFICATION_ID_EX_TOMORROW = 1002
