@@ -1,0 +1,47 @@
+name: CI
+
+# 每次推送分支與外部 PR 時執行測試、Lint，並確認 release 版可以建置（不簽章、不發佈）
+on:
+  push:
+    branches: ["**"]
+    paths-ignore: ["**.md"]
+  pull_request:
+    paths-ignore: ["**.md"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    # 同一個 repo 的 PR 已由 push 觸發，不重複執行
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 測試
+            tasks: ":app:testDebugUnitTest :app:assembleDebugAndroidTest"
+          - name: Lint
+            tasks: ":app:lintDebug"
+          - name: Release 建置
+            tasks: ":app:assembleRelease"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: 執行 ${{ matrix.name }}
+        run: bash ./gradlew ${{ matrix.tasks }} --console=plain
