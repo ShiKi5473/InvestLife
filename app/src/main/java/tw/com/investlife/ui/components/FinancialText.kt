@@ -51,6 +51,10 @@ fun BigDecimal.formatFinancial(
     }
 }
 
+/** 股價與股數：去掉尾端的 0，最多保留兩位小數，例如 1,511、121.9。 */
+fun BigDecimal.formatPrice(): String =
+    formatFinancial(scale = stripTrailingZeros().scale().coerceIn(0, 2))
+
 /**
  * 強制套用等寬數字 (`fontFeatureSettings = "tnum"`) 的數值顯示元件（BigDecimal 版本）。
  */

@@ -73,13 +73,15 @@ fun ProfitLossBadge(
         ""
     }
 
-    val formattedValue = value.formatFinancial(
+    val suffix = if (isPercentage) "%" else ""
+    // 箭頭已表示方向，畫面上不再重複負號；朗讀時仍以帶正負號的數字表達
+    val formattedValue = (if (showArrow) value.abs() else value).formatFinancial(
         scale = scale,
         roundingMode = RoundingMode.HALF_UP,
         useGrouping = !isPercentage,
         showPlusSign = showPlusSign && !showArrow,
         prefix = "$arrowPrefix$prefix",
-        suffix = if (isPercentage) "%" else "",
+        suffix = suffix,
     )
 
     ProfitLossBadge(
@@ -87,6 +89,13 @@ fun ProfitLossBadge(
         tone = resolvedTone,
         modifier = modifier,
         isMasked = isMasked,
+        accessibilityText = value.formatFinancial(
+            scale = scale,
+            useGrouping = !isPercentage,
+            showPlusSign = true,
+            prefix = prefix,
+            suffix = suffix,
+        ),
     )
 }
 
@@ -99,6 +108,7 @@ fun ProfitLossBadge(
     tone: BadgeTone,
     modifier: Modifier = Modifier,
     isMasked: Boolean = InvestLifeTheme.isPrivacyMode,
+    accessibilityText: String = text,
 ) {
     val (foregroundColor, backgroundColor) = resolveBadgeColors(tone)
     val hiddenLabel = stringResource(R.string.common_hidden)
@@ -108,7 +118,7 @@ fun ProfitLossBadge(
             .clip(RoundedCornerShape(8.dp))
             .background(backgroundColor)
             .clearAndSetSemantics {
-                contentDescription = if (isMasked) hiddenLabel else text
+                contentDescription = if (isMasked) hiddenLabel else accessibilityText
             }
             .padding(horizontal = 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
