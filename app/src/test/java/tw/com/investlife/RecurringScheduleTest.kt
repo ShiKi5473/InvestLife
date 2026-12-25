@@ -127,6 +127,39 @@ class RecurringScheduleTest {
     }
 
     @Test
+    fun nextOccurrence_skipsProcessedPeriodsAndAppliesHolidays() {
+        val calendar = HolidayTradingCalendar(setOf(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 1, 16)))
+        val schedule = RecurringSchedule(
+            id = 1L,
+            scheduleType = RecurringScheduleType.STOCK_DCA,
+            targetId = 1L,
+            stockSymbol = "0050",
+            amount = BigDecimal("5000"),
+            frequencyType = RecurringFrequencyType.MONTHLY_DAYS,
+            daysSpec = "16",
+            startDate = LocalDate.of(2025, 12, 1),
+            lastProcessedDate = LocalDate.of(2025, 12, 16),
+        )
+        fun next(schedule: RecurringSchedule, today: LocalDate) =
+            calculator.nextOccurrence(schedule, today, calendar)?.let { it.dueDate to it.scheduledFor }
+
+        // 1/16 休市順延至 1/19；1/17、1/18 查詢時應執行日已過，仍應顯示 1/19
+        val moved = LocalDate.of(2026, 1, 16) to LocalDate.of(2026, 1, 19)
+        assertEquals(moved, next(schedule, LocalDate.of(2025, 12, 17)))
+        assertEquals(moved, next(schedule, LocalDate.of(2026, 1, 18)))
+        // 當天處理完就看下一期
+        val processed = schedule.copy(lastProcessedDate = LocalDate.of(2026, 1, 16))
+        assertEquals(LocalDate.of(2026, 2, 16), next(processed, LocalDate.of(2026, 1, 19))?.second)
+        // 尚未開始、已結束
+        val future = schedule.copy(startDate = LocalDate.of(2026, 5, 20), lastProcessedDate = null)
+        assertEquals(LocalDate.of(2026, 6, 16), next(future, LocalDate.of(2026, 1, 2))?.second)
+        assertEquals(null, next(schedule.copy(endDate = LocalDate.of(2026, 1, 15)), LocalDate.of(2026, 1, 2)))
+        // 每週一、三：週二查詢得週三
+        val weekly = schedule.copy(frequencyType = RecurringFrequencyType.WEEKLY_DAYS, daysSpec = "MON,WED")
+        assertEquals(LocalDate.of(2026, 1, 7), next(weekly, LocalDate.of(2026, 1, 6))?.second)
+    }
+
+    @Test
     fun expandDueDates_unconfirmedCalendarFallsBackToWeekdaysOnly() {
         val schedule = RecurringSchedule(
             id = 2L,

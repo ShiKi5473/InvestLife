@@ -2,6 +2,7 @@ package tw.com.investlife.domain.repository
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import tw.com.investlife.domain.model.BundleFileState
 import tw.com.investlife.domain.model.EtfSectorWeight
 import tw.com.investlife.domain.model.EtfTopHolding
@@ -38,11 +39,11 @@ interface MarketBundleRepository {
     fun observeBundleRevision(): Flow<Long> = flowOf(0L)
 
     suspend fun loadTradingCalendar(): TradingCalendar {
-        val holidays = getAllHolidays()
-        return if (holidays.isEmpty()) {
-            WeekendOnlyTradingCalendar
-        } else {
-            HolidayTradingCalendar(holidays.map { it.date }.toSet())
-        }
+        return getAllHolidays().toTradingCalendar()
     }
+
+    fun observeTradingCalendar(): Flow<TradingCalendar> = observeAllHolidays().map { it.toTradingCalendar() }
 }
+
+private fun List<MarketHoliday>.toTradingCalendar(): TradingCalendar =
+    if (isEmpty()) WeekendOnlyTradingCalendar else HolidayTradingCalendar(map { it.date }.toSet())

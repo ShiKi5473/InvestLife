@@ -243,6 +243,7 @@ fun MainAppShell(
                 onDeleteLoan = viewModel::deleteLoan,
                 onSavePayment = viewModel::savePayment,
                 onDeletePayment = viewModel::deletePayment,
+                onSimulatePrepayment = viewModel::simulatePrepayment,
                 onClearError = viewModel::clearError,
                 onOpenRecurring = {
                     navController.navigate(

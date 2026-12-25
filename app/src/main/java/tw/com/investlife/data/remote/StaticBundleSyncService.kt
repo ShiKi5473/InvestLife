@@ -192,7 +192,7 @@ class StaticBundleSyncService private constructor(
         if (baseUrl.isEmpty()) {
             return@withLock BundleSyncResult(
                 success = false,
-                errorMessage = "這個版本沒有設定資料包來源",
+                errorMessage = "這個版本沒有設定市場資料來源",
             )
         }
 
@@ -211,7 +211,7 @@ class StaticBundleSyncService private constructor(
         if (manifest.schemaVersion != SUPPORTED_SCHEMA_VERSION) {
             return@withLock BundleSyncResult(
                 success = false,
-                errorMessage = "不支援的資料包版本 (schemaVersion=${manifest.schemaVersion})",
+                errorMessage = "不支援的市場資料版本 (schemaVersion=${manifest.schemaVersion})",
             )
         }
 

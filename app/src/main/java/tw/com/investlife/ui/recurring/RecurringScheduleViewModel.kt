@@ -26,8 +26,10 @@ import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.TwStockCatalog
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.CreditLoanRepository
+import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.RecurringScheduleRepository
 import tw.com.investlife.domain.repository.StockQuoteRepository
+import tw.com.investlife.domain.usecase.DueScheduleInstance
 import tw.com.investlife.domain.usecase.RecurringScheduleCalculator
 import tw.com.investlife.domain.usecase.RecurringScheduleProcessor
 import tw.com.investlife.domain.usecase.StockSymbolClassifier
@@ -35,6 +37,8 @@ import tw.com.investlife.ui.account.detail.StockSuggestionUiModel
 import tw.com.investlife.ui.navigation.AppDestination
 import tw.com.investlife.util.launchCatching
 import java.math.BigDecimal
+import java.time.DayOfWeek
+import java.time.LocalDate
 import javax.inject.Inject
 
 @Immutable
@@ -43,6 +47,10 @@ data class RecurringScheduleCardUiModel(
     val targetTitle: String,
     val targetSubtitle: String,
     val recentOccurrences: List<RecurringOccurrence>,
+    /** 停用或已超過結束日期時為 null */
+    val nextOccurrence: DueScheduleInstance?,
+    val monthlyDays: List<Int>,
+    val weeklyDays: List<DayOfWeek>,
 )
 
 @Immutable
@@ -64,6 +72,7 @@ class RecurringScheduleViewModel @Inject constructor(
     accountRepository: AccountRepository,
     private val creditLoanRepository: CreditLoanRepository,
     stockQuoteRepository: StockQuoteRepository,
+    marketBundleRepository: MarketBundleRepository,
     private val scheduleCalculator: RecurringScheduleCalculator,
     private val recurringScheduleProcessor: RecurringScheduleProcessor,
 ) : ViewModel() {
@@ -92,8 +101,10 @@ class RecurringScheduleViewModel @Inject constructor(
 
     val uiState: StateFlow<RecurringScheduleUiState> = combine(
         dataFlow,
+        marketBundleRepository.observeTradingCalendar(),
         errorState,
-    ) { bundle, errorMsg ->
+    ) { bundle, calendar, errorMsg ->
+        val today = LocalDate.now(RecurringScheduleProcessor.TAIPEI_ZONE)
         val accountsById = bundle.accounts.associateBy { it.id }
         val loansById = bundle.loans.associateBy { it.id }
         val quotesBySymbol = bundle.quotes.associateBy { it.symbol.trim().uppercase() }
@@ -141,6 +152,13 @@ class RecurringScheduleViewModel @Inject constructor(
                     targetTitle = title,
                     targetSubtitle = subtitle,
                     recentOccurrences = occurrencesBySchedule[schedule.id].orEmpty(),
+                    nextOccurrence = if (schedule.isEnabled) {
+                        scheduleCalculator.nextOccurrence(schedule, today, calendar)
+                    } else {
+                        null
+                    },
+                    monthlyDays = scheduleCalculator.parseMonthlyDays(schedule.daysSpec),
+                    weeklyDays = scheduleCalculator.parseWeeklyDays(schedule.daysSpec).sorted(),
                 )
             }
 

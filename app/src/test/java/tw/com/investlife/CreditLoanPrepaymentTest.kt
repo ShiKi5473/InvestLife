@@ -234,6 +234,37 @@ class CreditLoanPrepaymentTest {
     }
 
     @Test
+    fun simulation_comparesPayoffBeforeAndAfterPrepayment() {
+        val start = LocalDate.of(2026, 1, 5)
+        val totalInterest = schedule.sumOf { it.scheduledInterest }
+        val shorten = simulate("600000", start, loan)!!
+        assertEquals(LocalDate.of(2031, 1, 5), shorten.before.payoffDate)
+        assertEquals(60, shorten.before.periodCount)
+        assertEquals(LocalDate.of(2028, 6, 5), shorten.after!!.payoffDate)
+        assertEquals(29, shorten.after!!.periodCount)
+        assertMoney("21562", shorten.after!!.regularPayment)
+        assertMoney(
+            (totalInterest - remaining(prepayment(start)).sumOf { it.scheduledInterest }).toPlainString(),
+            shorten.savedInterest,
+        )
+
+        // 降低月付金：還清日不變，省下的利息比縮短年限少
+        val reduce = simulate("600000", start, loan.copy(prepaymentMode = CreditLoanPrepaymentMode.REDUCE_PAYMENT))!!
+        assertEquals(LocalDate.of(2031, 1, 5), reduce.after!!.payoffDate)
+        assertMoney("10781", reduce.after!!.regularPayment)
+        assertTrue(reduce.savedInterest.signum() > 0 && reduce.savedInterest < shorten.savedInterest)
+    }
+
+    @Test
+    fun simulation_fullRepaymentAndAlreadyRepaidLoan() {
+        val start = LocalDate.of(2026, 1, 5)
+        val full = simulate("1200000", start, loan)!!
+        assertEquals(null, full.after)
+        assertMoney(schedule.sumOf { it.scheduledInterest }.toPlainString(), full.savedInterest)
+        assertEquals(null, simulate("1000", start, loan, prepayment(start, "1200000")))
+    }
+
+    @Test
     fun diagnostics_monthlyOutflowFollowsOutstandingPrincipalAndSkipsPaidPeriod() {
         val asOf = LocalDate.of(2026, 1, 25)
         val prepaid = prepayment(LocalDate.of(2026, 1, 20))
@@ -289,6 +320,15 @@ class CreditLoanPrepaymentTest {
 
     private fun remaining(vararg payments: CreditLoanPayment, loan: CreditLoan = this.loan) =
         calculator.remainingSchedule(loan, calculator.generateSchedule(loan, tiers), payments.toList())
+
+    private fun simulate(amount: String, date: LocalDate, loan: CreditLoan, vararg payments: CreditLoanPayment) =
+        calculator.simulatePrepayment(
+            loan = loan,
+            schedule = calculator.generateSchedule(loan, tiers),
+            payments = payments.toList(),
+            amount = BigDecimal(amount),
+            paidDate = date,
+        )
 
     private fun assertDebtCost(
         annualInterest: String,

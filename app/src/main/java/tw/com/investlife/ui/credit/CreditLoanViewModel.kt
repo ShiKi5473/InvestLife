@@ -18,6 +18,7 @@ import tw.com.investlife.domain.model.CreditLoan
 import tw.com.investlife.domain.model.CreditLoanFundSource
 import tw.com.investlife.domain.model.CreditLoanPayment
 import tw.com.investlife.domain.model.CreditLoanRateTier
+import tw.com.investlife.domain.model.CreditLoanStatus
 import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.repository.AccountRepository
@@ -31,6 +32,7 @@ import tw.com.investlife.domain.usecase.CreditLoanScheduleCalculator
 import tw.com.investlife.domain.usecase.CreditLoanSchedulePeriod
 import tw.com.investlife.domain.usecase.DeleteCreditLoanUseCase
 import tw.com.investlife.domain.usecase.LiabilityMath
+import tw.com.investlife.domain.usecase.PrepaymentSimulation
 import tw.com.investlife.util.launchCatching
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -46,6 +48,9 @@ data class CreditLoanCardUiModel(
     val currentAnnualRatePercent: BigDecimal,
     val depositAccountName: String?,
     val nextPeriod: CreditLoanSchedulePeriod?,
+    /** 依實際還款推算、從下一期到還清的各期應繳金額；已結清時為空 */
+    val remaining: List<CreditLoanSchedulePeriod>,
+    val today: LocalDate,
 )
 
 @Immutable
@@ -114,6 +119,12 @@ class CreditLoanViewModel @Inject constructor(
                 currentAnnualRatePercent = activeApr.multiply(FinancialConstants.HUNDRED),
                 depositAccountName = loan.depositAccountId?.let { accountMap[it]?.name },
                 nextPeriod = nextPeriod,
+                remaining = if (loan.status == CreditLoanStatus.CLOSED) {
+                    emptyList()
+                } else {
+                    scheduleCalculator.remainingSchedule(loan, schedule, loanPayments)
+                },
+                today = today,
             )
         }
 
@@ -266,6 +277,9 @@ class CreditLoanViewModel @Inject constructor(
             }
         }
     }
+
+    fun simulatePrepayment(card: CreditLoanCardUiModel, amount: BigDecimal): PrepaymentSimulation? =
+        scheduleCalculator.simulatePrepayment(card.loan, card.schedule, card.payments, amount, card.today)
 
     fun clearError() {
         errorState.value = null

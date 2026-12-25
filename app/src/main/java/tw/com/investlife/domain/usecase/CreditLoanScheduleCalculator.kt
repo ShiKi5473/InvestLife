@@ -26,6 +26,26 @@ data class CreditLoanSchedulePeriod(
     val isGracePeriod: Boolean,
 )
 
+/** 從現在起到還清為止的概況 */
+@Immutable
+data class CreditLoanPayoff(
+    val payoffDate: LocalDate,
+    val periodCount: Int,
+    val totalInterest: BigDecimal,
+    /** 下一個完整計息期的應繳金額；提前還本當期仍含還本前的利息，不具代表性 */
+    val regularPayment: BigDecimal,
+)
+
+/** 提前還本前後的比較；[after] 為 null 表示可全部還清 */
+@Immutable
+data class PrepaymentSimulation(
+    val before: CreditLoanPayoff,
+    val after: CreditLoanPayoff?,
+) {
+    val savedInterest: BigDecimal
+        get() = (before.totalInterest - (after?.totalInterest ?: BigDecimal.ZERO)).coerceAtLeast(BigDecimal.ZERO)
+}
+
 /**
  * 信用貸款攤還表與餘額計算器（純 [BigDecimal]）。
  *
@@ -274,6 +294,32 @@ class CreditLoanScheduleCalculator @Inject constructor() {
         return result
     }
 
+    /** 假設在 [paidDate] 提前還本 [amount]，依 [CreditLoan.prepaymentMode] 比較還清日、期數與利息；已還清時回傳 null。 */
+    fun simulatePrepayment(
+        loan: CreditLoan,
+        schedule: List<CreditLoanSchedulePeriod>,
+        payments: List<CreditLoanPayment>,
+        amount: BigDecimal,
+        paidDate: LocalDate,
+    ): PrepaymentSimulation? {
+        val before = remainingSchedule(loan, schedule, payments).toPayoff() ?: return null
+        val prepayment = CreditLoanPayment(loanId = loan.id, paidDate = paidDate, principal = amount)
+        return PrepaymentSimulation(
+            before = before,
+            after = remainingSchedule(loan, schedule, payments + prepayment).toPayoff(),
+        )
+    }
+
+    private fun List<CreditLoanSchedulePeriod>.toPayoff(): CreditLoanPayoff? {
+        if (isEmpty()) return null
+        return CreditLoanPayoff(
+            payoffDate = last().dueDate,
+            periodCount = size,
+            totalInterest = sumOf { it.scheduledInterest },
+            regularPayment = getOrElse(REGULAR_PERIOD_INDEX) { first() }.scheduledPayment,
+        )
+    }
+
     /**
      * 依帳上未償本金 [outstandingPrincipal] 換算 [period] 實際應繳金額；攤還表本身不反映提前還本。
      * 利息以 [interestBearingPrincipal] 計算。帳上本金不低於該期期初餘額時（例如漏記先前還款）沿用表定金額，
@@ -442,5 +488,6 @@ class CreditLoanScheduleCalculator @Inject constructor() {
 
     private companion object {
         val TWELVE: BigDecimal = BigDecimal("12")
+        const val REGULAR_PERIOD_INDEX = 2
     }
 }

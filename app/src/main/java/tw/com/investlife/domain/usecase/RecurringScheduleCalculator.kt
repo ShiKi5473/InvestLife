@@ -14,6 +14,7 @@ import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.TradingCalendar
 import tw.com.investlife.domain.model.TwStockCatalog
+import tw.com.investlife.domain.usecase.DueScheduleInstance
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.DayOfWeek
@@ -92,8 +93,33 @@ class RecurringScheduleCalculator @Inject constructor() {
         today: LocalDate,
         calendar: TradingCalendar,
     ): List<DueScheduleInstance> {
+        val instances = scheduledInstances(schedule, fromDate, today.plusDays(HOLIDAY_LOOKAHEAD_DAYS), calendar)
+        return instances.filter { !it.scheduledFor.isAfter(today) }
+    }
+
+    /** 下一次執行（[today] 當天尚未處理者也算）；已超過結束日期時回傳 null。 */
+    fun nextOccurrence(
+        schedule: RecurringSchedule,
+        today: LocalDate,
+        calendar: TradingCalendar,
+    ): DueScheduleInstance? {
+        // 遇休市順延的期別，應執行日可能早於今天
+        val earliestDue = today.minusDays(HOLIDAY_LOOKAHEAD_DAYS)
+        val firstUnprocessed = schedule.lastProcessedDate?.plusDays(1) ?: schedule.startDate
+        val fromDate = maxOf(earliestDue, firstUnprocessed, schedule.startDate)
+        val scanHorizon = maxOf(fromDate, today).plusDays(NEXT_OCCURRENCE_SCAN_DAYS)
+        return scheduledInstances(schedule, fromDate, scanHorizon, calendar)
+            .filter { !it.scheduledFor.isBefore(today) }
+            .minByOrNull { it.scheduledFor }
+    }
+
+    private fun scheduledInstances(
+        schedule: RecurringSchedule,
+        fromDate: LocalDate,
+        scanHorizon: LocalDate,
+        calendar: TradingCalendar,
+    ): List<DueScheduleInstance> {
         val effectiveStart = if (fromDate.isAfter(schedule.startDate)) fromDate else schedule.startDate
-        val scanHorizon = today.plusDays(HOLIDAY_LOOKAHEAD_DAYS)
         val effectiveEnd = schedule.endDate?.let { end ->
             if (end.isBefore(scanHorizon)) end else scanHorizon
         } ?: scanHorizon
@@ -148,7 +174,6 @@ class RecurringScheduleCalculator @Inject constructor() {
                     calendarConfirmed = confirmed,
                 )
             }
-            .filter { !it.scheduledFor.isAfter(today) }
             .sortedBy { it.dueDate }
             .toList()
     }
@@ -269,5 +294,8 @@ class RecurringScheduleCalculator @Inject constructor() {
 
     private companion object {
         const val HOLIDAY_LOOKAHEAD_DAYS = 14L
+
+        /** 每月排程兩期最多相隔 31 天，再加上連假順延 */
+        const val NEXT_OCCURRENCE_SCAN_DAYS = 31L + HOLIDAY_LOOKAHEAD_DAYS
     }
 }
