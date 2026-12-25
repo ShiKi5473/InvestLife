@@ -26,8 +26,6 @@ import tw.com.investlife.data.remote.QuoteRefreshState
 import tw.com.investlife.data.remote.TwseClosingSyncService
 import tw.com.investlife.domain.input.ParseResult
 import tw.com.investlife.domain.input.StockLookupEntry
-import tw.com.investlife.domain.ocr.BatchImportStatementDraftsUseCase
-import tw.com.investlife.domain.ocr.StatementImportParserUseCase
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.CashFlow
@@ -53,6 +51,8 @@ import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.model.TwStockCatalog
+import tw.com.investlife.domain.ocr.BatchImportStatementDraftsUseCase
+import tw.com.investlife.domain.ocr.StatementImportParserUseCase
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.CashFlowRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
@@ -86,7 +86,6 @@ import tw.com.investlife.domain.usecase.ExecuteTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
 import tw.com.investlife.domain.usecase.LiabilityMath
 import tw.com.investlife.domain.usecase.LotAllocation
-import tw.com.investlife.domain.usecase.PendingDcaItem
 import tw.com.investlife.domain.usecase.RecordCashFlowUseCase
 import tw.com.investlife.domain.usecase.RecordStockDividendUseCase
 import tw.com.investlife.domain.usecase.RecurringScheduleCalculator

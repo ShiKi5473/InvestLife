@@ -25,7 +25,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,7 +39,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import java.time.format.DateTimeFormatter
 import tw.com.investlife.R
 import tw.com.investlife.ui.account.detail.InventoryHoldingUiModel
 import tw.com.investlife.ui.components.FinancialText
@@ -49,10 +47,12 @@ import tw.com.investlife.ui.components.InlineLabeledAmount
 import tw.com.investlife.ui.components.MetricGrid
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.SHORT_PRIVACY_MASK
+import tw.com.investlife.ui.components.ShowAllButton
 import tw.com.investlife.ui.components.TrendPercentText
 import tw.com.investlife.ui.components.formatPrice
 import tw.com.investlife.ui.components.formatShares
 import tw.com.investlife.ui.theme.InvestLifeTheme
+import java.time.format.DateTimeFormatter
 
 private const val COLLAPSED_LOT_COUNT = 5
 
@@ -262,15 +262,7 @@ private fun HoldingLots(holding: InventoryHoldingUiModel, isPrivacyMode: Boolean
             }
         }
         if (holding.lots.size > COLLAPSED_LOT_COUNT) {
-            TextButton(onClick = { showAll = !showAll }) {
-                Text(
-                    if (showAll) {
-                        stringResource(R.string.common_show_less)
-                    } else {
-                        stringResource(R.string.common_show_all_format, holding.lots.size)
-                    },
-                )
-            }
+            ShowAllButton(showAll, holding.lots.size) { showAll = !showAll }
         }
     }
 }

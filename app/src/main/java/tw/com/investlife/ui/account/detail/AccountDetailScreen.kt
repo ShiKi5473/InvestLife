@@ -79,8 +79,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.withResumed
-import java.math.BigDecimal
-import java.time.LocalDate
 import tw.com.investlife.R
 import tw.com.investlife.domain.input.ParseResult
 import tw.com.investlife.domain.model.Dividend
@@ -116,6 +114,8 @@ import tw.com.investlife.ui.components.OverflowMenuItem
 import tw.com.investlife.ui.components.ProfitLossBadge
 import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
+import java.math.BigDecimal
+import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

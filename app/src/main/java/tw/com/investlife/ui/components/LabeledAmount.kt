@@ -121,6 +121,7 @@ data class GridMetric(
     val amount: BigDecimal,
     val trend: Boolean = false,
     val isPercent: Boolean = false,
+    val scale: Int = if (isPercent) 2 else 0,
 )
 
 /** 每列 [columns] 格的指標網格；最後一列不足時留白以維持對齊。 */
@@ -151,7 +152,7 @@ private fun RowScope.GridCell(item: GridMetric, isMasked: Boolean) {
         modifier = Modifier.weight(1f),
         trendColoring = item.trend,
         isMasked = isMasked,
-        scale = if (item.isPercent) 2 else 0,
+        scale = item.scale,
         suffix = if (item.isPercent) "%" else "",
     )
 }

@@ -30,6 +30,7 @@
     <string name="pledge_call_ratio_label">追繳維持率 (%)</string>
     <string name="pledge_start_date_label">動用起始日</string>
     <string name="pledge_maturity_date_label">到期日</string>
+    <string name="pledge_maturity_date_format">%s 到期</string>
     <string name="pledge_maturity_none">無固定到期日</string>
     <string name="pledge_initial_draw_label">初始撥款金額（選填）</string>
     <string name="pledge_note_label">備註</string>
@@ -97,6 +98,7 @@
     <string name="common_clear">清除</string>
     <string name="common_back">返回</string>
     <string name="common_confirm_delete">確認刪除</string>
+    <string name="common_delete">刪除</string>
     <string name="common_retry">重試</string>
     <string name="common_show_amount">顯示金額</string>
     <string name="common_hide_amount">隱藏金額</string>
@@ -172,7 +174,7 @@
     <string name="funds_delete_confirm_title">確認刪除資金紀錄</string>
     <string name="dividend_summary_title">股利發放總計</string>
     <string name="dividend_net_cash">實收現金股利</string>
-    <string name="dividend_stock_shares">實收股票股利</string>
+    <string name="dividend_stock_total_format">股票股利 %s 股</string>
     <string name="dividend_empty_title">尚無股利發放紀錄</string>
     <string name="dividend_empty_desc">點擊右下角「+」新增除權息股利紀錄，單筆達 NT$ 20,000 將自動帶入 2.11% 二代健保試算。</string>
 
@@ -377,8 +379,8 @@
     <string name="analytics_daily_mv_nav">淨資產</string>
     <string name="analytics_daily_mv_show_more">顯示更多（還有 %1$d 天）</string>
     <string name="analytics_daily_mv_partial">部分帳戶當日無快照，合計可能偏低</string>
-    <string name="analytics_history_missing">交易紀錄從 %1$s 開始，但市值紀錄從 %2$s 才有。可以下載證交所／櫃買中心的歷史收盤價，用交易紀錄重建過去每天的市值。</string>
-    <string name="analytics_history_missing_none">交易紀錄從 %1$s 開始，但還沒有任何市值紀錄。可以下載歷史收盤價，用交易紀錄重建過去每天的市值。</string>
+    <string name="analytics_history_missing">交易紀錄從 %1$s 開始，但市值紀錄從 %2$s 才有。可以向證交所／櫃買中心逐檔查詢歷史收盤價（會送出持股代號），用交易紀錄重建過去每天的市值。</string>
+    <string name="analytics_history_missing_none">交易紀錄從 %1$s 開始，但還沒有任何市值紀錄。可以向證交所／櫃買中心逐檔查詢歷史收盤價（會送出持股代號），用交易紀錄重建過去每天的市值。</string>
     <string name="analytics_history_backfill_button">回補歷史市值</string>
     <string name="analytics_history_recalc_button">重新計算歷史市值</string>
     <string name="analytics_history_resume_now_button">立即續傳</string>
@@ -456,12 +458,13 @@
     <string name="dividend_nhi_badge_format">健保 %s</string>
     <string name="dividend_edit_desc">編輯股利</string>
     <string name="dividend_delete_desc">刪除股利</string>
-    <string name="dividend_ex_date_format">除權息：%s</string>
-    <string name="dividend_pay_date_format">發放日：%s</string>
-    <string name="dividend_per_share_header">每股配息 / 配股</string>
+    <string name="dividend_ex_date_held_format">%1$s 除權息 · 當時持有 %2$s 股</string>
+    <string name="dividend_pay_date_format">%s 發放</string>
+    <string name="dividend_cash_per_share_short">每股現金</string>
+    <string name="dividend_stock_per_share_short">每股配股</string>
     <string name="dividend_held_shares_base_suffix">" 股基準"</string>
-    <string name="dividend_nhi_remittance_header">健保 / 匯費</string>
-    <string name="dividend_stock_bonus_prefix">"配股 +"</string>
+    <string name="dividend_remittance_fee_short">匯費</string>
+    <string name="dividend_stock_received_format">配股 +%s 股</string>
     <string name="dividend_net_cash_label">實領現金</string>
     <string name="dividend_error_valid_shares">請輸入有效股數</string>
     <string name="dividend_error_shares_positive">持有股數須大於 0</string>
@@ -637,7 +640,7 @@
     <string name="editor_margin_loan_ratio_label">融資成數 (%)</string>
     <string name="editor_short_deposit_ratio_label">融券保證金成數 (%)</string>
 
-    <string name="pledge_collateral_summary_item_format">%1$s %2$s股%3$s</string>
+    <string name="pledge_collateral_summary_item_format">%1$s %2$s 股%3$s</string>
     <string name="pledge_collateral_shares_format">%s 股</string>
     <string name="pledge_collateral_released_date_format"> · 解除日 %s</string>
     <string name="pledge_collateral_market_value_format"> · 市值 NT$ %s</string>
@@ -712,12 +715,12 @@
     <string name="realized_empty_desc">賣出持有部位或回補空單後，系統將自動產生逐筆沖銷明細。</string>
     <string name="realized_collapse_details_desc">收合明細</string>
     <string name="realized_expand_details_desc">展開明細</string>
-    <string name="realized_matched_shares_label">已沖銷股數</string>
+    <string name="realized_matched_shares_format">已沖銷 %s 股</string>
     <string name="realized_pnl_label">實現損益</string>
     <string name="realized_avg_buy_cost_label">買進均價</string>
     <string name="realized_avg_sell_price_label">賣出均價</string>
-    <string name="realized_fee_tax_header">手續費 / 稅</string>
-    <string name="realized_matches_header_format">逐筆配對明細 (%d 筆)</string>
+    <string name="realized_fee_tax_total_label">手續費＋稅</string>
+    <string name="realized_matches_header_format">逐筆配對（%d 筆）</string>
     <string name="realized_match_detail_format">%1$s 股 · 成本 %2$s → 賣 %3$s</string>
     <string name="realized_type_buy_short_cover">融券買進回補</string>
     <string name="realized_type_day_trade_buy">現沖買進</string>
@@ -808,10 +811,8 @@
     <string name="settings_rebuild_today_rewritten_suffix">，已更新今日快照</string>
     <string name="settings_rebuild_failed">重建歷史快照失敗，請稍後再試</string>
 
-    <string name="analytics_history_backfill_from_bundle_button">從資料包補齊</string>
     <string name="settings_static_bundle_title">外部資料包</string>
     <string name="settings_static_bundle_subtitle">每日 19:30 自動同步收盤價、ETF 成分與休市日曆（不送出持股代號）</string>
-    <string name="settings_static_bundle_not_configured">尚未設定資料包網址（local.properties 的 investlife.dataBundleBaseUrl）</string>
     <string name="settings_static_bundle_last_sync_format">上次同步：%s</string>
     <string name="settings_static_bundle_never_synced">上次同步：尚未同步</string>
     <string name="settings_static_bundle_latest_eod_format">資料包最新收盤日：%s</string>
@@ -1135,4 +1136,6 @@
     <string name="stress_matrix_assumption_1">1. 此為單日瞬間衝擊之近似值，未計入盤中流動性折價與交易成本。</string>
     <string name="stress_matrix_assumption_2">2. 槓桿／反向 ETF 若為連續多日下跌，實際跌幅會因每日重新平衡而與單日倍數不同。</string>
     <string name="stress_matrix_assumption_3">3. 個股一律以 beta = 1 假設（價格最低為 0，空單於下跌時反向獲利）。</string>
+    <string name="settings_static_bundle_not_configured">尚未設定資料包網址（local.properties 的 investlife.dataBundleBaseUrl）</string>
+    <string name="analytics_history_backfill_from_bundle_button">從資料包補齊</string>
 </resources>
