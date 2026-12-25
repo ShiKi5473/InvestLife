@@ -421,4 +421,26 @@ class QuoteSyncFreshnessTest {
         assertEquals("416.75", stored?.previousClose?.toPlainString())
         assertEquals("-19.75", stored?.changeAmount?.toPlainString())
     }
+
+    @Test
+    fun keepReferencePrice_onlyUsesSameDayQuoteWhenOfficialChangeIsMissing() {
+        val official = quote("2330", "TSE", "397", today, at1420)
+        fun cached(date: LocalDate?, previousClose: String) =
+            quote("2330", "TSE", "400", today, at1420).copy(quoteDate = date, previousClose = BigDecimal(previousClose))
+
+        // 前一天或沒有行情日期的昨收不是今天的參考價
+        assertEquals(official, TwseClosingSyncService.keepReferencePrice(official, null))
+        assertEquals(official, TwseClosingSyncService.keepReferencePrice(official, cached(yesterday, "416.75")))
+        assertEquals(official, TwseClosingSyncService.keepReferencePrice(official, cached(null, "416.75")))
+        assertEquals(official, TwseClosingSyncService.keepReferencePrice(official, cached(today, "0")))
+
+        // 官方有漲跌時以官方為準
+        val changed = official.copy(previousClose = BigDecimal("399"), changeAmount = BigDecimal("-2"))
+        assertEquals(changed, TwseClosingSyncService.keepReferencePrice(changed, cached(today, "416.75")))
+
+        // 平盤收盤：漲跌仍為 0
+        val flat = TwseClosingSyncService.keepReferencePrice(official, cached(today, "397"))
+        assertEquals(0, flat.changeAmount.signum())
+        assertEquals(0, flat.changePercent.signum())
+    }
 }
