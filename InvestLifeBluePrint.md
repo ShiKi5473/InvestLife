@@ -134,7 +134,7 @@
 ## 5. 核心會計與業務模型重點
 
 - **交易稅負（`CalculateTradeCostUseCase` & `ExecuteTradeUseCase`）**：
-  - 依實際配對沖銷批次判定台股證交稅：僅現股買進（`BUY_CASH`、`DAY_TRADE_BUY_FIRST`）且同日沖銷之股數套用 `0.15%`；跨日賣出或資券／先賣當沖（`DAY_TRADE_SHORT_SELL`）套用 `0.3%`；債券 ETF 依 `FinancialConstants.BOND_ETF_TAX_EXEMPT_UNTIL`（2027-12-31）免徵證交稅。
+  - 依實際配對沖銷批次判定台股證交稅：僅現股買進（`BUY_CASH`、`DAY_TRADE_BUY_FIRST`）且同日沖銷之股數套用 `0.15%`；跨日賣出或資券／先賣當沖（`DAY_TRADE_SHORT_SELL`）套用 `0.3%`；減半稅率適用至 `FinancialConstants.DAY_TRADE_TAX_REDUCED_UNTIL`（2027-12-31），之後恢復 `0.3%`；債券 ETF（代號 `00xxxB`）免徵證交稅至 `BOND_ETF_TAX_EXEMPT_UNTIL`（2036-12-31），主動式債券 ETF（`00xxxD`）自 `ACTIVE_BOND_ETF_TAX_EXEMPT_FROM`（2027-01-01）起適用，槓桿型與反向型不適用。
 - **股利分配與配股（`AllocateDividendUseCase` & `RecordStockDividendUseCase`）**：
   - 依除息前剩餘尚未賣出與已賣出比例分配已實現含息損益與庫存降成本，避免重複扣抵；配股（`STOCK_DIVIDEND`）以 0 成本建立批次入庫，已沖銷部分之配股禁止編輯／刪除。
 - **融資融券現金與負債模型（`ExecuteTradeUseCase` & `CalculateAccountMetricsUseCase`）**：

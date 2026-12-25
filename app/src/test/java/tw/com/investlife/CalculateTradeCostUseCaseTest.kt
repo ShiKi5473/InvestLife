@@ -110,6 +110,7 @@ class CalculateTradeCostUseCaseTest {
             tradeType = TradeType.DAY_TRADE_SELL_FIRST,
             feeDiscount = BigDecimal("0.28"),
             stockSymbol = "2330",
+            tradeDate = LocalDate.of(2026, 12, 1),
         )
         // 100,000 * 0.0015 = 150
         assertEquals(BigDecimal("150"), dayTradeSell.tax)
@@ -124,6 +125,7 @@ class CalculateTradeCostUseCaseTest {
             tradeType = TradeType.SELL_CASH,
             feeDiscount = BigDecimal("0.28"),
             stockSymbol = "2330",
+            tradeDate = LocalDate.of(2026, 12, 1),
             dayTradeEligibleShares = BigDecimal("1000"),
         )
         assertEquals(BigDecimal("150"), sameDay.tax)
@@ -135,6 +137,7 @@ class CalculateTradeCostUseCaseTest {
             tradeType = TradeType.DAY_TRADE_SELL_FIRST,
             feeDiscount = BigDecimal("0.28"),
             stockSymbol = "2330",
+            tradeDate = LocalDate.of(2026, 12, 1),
             dayTradeEligibleShares = BigDecimal.ZERO,
         )
         assertEquals(BigDecimal("300"), crossDay.tax)
@@ -146,6 +149,7 @@ class CalculateTradeCostUseCaseTest {
             tradeType = TradeType.SELL_CASH,
             feeDiscount = BigDecimal("0.28"),
             stockSymbol = "2330",
+            tradeDate = LocalDate.of(2026, 12, 1),
             dayTradeEligibleShares = BigDecimal("500"),
         )
         assertEquals(BigDecimal("225"), mixed.tax)
@@ -157,33 +161,64 @@ class CalculateTradeCostUseCaseTest {
             tradeType = TradeType.DAY_TRADE_SHORT_SELL,
             feeDiscount = BigDecimal("0.28"),
             stockSymbol = "2330",
+            tradeDate = LocalDate.of(2026, 12, 1),
         )
         assertEquals(BigDecimal("300"), marginShortDayTrade.tax)
     }
 
+    private fun taxOnSell(
+        stockSymbol: String,
+        tradeDate: LocalDate,
+        tradeType: TradeType = TradeType.SELL_CASH,
+        dayTradeEligibleShares: BigDecimal? = null,
+    ): BigDecimal = useCase(
+        shares = BigDecimal("1000"),
+        price = BigDecimal("100"),
+        tradeType = tradeType,
+        feeDiscount = BigDecimal("0.28"),
+        stockSymbol = stockSymbol,
+        tradeDate = tradeDate,
+        dayTradeEligibleShares = dayTradeEligibleShares,
+    ).tax
+
     @Test
     fun bondEtfTax_exemptUntilPolicyDeadlineAndTaxedAfter() {
-        // 停徵期限內（2027-12-31）：00679B 證交稅為 0
-        val exemptTrade = useCase(
-            shares = BigDecimal("1000"),
-            price = BigDecimal("100"),
-            tradeType = TradeType.SELL_CASH,
-            feeDiscount = BigDecimal("0.28"),
-            stockSymbol = "00679B",
-            tradeDate = LocalDate.of(2027, 12, 31),
-        )
-        assertEquals(BigDecimal.ZERO, exemptTrade.tax)
+        assertEquals(BigDecimal.ZERO, taxOnSell("00679B", LocalDate.of(2026, 12, 31)))
+        // 停徵期限延長至 2036-12-31
+        assertEquals(BigDecimal.ZERO, taxOnSell("00679B", LocalDate.of(2028, 1, 3)))
+        assertEquals(BigDecimal.ZERO, taxOnSell("00679B", LocalDate.of(2036, 12, 31)))
+        // 期限屆滿後恢復課徵 0.1% ETF 證交稅 = 100
+        assertEquals(BigDecimal("100"), taxOnSell("00679B", LocalDate.of(2037, 1, 2)))
+    }
 
-        // 期限屆滿後（2028-01-02）：恢復課徵 0.1% ETF 證交稅 = 100
-        val taxedAfter = useCase(
-            shares = BigDecimal("1000"),
-            price = BigDecimal("100"),
-            tradeType = TradeType.SELL_CASH,
-            feeDiscount = BigDecimal("0.28"),
-            stockSymbol = "00679B",
-            tradeDate = LocalDate.of(2028, 1, 2),
-        )
-        assertEquals(BigDecimal("100"), taxedAfter.tax)
+    @Test
+    fun activeBondEtfTax_exemptOnlyFrom2027() {
+        assertEquals(BigDecimal("100"), taxOnSell("00981D", LocalDate.of(2026, 12, 31)))
+        assertEquals(BigDecimal.ZERO, taxOnSell("00981D", LocalDate.of(2027, 1, 1)))
+        assertEquals(BigDecimal.ZERO, taxOnSell("00981D", LocalDate.of(2036, 12, 31)))
+        assertEquals(BigDecimal("100"), taxOnSell("00981D", LocalDate.of(2037, 1, 2)))
+    }
+
+    @Test
+    fun bondEtfTaxExemption_excludesActiveStockAndLeveragedOrInverseEtfs() {
+        val date = LocalDate.of(2027, 1, 4)
+        // 主動式股票 ETF、槓桿型與反向型債券 ETF 不適用停徵
+        for (symbol in listOf("00981A", "00680L", "00681R")) {
+            assertEquals(symbol, BigDecimal("100"), taxOnSell(symbol, date))
+        }
+    }
+
+    @Test
+    fun dayTradeTax_returnsToNormalRateAfterReductionExpires() {
+        val lastReducedDay = LocalDate.of(2027, 12, 31)
+        val afterExpiry = LocalDate.of(2028, 1, 3)
+        val allShares = BigDecimal("1000")
+        // 減半稅率適用至 2027-12-31，之後恢復 0.3%
+        assertEquals(BigDecimal("150"), taxOnSell("2330", lastReducedDay, TradeType.SELL_CASH, allShares))
+        assertEquals(BigDecimal("300"), taxOnSell("2330", afterExpiry, TradeType.SELL_CASH, allShares))
+        assertEquals(BigDecimal("300"), taxOnSell("2330", afterExpiry, TradeType.SELL_CASH, BigDecimal("333")))
+        assertEquals(BigDecimal("150"), taxOnSell("2330", lastReducedDay, TradeType.DAY_TRADE_SELL_FIRST))
+        assertEquals(BigDecimal("300"), taxOnSell("2330", afterExpiry, TradeType.DAY_TRADE_SELL_FIRST))
     }
 
     @Test

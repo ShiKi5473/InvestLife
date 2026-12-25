@@ -23,8 +23,14 @@ object FinancialConstants {
     val TW_TAX_RATE_DAY_TRADE: BigDecimal = BigDecimal("0.0015")
     val TW_TAX_RATE_ETF: BigDecimal = BigDecimal("0.001")
 
-    /** 債券 ETF 停徵證交稅截止日（集中管理以利後續政策延長調整） */
-    val BOND_ETF_TAX_EXEMPT_UNTIL: LocalDate = LocalDate.of(2027, 12, 31)
+    /** 現股當沖減半稅率適用截止日（證券交易稅條例第 2 條之 2；政策延長時調整此處） */
+    val DAY_TRADE_TAX_REDUCED_UNTIL: LocalDate = LocalDate.of(2027, 12, 31)
+
+    /** 債券 ETF 停徵證交稅截止日（證券交易稅條例第 2 條之 1，2026-12-22 三讀延長 10 年） */
+    val BOND_ETF_TAX_EXEMPT_UNTIL: LocalDate = LocalDate.of(2036, 12, 31)
+
+    /** 主動式債券 ETF 自此日起才納入停徵，截止日與債券 ETF 相同 */
+    val ACTIVE_BOND_ETF_TAX_EXEMPT_FROM: LocalDate = LocalDate.of(2027, 1, 1)
 
     val HUNDRED: BigDecimal = BigDecimal("100")
     val SHARES_PER_LOT: BigDecimal = BigDecimal("1000")

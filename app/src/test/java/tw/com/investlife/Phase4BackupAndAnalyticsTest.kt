@@ -408,6 +408,8 @@ class Phase4BackupAndAnalyticsTest {
         assertEquals(AssetCategory.STOCK, TaiwanAssetClassifier.classifyCategory("2330"))
         assertEquals(AssetCategory.ETF, TaiwanAssetClassifier.classifyCategory("0050"))
         assertEquals(AssetCategory.BOND, TaiwanAssetClassifier.classifyCategory("00679B"))
+        assertEquals(AssetCategory.BOND, TaiwanAssetClassifier.classifyCategory("00981D"))
+        assertEquals(AssetCategory.ETF, TaiwanAssetClassifier.classifyCategory("00981A"))
         assertEquals("半導體", TaiwanAssetClassifier.classifyIndustry("2330"))
         assertEquals(null, TaiwanAssetClassifier.classifyIndustry("0050"))
 

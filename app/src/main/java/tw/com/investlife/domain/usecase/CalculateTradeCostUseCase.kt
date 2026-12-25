@@ -11,16 +11,24 @@ import java.time.LocalDate
 import javax.inject.Inject
 
 /**
- * 台股股票代號分類輔助（00 開頭視為 ETF；00xxxB 為債券 ETF）
+ * 台股股票代號分類輔助（00 開頭視為 ETF；00xxxB 為債券 ETF、00xxxD 為主動式債券 ETF）
  */
 object StockSymbolClassifier {
     fun isEtf(stockSymbol: String): Boolean =
         stockSymbol.trim().uppercase().startsWith("00")
 
-    fun isBondEtf(stockSymbol: String): Boolean {
-        val sym = stockSymbol.trim().uppercase()
-        return sym.startsWith("00") && sym.endsWith("B")
-    }
+    /** 含主動式；槓桿型（L）與反向型（R）債券 ETF 不適用停徵證交稅，不列入 */
+    fun isBondEtf(stockSymbol: String): Boolean =
+        isEtf(stockSymbol) && (stockSymbol.trim().endsWith("B", ignoreCase = true) || isActiveBondEtf(stockSymbol))
+
+    fun isActiveBondEtf(stockSymbol: String): Boolean =
+        isEtf(stockSymbol) && stockSymbol.trim().endsWith("D", ignoreCase = true)
+
+    /** [tradeDate] 賣出時是否停徵證交稅 */
+    fun isBondEtfTaxExempt(stockSymbol: String, tradeDate: LocalDate): Boolean =
+        isBondEtf(stockSymbol) &&
+            !tradeDate.isAfter(FinancialConstants.BOND_ETF_TAX_EXEMPT_UNTIL) &&
+            (!isActiveBondEtf(stockSymbol) || !tradeDate.isBefore(FinancialConstants.ACTIVE_BOND_ETF_TAX_EXEMPT_FROM))
 }
 
 /**
@@ -39,6 +47,7 @@ data class TradeCostBreakdown(
 
 /**
  * 計算台股買賣手續費（含整股/零股低消與進位模式）與證交稅（現股 0.3%、當沖 0.15%、ETF 0.1%、債券 ETF 停徵免稅）。
+ * 當沖減半與債券 ETF 停徵都有適用期限，依 `tradeDate` 判斷。
  */
 class CalculateTradeCostUseCase @Inject constructor() {
 
@@ -112,13 +121,14 @@ class CalculateTradeCostUseCase @Inject constructor() {
         }
         val fee = if (rawFee > minimumFee) rawFee else minimumFee
 
-        val resolvedIsBondEtf = isEtf != false && StockSymbolClassifier.isBondEtf(stockSymbol)
+        val isBondEtfTaxExempt = isEtf != false && StockSymbolClassifier.isBondEtfTaxExempt(stockSymbol, tradeDate)
+        val isDayTradeTaxReduced = !tradeDate.isAfter(FinancialConstants.DAY_TRADE_TAX_REDUCED_UNTIL)
         val resolvedIsEtf = isEtf ?: StockSymbolClassifier.isEtf(stockSymbol)
         val tax = when {
             tradeType.isBuySide -> BigDecimal.ZERO
-            resolvedIsBondEtf && !tradeDate.isAfter(FinancialConstants.BOND_ETF_TAX_EXEMPT_UNTIL) -> BigDecimal.ZERO
+            isBondEtfTaxExempt -> BigDecimal.ZERO
             resolvedIsEtf -> grossAmount.multiply(FinancialConstants.TW_TAX_RATE_ETF).setScale(0, RoundingMode.FLOOR)
-            tradeType == TradeType.DAY_TRADE_SHORT_SELL ->
+            tradeType == TradeType.DAY_TRADE_SHORT_SELL || !isDayTradeTaxReduced ->
                 grossAmount.multiply(FinancialConstants.TW_TAX_RATE_NORMAL).setScale(0, RoundingMode.FLOOR)
             dayTradeEligibleShares != null -> {
                 val eligible = dayTradeEligibleShares.coerceAtLeast(BigDecimal.ZERO).min(shares)
