@@ -72,7 +72,7 @@ import tw.com.investlife.data.local.entity.UserMetadataOverrideEntity
         RecurringScheduleEntity::class,
         RecurringOccurrenceEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)

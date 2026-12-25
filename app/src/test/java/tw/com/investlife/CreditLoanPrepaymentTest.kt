@@ -12,12 +12,14 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import tw.com.investlife.domain.analytics.PortfolioDiagnosticsUseCase
 import tw.com.investlife.domain.model.CreditLoan
 import tw.com.investlife.domain.model.CreditLoanAmortization
 import tw.com.investlife.domain.model.CreditLoanPayment
+import tw.com.investlife.domain.model.CreditLoanPrepaymentMode
 import tw.com.investlife.domain.model.CreditLoanRateTier
 import tw.com.investlife.domain.model.IncomeCoverageBasis
 import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
@@ -151,6 +153,101 @@ class CreditLoanPrepaymentTest {
     }
 
     @Test
+    fun reducePayment_recalculatesOnceAndKeepsTheTerm() {
+        val reduce = loan.copy(prepaymentMode = CreditLoanPrepaymentMode.REDUCE_PAYMENT)
+        // 600,000、3%、60 期重算後月付金 10,781
+        val first = nextPayable(prepayment(LocalDate.of(2026, 1, 5)), loan = reduce)
+        assertAmounts(principal = "9281", interest = "1500", first)
+
+        val remaining = remaining(prepayment(LocalDate.of(2026, 1, 5)), loan = reduce)
+        assertEquals(60, remaining.size)
+        assertTrue(remaining.dropLast(1).all { it.scheduledPayment.compareTo(BigDecimal("10781")) == 0 })
+        assertMoney("600000", remaining.sumOf { it.scheduledPrincipal })
+        assertMoney("0", remaining.last().endingBalance)
+
+        // 已繳過重算後的月付金，下一期金額不變；再次還本才重算（餘額 490,719、59 期）
+        val paidFirst = payment(first)
+        val second = nextPayable(prepayment(LocalDate.of(2026, 1, 5)), paidFirst, loan = reduce)
+        assertMoney("10781", second.scheduledPayment)
+        val again = nextPayable(
+            prepayment(LocalDate.of(2026, 1, 5)),
+            paidFirst,
+            prepayment(LocalDate.of(2026, 2, 5), "100000"),
+            loan = reduce,
+        )
+        assertMoney(
+            calculator.calculateEqualPaymentAmount(BigDecimal("490719"), BigDecimal("0.0025"), 59).toPlainString(),
+            again.scheduledPayment,
+        )
+    }
+
+    @Test
+    fun reducePayment_chargesAccruedInterestOnTopOfTheNewPayment() {
+        val reduce = loan.copy(prepaymentMode = CreditLoanPrepaymentMode.REDUCE_PAYMENT)
+        // 2/4 還掉大部分本金：剩 10,000，月付金約 180，還本前的利息 1,190,000 × 30/31 × 0.25% 另計
+        val payable = nextPayable(prepayment(LocalDate.of(2026, 2, 4), "1190000"), loan = reduce)
+        assertAmounts(principal = "155", interest = "2904", payable)
+    }
+
+    @Test
+    fun reducePayment_equalPrincipalGraceAndRateTiers() {
+        val prepaid = prepayment(LocalDate.of(2026, 1, 5))
+        val equalPrincipal = loan.copy(
+            amortization = CreditLoanAmortization.EQUAL_PRINCIPAL,
+            prepaymentMode = CreditLoanPrepaymentMode.REDUCE_PAYMENT,
+        )
+        val byPrincipal = remaining(prepaid, loan = equalPrincipal)
+        assertEquals(60, byPrincipal.size)
+        assertTrue(byPrincipal.all { it.scheduledPrincipal.compareTo(BigDecimal("10000")) == 0 })
+
+        // 寬限期內還本：寬限期只繳息，之後以 54 期攤還剩餘本金
+        val withGrace = loan.copy(gracePeriodMonths = 6, prepaymentMode = CreditLoanPrepaymentMode.REDUCE_PAYMENT)
+        val afterGrace = remaining(prepaid, loan = withGrace)
+        assertEquals(60, afterGrace.size)
+        assertTrue(afterGrace.take(6).all { it.scheduledPrincipal.signum() == 0 })
+        assertMoney(
+            calculator.calculateEqualPaymentAmount(BigDecimal("600000"), BigDecimal("0.0025"), 54).toPlainString(),
+            afterGrace[6].scheduledPayment,
+        )
+
+        // 利率換段時依剩餘本金重算
+        val twoTiers = tiers + CreditLoanRateTier(loanId = 10L, fromPeriod = 13, annualRate = BigDecimal("0.06"))
+        val reduce = loan.copy(prepaymentMode = CreditLoanPrepaymentMode.REDUCE_PAYMENT)
+        val tiered = calculator.remainingSchedule(reduce, calculator.generateSchedule(reduce, twoTiers), listOf(prepaid))
+        assertEquals(60, tiered.size)
+        assertMoney(
+            calculator.calculateEqualPaymentAmount(tiered[11].endingBalance, BigDecimal("0.005"), 48).toPlainString(),
+            tiered[12].scheduledPayment,
+        )
+        assertMoney("0", tiered.last().endingBalance)
+    }
+
+    @Test
+    fun bothModes_matchTheOriginalScheduleWithoutPrepayment() {
+        val twoTiers = tiers + CreditLoanRateTier(loanId = 10L, fromPeriod = 13, annualRate = BigDecimal("0.06"))
+        for (mode in CreditLoanPrepaymentMode.entries) {
+            for (amortization in CreditLoanAmortization.entries) {
+                val variant = loan.copy(prepaymentMode = mode, amortization = amortization, gracePeriodMonths = 3)
+                val planned = calculator.generateSchedule(variant, twoTiers)
+                assertEquals(planned, calculator.remainingSchedule(variant, planned, emptyList()))
+                val paid = planned.take(20).map(::payment)
+                assertEquals(planned.drop(20), calculator.remainingSchedule(variant, planned, paid))
+            }
+        }
+    }
+
+    @Test
+    fun shortenTerm_remainingScheduleEndsEarlier() {
+        val remaining = remaining(prepayment(LocalDate.of(2026, 1, 5)))
+        // 600,000 以月付 21,562 償還約 29 期
+        assertEquals(29, remaining.size)
+        assertMoney("600000", remaining.sumOf { it.scheduledPrincipal })
+        assertMoney("0", remaining.last().endingBalance)
+        assertEquals(LocalDate.of(2028, 6, 5), remaining.last().dueDate)
+        assertTrue(remaining(prepayment(LocalDate.of(2026, 1, 5), "1200000")).isEmpty())
+    }
+
+    @Test
     fun diagnostics_monthlyOutflowFollowsOutstandingPrincipalAndSkipsPaidPeriod() {
         val asOf = LocalDate.of(2026, 1, 25)
         val prepaid = prepayment(LocalDate.of(2026, 1, 20))
@@ -203,6 +300,9 @@ class CreditLoanPrepaymentTest {
 
     private fun nextPayable(vararg payments: CreditLoanPayment, loan: CreditLoan = this.loan): CreditLoanSchedulePeriod =
         calculator.nextPayablePeriod(loan, calculator.generateSchedule(loan, tiers), payments.toList())!!
+
+    private fun remaining(vararg payments: CreditLoanPayment, loan: CreditLoan = this.loan) =
+        calculator.remainingSchedule(loan, calculator.generateSchedule(loan, tiers), payments.toList())
 
     private fun assertDebtCost(
         annualInterest: String,

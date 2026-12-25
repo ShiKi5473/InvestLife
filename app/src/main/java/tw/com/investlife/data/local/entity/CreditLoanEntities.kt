@@ -7,6 +7,7 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import tw.com.investlife.domain.model.CreditLoanAmortization
 import tw.com.investlife.domain.model.CreditLoanFundSource
+import tw.com.investlife.domain.model.CreditLoanPrepaymentMode
 import tw.com.investlife.domain.model.CreditLoanStatus
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -46,6 +47,8 @@ data class CreditLoanEntity(
     val status: CreditLoanStatus = CreditLoanStatus.ACTIVE,
     @ColumnInfo(defaultValue = "")
     val note: String = "",
+    @ColumnInfo(defaultValue = "SHORTEN_TERM")
+    val prepaymentMode: CreditLoanPrepaymentMode = CreditLoanPrepaymentMode.SHORTEN_TERM,
 )
 
 @Entity(

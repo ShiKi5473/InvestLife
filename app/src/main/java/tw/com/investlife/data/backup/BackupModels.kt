@@ -32,6 +32,7 @@ import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.model.CreditLoanAmortization
 import tw.com.investlife.domain.model.CreditLoanFundSource
+import tw.com.investlife.domain.model.CreditLoanPrepaymentMode
 import tw.com.investlife.domain.model.CreditLoanStatus
 import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.domain.model.IncomeCoverageBasis
@@ -439,6 +440,7 @@ data class CreditLoanBackupDto(
     val termMonths: Int,
     val paymentDay: Int,
     val amortization: CreditLoanAmortization = CreditLoanAmortization.EQUAL_PAYMENT,
+    val prepaymentMode: CreditLoanPrepaymentMode = CreditLoanPrepaymentMode.SHORTEN_TERM,
     val gracePeriodMonths: Int = 0,
     @Serializable(with = LocalDateIsoSerializer::class) val lockInEndDate: LocalDate? = null,
     val depositAccountId: Long? = null,
@@ -478,6 +480,7 @@ fun CreditLoanEntity.toBackupDto() = CreditLoanBackupDto(
     termMonths = termMonths,
     paymentDay = paymentDay,
     amortization = amortization,
+    prepaymentMode = prepaymentMode,
     gracePeriodMonths = gracePeriodMonths,
     lockInEndDate = lockInEndDate,
     depositAccountId = depositAccountId,
@@ -496,6 +499,7 @@ fun CreditLoanBackupDto.toEntity() = CreditLoanEntity(
     termMonths = termMonths,
     paymentDay = paymentDay,
     amortization = amortization,
+    prepaymentMode = prepaymentMode,
     gracePeriodMonths = gracePeriodMonths,
     lockInEndDate = lockInEndDate,
     depositAccountId = depositAccountId,

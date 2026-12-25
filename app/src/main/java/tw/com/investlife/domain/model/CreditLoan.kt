@@ -12,6 +12,15 @@ enum class CreditLoanAmortization {
     EQUAL_PRINCIPAL,
 }
 
+/** 提前還本後，銀行重新計算後續還款的方式 */
+enum class CreditLoanPrepaymentMode {
+    /** 每期金額不變，提早還清 */
+    SHORTEN_TERM,
+
+    /** 總期數不變，依剩餘本金與剩餘期數重算每期金額 */
+    REDUCE_PAYMENT,
+}
+
 enum class CreditLoanStatus {
     ACTIVE,
     CLOSED,
@@ -37,6 +46,7 @@ data class CreditLoan(
     val termMonths: Int,
     val paymentDay: Int,
     val amortization: CreditLoanAmortization = CreditLoanAmortization.EQUAL_PAYMENT,
+    val prepaymentMode: CreditLoanPrepaymentMode = CreditLoanPrepaymentMode.SHORTEN_TERM,
     val gracePeriodMonths: Int = 0,
     val lockInEndDate: LocalDate? = null,
     val depositAccountId: Long? = null,

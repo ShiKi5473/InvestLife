@@ -61,6 +61,7 @@ import tw.com.investlife.domain.model.CreditLoan
 import tw.com.investlife.domain.model.CreditLoanAmortization
 import tw.com.investlife.domain.model.CreditLoanFundSource
 import tw.com.investlife.domain.model.CreditLoanPayment
+import tw.com.investlife.domain.model.CreditLoanPrepaymentMode
 import tw.com.investlife.domain.model.CreditLoanRateTier
 import tw.com.investlife.domain.model.CreditLoanStatus
 import tw.com.investlife.domain.model.FinancialConstants
@@ -166,6 +167,7 @@ fun CreditLoanScreen(
     paymentTarget?.let { target ->
         CreditLoanPaymentSheet(
             card = target.card,
+            isPrivacyMode = uiState.isPrivacyMode,
             editingPayment = target.editingPayment,
             onDismiss = { paymentTarget = null },
             onSave = { payment ->
@@ -573,6 +575,9 @@ private fun CreditLoanEditorSheet(
     var amortization by rememberSaveable(initialLoan) {
         mutableStateOf(initialLoan?.amortization ?: CreditLoanAmortization.EQUAL_PAYMENT)
     }
+    var prepaymentMode by rememberSaveable(initialLoan) {
+        mutableStateOf(initialLoan?.prepaymentMode ?: CreditLoanPrepaymentMode.SHORTEN_TERM)
+    }
     var status by rememberSaveable(initialLoan) {
         mutableStateOf(initialLoan?.status ?: CreditLoanStatus.ACTIVE)
     }
@@ -823,6 +828,24 @@ private fun CreditLoanEditorSheet(
         }
 
         Text(
+            text = stringResource(R.string.credit_loan_prepayment_mode_label),
+            style = InvestLifeTheme.financialTypography.secondaryLabel,
+            color = colors.textSecondary,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = prepaymentMode == CreditLoanPrepaymentMode.SHORTEN_TERM,
+                onClick = { prepaymentMode = CreditLoanPrepaymentMode.SHORTEN_TERM },
+                label = { Text(stringResource(R.string.credit_loan_prepayment_mode_shorten)) },
+            )
+            FilterChip(
+                selected = prepaymentMode == CreditLoanPrepaymentMode.REDUCE_PAYMENT,
+                onClick = { prepaymentMode = CreditLoanPrepaymentMode.REDUCE_PAYMENT },
+                label = { Text(stringResource(R.string.credit_loan_prepayment_mode_reduce)) },
+            )
+        }
+
+        Text(
             text = stringResource(R.string.credit_loan_status_label),
             style = InvestLifeTheme.financialTypography.secondaryLabel,
             color = colors.textSecondary,
@@ -937,6 +960,7 @@ private fun CreditLoanEditorSheet(
                     termMonths = validTerm,
                     paymentDay = validDay,
                     amortization = amortization,
+                    prepaymentMode = prepaymentMode,
                     gracePeriodMonths = validGrace,
                     lockInEndDate = lockInEndDate,
                     depositAccountId = depositAccountId,
@@ -957,6 +981,7 @@ private fun CreditLoanEditorSheet(
 @Composable
 private fun CreditLoanPaymentSheet(
     card: CreditLoanCardUiModel,
+    isPrivacyMode: Boolean,
     editingPayment: CreditLoanPayment?,
     onDismiss: () -> Unit,
     onSave: (CreditLoanPayment) -> Unit,
@@ -1039,7 +1064,7 @@ private fun CreditLoanPaymentSheet(
         subtitle = stringResource(
             R.string.credit_loan_payment_subtitle_format,
             loan.name,
-            card.outstandingPrincipal.formatFinancial(),
+            if (isPrivacyMode) SHORT_PRIVACY_MASK else card.outstandingPrincipal.formatFinancial(),
         ),
     ) {
         if (editingPayment == null && nextPeriod != null) {

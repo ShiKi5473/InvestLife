@@ -1051,7 +1051,74 @@ class MigrationTest {
         migratedDb.close()
     }
 
+    @Test
+    fun migrate9To10_keepsLoansAndDefaultsPrepaymentMode() {
+        helper.createDatabase(TEST_DB_V10, 9).apply {
+            execSQL(
+                """
+                INSERT INTO credit_loans (id, name, bank, principal, startDate, termMonths, paymentDay, amortization)
+                VALUES (1, '信貸', '富邦', '1200000', 20458, 60, 5, 'EQUAL_PRINCIPAL')
+                """.trimIndent(),
+            )
+            execSQL("INSERT INTO credit_loan_payments (id, loanId, paidDate, principal) VALUES (5, 1, 20489, '600000')")
+            close()
+        }
+
+        val migratedDb = helper.runMigrationsAndValidate(TEST_DB_V10, 10, true, Migrations.MIGRATION_9_10)
+
+        migratedDb.query("SELECT principal, amortization, prepaymentMode FROM credit_loans").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("1200000", cursor.getString(0))
+            assertEquals("EQUAL_PRINCIPAL", cursor.getString(1))
+            assertEquals("SHORTEN_TERM", cursor.getString(2))
+        }
+        migratedDb.query("SELECT principal FROM credit_loan_payments WHERE loanId = 1").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("600000", cursor.getString(0))
+        }
+        migratedDb.close()
+    }
+
+    @Test
+    fun migrate2To10_chainedMigrationKeepsAccounts() {
+        helper.createDatabase(TEST_DB_CHAIN_2_TO_10, 2).apply {
+            execSQL(
+                """
+                INSERT INTO accounts (
+                    id, name, note, initialCapital, initialDate,
+                    feeDiscount, minFeeRegular, minFeeOddLot,
+                    marginRate, shortRate, shortFeeRate,
+                    includeInSummary, sortOrder
+                ) VALUES (1, '國泰證券', '主力戶', '500000.50', 20089, '0.28', '20', '1', '0.0625', '0.002', '0.0008', 1, 0)
+                """.trimIndent(),
+            )
+            close()
+        }
+
+        val migratedDb = helper.runMigrationsAndValidate(
+            TEST_DB_CHAIN_2_TO_10,
+            10,
+            true,
+            Migrations.MIGRATION_2_3,
+            Migrations.MIGRATION_3_4,
+            Migrations.MIGRATION_4_5,
+            Migrations.MIGRATION_5_6,
+            Migrations.MIGRATION_6_7,
+            Migrations.MIGRATION_7_8,
+            Migrations.MIGRATION_8_9,
+            Migrations.MIGRATION_9_10,
+        )
+        migratedDb.query("SELECT name, initialCapital FROM accounts WHERE id = 1").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("國泰證券", cursor.getString(0))
+            assertEquals("500000.50", cursor.getString(1))
+        }
+        migratedDb.close()
+    }
+
     companion object {
+        private const val TEST_DB_CHAIN_2_TO_10 = "investlife-migration-test-2-to-10"
+        private const val TEST_DB_V10 = "investlife-migration-test-v10"
         private const val TEST_DB_CHAIN_2_TO_9 = "investlife-migration-test-2-to-9"
         private const val TEST_DB_V9 = "investlife-migration-test-v9"
         private const val TEST_DB_CHAIN_2_TO_8 = "investlife-migration-test-2-to-8"

@@ -5,6 +5,7 @@ import tw.com.investlife.domain.math.BigDecimalMath
 import tw.com.investlife.domain.model.CreditLoan
 import tw.com.investlife.domain.model.CreditLoanAmortization
 import tw.com.investlife.domain.model.CreditLoanPayment
+import tw.com.investlife.domain.model.CreditLoanPrepaymentMode
 import tw.com.investlife.domain.model.CreditLoanRateTier
 import tw.com.investlife.domain.model.CreditLoanStatus
 import java.math.BigDecimal
@@ -33,7 +34,7 @@ data class CreditLoanSchedulePeriod(
  * - 利率換段時，依台灣銀行慣例以剩餘本金與剩餘期數重算月付金。
  * - 每期利息四捨五入到元；最後一期吸收尾差，確保各期表定本金總和等於借款本金。
  * - 任意日期的未償本金以 `principal − Σ 已登錄還款本金` 計算，不以表定金額代替。
- * - 攤還表不反映提前還本；實際應繳金額以 [nextPayablePeriod] 換算。
+ * - 攤還表不反映提前還本；實際應繳金額以 [nextPayablePeriod]、後續各期以 [remainingSchedule] 換算。
  */
 class CreditLoanScheduleCalculator @Inject constructor() {
 
@@ -193,11 +194,16 @@ class CreditLoanScheduleCalculator @Inject constructor() {
         paidPeriodNos: Set<Int> = emptySet(),
     ): CreditLoanSchedulePeriod? {
         if (loan.status == CreditLoanStatus.CLOSED) return null
-        val schedule = generateSchedule(loan, rateTiers)
-        if (schedule.isEmpty()) return null
-        return schedule.firstOrNull { !it.dueDate.isBefore(asOfDate) && it.periodNo !in paidPeriodNos }
-            ?: schedule.last()
+        return currentScheduledPeriod(generateSchedule(loan, rateTiers), asOfDate, paidPeriodNos)
     }
+
+    fun currentScheduledPeriod(
+        schedule: List<CreditLoanSchedulePeriod>,
+        asOfDate: LocalDate,
+        paidPeriodNos: Set<Int> = emptySet(),
+    ): CreditLoanSchedulePeriod? =
+        schedule.firstOrNull { !it.dueDate.isBefore(asOfDate) && it.periodNo !in paidPeriodNos }
+            ?: schedule.lastOrNull()
 
     /**
      * 下一筆還款的應繳金額：[schedule] 中第一個尚未登錄還款的期別，依 [paymentDate]（預設為該期繳款日）的帳上本金換算。
@@ -218,8 +224,10 @@ class CreditLoanScheduleCalculator @Inject constructor() {
         val asOfDate = paymentDate ?: period.dueDate
         val outstanding = LiabilityMath.creditLoanOutstanding(listOf(loan), payments, asOfDate)
         val payable = payablePeriod(
-            amortization = loan.amortization,
+            loan = loan,
+            schedule = schedule,
             period = period,
+            payments = payments,
             outstandingPrincipal = outstanding,
             interestBearingPrincipal = outstanding + prepaidPrincipalStillAccruing(loan, period, payments, asOfDate),
         )
@@ -228,26 +236,161 @@ class CreditLoanScheduleCalculator @Inject constructor() {
     }
 
     /**
+     * 從下一筆應繳期別起，依帳上本金推算到還清為止的各期應繳金額；最後一期的繳款日即預計結清日。
+     * 已登錄還款的期別不列入，已還清時回傳空清單。
+     */
+    fun remainingSchedule(
+        loan: CreditLoan,
+        schedule: List<CreditLoanSchedulePeriod>,
+        payments: List<CreditLoanPayment>,
+    ): List<CreditLoanSchedulePeriod> {
+        val next = nextPayablePeriod(loan, schedule, payments) ?: return emptyList()
+        if (LiabilityMath.creditLoanOutstanding(listOf(loan), payments).signum() <= 0) return emptyList()
+
+        val paidPrincipal = payments.filter { it.periodNo != null }.groupBy { it.periodNo }
+            .mapValues { (_, paid) -> paid.sumOf { it.principal } }
+        val prepayments = payments.filter { it.periodNo == null }
+        val tracker = InstallmentTracker(loan).also { it.replay(schedule, payments, next.periodNo) }
+        val result = mutableListOf(next)
+        var balance = next.endingBalance
+        var previousDueDate = next.dueDate
+        for (period in schedule) {
+            if (period.periodNo <= next.periodNo) continue
+            balance -= prepayments
+                .filter { it.paidDate.isAfter(previousDueDate) && !it.paidDate.isAfter(period.dueDate) }
+                .sumOf { it.principal }
+            previousDueDate = period.dueDate
+            val alreadyPaid = paidPrincipal[period.periodNo]
+            if (alreadyPaid != null) {
+                balance -= alreadyPaid
+                continue
+            }
+            if (balance.signum() <= 0) break
+            val installment = tracker.next(period, balance)
+            val payable = payableAmounts(loan, period, installment, balance, balance)
+            result += payable
+            balance = payable.endingBalance
+        }
+        return result
+    }
+
+    /**
      * 依帳上未償本金 [outstandingPrincipal] 換算 [period] 實際應繳金額；攤還表本身不反映提前還本。
-     * 利息以 [interestBearingPrincipal] 計算。本息平均攤還維持原月付金，省下的利息用來多還本金（縮短年限）；
-     * 本金平均攤還維持每期本金。帳上本金不低於該期期初餘額時（例如漏記先前還款）沿用表定金額。
+     * 利息以 [interestBearingPrincipal] 計算。帳上本金不低於該期期初餘額時（例如漏記先前還款）沿用表定金額，
+     * 否則依 [CreditLoan.prepaymentMode]：
+     * - 縮短年限：本息平均攤還維持原月付金，省下的利息用來多還本金；本金平均攤還維持每期本金。
+     * - 降低月付金：依提前還本當時的剩餘本金與剩餘期數重算每期金額。
      */
     fun payablePeriod(
-        amortization: CreditLoanAmortization,
+        loan: CreditLoan,
+        schedule: List<CreditLoanSchedulePeriod>,
         period: CreditLoanSchedulePeriod,
+        payments: List<CreditLoanPayment>,
         outstandingPrincipal: BigDecimal,
         interestBearingPrincipal: BigDecimal = outstandingPrincipal,
     ): CreditLoanSchedulePeriod {
-        val openingBalance = period.endingBalance + period.scheduledPrincipal
-        if (outstandingPrincipal >= openingBalance) return period
+        if (outstandingPrincipal >= period.openingBalance) return period
+        val installment = InstallmentTracker(loan).replay(schedule, payments, period.periodNo)
+        return payableAmounts(loan, period, installment, outstandingPrincipal, interestBearingPrincipal)
+    }
+
+    private fun payableAmounts(
+        loan: CreditLoan,
+        period: CreditLoanSchedulePeriod,
+        installment: BigDecimal,
+        outstandingPrincipal: BigDecimal,
+        interestBearingPrincipal: BigDecimal,
+    ): CreditLoanSchedulePeriod {
+        if (outstandingPrincipal >= period.openingBalance) return period
         val outstanding = outstandingPrincipal.coerceAtLeast(BigDecimal.ZERO)
         val interest = monthlyInterest(interestBearingPrincipal.coerceAtLeast(BigDecimal.ZERO), period.annualRate)
             .coerceAtMost(period.scheduledInterest)
-        val keepsMonthlyPayment = amortization == CreditLoanAmortization.EQUAL_PAYMENT && !period.isGracePeriod
-        val principal = (if (keepsMonthlyPayment) period.scheduledPayment - interest else period.scheduledPrincipal)
-            .coerceAtMost(outstanding)
-        return period.withAmounts(principal, interest, endingBalance = outstanding - principal)
+        val principal = when {
+            period.isGracePeriod -> period.scheduledPrincipal
+            loan.amortization == CreditLoanAmortization.EQUAL_PRINCIPAL -> installment
+            loan.prepaymentMode == CreditLoanPrepaymentMode.SHORTEN_TERM -> installment - interest
+            // 還本前的利息另外收取，不從重算後的月付金扣除
+            else -> installment - monthlyInterest(outstanding, period.annualRate)
+        }.coerceIn(BigDecimal.ZERO, outstanding)
+        val isLastPeriod = period.periodNo == loan.termMonths
+        val due = if (isLastPeriod) outstanding else principal
+        return period.withAmounts(due, interest, endingBalance = outstanding - due)
     }
+
+    /**
+     * 逐期推算每期金額：本息平均攤還為月付金，本金平均攤還為每期本金。
+     * 縮短年限沿用攤還表；降低月付金則在實際期初本金低於預期時（表示有提前還本）重算，之後維持到下次還本或利率換段。
+     */
+    private inner class InstallmentTracker(private val loan: CreditLoan) {
+        private var installment: BigDecimal? = null
+        private var expectedOpening = loan.principal
+        private var previousRate: BigDecimal? = null
+
+        /** 依 [payments] 重播到 [untilPeriodNo]，回傳該期的每期金額。 */
+        fun replay(
+            schedule: List<CreditLoanSchedulePeriod>,
+            payments: List<CreditLoanPayment>,
+            untilPeriodNo: Int,
+        ): BigDecimal {
+            var result = BigDecimal.ZERO
+            for (period in schedule) {
+                if (period.periodNo > untilPeriodNo) break
+                val paid = if (loan.prepaymentMode == CreditLoanPrepaymentMode.SHORTEN_TERM) {
+                    BigDecimal.ZERO
+                } else {
+                    payments.filter { payment ->
+                        payment.periodNo?.let { it < period.periodNo } ?: !payment.paidDate.isAfter(period.dueDate)
+                    }.sumOf { it.principal }
+                }
+                result = next(period, loan.principal - paid)
+            }
+            return result
+        }
+
+        fun next(period: CreditLoanSchedulePeriod, actualOpening: BigDecimal): BigDecimal {
+            if (loan.prepaymentMode == CreditLoanPrepaymentMode.SHORTEN_TERM) {
+                return if (loan.amortization == CreditLoanAmortization.EQUAL_PRINCIPAL) {
+                    period.scheduledPrincipal
+                } else {
+                    period.scheduledPayment
+                }
+            }
+            val opening = actualOpening.coerceIn(BigDecimal.ZERO, period.openingBalance)
+            if (period.isGracePeriod) {
+                expectedOpening = opening
+                return BigDecimal.ZERO
+            }
+            val isEqualPrincipal = loan.amortization == CreditLoanAmortization.EQUAL_PRINCIPAL
+            val rateChanged = !isEqualPrincipal && previousRate?.compareTo(period.annualRate) != 0
+            val current = installment?.takeUnless { rateChanged || opening < expectedOpening }
+                ?: installmentFor(opening, period, isEqualPrincipal)
+            installment = current
+            previousRate = period.annualRate
+            val principal = if (isEqualPrincipal) current else current - monthlyInterest(opening, period.annualRate)
+            expectedOpening = opening - principal.coerceIn(BigDecimal.ZERO, opening)
+            return current
+        }
+
+        private fun installmentFor(
+            opening: BigDecimal,
+            period: CreditLoanSchedulePeriod,
+            isEqualPrincipal: Boolean,
+        ): BigDecimal {
+            val remainingPeriods = loan.termMonths - period.periodNo + 1
+            return if (isEqualPrincipal) {
+                opening.divide(BigDecimal(remainingPeriods), 0, RoundingMode.HALF_UP)
+            } else {
+                calculateEqualPaymentAmount(
+                    remainingPrincipal = opening,
+                    monthlyRate = period.annualRate.divide(TWELVE, BigDecimalMath.MATH_CONTEXT),
+                    remainingPeriods = remainingPeriods,
+                )
+            }
+        }
+    }
+
+    private val CreditLoanSchedulePeriod.openingBalance: BigDecimal
+        get() = endingBalance + scheduledPrincipal
 
     private fun CreditLoanSchedulePeriod.withAmounts(
         principal: BigDecimal,

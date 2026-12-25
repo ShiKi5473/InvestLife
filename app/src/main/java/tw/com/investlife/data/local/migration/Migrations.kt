@@ -174,4 +174,13 @@ object Migrations {
             )
         }
     }
+
+    /**
+     * v10：credit_loans 新增提前還本後的還款方式；既有貸款沿用原本的計算（每期金額不變、縮短年限）。
+     */
+    val MIGRATION_9_10 = object : Migration(9, 10) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `credit_loans` ADD COLUMN `prepaymentMode` TEXT NOT NULL DEFAULT 'SHORTEN_TERM'")
+        }
+    }
 }

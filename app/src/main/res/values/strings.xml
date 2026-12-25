@@ -886,6 +886,9 @@
     <string name="credit_loan_amortization_label">攤還方式</string>
     <string name="credit_loan_amort_equal_payment">本息平均攤還</string>
     <string name="credit_loan_amort_equal_principal">本金平均攤還</string>
+    <string name="credit_loan_prepayment_mode_label">提前還本後的還款方式（依銀行約定）</string>
+    <string name="credit_loan_prepayment_mode_shorten">每期金額不變，提早還清</string>
+    <string name="credit_loan_prepayment_mode_reduce">期數不變，降低每期金額</string>
     <string name="credit_loan_deposit_account_label">撥入證券帳戶（可不指定）</string>
     <string name="credit_loan_deposit_account_none">不指定（僅於全資產與健檢扣除）</string>
     <string name="credit_loan_lockin_button_format">綁約到期日：%s</string>
