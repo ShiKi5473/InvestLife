@@ -60,7 +60,8 @@ jobs:
           INVESTLIFE_KEYSTORE_FILE: ${{ runner.temp }}/release.jks
           INVESTLIFE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           INVESTLIFE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          INVESTLIFE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          # keytool 產生的 PKCS12 金鑰庫，金鑰密碼一律與金鑰庫密碼相同
+          INVESTLIFE_KEY_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
         run: |
           bash ./gradlew :app:assembleRelease --console=plain
           apk="$RUNNER_TEMP/InvestLife-$VERSION.apk"
