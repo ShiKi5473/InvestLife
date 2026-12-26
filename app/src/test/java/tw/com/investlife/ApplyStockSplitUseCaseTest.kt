@@ -11,8 +11,8 @@ import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.model.toReferencePrices
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.LocalDate
-import java.time.ZoneId
 
 /** 建立批次的現股買進交易 */
 internal fun openingTransaction(lot: InventoryLot): Transaction = Transaction(
@@ -235,11 +235,11 @@ class ApplyStockSplitUseCaseTest {
         assertEquals(setOf(1L), ApplyStockSplitUseCase.findUnitDates(listOf(split), trades).keys)
     }
 
-    /** 分割前手動輸入的報價沒有行情日期，不可當成今天的價格，否則正確的買進會被當成分割後單位 */
+    /** 分割前手動輸入的報價沒有行情日期，不可當成分割後的價格，否則正確的買進會被當成分割後單位 */
     @Test
-    fun referencePrices_useTheDateManualQuoteWasEntered() {
+    fun referencePrices_ignoreQuotesWithoutMarketDate() {
         val split = split("24", "1")
-        fun quote(updatedOn: LocalDate?, quoteDate: LocalDate? = null) = StockQuote(
+        val quote = StockQuote(
             symbol = "2002",
             name = "中鋼",
             market = "TWSE",
@@ -247,23 +247,45 @@ class ApplyStockSplitUseCaseTest {
             previousClose = BigDecimal("240"),
             changeAmount = BigDecimal.ZERO,
             changePercent = BigDecimal.ZERO,
-            updatedAtEpochMillis = updatedOn?.atTime(12, 0)?.atZone(ZoneId.of("Asia/Taipei"))?.toInstant()?.toEpochMilli() ?: 0L,
-            quoteDate = quoteDate,
+            updatedAtEpochMillis = System.currentTimeMillis(),
         )
-        val enteredOn = split.effectiveDate.minusDays(3)
-        assertEquals(enteredOn, listOf(quote(enteredOn)).toReferencePrices().getValue("2002").first)
-        assertEquals(emptyMap<String, Any>(), listOf(quote(updatedOn = null)).toReferencePrices())
-        assertEquals(enteredOn, quote(split.effectiveDate, quoteDate = enteredOn).priceDate)
-
         val lot = smallLot(id = 1L, shares = "100").copy(buyDate = split.effectiveDate.minusDays(20))
-        val holding = useCase.adjustHoldings(
+        fun sharesWith(reference: StockQuote) = useCase.adjustHoldings(
             lots = listOf(lot),
             allSplits = listOf(split),
             transactions = listOf(openingTransaction(lot).copy(date = lot.buyDate, price = BigDecimal("238"))),
-            asOfDate = split.effectiveDate,
-            referencePrices = listOf(quote(enteredOn)).toReferencePrices(),
-        ).single()
-        assertEquals(0, holding.totalShares.compareTo(BigDecimal("2400")))
+            asOfDate = split.effectiveDate.plusDays(1),
+            referencePrices = listOf(reference).toReferencePrices(),
+        ).single().totalShares
+        assertEquals(0, sharesWith(quote).compareTo(BigDecimal("2400")))
+        val dated = quote.copy(lastPrice = BigDecimal("10"), quoteDate = split.effectiveDate)
+        assertEquals(split.effectiveDate to BigDecimal("10"), listOf(dated).toReferencePrices().getValue("2002"))
+        assertEquals(0, sharesWith(dated).compareTo(BigDecimal("2400")))
+    }
+
+    /** 分割常發生在大漲途中：各種比例與漲跌幅下，以分割前單位記錄的買進都不可被誤判 */
+    @Test
+    fun findUnitDates_neverFlagsCorrectTradesDuringRalliesOrSlumps() {
+        // 相隔天數 → 這段期間實際可能出現的最大漲跌倍數
+        val moves = mapOf(60L to 2.5, 200L to 10.0, 365L to 10.0, 900L to 15.0, 1_800L to 40.0, 2_900L to 80.0, 4_100L to 200.0)
+        for ((numerator, denominator) in listOf("2" to "1", "4" to "1", "10" to "1", "22" to "1", "24" to "1", "7" to "10", "1" to "7")) {
+            val split = split(numerator, denominator)
+            for ((days, maxMove) in moves) for (step in -20..20) {
+                val move = Math.pow(maxMove, step / 20.0 * 0.999)
+                val buy = openingTransaction(smallLot(id = 1L, shares = "1000"))
+                    .copy(date = split.effectiveDate.minusDays(days - 5), price = BigDecimal("500"))
+                val after = buy.copy(
+                    id = 2L,
+                    date = split.effectiveDate.plusDays(5),
+                    price = BigDecimal(500 * move).multiply(split.denominator).divide(split.numerator, 6, RoundingMode.HALF_UP),
+                )
+                assertEquals(
+                    "$numerator:$denominator 相隔 $days 天 ${"%.2f".format(move)} 倍",
+                    emptyMap<Long, LocalDate>(),
+                    ApplyStockSplitUseCase.findUnitDates(listOf(split), listOf(buy, after)),
+                )
+            }
+        }
     }
 
     @Test

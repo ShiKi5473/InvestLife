@@ -28,6 +28,7 @@ import tw.com.investlife.domain.usecase.DeleteTradeUseCase
 import tw.com.investlife.domain.usecase.EditTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
+import tw.com.investlife.domain.usecase.LiabilityMath
 import tw.com.investlife.domain.usecase.LotAllocation
 import tw.com.investlife.domain.usecase.ReplayPositionTradesUseCase
 import tw.com.investlife.domain.usecase.TradeNotDeletableException
@@ -714,6 +715,51 @@ class DeleteTradeUseCaseTest {
             asOfDate = start.plusDays(440),
         )
         assertEquals(BigDecimal("1000"), adjusted.single().adjustedRemainingShares)
+    }
+
+    /** 1 拆 4 後十個月內漲到 7 倍的正確帳本：賣出、刪除不相關的買進、補登都不可改變股數單位 */
+    @Test
+    fun correctLedgerDuringRally_isNotReadAsPostSplitUnits() = runTest {
+        val ledger = Ledger().open(hasFees = false)
+        ledger.trade(TradeType.BUY_CASH, 1_000, day = 0, price = "546")
+        ledger.split("4", "1", day = 12)
+        val firstAfterSplit = ledger.trade(TradeType.BUY_CASH, 100, day = 19, price = "145")
+        val sale = ledger.trade(TradeType.SELL_CASH, 1_000, day = 307, price = "970")
+        // 970 × 1000 − 證交稅 2910 − 成本 136500
+        assertEquals(0, checkNotNull(sale.realizedPnl).compareTo(BigDecimal("830590")))
+        fun shares() = ledger.applySplit.adjustLots(
+            lots = ledger.store.lots.values.filter { it.remainingShares.signum() > 0 },
+            splitsForSymbol = ledger.store.splits.values.toList(),
+            transactions = ledger.store.transactions.values.toList(),
+            asOfDate = start.plusDays(320),
+        ).map { it.adjustedRemainingShares.stripTrailingZeros().toPlainString() }
+        assertEquals(listOf("3000", "100"), shares())
+
+        ledger.delete(firstAfterSplit.id)
+        assertEquals(listOf("3000"), shares())
+        ledger.backdatedTrade(TradeType.BUY_CASH, 10, day = 5, price = "540")
+        assertEquals(listOf("3000", "40"), shares())
+        assertEquals(sale.realizedPnl, ledger.store.transactions.getValue(sale.id).realizedPnl)
+    }
+
+    /** 還原過去的融資餘額時，分割前以分割後股數記錄的賣出也要換算 */
+    @Test
+    fun matchSharesToPreSplit_convertsPreSplitSalesInPostSplitUnits() = runTest {
+        val ledger = Ledger().open()
+        ledger.split("24", "1", day = 30)
+        ledger.trade(TradeType.BUY_CASH, 10, day = 40, price = "10")
+        ledger.backdatedTrade(TradeType.BUY_MARGIN, 1_000, day = 0, price = "240")
+        ledger.enter(TradeType.SELL_MARGIN, 4_800, day = 5, price = "10")
+        ledger.enter(TradeType.SELL_MARGIN, 9_600, day = 10, price = "10")
+        val lot = ledger.store.lots.values.single { it.buyDate == start }
+        val restored = LiabilityMath.matchSharesToPreSplit(
+            lot = lot,
+            matchesForLot = ledger.store.matches.values.filter { it.lotId == lot.id }.sortedBy { it.closeDate },
+            splitsForSymbol = ledger.store.splits.values.toList(),
+            transactions = ledger.store.transactions.values.toList(),
+        )
+        assertEquals(listOf("200", "400"), restored.map { it.second.setScale(0, RoundingMode.HALF_UP).toPlainString() })
+        assertEquals(decimals("10", "400"), ledger.remainingShares())
     }
 
     /**

@@ -127,6 +127,8 @@ class CalculateAccountMetricsUseCase @Inject constructor(
     /**
      * 以已載入的帳本資料純函式計算單一帳戶指標，不進行任何資料庫查詢。
      * XIRR 需要迭代求解，只有會顯示它的畫面才傳 [computeXirr] = true。
+     *
+     * @param unitReferencePrices 判斷交易使用分割前或分割後單位的參考價；[currentPrices] 不是實際市價（例如壓力測試）時須另外傳入
      */
     fun calculate(
         account: Account,
@@ -136,6 +138,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
         prefs: AppPreferences = AppPreferences(),
         computeXirr: Boolean = false,
         allowZeroQuoteInMaintenance: Boolean = false,
+        unitReferencePrices: Map<String, BigDecimal> = currentPrices,
     ): AccountMetrics {
         val cashFlows = data.cashFlows.filter { !it.date.isAfter(valuationDate) }
         val transactions = data.transactions.filter { !it.date.isAfter(valuationDate) }
@@ -254,7 +257,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             transactions = transactions,
         )
 
-        val referencePrices = currentPrices
+        val referencePrices = unitReferencePrices
             .filterValues { it.signum() > 0 }
             .mapKeys { it.key.trim().uppercase() }
             .mapValues { (_, price) -> valuationDate to price }
