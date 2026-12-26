@@ -9,13 +9,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,6 +34,7 @@ import tw.com.investlife.domain.model.LedgerDraft
 import tw.com.investlife.domain.usecase.CashFlowInputMode
 import tw.com.investlife.domain.usecase.CashFlowPreview
 import tw.com.investlife.ui.components.AppBottomSheet
+import tw.com.investlife.ui.components.DateFieldButton
 import tw.com.investlife.ui.components.LocalDatePickerDialog
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
@@ -72,6 +69,8 @@ fun AddCashFlowBottomSheet(
     }
     var isDepositCategory by remember { mutableStateOf(resolvedDeposit) }
     var selectedMode by remember { mutableStateOf(resolvedMode) }
+    // 語句只說提領、沒說本金或盈餘時，由使用者選，不先選好
+    var isModeChosen by remember { mutableStateOf(initialDraft == null || initialDraft.type != null) }
     var amountInput by remember {
         mutableStateOf(initialDraft?.amount?.stripTrailingZeros()?.toPlainString().orEmpty())
     }
@@ -85,7 +84,9 @@ fun AddCashFlowBottomSheet(
         }
         mutableStateOf(clipped)
     }
-    var date by remember { mutableStateOf(initialDraft?.date ?: LocalDate.now()) }
+    var pickedDate by remember {
+        mutableStateOf(if (initialDraft != null) initialDraft.date else LocalDate.now())
+    }
     var showDatePicker by remember { mutableStateOf(false) }
 
     val parsedAmount = amountInput.toDecimalInputOrNull()
@@ -127,6 +128,7 @@ fun AddCashFlowBottomSheet(
                 onClick = {
                     isDepositCategory = true
                     selectedMode = CashFlowInputMode.ADD_CAPITAL
+                    isModeChosen = true
                 },
                 label = { Text(stringResource(R.string.funds_category_deposit)) },
                 modifier = Modifier.weight(1f),
@@ -136,6 +138,7 @@ fun AddCashFlowBottomSheet(
                 onClick = {
                     isDepositCategory = false
                     selectedMode = CashFlowInputMode.WITHDRAW_PROFIT_FIRST
+                    isModeChosen = true
                 },
                 label = { Text(stringResource(R.string.funds_category_withdraw)) },
                 modifier = Modifier.weight(1f),
@@ -156,11 +159,21 @@ fun AddCashFlowBottomSheet(
             }
             items(subModes) { (mode, labelRes) ->
                 FilterChip(
-                    selected = selectedMode == mode,
-                    onClick = { selectedMode = mode },
+                    selected = isModeChosen && selectedMode == mode,
+                    onClick = {
+                        selectedMode = mode
+                        isModeChosen = true
+                    },
                     label = { Text(stringResource(labelRes)) },
                 )
             }
+        }
+        if (!isModeChosen) {
+            Text(
+                text = stringResource(R.string.funds_mode_missing),
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.warning,
+            )
         }
 
         OutlinedTextField(
@@ -195,14 +208,12 @@ fun AddCashFlowBottomSheet(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        OutlinedButton(
+        DateFieldButton(
+            text = pickedDate?.let { stringResource(R.string.funds_date_button_format, it.format(dateFormatter)) },
+            missingText = stringResource(R.string.common_date_missing),
             onClick = { showDatePicker = true },
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-        ) {
-            Icon(Icons.Rounded.CalendarMonth, contentDescription = null)
-            Text(stringResource(R.string.funds_date_button_format, date.format(dateFormatter)))
-        }
+        )
 
         // 即時試算預覽卡片
         MetricCard(title = stringResource(R.string.funds_preview_card_title)) {
@@ -258,10 +269,12 @@ fun AddCashFlowBottomSheet(
         Button(
             onClick = {
                 val valid = parsedAmount ?: return@Button
+                val date = pickedDate ?: return@Button
                 onSubmit(selectedMode, valid, date, noteInput)
                 onDismissRequest()
             },
-            enabled = parsedAmount != null && parsedAmount > BigDecimal.ZERO && noteError == null,
+            enabled = parsedAmount != null && parsedAmount > BigDecimal.ZERO && noteError == null &&
+                isModeChosen && pickedDate != null,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
         ) {
@@ -271,10 +284,10 @@ fun AddCashFlowBottomSheet(
 
     if (showDatePicker) {
         LocalDatePickerDialog(
-            initialDate = date,
+            initialDate = pickedDate ?: LocalDate.now(),
             onDismiss = { showDatePicker = false },
             onConfirm = { picked ->
-                date = picked
+                pickedDate = picked
                 showDatePicker = false
             },
         )

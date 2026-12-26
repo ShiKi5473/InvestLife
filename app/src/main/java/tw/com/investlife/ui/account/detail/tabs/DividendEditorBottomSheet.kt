@@ -10,13 +10,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,6 +36,7 @@ import tw.com.investlife.domain.usecase.DividendCalculationResult
 import tw.com.investlife.ui.account.detail.InventoryHoldingUiModel
 import tw.com.investlife.ui.components.AppBottomSheet
 import tw.com.investlife.ui.components.BadgeTone
+import tw.com.investlife.ui.components.DateFieldButton
 import tw.com.investlife.ui.components.LocalDatePickerDialog
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
@@ -49,6 +46,8 @@ import tw.com.investlife.util.toDecimalInputOrNull
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+
+private const val ESTIMATED_PAY_DELAY_WEEKS = 3L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,8 +81,6 @@ fun DividendEditorBottomSheet(
         ?: initialDraft?.stockName
         ?: matchedHoldingForDraft?.stockName
         ?: initialName
-    val resolvedExDate = initialDividend?.exDate ?: initialDraft?.exDate ?: LocalDate.now()
-    val resolvedPayDate = initialDividend?.payDate ?: initialDraft?.payDate ?: resolvedExDate.plusWeeks(3)
     val resolvedHeldShares = initialDividend?.heldShares
         ?: initialDraft?.heldShares
         ?: matchedHoldingForDraft?.shares
@@ -95,10 +92,24 @@ fun DividendEditorBottomSheet(
 
     var symbolInput by remember { mutableStateOf(resolvedSymbol) }
     var nameInput by remember { mutableStateOf(resolvedName) }
-    var exDate by remember { mutableStateOf(resolvedExDate) }
-    var payDate by remember { mutableStateOf(resolvedPayDate) }
+    // 草稿沒有除息日時留空讓使用者選，不直接用今天
+    var exDate by remember {
+        mutableStateOf(
+            when {
+                initialDividend != null -> initialDividend.exDate
+                initialDraft != null -> initialDraft.exDate
+                else -> LocalDate.now()
+            },
+        )
+    }
+    var pickedPayDate by remember { mutableStateOf(initialDividend?.payDate ?: initialDraft?.payDate) }
+    // 還沒選發放日時，先以除息日後三週估計，並標明是預估
+    val payDate = pickedPayDate ?: exDate?.plusWeeks(ESTIMATED_PAY_DELAY_WEEKS)
     var heldSharesInput by remember {
-        mutableStateOf(resolvedHeldShares?.stripTrailingZeros()?.toPlainString() ?: "1000")
+        mutableStateOf(
+            resolvedHeldShares?.stripTrailingZeros()?.toPlainString()
+                ?: if (initialDraft != null) "" else "1000",
+        )
     }
     var cashPerShareInput by remember {
         mutableStateOf(resolvedCashPerShare?.stripTrailingZeros()?.toPlainString() ?: "0")
@@ -245,22 +256,27 @@ fun DividendEditorBottomSheet(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OutlinedButton(
+            DateFieldButton(
+                text = exDate?.let { stringResource(R.string.dividend_ex_date_chip_format, it.format(dateFormatter)) },
+                missingText = stringResource(R.string.dividend_ex_date_missing),
                 onClick = { datePickerTarget = "EX" },
                 modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Icon(Icons.Rounded.CalendarMonth, contentDescription = null)
-                Text(stringResource(R.string.dividend_ex_date_chip_format, exDate.format(dateFormatter)))
-            }
-            OutlinedButton(
+            )
+            DateFieldButton(
+                text = payDate?.let {
+                    stringResource(
+                        if (pickedPayDate == null) {
+                            R.string.dividend_pay_date_estimated_chip_format
+                        } else {
+                            R.string.dividend_pay_date_chip_format
+                        },
+                        it.format(dateFormatter),
+                    )
+                },
+                missingText = stringResource(R.string.dividend_pay_date_missing),
                 onClick = { datePickerTarget = "PAY" },
                 modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Icon(Icons.Rounded.CalendarMonth, contentDescription = null)
-                Text(stringResource(R.string.dividend_pay_date_chip_format, payDate.format(dateFormatter)))
-            }
+            )
         }
 
         OutlinedTextField(
@@ -403,14 +419,16 @@ fun DividendEditorBottomSheet(
 
         Button(
             onClick = {
+                val savedExDate = exDate ?: return@Button
+                val savedPayDate = payDate ?: return@Button
                 onSave(
                     Dividend(
                         id = initialDividend?.id ?: 0L,
                         accountId = accountId,
                         stockSymbol = symbolInput.trim().uppercase(),
                         stockName = nameInput.trim(),
-                        exDate = exDate,
-                        payDate = payDate,
+                        exDate = savedExDate,
+                        payDate = savedPayDate,
                         cashPerShare = cashPerShare,
                         stockPerShare = stockPerShare,
                         heldShares = heldShares,
@@ -422,6 +440,7 @@ fun DividendEditorBottomSheet(
                 onDismissRequest()
             },
             enabled = symbolInput.isNotBlank() &&
+                exDate != null &&
                 heldSharesError == null &&
                 cashError == null &&
                 stockError == null &&
@@ -438,10 +457,10 @@ fun DividendEditorBottomSheet(
     datePickerTarget?.let { target ->
         val initialDate = if (target == "EX") exDate else payDate
         LocalDatePickerDialog(
-            initialDate = initialDate,
+            initialDate = initialDate ?: LocalDate.now(),
             onDismiss = { datePickerTarget = null },
             onConfirm = { picked ->
-                if (target == "EX") exDate = picked else payDate = picked
+                if (target == "EX") exDate = picked else pickedPayDate = picked
                 datePickerTarget = null
             },
         )

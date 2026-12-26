@@ -144,7 +144,7 @@ fun QuickLedgerEntryBottomSheet(
         if (stockDirectory.isEmpty()) {
             LedgerIntentParser.defaultCatalog()
         } else {
-            stockDirectory.map { StockLookupEntry(it.symbol, it.name) }
+            stockDirectory.map { StockLookupEntry(it.symbol, it.name, it.lastPrice) }
         }
     }
 
@@ -349,20 +349,17 @@ fun QuickLedgerEntryBottomSheet(
             MetricCard(
                 title = stringResource(R.string.quick_entry_preview_title),
                 headerTrailing = {
-                    val badgeTone = when {
-                        parseResult.rejectionMessage != null -> BadgeTone.DANGER
-                        effectiveDraft != null && effectiveMissingFields.isEmpty() &&
-                            (parseResult.ambiguities.isEmpty() || selectedAmbiguityChoice != null) -> BadgeTone.BRAND
-                        else -> BadgeTone.WARNING
+                    val hasAllFields = effectiveDraft != null &&
+                        effectiveMissingFields.isEmpty() &&
+                        (parseResult.ambiguities.isEmpty() || selectedAmbiguityChoice != null) &&
+                        (effectiveDraft as? LedgerDraft.DividendDraft)?.let { it.exDate == null } != true
+                    val (badgeTone, badgeLabel) = when {
+                        parseResult.rejectionMessage != null -> BadgeTone.DANGER to R.string.quick_entry_badge_unsupported
+                        !hasAllFields -> BadgeTone.WARNING to R.string.quick_entry_badge_incomplete
+                        parseResult.warnings.isNotEmpty() -> BadgeTone.WARNING to R.string.quick_entry_badge_check
+                        else -> BadgeTone.BRAND to R.string.quick_entry_badge_ready
                     }
-                    val badgeLabel = when {
-                        parseResult.rejectionMessage != null -> stringResource(R.string.quick_entry_badge_unsupported)
-                        effectiveDraft != null && effectiveMissingFields.isEmpty() &&
-                            (parseResult.ambiguities.isEmpty() || selectedAmbiguityChoice != null) ->
-                            stringResource(R.string.quick_entry_badge_ready)
-                        else -> stringResource(R.string.quick_entry_badge_incomplete)
-                    }
-                    ProfitLossBadge(text = badgeLabel, tone = badgeTone)
+                    ProfitLossBadge(text = stringResource(badgeLabel), tone = badgeTone)
                 },
             ) {
                 if (parseResult.rejectionMessage != null) {
@@ -498,6 +495,13 @@ fun QuickLedgerEntryBottomSheet(
                                 isMissing = DraftField.DATE in effectiveMissingFields,
                             )
                         }
+                    }
+                    parseResult.warnings.forEach { warning ->
+                        Text(
+                            text = warning,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.warning,
+                        )
                     }
                 }
             }

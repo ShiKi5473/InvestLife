@@ -276,4 +276,33 @@ class BatchImportStatementDraftsUseCaseTest {
         assertTrue("Inventory lots must roll back completely", store.lots.isEmpty())
         assertTrue("Lot matches must roll back completely", store.matches.isEmpty())
     }
+    @Test
+    fun invoke_whenDateWasNotRead_refusesInsteadOfUsingToday() = runTest {
+        val undatedTrade = LedgerDraft.TradeDraft(
+            stockSymbol = "2330",
+            tradeType = TradeType.BUY_CASH,
+            shares = BigDecimal("1000"),
+            price = BigDecimal("1000"),
+        )
+        val undatedDividend = LedgerDraft.DividendDraft(
+            stockSymbol = "2317",
+            payDate = LocalDate.of(2026, 12, 10),
+            cashPerShare = BigDecimal("5"),
+            heldShares = BigDecimal("1000"),
+        )
+
+        val result = batchUseCase(
+            accountId = accountId,
+            candidates = listOf(
+                StatementImportCandidate(id = "trade", draft = undatedTrade),
+                StatementImportCandidate(id = "dividend", draft = undatedDividend),
+            ),
+        )
+
+        val message = result.exceptionOrNull()?.message.orEmpty()
+        assertTrue(message, message.contains("2330 的成交日") && message.contains("2317 的除息日"))
+        assertTrue(store.transactions.isEmpty())
+        assertTrue(store.dividends.isEmpty())
+        assertTrue("擋下時不該標記重算", snapshotInvalidator.events.isEmpty())
+    }
 }

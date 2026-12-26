@@ -416,6 +416,7 @@
     <string name="common_stock_symbol_required_label">股票代號 *</string>
     <string name="common_stock_name_label">股票名稱</string>
     <string name="common_note_label">備註</string>
+    <string name="common_date_missing">" 請選擇日期"</string>
     <string name="common_rounding_floor">無條件捨去</string>
     <string name="common_rounding_half_up">四捨五入</string>
     <string name="common_rounding_ceiling">無條件進位</string>
@@ -435,6 +436,9 @@
     <string name="dividend_sheet_subtitle">單筆股利總額達 NT$ 20,000 自動帶入 2.11% 二代健保</string>
     <string name="dividend_ex_date_chip_format">" 除息 %s"</string>
     <string name="dividend_pay_date_chip_format">" 發放 %s"</string>
+    <string name="dividend_pay_date_estimated_chip_format">" 預估發放 %s"</string>
+    <string name="dividend_ex_date_missing">" 請選除息日"</string>
+    <string name="dividend_pay_date_missing">" 發放日"</string>
     <string name="dividend_held_shares_label">基準日持有股數 *</string>
     <string name="dividend_cash_per_share_label">每股現金 (元)</string>
     <string name="dividend_stock_per_share_label">每股配股 (元)</string>
@@ -462,6 +466,7 @@
     <string name="funds_amount_label">金額（TWD）</string>
     <string name="funds_note_label_format">備註（上限 10 字，%d/10）</string>
     <string name="funds_date_button_format">" 異動日期：%s"</string>
+    <string name="funds_mode_missing">請選擇要動用的是盈餘還是本金</string>
     <string name="funds_preview_card_title">異動後即時試算預覽</string>
     <string name="funds_preview_capital_label">更新後投資本金</string>
     <string name="funds_preview_withdrawable_label">更新後可提領盈餘</string>
@@ -1022,6 +1027,7 @@
     <string name="quick_entry_preview_title">解析預覽</string>
     <string name="quick_entry_badge_ready">可帶入</string>
     <string name="quick_entry_badge_incomplete">尚缺欄位</string>
+    <string name="quick_entry_badge_check">待確認</string>
     <string name="quick_entry_badge_unsupported">不支援</string>
     <string name="quick_entry_unrecognized_intent">無法辨識動作，請加上「現買」「現賣」「配息」「入金」等關鍵字</string>
     <string name="quick_entry_ambiguity_prompt">「%s」符合多檔標的，請選擇：</string>
@@ -1109,12 +1115,13 @@
     <string name="statement_import_raw_ocr_toggle_hide">收合辨識出的原始文字</string>
     <string name="statement_import_unrecognized_header_format">另有 %d 列未能辨識，請手動確認</string>
     <string name="statement_import_duplicate_badge">疑似重複</string>
+    <string name="statement_import_recorded_badge">已記錄</string>
     <string name="statement_import_duplicate_hint_format">與既有紀錄相符：%s（預設不勾選）</string>
     <string name="statement_import_edit_single_button">改用單筆表單調整</string>
     <string name="statement_import_no_candidates">未能從截圖解析出成交或股利項目，可檢視原始 OCR 文字或改用快速記帳。</string>
     <string name="statement_import_confirm_batch_format">批次匯入已選（%d 筆）</string>
     <string name="statement_import_done_format">已成功匯入 %d 筆成交／股利紀錄</string>
-    <string name="statement_import_rejected_day_trade_short_sell">不支援資券當沖（DAY_TRADE_SHORT_SELL），請改由單筆交易手動登錄。</string>
+    <string name="statement_import_rejected_day_trade_short_sell">不支援資券當沖，請改用單筆表單記錄。</string>
 
     <!-- P8-6c：融資整戶維持率與統合壓力測試矩陣 -->
     <string name="health_thresholds_margin_maintenance">融資融券整戶維持率（%，越小越危險）</string>

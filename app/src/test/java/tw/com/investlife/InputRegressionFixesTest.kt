@@ -222,6 +222,101 @@ class InputRegressionFixesTest {
         assertEquals(0, BigDecimal("205").compareTo(fullWidth.price))
     }
 
+    private fun parseTrade(sentence: String, today: LocalDate = LocalDate.of(2026, 12, 26)): LedgerDraft.TradeDraft =
+        LedgerIntentParser.parse(sentence, catalog = catalog, today = today).draft as LedgerDraft.TradeDraft
+
+    private fun assertTrade(sentence: String, symbol: String, shares: String, price: String) {
+        val draft = parseTrade(sentence)
+        assertEquals(sentence, symbol, draft.stockSymbol)
+        assertEquals("$sentence 股數 ${draft.shares}", 0, BigDecimal(shares).compareTo(draft.shares ?: BigDecimal.ZERO))
+        assertEquals("$sentence 價格 ${draft.price}", 0, BigDecimal(price).compareTo(draft.price ?: BigDecimal.ZERO))
+    }
+
+    private fun assertCashPerShare(sentence: String, cash: String, stock: String? = null) {
+        val draft = LedgerIntentParser.parse(sentence, catalog = catalog, today = LocalDate.of(2026, 12, 26)).draft
+            as LedgerDraft.DividendDraft
+        assertEquals(sentence, 0, BigDecimal(cash).compareTo(draft.cashPerShare ?: BigDecimal.ZERO))
+        assertEquals(sentence, 0, BigDecimal(stock ?: "0").compareTo(draft.stockPerShare ?: BigDecimal.ZERO))
+    }
+
+    @Test
+    fun nl_feeAfterPrice_doesNotReplaceThePrice() {
+        assertTrade("買台積電1張1050元手續費20元", "2330", "1000", "1050")
+        assertTrade("買進鴻海 5張 205.5 手續費 20", "2317", "5000", "205.5")
+        assertTrade("買聯電3張 52塊 手續費20塊", "2303", "3000", "52")
+        assertTrade("賣出鴻海 5張 205.5元 手續費 292元 稅 3000元", "2317", "5000", "205.5")
+        assertTrade("買台積電1張1050 手續費免", "2330", "1000", "1050")
+        // 數字在標籤前面、後面沒有別的數字時才是手續費
+        assertTrade("買台積電1張1050 20元手續費", "2330", "1000", "1050")
+        val deposit = LedgerIntentParser.parse("存入50,000元匯費15元", catalog = catalog).draft as LedgerDraft.CashFlowDraft
+        assertEquals(0, BigDecimal("50000").compareTo(deposit.amount))
+    }
+
+    @Test
+    fun nl_commaAndOddLotWords_keepSharesAndPrice() {
+        assertTrade("賣出鴻海，2張，205.5", "2317", "2000", "205.5")
+        assertTrade("買進鴻海，1張500股，205", "2317", "1500", "205")
+        assertTrade("買 2330, 1張, 1050", "2330", "1000", "1050")
+        assertTrade("買台積電1,000股,1,050元", "2330", "1000", "1050")
+        assertTrade("買台積電 零股 50股 @1050", "2330", "50", "1050")
+        assertTrade("昨天 買進 零股500 台積電 一千零五十元", "2330", "500", "1050")
+    }
+
+    @Test
+    fun nl_dividendPerShare_isReadInFull() {
+        assertCashPerShare("2330 配息 4元", "4")
+        assertCashPerShare("2330 配息 4元 持有 2000 股", "4")
+        assertCashPerShare("2317 股利 每股 1.8 元", "1.8")
+        assertCashPerShare("2317 現金股利 1.2 股票股利 0.2", "1.2", "0.2")
+        assertCashPerShare("2317 現金股利0.5股票股利0.5", "0.5", "0.5")
+        assertCashPerShare("收到台積電配息 4.5元", "4.5")
+    }
+
+    @Test
+    fun nl_depositAmount_isNotMistakenForAccountNumber() {
+        fun amountOf(sentence: String) =
+            (LedgerIntentParser.parse(sentence, catalog = catalog).draft as LedgerDraft.CashFlowDraft).amount
+        assertEquals(0, BigDecimal("50000").compareTo(amountOf("存入帳戶50000")))
+        assertEquals(0, BigDecimal("50000").compareTo(amountOf("存入國泰帳戶5萬")))
+        assertEquals(0, BigDecimal("30000").compareTo(amountOf("存入帳戶 8888 30000")))
+        assertEquals(0, BigDecimal("50000").compareTo(amountOf("入金 50k")))
+        val negative = LedgerIntentParser.parse("入金 -5000", catalog = catalog)
+        assertTrue(negative.warnings.any { it.contains("「-5000」") })
+    }
+
+    @Test
+    fun nl_dateFewDaysAhead_isReportedInsteadOfSilentlyLastYear() {
+        val today = LocalDate.of(2026, 12, 26)
+        val trade = LedgerIntentParser.parse("12/28 買鴻海2張205", catalog = catalog, today = today)
+        assertEquals(LocalDate.of(2025, 12, 28), (trade.draft as LedgerDraft.TradeDraft).date)
+        assertTrue(trade.warnings.any { it.contains("2025-12-28") })
+
+        // 除息日會提早公告，最近的那一天比較可能
+        val dividend = LedgerIntentParser.parse("12/28 2330 除息 5元", catalog = catalog, today = today)
+        assertEquals(LocalDate.of(2026, 12, 28), (dividend.draft as LedgerDraft.DividendDraft).exDate)
+        assertTrue(dividend.warnings.any { it.contains("2026-12-28") })
+
+        // 年初補記去年底的交易很平常，不用提醒
+        val newYear = LedgerIntentParser.parse("12/31 買鴻海2張205", catalog = catalog, today = LocalDate.of(2027, 1, 3))
+        assertEquals(LocalDate.of(2026, 12, 31), (newYear.draft as LedgerDraft.TradeDraft).date)
+        assertTrue(newYear.warnings.isEmpty())
+
+        val nextWeek = LedgerIntentParser.parse("下週一買鴻海2張205", catalog = catalog, today = today)
+        assertNull((nextWeek.draft as LedgerDraft.TradeDraft).date)
+        assertTrue(nextWeek.warnings.any { it.contains("2026-12-28") })
+    }
+
+    @Test
+    fun nl_shortCreditWords_setTradeType() {
+        assertEquals(TradeType.BUY_MARGIN, parseTrade("資買 2603 1張 205").tradeType)
+        assertEquals(TradeType.SELL_MARGIN, parseTrade("資賣 2603 1張 205").tradeType)
+        assertEquals(TradeType.SELL_SHORT, parseTrade("券賣 2603 1張 205").tradeType)
+        assertEquals(TradeType.BUY_SHORT, parseTrade("券買 2603 1張 205").tradeType)
+        // 「投資買」「證券賣出」不是信用交易
+        assertEquals(TradeType.BUY_CASH, parseTrade("投資買 0050 1張 185").tradeType)
+        assertEquals(TradeType.SELL_CASH, parseTrade("元大證券賣出 台積電 1張 1050").tradeType)
+    }
+
     @Test
     fun i19_dayTradeBuyFirst_routesBasedOnExistingSellFirstLot() {
         val draft = LedgerDraft.TradeDraft(

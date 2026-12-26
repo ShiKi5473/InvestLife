@@ -136,7 +136,7 @@ fun AccountDetailScreen(
     onTogglePrivacy: () -> Unit,
     onPersistManualOrder: (List<String>) -> Unit,
     onPreviewCashFlow: (CashFlowInputMode, BigDecimal) -> CashFlowPreview,
-    onRecordCashFlow: (CashFlowInputMode, BigDecimal, LocalDate, String) -> Unit,
+    onRecordCashFlow: (CashFlowInputMode, BigDecimal, LocalDate, String, onSuccess: () -> Unit) -> Unit,
     onDeleteCashFlow: (Long) -> Unit,
     tradeDetail: TradeDetailUiModel?,
     onOpenTradeDetail: (transactionId: Long) -> Unit,
@@ -165,7 +165,7 @@ fun AccountDetailScreen(
     ) -> Unit,
     onUpdateQuotePrice: (String, String, BigDecimal, BigDecimal, BigDecimal) -> Unit,
     onCalculateDividendPreview: (BigDecimal, BigDecimal, BigDecimal, BigDecimal, BigDecimal?) -> DividendCalculationResult,
-    onSaveDividend: (Dividend) -> Unit,
+    onSaveDividend: (Dividend, onSuccess: () -> Unit) -> Unit,
     onDeleteDividend: (Long) -> Unit,
     onRefreshQuotes: () -> Unit = {},
     onPullToRefreshQuotes: () -> Unit = onRefreshQuotes,
@@ -233,6 +233,7 @@ fun AccountDetailScreen(
     onToggleStatementCandidate: (String) -> Unit = {},
     onConfirmBatchStatementImport: ((Int) -> Unit) -> Unit = {},
     onResetStatementImport: () -> Unit = {},
+    onStatementCandidateRecorded: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -262,6 +263,8 @@ fun AccountDetailScreen(
     var showQuickEntrySheet by rememberSaveable { mutableStateOf(false) }
     var showStatementImportSheet by rememberSaveable { mutableStateOf(false) }
     var quickEntryTarget by remember { mutableStateOf<QuickEntryTarget?>(null) }
+    // 從截圖清單開啟單筆表單時記下是哪一筆，存檔成功後把它標成已記錄
+    var quickEntryCandidateId by remember { mutableStateOf<String?>(null) }
     var editingQuoteTarget by remember { mutableStateOf<InventoryHoldingUiModel?>(null) }
     var editingDividendTarget by remember { mutableStateOf<Dividend?>(null) }
     var quickBuyTarget by remember { mutableStateOf<InventoryHoldingUiModel?>(null) }
@@ -587,7 +590,7 @@ fun AccountDetailScreen(
             AccountDetailTab.FUNDS -> AddCashFlowBottomSheet(
                 onDismissRequest = { showAddActionSheet = false },
                 onPreview = onPreviewCashFlow,
-                onSubmit = onRecordCashFlow,
+                onSubmit = { mode, amount, date, note -> onRecordCashFlow(mode, amount, date, note) {} },
             )
 
             AccountDetailTab.INVENTORY -> AddBuyTradeBottomSheet(
@@ -613,7 +616,7 @@ fun AccountDetailScreen(
                 initialDividend = null,
                 onDismissRequest = { showAddActionSheet = false },
                 onCalculatePreview = onCalculateDividendPreview,
-                onSave = onSaveDividend,
+                onSave = { dividend -> onSaveDividend(dividend) {} },
                 holdings = uiState.unfilteredLongHoldings,
             )
 
@@ -666,7 +669,7 @@ fun AccountDetailScreen(
             initialDividend = div,
             onDismissRequest = { editingDividendTarget = null },
             onCalculatePreview = onCalculateDividendPreview,
-            onSave = onSaveDividend,
+            onSave = { dividend -> onSaveDividend(dividend) {} },
         )
     }
 
@@ -741,7 +744,7 @@ fun AccountDetailScreen(
             initialHeldShares = target.shares,
             onDismissRequest = { quickDividendTarget = null },
             onCalculatePreview = onCalculateDividendPreview,
-            onSave = onSaveDividend,
+            onSave = { dividend -> onSaveDividend(dividend) {} },
         )
     }
 
@@ -750,7 +753,10 @@ fun AccountDetailScreen(
             stockDirectory = uiState.stockDirectory,
             sellableHoldings = uiState.realizedTab.sellableHoldings,
             onDismissRequest = { showQuickEntrySheet = false },
-            onApplyDraft = { target -> quickEntryTarget = target },
+            onApplyDraft = { target ->
+                quickEntryCandidateId = null
+                quickEntryTarget = target
+            },
             onRecordFailedParse = onRecordFailedParse,
         )
     }
@@ -771,23 +777,34 @@ fun AccountDetailScreen(
                     pendingImportedCount = importedCount
                 }
             },
-            onEditCandidateInSingleSheet = { target ->
+            onEditCandidateInSingleSheet = { candidateId, target ->
                 // 保留其餘辨識結果，關閉單筆表單後可繼續匯入
+                quickEntryCandidateId = candidateId
                 quickEntryTarget = target
             },
         )
     }
 
     quickEntryTarget?.let { target ->
+        val candidateId = quickEntryCandidateId
+        val onRecorded: () -> Unit = { candidateId?.let(onStatementCandidateRecorded) }
         when (target) {
             is QuickEntryTarget.BuyTrade -> AddBuyTradeBottomSheet(
                 recentTenStocks = uiState.recentTenStocks,
                 stockDirectory = uiState.stockDirectory,
                 initialDraft = target.draft,
+                fillMissingPriceFromQuote = false,
                 onDismissRequest = { quickEntryTarget = null },
                 onPreviewCost = onPreviewTradeCost,
                 onSubmitTrade = { symbol, name, type, shares, price, date, note, onSuccess, onComplete ->
-                    onExecuteTrade(symbol, name, type, shares, price, date, note, null, onSuccess, onComplete)
+                    onExecuteTrade(
+                        symbol, name, type, shares, price, date, note, null,
+                        {
+                            onRecorded()
+                            onSuccess()
+                        },
+                        onComplete,
+                    )
                 },
             )
 
@@ -797,7 +814,16 @@ fun AccountDetailScreen(
                 initialDraft = target.draft,
                 onDismissRequest = { quickEntryTarget = null },
                 onPreviewClose = onPreviewCloseTrade,
-                onSubmitSell = onExecuteTrade,
+                onSubmitSell = { symbol, name, type, shares, price, date, note, lots, onSuccess, onComplete ->
+                    onExecuteTrade(
+                        symbol, name, type, shares, price, date, note, lots,
+                        {
+                            onRecorded()
+                            onSuccess()
+                        },
+                        onComplete,
+                    )
+                },
             )
 
             is QuickEntryTarget.Dividend -> DividendEditorBottomSheet(
@@ -807,14 +833,14 @@ fun AccountDetailScreen(
                 holdings = uiState.unfilteredLongHoldings,
                 onDismissRequest = { quickEntryTarget = null },
                 onCalculatePreview = onCalculateDividendPreview,
-                onSave = onSaveDividend,
+                onSave = { dividend -> onSaveDividend(dividend, onRecorded) },
             )
 
             is QuickEntryTarget.CashFlow -> AddCashFlowBottomSheet(
                 initialDraft = target.draft,
                 onDismissRequest = { quickEntryTarget = null },
                 onPreview = onPreviewCashFlow,
-                onSubmit = onRecordCashFlow,
+                onSubmit = { mode, amount, date, note -> onRecordCashFlow(mode, amount, date, note, onRecorded) },
             )
         }
     }

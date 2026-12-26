@@ -755,7 +755,10 @@ class StatementImportParserUseCase private constructor(
         )
     }
 
-    private fun findDuplicateHint(
+    /**
+     * 找出帳戶裡疑似同一筆的紀錄；解析當下與寫入前都要檢查。
+     */
+    fun findDuplicateHint(
         draft: LedgerDraft,
         existingTransactions: List<Transaction>,
         existingDividends: List<Dividend>,
