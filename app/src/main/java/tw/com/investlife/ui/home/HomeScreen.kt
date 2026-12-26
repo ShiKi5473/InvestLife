@@ -1,5 +1,6 @@
 package tw.com.investlife.ui.home
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -120,6 +121,10 @@ fun HomeScreen(
     var mixedLiabilityTarget by remember { mutableStateOf<HomeLiabilityRoute.Mixed?>(null) }
 
     ActionErrorDialog(message = uiState.errorMessage, onDismiss = onClearError)
+    // 開啟動畫進行中 isOpen 仍是 false，要一併看目標狀態
+    BackHandler(enabled = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open) {
+        scope.launch { drawerState.close() }
+    }
 
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
