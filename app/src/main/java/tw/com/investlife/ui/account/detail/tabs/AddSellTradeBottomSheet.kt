@@ -158,15 +158,15 @@ fun AddSellTradeBottomSheet(
             emptyList()
         } else if (holding.rawLots.isNotEmpty()) {
             splitAdjuster.adjustLots(
-                lots = holding.rawLots.filter { lot ->
-                    val originOk = holding.lotOriginTypeById.isEmpty() ||
-                        holding.lotOriginTypeById[lot.id] in eligibleOriginTypes
-                    originOk && !lot.buyDate.isAfter(date) && lot.remainingShares > BigDecimal.ZERO
-                },
+                lots = holding.rawLots.filter { !it.buyDate.isAfter(date) && it.remainingShares > BigDecimal.ZERO },
                 splitsForSymbol = holding.splits,
                 transactions = holding.transactions,
                 asOfDate = date,
-            ).filter { it.adjustedRemainingShares > BigDecimal.ZERO }
+            ).filter { item ->
+                val originOk = holding.lotOriginTypeById.isEmpty() ||
+                    holding.lotOriginTypeById[item.lot.id] in eligibleOriginTypes
+                originOk && item.adjustedRemainingShares > BigDecimal.ZERO
+            }
         } else {
             holding.lots
                 .filter { !it.lot.buyDate.isAfter(date) && it.adjustedRemainingShares > BigDecimal.ZERO }

@@ -79,6 +79,35 @@ class ApplyStockSplitUseCaseTest {
     }
 
     @Test
+    fun lotSoldByOlderVersionAfterReverseSplit_keepsTheSharesActuallyHeld() {
+        // 15＋10 股減資 7:10 → 17 股，再賣 5 股。1.2.0 依單批倍率扣成剩 7.5 股，逐批換算只有 11.9 股
+        val partlySold = smallLot(id = 1L, shares = "15").copy(remainingShares = BigDecimal("7.5"))
+        val untouched = smallLot(id = 2L, shares = "10")
+        val capitalReduction = split("7", "10")
+        val sell = openingTransaction(partlySold).copy(
+            id = 3L,
+            tradeType = TradeType.SELL_CASH,
+            shares = BigDecimal("5"),
+            date = capitalReduction.effectiveDate.plusDays(1),
+        )
+        // 分割後才買進的批次股數不受影響
+        val boughtLater = smallLot(id = 4L, shares = "3").copy(buyDate = sell.date)
+        val transactions = listOf(partlySold, untouched, boughtLater).map(::openingTransaction) + sell
+
+        fun sharesOn(date: LocalDate) = useCase
+            .adjustLots(listOf(partlySold, untouched, boughtLater), listOf(capitalReduction), transactions, date)
+            .associate { it.lot.id to it.adjustedRemainingShares }
+
+        val today = sharesOn(sell.date.plusDays(1))
+        assertEquals(0, today.values.sumOf { it }.compareTo(BigDecimal("15")))
+        assertEquals(0, today.getValue(4L).compareTo(BigDecimal("3")))
+
+        // 基準日之後還有賣出時，剩餘股數已扣掉那筆賣出，不能用當天的持股
+        val beforeSell = sharesOn(capitalReduction.effectiveDate)
+        assertEquals(0, (beforeSell.getValue(1L) + beforeSell.getValue(2L)).compareTo(BigDecimal("11")))
+    }
+
+    @Test
     fun cashAndMarginPositions_areRoundedDownSeparately() {
         val cashLot = smallLot(id = 1L, shares = "101")
         val marginLot = smallLot(id = 2L, shares = "101")
@@ -363,7 +392,19 @@ class ApplyStockSplitUseCaseTest {
             denominator = BigDecimal("1"),
         )
 
-        val adj = adjustSingle(partiallyClosedPreSplitLot, listOf(split24x), LocalDate.of(2026, 8, 1))
+        val opening = openingTransaction(partiallyClosedPreSplitLot)
+        val sale = opening.copy(
+            id = 2L,
+            tradeType = TradeType.SELL_CASH,
+            shares = BigDecimal("1000"),
+            date = LocalDate.of(2026, 7, 20),
+        )
+        val adj = useCase.adjustLots(
+            lots = listOf(partiallyClosedPreSplitLot),
+            splitsForSymbol = listOf(split24x),
+            transactions = listOf(opening, sale),
+            asOfDate = LocalDate.of(2026, 8, 1),
+        ).single()
         assertEquals(0, adj.adjustedRemainingShares.compareTo(BigDecimal("5240")))
     }
 

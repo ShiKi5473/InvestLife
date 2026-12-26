@@ -19,7 +19,7 @@ import javax.inject.Inject
  * 查詢歷史持股與均價時，將交易日之後生效的 StockSplitEntity 比例累乘，不修改資料庫中的原始紀錄。
  *
  * 換發新股依持股合計計算，不是逐筆買進計算，因此不足 1 股的部分以整個部位（見 [PositionKey]）合併捨去一次，
- * 再依比例由各批分攤：單批可能是小數，但部位合計一定是整數，成本不變。
+ * 再依比例由經過分割的批次分攤：單批可能是小數，但部位合計一定是整數，成本不變。
  */
 class ApplyStockSplitUseCase @Inject constructor() {
 
@@ -38,7 +38,7 @@ class ApplyStockSplitUseCase @Inject constructor() {
     /**
      * 計算 [lot] 從買進日到 [asOfDate] 的實際倍率，包含各次分割捨去畸零股的影響。
      *
-     * @param transactions 這檔股票到 [asOfDate] 為止的全部交易
+     * @param transactions 這檔股票的全部交易
      */
     fun computeSettledFactor(
         lot: InventoryLot,
@@ -50,13 +50,18 @@ class ApplyStockSplitUseCase @Inject constructor() {
         return settleSplits(
             splits = effectiveSplits(splitsForSymbol, asOfDate),
             positionTransactions = transactions.filter { it.positionKey == key },
+            asOfDate = asOfDate,
         ).factorFor(lot)
     }
 
     /**
      * 將同一檔股票的庫存批次還原為 [asOfDate] 當時的股數，回傳順序與 [lots] 相同。
      *
-     * @param transactions 這檔股票到 [asOfDate] 為止的全部交易，用來還原每次分割當時的整體持股；
+     * 部位合計以交易重算的持股為準：各批的剩餘股數是平倉當時換算的，之後若補登更早的買進、補登分割，
+     * 或由換算方式不同的舊版本記錄，逐批換算的合計會與實際持股不同。
+     *
+     * @param lots [asOfDate] 當天各部位的全部未沖銷批次；只需要其中幾批時，換算後再篩選
+     * @param transactions 這檔股票的全部交易（包含 [asOfDate] 之後的），用來還原每次分割當時的整體持股；
      *   只看目前剩餘的批次無法得知分割時捨去多少（之後可能已賣出一部分）
      */
     fun adjustLots(
@@ -74,12 +79,24 @@ class ApplyStockSplitUseCase @Inject constructor() {
         val txsByPosition = transactions.groupBy { it.positionKey }
         val adjusted = arrayOfNulls<AdjustedInventoryLot>(lots.size)
         lots.indices.groupBy { lots[it].positionKey(txById) }.forEach { (key, indices) ->
-            val settled = settleSplits(splits, txsByPosition[key].orEmpty())
-            val exactShares = indices.map { index ->
+            val (splitIndices, otherIndices) = indices.partition { index ->
+                splits.any { it.effectiveDate.isAfter(lots[index].buyDate) }
+            }
+            otherIndices.forEach { adjusted[it] = lots[it].withAdjustedShares(snapIfNearInt(lots[it].remainingShares)) }
+
+            val settled = settleSplits(splits, txsByPosition[key].orEmpty(), asOfDate)
+            val exactShares = splitIndices.map { index ->
                 lots[index].remainingShares.multiply(settled.factorFor(lots[index]), FinancialConstants.DIVISION_CONTEXT)
             }
-            allocateWholeShares(exactShares).forEachIndexed { position, shares ->
-                adjusted[indices[position]] = lots[indices[position]].withAdjustedShares(shares)
+            // 分割後才買進的批次也可能剩下小數（先賣完前一批的小數股再賣這一批），只有整個部位的合計是整數
+            val otherShares = otherIndices.filter { !lots[it].buyDate.isAfter(asOfDate) }.sumOf { lots[it].remainingShares }
+            // 找不到開倉交易的批次，交易重算的持股不會包含它
+            val heldShares = settled.heldShares
+                ?.takeIf { indices.all { index -> lots[index].buyTxId in txById } && it >= otherShares }
+                ?: floorToWholeShares(exactShares.fold(otherShares, BigDecimal::add))
+            val total = heldShares.subtract(otherShares).max(BigDecimal.ZERO)
+            allocateShares(exactShares, total).forEachIndexed { position, shares ->
+                adjusted[splitIndices[position]] = lots[splitIndices[position]].withAdjustedShares(shares)
             }
         }
         return adjusted.map { checkNotNull(it) }
@@ -152,18 +169,29 @@ class ApplyStockSplitUseCase @Inject constructor() {
     /** 一次分割對某個部位的實際倍率：捨去畸零股後的股數 ÷ 分割前股數 */
     private data class SettledSplit(val effectiveDate: LocalDate, val ratio: BigDecimal)
 
+    /** @property heldShares 基準日的持股；基準日之後還有平倉時為 null，因為各批的剩餘股數已扣掉那些平倉 */
+    private class SettledPosition(private val splits: List<SettledSplit>, val heldShares: BigDecimal?) {
+        fun factorFor(lot: InventoryLot): BigDecimal =
+            splits.filter { it.effectiveDate.isAfter(lot.buyDate) }
+                .fold(BigDecimal.ONE) { factor, split -> factor.multiply(split.ratio, FinancialConstants.DIVISION_CONTEXT) }
+    }
+
     private fun settleSplits(
         splits: List<StockSplit>,
         positionTransactions: List<Transaction>,
-    ): List<SettledSplit> {
+        asOfDate: LocalDate,
+    ): SettledPosition {
         val trades = positionTransactions.sortedBy { it.date }
         var held = BigDecimal.ZERO
         var nextTrade = 0
-        return splits.map { split ->
-            while (nextTrade < trades.size && trades[nextTrade].date.isBefore(split.effectiveDate)) {
+        fun applyTradesWhile(isIncluded: (LocalDate) -> Boolean) {
+            while (nextTrade < trades.size && isIncluded(trades[nextTrade].date)) {
                 val trade = trades[nextTrade++]
                 held = if (trade.isClosing) held.subtract(trade.shares) else held.add(trade.shares)
             }
+        }
+        val settledSplits = splits.map { split ->
+            applyTradesWhile { it.isBefore(split.effectiveDate) }
             val settled = sharesAfterSplit(held, split)
             // 先登錄賣出、之後才補登分割時，還原的持股可能不是正數，只能套用原始比例
             val ratio = if (held.signum() > 0) {
@@ -174,24 +202,22 @@ class ApplyStockSplitUseCase @Inject constructor() {
             held = settled
             SettledSplit(split.effectiveDate, ratio)
         }
+        applyTradesWhile { !it.isAfter(asOfDate) }
+        val isClosedLater = trades.drop(nextTrade).any { it.isClosing }
+        return SettledPosition(settledSplits, held.takeUnless { isClosedLater })
     }
 
-    private fun List<SettledSplit>.factorFor(lot: InventoryLot): BigDecimal =
-        filter { it.effectiveDate.isAfter(lot.buyDate) }
-            .fold(BigDecimal.ONE) { factor, split -> factor.multiply(split.ratio, FinancialConstants.DIVISION_CONTEXT) }
-
-    /** 將各批股數依比例縮放，使合計等於捨去畸零股後的整數；換算誤差併入股數最多的一批 */
-    private fun allocateWholeShares(exactShares: List<BigDecimal>): List<BigDecimal> {
-        val total = exactShares.fold(BigDecimal.ZERO, BigDecimal::add)
-        val whole = floorToWholeShares(total)
-        if (whole.signum() == 0) return exactShares.map { BigDecimal.ZERO }
+    /** 將各批股數依比例縮放，使合計等於 [total]；換算誤差併入股數最多的一批 */
+    private fun allocateShares(exactShares: List<BigDecimal>, total: BigDecimal): List<BigDecimal> {
+        val exactTotal = exactShares.fold(BigDecimal.ZERO, BigDecimal::add)
+        if (total.signum() == 0 || exactTotal.signum() == 0) return exactShares.map { BigDecimal.ZERO }
         val allocated = exactShares.mapTo(mutableListOf()) { shares ->
-            shares.multiply(whole)
-                .divide(total, FinancialConstants.DIVISION_CONTEXT)
+            shares.multiply(total)
+                .divide(exactTotal, FinancialConstants.DIVISION_CONTEXT)
                 .setScale(LOT_SHARES_SCALE, RoundingMode.HALF_UP)
         }
         val largest = allocated.indices.maxBy { allocated[it] }
-        val residual = whole.subtract(allocated.fold(BigDecimal.ZERO, BigDecimal::add))
+        val residual = total.subtract(allocated.fold(BigDecimal.ZERO, BigDecimal::add))
         allocated[largest] = allocated[largest].add(residual)
         return allocated.map(::stripFraction)
     }

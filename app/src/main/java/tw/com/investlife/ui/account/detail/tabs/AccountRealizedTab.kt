@@ -71,7 +71,7 @@ fun AccountRealizedTab(
                 modifier = Modifier.padding(bottom = spacing.elementSpacing - RecordRowGap),
                 featured = true,
                 headerTrailing = {
-                    ProfitLossBadge(value = state.totalReturnRatePercent, isMasked = isPrivacyMode)
+                    state.totalReturnRatePercent?.let { ProfitLossBadge(value = it, isMasked = isPrivacyMode) }
                 },
             ) {
                 Row(
