@@ -191,32 +191,32 @@ class InputRegressionFixesTest {
         val today = LocalDate.of(2027, 1, 3)
 
         // I11: 提領 5萬 preserves withdrawal direction
-        val withdraw = LedgerIntentParser.parse("提領 5萬", catalog = catalog, referenceToday = today).draft as LedgerDraft.CashFlowDraft
+        val withdraw = LedgerIntentParser.parse("提領 5萬", catalog = catalog, today = today).draft as LedgerDraft.CashFlowDraft
         assertTrue(withdraw.isWithdrawal)
         assertEquals(0, BigDecimal("50000").compareTo(withdraw.amount))
 
         // I12: 五十二塊三 keeps decimal
-        val spokenPrice = LedgerIntentParser.parse("買三張半聯電五十二塊三", catalog = catalog, referenceToday = today).draft as LedgerDraft.TradeDraft
+        val spokenPrice = LedgerIntentParser.parse("買三張半聯電五十二塊三", catalog = catalog, today = today).draft as LedgerDraft.TradeDraft
         assertEquals("2303", spokenPrice.stockSymbol)
         assertEquals(0, BigDecimal("3500").compareTo(spokenPrice.shares))
         assertEquals(0, BigDecimal("52.3").compareTo(spokenPrice.price))
 
         // I14: 買台積電1張2115 does not mistake 2115 for 六暉-KY
-        val highPrice = LedgerIntentParser.parse("買台積電1張2115", catalog = catalog, referenceToday = today).draft as LedgerDraft.TradeDraft
+        val highPrice = LedgerIntentParser.parse("買台積電1張2115", catalog = catalog, today = today).draft as LedgerDraft.TradeDraft
         assertEquals("2330", highPrice.stockSymbol)
         assertEquals(0, BigDecimal("2115").compareTo(highPrice.price))
 
         // I15: 買入金像電 is a stock buy, not a cash deposit
-        val buyJin = LedgerIntentParser.parse("買入金像電 2張 300", catalog = catalog, referenceToday = today).draft
+        val buyJin = LedgerIntentParser.parse("買入金像電 2張 300", catalog = catalog, today = today).draft
         assertTrue("Expected TradeDraft, got $buyJin", buyJin is LedgerDraft.TradeDraft)
         assertEquals("2368", (buyJin as LedgerDraft.TradeDraft).stockSymbol)
 
         // I16: 3萬5000 mixed Chinese+digits
-        val mixed = LedgerIntentParser.parse("入金 3萬5000", catalog = catalog, referenceToday = today).draft as LedgerDraft.CashFlowDraft
+        val mixed = LedgerIntentParser.parse("入金 3萬5000", catalog = catalog, today = today).draft as LedgerDraft.CashFlowDraft
         assertEquals(0, BigDecimal("35000").compareTo(mixed.amount))
 
         // I20: full-width commas
-        val fullWidth = LedgerIntentParser.parse("買進 2317，2張，205", catalog = catalog, referenceToday = today).draft as LedgerDraft.TradeDraft
+        val fullWidth = LedgerIntentParser.parse("買進 2317，2張，205", catalog = catalog, today = today).draft as LedgerDraft.TradeDraft
         assertEquals("2317", fullWidth.stockSymbol)
         assertEquals(0, BigDecimal("2000").compareTo(fullWidth.shares))
         assertEquals(0, BigDecimal("205").compareTo(fullWidth.price))

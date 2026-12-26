@@ -149,9 +149,11 @@ class StatementImportParserUseCase private constructor(
                 is NumericVerificationResult.Rejected -> {
                     itemRejected = true
                     isVerified = false
-                    val detail = verification.ungrounded.joinToString("、") { "${it.field}=${it.value}" }
-                    itemWarnings += if (detail.isNotBlank()) {
-                        "數字核對未通過（$detail），請人工確認"
+                    val numbers = verification.ungrounded.joinToString("、") {
+                        it.value.stripTrailingZeros().toPlainString()
+                    }
+                    itemWarnings += if (numbers.isNotEmpty()) {
+                        "截圖上找不到 $numbers，請確認數字"
                     } else {
                         "數字核對未通過，請人工確認"
                     }
