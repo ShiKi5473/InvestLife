@@ -204,7 +204,7 @@ class AnalyticsReportBuilderTest {
         override suspend fun deleteUserOverride(symbol: String) = Unit
         override suspend fun getAllHolidays(): List<MarketHoliday> = emptyList()
         override fun observeAllHolidays() = MutableStateFlow(emptyList<MarketHoliday>())
-        override suspend fun upsertHolidays(holidays: List<MarketHoliday>) = Unit
+        override suspend fun replaceHolidays(year: Int, holidays: List<MarketHoliday>) = Unit
         override suspend fun getAllFileStates(): Map<String, BundleFileState> = emptyMap()
         override suspend fun upsertFileState(state: BundleFileState) = Unit
     }
