@@ -18,11 +18,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import tw.com.investlife.R
 import tw.com.investlife.data.backup.ValidatedBackup
@@ -50,10 +53,12 @@ fun SettingsScreen(
     val exportProblem by viewModel.exportProblem.collectAsStateWithLifecycle()
     var showWipeDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(statusMessage) {
-        statusMessage?.let { msg ->
-            snackbarHostState.showSnackbar(msg)
+    val currentStatusMessage by rememberUpdatedState(statusMessage)
+    LaunchedEffect(Unit) {
+        snapshotFlow { currentStatusMessage }.filterNotNull().collect { message ->
+            // 先清除再顯示，中途離開後回到設定頁才不會重複出現
             viewModel.clearStatusMessage()
+            snackbarHostState.showSnackbar(message)
         }
     }
 

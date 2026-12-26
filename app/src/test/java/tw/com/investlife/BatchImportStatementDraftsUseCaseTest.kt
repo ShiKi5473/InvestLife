@@ -38,6 +38,7 @@ class BatchImportStatementDraftsUseCaseTest {
             lastDirtyDate = fromDate
         }
 
+        override suspend fun markMissing(fromDate: LocalDate) = Unit
         override suspend fun peek(): DirtyMark? = null
         override suspend fun clearIfUnchanged(mark: DirtyMark) = Unit
     }

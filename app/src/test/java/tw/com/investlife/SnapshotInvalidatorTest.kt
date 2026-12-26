@@ -74,6 +74,33 @@ class SnapshotInvalidatorTest {
     }
 
     @Test
+    fun markMissing_doesNotRequireOverwritingActualSnapshots() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val dataStore = PreferenceDataStoreFactory.create(
+                scope = scope,
+                produceFile = { File(tempFolder.root, "missing.preferences_pb") },
+            )
+            val invalidator = DataStoreSnapshotInvalidator(dataStore, RecordingScheduler())
+
+            invalidator.markMissing(LocalDate.of(2026, 12, 1))
+            val missingOnly = invalidator.peek()!!
+            assertEquals(LocalDate.of(2026, 12, 1), missingOnly.fromDate)
+            assertNull(missingOnly.overwriteFrom)
+
+            invalidator.markDirty(LocalDate.of(2026, 12, 14))
+            val both = invalidator.peek()!!
+            assertEquals(LocalDate.of(2026, 12, 1), both.fromDate)
+            assertEquals(LocalDate.of(2026, 12, 14), both.overwriteFrom)
+
+            invalidator.clearIfUnchanged(both)
+            assertNull(invalidator.peek())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun clearIfUnchanged_clearsOnlyWhenGenerationMatches_preservingConcurrentDirtyMark() = runTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {

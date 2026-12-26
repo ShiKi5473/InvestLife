@@ -34,9 +34,12 @@ class SnapshotRebuildServiceTest {
         private var nextGen = 1L
 
         override suspend fun markDirty(fromDate: LocalDate) {
-            val current = mark
-            val merged = if (current != null) minOf(current.fromDate, fromDate) else fromDate
-            mark = DirtyMark(merged, nextGen++)
+            val overwriteFrom = listOfNotNull(mark?.overwriteFrom, fromDate).min()
+            mark = DirtyMark(listOfNotNull(mark?.fromDate, fromDate).min(), nextGen++, overwriteFrom)
+        }
+
+        override suspend fun markMissing(fromDate: LocalDate) {
+            mark = DirtyMark(listOfNotNull(mark?.fromDate, fromDate).min(), nextGen++, mark?.overwriteFrom)
         }
 
         override suspend fun peek(): DirtyMark? = mark
@@ -209,6 +212,60 @@ class SnapshotRebuildServiceTest {
         val expectedMetricsToday = h.metricsUseCase(accountId, mapOf("2330" to BigDecimal("980")), dToday)
         assertEquals(0, expectedMetricsToday.netAssetValue.compareTo(snapToday.netAssetValue!!))
         assertEquals(dInRangeMissingClose.isBefore(dInit), true)
+    }
+
+    @Test
+    fun rebuildIfDirty_missingClosesFilledIn_keepLaterActualSnapshots() = runTest {
+        // 12/10 才安裝並補登 11/20 的買進：之前的日子要補推估，之後每天的實際快照不能變成推估
+        val buyDate = LocalDate.of(2026, 11, 20)
+        val gapDate = LocalDate.of(2026, 12, 1)
+        val actualDates = listOf(LocalDate.of(2026, 12, 10), LocalDate.of(2026, 12, 11))
+        val correctedDate = LocalDate.of(2026, 12, 14)
+        val today = LocalDate.of(2026, 12, 16)
+
+        suspend fun harness(): TestHarness {
+            val h = TestHarness()
+            val accountId = h.accountRepo.upsertAccount(
+                Account(name = "補收盤價", initialCapital = BigDecimal("1000000"), initialDate = buyDate),
+            )
+            h.executeTrade(
+                ExecuteTradeRequest(accountId, "2330", "台積電", TradeType.BUY_CASH, BigDecimal("100"), BigDecimal("900"), buyDate),
+            )
+            h.invalidator.mark = null
+            h.priceHistoryRepo.upsertCloses(
+                (listOf(gapDate, correctedDate) + actualDates).map { HistoricalClose("2330", it, BigDecimal("950")) },
+            )
+            h.snapshotRepo.upsertAll(
+                (actualDates + correctedDate + today).map { date ->
+                    DailySnapshot(date, accountId, BigDecimal("12345"), BigDecimal("90000"), BigDecimal("900000"), isEstimated = false)
+                },
+            )
+            return h
+        }
+
+        val onlyMissing = harness()
+        onlyMissing.invalidator.markMissing(gapDate)
+        val outcome = onlyMissing.rebuildService.rebuildIfDirty(today = today)
+        assertNull(onlyMissing.invalidator.peek())
+        assertEquals(1, outcome.rebuiltDays)
+        assertFalse(outcome.todayRewritten)
+        val filled = onlyMissing.snapshotRepo.getAll().associateBy { it.date }
+        assertTrue(filled.getValue(gapDate).isEstimated)
+        assertEquals(0, BigDecimal("95000").compareTo(filled.getValue(gapDate).totalMarketValue))
+        (actualDates + correctedDate + today).forEach { date ->
+            assertFalse("$date", filled.getValue(date).isEstimated)
+            assertEquals("$date", 0, BigDecimal("12345").compareTo(filled.getValue(date).totalMarketValue))
+        }
+
+        // 同時有收盤價被更正時，只從更正的那天起重算實際快照
+        val withCorrection = harness()
+        withCorrection.invalidator.markMissing(gapDate)
+        withCorrection.invalidator.markDirty(correctedDate)
+        assertEquals(2, withCorrection.rebuildService.rebuildIfDirty(today = today).rebuiltDays)
+        val corrected = withCorrection.snapshotRepo.getAll().associateBy { it.date }
+        assertTrue(corrected.getValue(gapDate).isEstimated)
+        actualDates.forEach { assertFalse("$it", corrected.getValue(it).isEstimated) }
+        assertEquals(0, BigDecimal("95000").compareTo(corrected.getValue(correctedDate).totalMarketValue))
     }
 
     @Test

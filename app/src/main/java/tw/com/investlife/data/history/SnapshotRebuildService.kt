@@ -26,7 +26,7 @@ import javax.inject.Singleton
 /**
  * 依據失效標記或回補區間重建每日快照（不須網路連線）：
  * - 失效重算（`overwriteActual = true`）會覆寫 `[fromDate, 昨天]` 內既有實際與推估快照並標記 `isEstimated = true`。
- * - 歷史回補（`overwriteActual = false`）維持不覆寫實際快照。
+ * - 歷史回補與補齊缺少的收盤價（`overwriteActual = false`）維持不覆寫實際快照。
  * - 缺收盤價無法計算的日期保留原快照、不清空，並計數回報。
  * - 今天若已有快照且落於重算範圍內，改走共用即時寫入邏輯重寫並維持 `isEstimated = false`。
  */
@@ -74,23 +74,21 @@ class SnapshotRebuildService @Inject constructor(
             return@withLock RebuildOutcome(0, 0, false)
         }
 
-        val rangeResult = if (!mark.fromDate.isAfter(yesterday)) {
-            rebuildRangeLocked(
-                fromDate = mark.fromDate,
-                toDate = yesterday,
-                overwriteActual = true,
-            )
-        } else {
-            val accounts = accountRepository.getAllAccounts()
-            for (account in accounts) {
-                transactionRunner {
-                    dailySnapshotRepository.deleteByAccountBefore(account.id, account.initialDate)
-                }
-            }
+        // 只是補到缺少的收盤價的日子，不能把之後的實際快照改寫成推估
+        val overwriteFrom = mark.overwriteFrom
+        val gapEnd = minOf(yesterday, overwriteFrom?.minusDays(1) ?: yesterday)
+        val gapResult = if (mark.fromDate.isAfter(gapEnd)) {
             RangeRebuildResult(0, 0, null)
+        } else {
+            rebuildRangeLocked(fromDate = mark.fromDate, toDate = gapEnd, overwriteActual = false)
+        }
+        val overwriteResult = if (overwriteFrom == null) {
+            RangeRebuildResult(0, 0, null)
+        } else {
+            rebuildRangeLocked(fromDate = overwriteFrom, toDate = yesterday, overwriteActual = true)
         }
 
-        val todayRewritten = if (hasTodaySnapshot && !mark.fromDate.isAfter(today)) {
+        val todayRewritten = if (hasTodaySnapshot && overwriteFrom != null && !overwriteFrom.isAfter(today)) {
             writeLiveDailySnapshots(
                 valuationDate = today,
                 accountRepository = accountRepository,
@@ -105,8 +103,8 @@ class SnapshotRebuildService @Inject constructor(
 
         snapshotInvalidator.clearIfUnchanged(mark)
         RebuildOutcome(
-            rebuiltDays = rangeResult.rebuiltDays,
-            skippedMissingCloseDays = rangeResult.skippedMissingCloseDays,
+            rebuiltDays = gapResult.rebuiltDays + overwriteResult.rebuiltDays,
+            skippedMissingCloseDays = gapResult.skippedMissingCloseDays + overwriteResult.skippedMissingCloseDays,
             todayRewritten = todayRewritten,
         )
     }

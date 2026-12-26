@@ -90,7 +90,11 @@ class MarketBundleRepositoryImpl @Inject constructor(
     override suspend fun replaceHolidays(year: Int, holidays: List<MarketHoliday>) {
         if (holidays.isEmpty()) return
         transactionRunner {
-            dao.deleteHolidaysBetween(LocalDate.of(year, 1, 1), LocalDate.of(year, 12, 31))
+            // 新清單明顯變少多半是來源不完整，只新增不刪除，避免把春節等假日當成交易日
+            val existingCount = dao.getAllHolidays().count { it.date.year == year }
+            if (holidays.size * 2 >= existingCount) {
+                dao.deleteHolidaysBetween(LocalDate.of(year, 1, 1), LocalDate.of(year, 12, 31))
+            }
             dao.upsertHolidays(holidays.map { MarketHolidayEntity(it.date, it.name) })
         }
     }

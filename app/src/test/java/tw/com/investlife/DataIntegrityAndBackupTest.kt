@@ -31,11 +31,14 @@ import tw.com.investlife.data.local.dao.StockQuoteCacheDao
 import tw.com.investlife.data.local.dao.StockSplitDao
 import tw.com.investlife.data.local.dao.TradeLotMatchDao
 import tw.com.investlife.data.local.dao.TransactionDao
+import tw.com.investlife.data.local.entity.MarketHolidayEntity
 import tw.com.investlife.data.local.entity.PriceHistoryFetchLogEntity
 import tw.com.investlife.data.local.entity.StockPriceHistoryEntity
 import tw.com.investlife.data.local.entity.StockQuoteCacheEntity
+import tw.com.investlife.data.repository.MarketBundleRepositoryImpl
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.Dividend
+import tw.com.investlife.domain.model.MarketHoliday
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
@@ -94,16 +97,21 @@ class DataIntegrityAndBackupTest {
         val manager: BackupManager,
         val calls: MutableList<String>,
         val manualQuotes: MutableList<StockQuoteCacheEntity>,
+        val fetchLogs: MutableList<PriceHistoryFetchLogEntity>,
+        val phoneQuotes: MutableList<StockQuoteCacheEntity>,
         val lock: SnapshotWriteLock,
         val prefsRepo: UserPreferencesRepository,
     )
 
     private fun newBackupEnv(
         priceHistoryCloses: List<StockPriceHistoryEntity> = emptyList(),
+        fetchLogs: List<PriceHistoryFetchLogEntity> = emptyList(),
         lock: SnapshotWriteLock = SnapshotWriteLock(),
         failPrefsOnWrite: Boolean = false,
     ): BackupEnv {
         val calls = mutableListOf<String>()
+        val storedFetchLogs = fetchLogs.toMutableList()
+        val phoneQuotes = mutableListOf<StockQuoteCacheEntity>()
         val manualQuotes = mutableListOf(
             StockQuoteCacheEntity(
                 symbol = "6789",
@@ -140,11 +148,16 @@ class DataIntegrityAndBackupTest {
             dailySnapshotDao = stubDao<DailySnapshotDao> { _, _ -> NOT_HANDLED },
             pledgeDao = stubDao<PledgeDao> { _, _ -> NOT_HANDLED },
             userPreferencesRepository = prefsRepo,
-            stockPriceHistoryDao = stubDao<StockPriceHistoryDao> { name, _ ->
+            stockPriceHistoryDao = stubDao<StockPriceHistoryDao> { name, args ->
                 when (name) {
                     "getAllCloses" -> priceHistoryCloses
-                    "getFetchLog" -> emptyList<PriceHistoryFetchLogEntity>()
+                    "getFetchLog" -> storedFetchLogs.toList()
                     "deleteAllCloses", "deleteAllFetchLog", "upsertCloses", "upsertFetchLogs" -> {
+                        if (name == "deleteAllFetchLog") storedFetchLogs.clear()
+                        if (name == "upsertFetchLogs") {
+                            @Suppress("UNCHECKED_CAST")
+                            storedFetchLogs.addAll(args?.get(0) as List<PriceHistoryFetchLogEntity>)
+                        }
                         calls += "priceHistory.$name"
                         Unit
                     }
@@ -164,6 +177,7 @@ class DataIntegrityAndBackupTest {
             stockQuoteCacheDao = stubDao<StockQuoteCacheDao> { name, args ->
                 when (name) {
                     "getManualQuotes" -> manualQuotes.toList()
+                    "getBySymbols" -> phoneQuotes.toList()
                     "upsertQuotes" -> {
                         @Suppress("UNCHECKED_CAST")
                         val items = args?.get(0) as List<StockQuoteCacheEntity>
@@ -177,7 +191,7 @@ class DataIntegrityAndBackupTest {
             },
             snapshotWriteLock = lock,
         )
-        return BackupEnv(manager, calls, manualQuotes, lock, prefsRepo)
+        return BackupEnv(manager, calls, manualQuotes, storedFetchLogs, phoneQuotes, lock, prefsRepo)
     }
 
     @Test
@@ -259,11 +273,96 @@ class DataIntegrityAndBackupTest {
 
         var cleanupCalled = false
         coordinator.exportBackup(
+            isNewFile = { true },
             writeJson = { error("disk full") },
-            onWriteFailed = { cleanupCalled = true },
+            deleteFile = { cleanupCalled = true },
         )?.join()
         assertTrue(cleanupCalled)
         assertNotNull(coordinator.exportProblem.value)
+    }
+
+    @Test
+    fun failedExport_keepsTheExistingBackupTheUserChoseToOverwrite() = runTest {
+        // 收盤價為負數的資料無法通過還原檢查
+        val broken = newBackupEnv(
+            priceHistoryCloses = listOf(StockPriceHistoryEntity("2330", LocalDate.of(2026, 12, 1), BigDecimal("-1"))),
+        )
+        assertNotNull(broken.manager.exportVerifiedBackup().verificationError)
+
+        val outside = mutableListOf<String>()
+        val written = mutableListOf<String>()
+        var deleted = 0
+        suspend fun export(env: BackupEnv, isNewFile: () -> Boolean, write: (String) -> Unit = { written += it }) {
+            val coordinator = BackupOperationCoordinator.forTest(env.manager, this, showOutsideSettings = { outside += it })
+            coordinator.exportBackup(isNewFile = isNewFile, writeJson = { write(it) }, deleteFile = { deleted++ })?.join()
+            assertNotNull(coordinator.exportProblem.value)
+        }
+
+        // 內容無法還原：既有的備份不寫入也不刪除；新檔照樣寫出，讓使用者保留內容
+        export(broken, isNewFile = { false })
+        assertTrue(written.isEmpty())
+        export(broken, isNewFile = { true })
+        assertEquals(1, written.size)
+
+        // 寫入失敗，或查不到檔案大小：都不刪除既有檔案
+        export(newBackupEnv(), isNewFile = { false }, write = { error("disk full") })
+        export(newBackupEnv(), isNewFile = { error("provider error") }, write = { error("disk full") })
+        assertEquals(0, deleted)
+
+        // 沒有畫面在看結果時要另外提示
+        assertEquals(4, outside.size)
+    }
+
+    @Test
+    fun restore_keepsNewerOfficialCloses_andDropsMonthsDownloadedWithoutCloses() = runTest {
+        val env = newBackupEnv(
+            priceHistoryCloses = listOf(StockPriceHistoryEntity("6472", LocalDate.of(2021, 7, 1), BigDecimal("88"))),
+            fetchLogs = listOf(
+                PriceHistoryFetchLogEntity("6472", "2021-06", 1L),
+                PriceHistoryFetchLogEntity("6472", "2021-07", 1L),
+            ),
+        )
+        val validated = env.manager.validateBackupJson(env.manager.exportBackupJson()).getOrThrow()
+        val backedUpQuote = env.manualQuotes.single()
+
+        // 手機上已有較新的收盤報價
+        env.phoneQuotes += backedUpQuote.copy(
+            lastPrice = BigDecimal("130"),
+            quoteDate = LocalDate.of(2027, 1, 20),
+            updatedAtEpochMillis = backedUpQuote.updatedAtEpochMillis + 1,
+        )
+        env.manager.restoreValidatedBackupWithResult(validated)
+        assertFalse(env.calls.any { it.startsWith("quote.upsertQuotes") })
+        assertEquals(listOf("2021-07"), env.fetchLogs.map { it.yearMonth })
+
+        // 手機上的收盤報價比手動價舊時，仍以備份的手動價為準
+        env.phoneQuotes[0] = env.phoneQuotes[0].copy(updatedAtEpochMillis = backedUpQuote.updatedAtEpochMillis - 1)
+        env.manager.restoreValidatedBackupWithResult(validated)
+        assertTrue("quote.upsertQuotes:1" in env.calls)
+    }
+
+    @Test
+    fun incompleteHolidayList_onlyAddsAndKeepsKnownHolidays() = runTest {
+        val existing = (1..10).map { MarketHolidayEntity(LocalDate.of(2027, 2, it), "春節") }
+        val calls = mutableListOf<String>()
+        val repository = MarketBundleRepositoryImpl(
+            dao = stubDao<MarketBundleDao> { name, _ ->
+                if (name == "getAllHolidays") {
+                    existing
+                } else {
+                    calls += name
+                    NOT_HANDLED
+                }
+            },
+            transactionRunner = emptyTxRunner,
+        )
+
+        repository.replaceHolidays(2027, listOf(MarketHoliday(LocalDate.of(2027, 1, 1), "元旦")))
+        assertEquals(listOf("upsertHolidays"), calls)
+
+        calls.clear()
+        repository.replaceHolidays(2027, existing.drop(1).map { MarketHoliday(it.date, it.name) })
+        assertEquals(listOf("deleteHolidaysBetween", "upsertHolidays"), calls)
     }
 
     @Test

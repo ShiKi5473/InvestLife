@@ -635,6 +635,7 @@ class HistoricalBackfillTest {
         val calcCost = CalculateTradeCostUseCase()
         val invalidator = object : SnapshotInvalidator {
             override suspend fun markDirty(fromDate: LocalDate) = Unit
+            override suspend fun markMissing(fromDate: LocalDate) = Unit
             override suspend fun peek(): DirtyMark? = null
             override suspend fun clearIfUnchanged(mark: DirtyMark) = Unit
         }
@@ -679,6 +680,7 @@ class HistoricalBackfillTest {
                 dailySnapshotRepository = snapshotRepo,
                 stockPriceHistoryRepository = priceHistoryRepo,
                 snapshotRebuildService = rebuildService,
+                userPreferencesRepository = prefsRepo,
             )
 
             accountRepo.upsertAccount(account)
@@ -899,6 +901,7 @@ class HistoricalBackfillTest {
                 snapshotInvalidator = NoOpSnapshotInvalidator,
                 snapshotWriteLock = SnapshotWriteLock(),
             ),
+            userPreferencesRepository = FakeUserPreferencesRepository(),
         )
 
         suspend fun trade(symbol: String, type: TradeType, date: LocalDate) {
