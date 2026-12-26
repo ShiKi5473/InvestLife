@@ -53,13 +53,15 @@ class CloseTradeCalculator(
     }
 
     /**
+     * @param openLots 這檔股票的全部未沖銷批次
      * @param closableLots [closableLots] 的結果
-     * @param transactions 這檔股票到交易日為止的全部交易
+     * @param transactions 這檔股票的全部交易
      * @param selectedLots 手動指定的批次；null 時依 [closableLots] 的順序沖銷
      */
     fun close(
         account: Account,
         request: ExecuteTradeRequest,
+        openLots: List<InventoryLot>,
         closableLots: List<InventoryLot>,
         splits: List<StockSplit>,
         transactions: List<Transaction>,
@@ -69,6 +71,7 @@ class CloseTradeCalculator(
         val txById = transactions.associateBy { it.id }
         val slices = matchLots(
             request = request,
+            openLots = openLots,
             closableLots = closableLots,
             splits = splits,
             transactions = transactions,
@@ -171,12 +174,19 @@ class CloseTradeCalculator(
 
     private fun matchLots(
         request: ExecuteTradeRequest,
+        openLots: List<InventoryLot>,
         closableLots: List<InventoryLot>,
         splits: List<StockSplit>,
         transactions: List<Transaction>,
         selectedLots: List<LotAllocation>?,
     ): List<LotSlice> {
-        val available = applyStockSplitUseCase.adjustLots(closableLots, splits, transactions, request.date)
+        val adjustedById = applyStockSplitUseCase.adjustLots(
+            lots = openLots.filter { !it.buyDate.isAfter(request.date) },
+            splitsForSymbol = splits,
+            transactions = transactions,
+            asOfDate = request.date,
+        ).associateBy { it.lot.id }
+        val available = closableLots.map { adjustedById.getValue(it.id) }
         if (selectedLots == null) {
             var remainingToClose = request.shares
             val slices = mutableListOf<LotSlice>()

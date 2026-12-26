@@ -187,6 +187,9 @@ class AccountDetailViewModelLedgerTest {
             advanceUntilIdle()
             val state = vm.uiState.first { !it.isLoading }
             assertEquals(0, expected.compareTo(state.realizedTab.totalRealizedPnl))
+            // 報酬率只看有賣出的 2317：未賣出的 2330 沒有平倉成本，股利不能算進分子
+            val soldGroup = state.realizedTab.groups.single { it.stockSymbol == "2317" }
+            assertEquals(soldGroup.returnRatePercent, state.realizedTab.totalReturnRatePercent)
             val divOnly = state.realizedTab.groups.single { it.stockSymbol == "2330" }
             assertEquals(0, BigDecimal.ZERO.compareTo(divOnly.totalMatchedShares))
             assertEquals(0, BigDecimal("10000").compareTo(divOnly.totalRealizedPnl))

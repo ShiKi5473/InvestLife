@@ -47,13 +47,15 @@ class AllocateDividendUseCase @Inject constructor(
             val symbol = div.stockSymbol.trim().uppercase()
             val symbolSplits = splitsBySymbol[symbol].orEmpty()
             val stillHeldAtExDate = applyStockSplitUseCase.adjustLots(
-                // 除息日當天買進不參與當次除息
                 lots = lotsByAccountAndSymbol[div.accountId to symbol].orEmpty()
-                    .filter { it.buyDate.isBefore(div.exDate) },
+                    .filter { !it.buyDate.isAfter(div.exDate) },
                 splitsForSymbol = symbolSplits,
                 transactions = transactions,
                 asOfDate = div.exDate,
-            ).sumOf { it.adjustedRemainingShares }
+            )
+                // 除息日當天買進不參與當次除息
+                .filter { it.lot.buyDate.isBefore(div.exDate) }
+                .sumOf { it.adjustedRemainingShares }
 
             val ratio = if (div.heldShares.signum() <= 0 || stillHeldAtExDate.signum() <= 0) {
                 BigDecimal.ZERO

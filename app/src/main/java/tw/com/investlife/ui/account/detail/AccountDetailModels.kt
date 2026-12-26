@@ -213,7 +213,8 @@ data class SellableHoldingOption(
 data class RealizedTabState(
     val totalHoldingCost: BigDecimal = BigDecimal.ZERO,
     val totalRealizedPnl: BigDecimal = BigDecimal.ZERO,
-    val totalReturnRatePercent: BigDecimal = BigDecimal.ZERO,
+    /** 有平倉的股票合計報酬率；只有股利、沒有平倉時為 null */
+    val totalReturnRatePercent: BigDecimal? = null,
     val groups: List<RealizedStockGroupUiModel> = emptyList(),
     val sellableHoldings: List<SellableHoldingOption> = emptyList(),
 )

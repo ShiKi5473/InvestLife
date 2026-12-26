@@ -201,7 +201,7 @@ class ExecuteTradeUseCase @Inject constructor(
                 val symbolTransactions = if (splits.isEmpty()) {
                     openingTxMap.values.toList()
                 } else {
-                    transactionRepository.getByAccountUpTo(request.accountId, request.date)
+                    transactionRepository.getByAccountUpTo(request.accountId, LocalDate.MAX)
                         .filter { it.stockSymbol == request.stockSymbol }
                 }
 
@@ -254,6 +254,7 @@ class ExecuteTradeUseCase @Inject constructor(
                 val result = closeTradeCalculator.close(
                     account = account,
                     request = request,
+                    openLots = openLots,
                     closableLots = closableLots,
                     splits = splits,
                     transactions = symbolTransactions,
@@ -291,6 +292,7 @@ class ExecuteTradeUseCase @Inject constructor(
         closeTradeCalculator.close(
             account = account,
             request = request,
+            openLots = openLots,
             closableLots = closeTradeCalculator.closableLots(
                 tradeType = request.tradeType,
                 openLots = openLots,

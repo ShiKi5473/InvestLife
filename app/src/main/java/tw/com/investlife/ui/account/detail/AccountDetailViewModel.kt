@@ -894,11 +894,14 @@ class AccountDetailViewModel private constructor(
 
         val realizedTotalCost = realizedGroups.fold(BigDecimal.ZERO) { acc, g -> acc.add(g.totalMatchedCost) }
         val realizedTotalPnl = realizedGroups.fold(BigDecimal.ZERO) { acc, g -> acc.add(g.totalRealizedPnl) }
+        // 沒賣出的股票只有股利、沒有平倉成本，算進分子會讓報酬率失真
         val realizedTotalReturn = if (realizedTotalCost > BigDecimal.ZERO) {
-            realizedTotalPnl.multiply(FinancialConstants.HUNDRED)
+            realizedGroups.filter { it.totalMatchedCost.signum() > 0 }
+                .sumOf { it.totalRealizedPnl }
+                .multiply(FinancialConstants.HUNDRED)
                 .divide(realizedTotalCost, 2, RoundingMode.HALF_UP)
         } else {
-            BigDecimal.ZERO
+            null
         }
 
         val transactionsBySymbol = ledger.transactions.groupBy { it.stockSymbol }
@@ -1642,7 +1645,7 @@ class AccountDetailViewModel private constructor(
                     txsById[lot.buyTxId]?.tradeType in TradeType.SPOT_CASH_ORIGIN_TYPES
             },
             splitsForSymbol = splits,
-            transactions = transactionRepository.getByAccountUpTo(accountId, asOfDate)
+            transactions = transactionRepository.getByAccountUpTo(accountId, LocalDate.MAX)
                 .filter { it.stockSymbol == normSymbol },
             asOfDate = asOfDate,
         ).sumOf { it.adjustedRemainingShares }

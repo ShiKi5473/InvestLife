@@ -20,6 +20,7 @@ import tw.com.investlife.domain.usecase.toWholeShareAllocations
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import kotlin.random.Random
 
 /**
@@ -32,6 +33,17 @@ class SplitLedgerConsistencyTest {
     @Test
     fun randomTradesAcrossSplits_keepSharesCostAndHistoryConsistent() = runTest {
         repeat(120) { seed -> Scenario(Random(seed), "seed=$seed").run() }
+    }
+
+    @Test
+    fun randomTradesWithBackdatedBuys_keepSharesAndHistoryConsistent() = runTest {
+        repeat(120) { seed -> Scenario(Random(1_000 + seed), "backdated seed=$seed").runWithBackdatedBuys() }
+    }
+
+    @Test
+    fun splitRecordedAfterALaterSale_showsTheSharesActuallyHeld() = runTest {
+        // 買 1000 股，1 拆 4 之後賣出 300 股，事後才補登分割 → 4000 − 300 = 3700
+        Scenario(Random(0), "late split").runWithLateSplit()
     }
 
     private inner class Scenario(private val random: Random, private val label: String) {
@@ -83,6 +95,74 @@ class SplitLedgerConsistencyTest {
             verifyCostIsConserved()
             verifyLotReconstruction()
             verifyHistory()
+        }
+
+        /** 補登的買進會改變之前每次分割捨去的畸零股，正確持股改由全部交易依日期重算 */
+        suspend fun runWithBackdatedBuys() {
+            accountId = accountRepo.upsertAccount(
+                Account(name = "測試", initialCapital = BigDecimal("10000000"), initialDate = date),
+            )
+            val firstDate = date
+            repeat(30) { step ->
+                if (random.nextInt(3) > 0) date = date.plusDays(random.nextLong(1, 6))
+                when {
+                    step > 2 && random.nextInt(6) == 0 -> split()
+                    step > 0 && random.nextInt(3) == 0 -> sellSome()
+                    step > 0 && random.nextInt(3) == 0 -> {
+                        val today = date
+                        date = firstDate.plusDays(random.nextLong(0, ChronoUnit.DAYS.between(firstDate, today) + 1))
+                        buy()
+                        date = today
+                    }
+                    else -> buy()
+                }
+                replaySharesHeld()
+                verifyHoldings()
+            }
+            date = date.plusDays(1)
+            expected.keys.toList().forEach { closeType ->
+                assertCannotSell(closeType, expected.getValue(closeType) + 1)
+                sell(closeType, expected.getValue(closeType))
+            }
+            verifyHoldings()
+        }
+
+        suspend fun runWithLateSplit() {
+            accountId = accountRepo.upsertAccount(
+                Account(name = "測試", initialCapital = BigDecimal("10000000"), initialDate = date),
+            )
+            trade(TradeType.BUY_CASH, 1_000)
+            date = date.plusDays(10)
+            trade(TradeType.SELL_CASH, 300)
+            splitRepo.upsert(StockSplit(stockSymbol = SYMBOL, effectiveDate = date.minusDays(5), numerator = BigDecimal("4"), denominator = BigDecimal.ONE))
+            replaySharesHeld()
+            assertEquals(3_700L, expected.getValue(TradeType.SELL_CASH))
+            verifyHoldings()
+            assertCannotSell(TradeType.SELL_CASH, 3_701)
+            trade(TradeType.SELL_CASH, 3_700)
+            expected[TradeType.SELL_CASH] = 0
+            verifyHoldings()
+        }
+
+        private fun replaySharesHeld() {
+            val splits = store.splits.values.sortedBy { it.effectiveDate }
+            expected.keys.toList().forEach { closeType ->
+                val types = closeType.closableOriginTypes() + closeType
+                val trades = store.transactions.values.filter { it.tradeType in types }
+                var from = LocalDate.MIN
+                var held = 0L
+                fun addTradesBefore(until: LocalDate) {
+                    held += trades.filter { !it.date.isBefore(from) && it.date.isBefore(until) }
+                        .sumOf { if (it.tradeType == closeType) -it.shares.longValueExact() else it.shares.longValueExact() }
+                    from = until
+                }
+                splits.forEach { split ->
+                    addTradesBefore(split.effectiveDate)
+                    held = held * split.numerator.longValueExact() / split.denominator.longValueExact()
+                }
+                addTradesBefore(LocalDate.MAX)
+                expected[closeType] = held
+            }
         }
 
         private suspend fun buy() {
