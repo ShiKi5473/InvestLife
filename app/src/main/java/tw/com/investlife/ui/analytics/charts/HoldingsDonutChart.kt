@@ -22,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -154,12 +153,12 @@ fun HoldingsDonutChart(
                 animated
             }
 
-            val currentSelectedSymbol by rememberUpdatedState(selectedSymbol)
             Canvas(
                 modifier = Modifier
                     .size(156.dp)
                     .clearAndSetSemantics { contentDescription = canvasSemantics }
-                    .pointerInput(displaySlices, normalizedSweeps) {
+                    // selectedSymbol 換成新的狀態時手勢也要重建，否則會寫進舊的狀態
+                    .pointerInput(displaySlices, normalizedSweeps, selectionKey, dimensionLabel) {
                         detectTapGestures { tapOffset ->
                             val center = Offset(size.width / 2f, size.height / 2f)
                             val dx = tapOffset.x - center.x
@@ -180,7 +179,7 @@ fun HoldingsDonutChart(
                                     }
                                     acc += sweep
                                 }
-                                selectedSymbol = if (hitSymbol == currentSelectedSymbol) null else hitSymbol
+                                selectedSymbol = if (hitSymbol == selectedSymbol) null else hitSymbol
                             } else {
                                 selectedSymbol = null
                             }

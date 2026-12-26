@@ -515,6 +515,13 @@ class Phase4BackupAndAnalyticsTest {
         val replenished = fundsReport(withdrawals + flow(CashFlowType.REPLENISH, "110000", month = 4), tradePnl = "30000")
         assertEquals(BigDecimal("10000"), replenished.pendingReplenishAmount)
         assertEquals(BigDecimal("30000"), replenished.withdrawnProfitNet)
+
+        // 用「新增本金」補回超領的盈餘也算；超過的部分是新本金，不會再減少已提領盈餘
+        val overdrawn = flow(CashFlowType.WITHDRAW_PROFIT, "50000", month = 2)
+        val addedBack = fundsReport(listOf(overdrawn, flow(CashFlowType.ADD_CAPITAL, "90000", month = 4)), tradePnl = "30000")
+        assertEquals(0, addedBack.pendingReplenishAmount.signum())
+        assertEquals(WithdrawalHealthStatus.HEALTHY, addedBack.healthStatus)
+        assertEquals(BigDecimal("30000"), addedBack.withdrawnProfitNet)
     }
 
     @Test

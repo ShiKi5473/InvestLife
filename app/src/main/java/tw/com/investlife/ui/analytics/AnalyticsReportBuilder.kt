@@ -1,11 +1,18 @@
 package tw.com.investlife.ui.analytics
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import tw.com.investlife.domain.analytics.AnalyticsPeriod
 import tw.com.investlife.domain.analytics.AssetProfileResolver
 import tw.com.investlife.domain.analytics.DailyValuePoint
@@ -111,6 +118,41 @@ class AnalyticsReportBuilder @Inject constructor(
 ) {
 
     /**
+     * [states] 加上錯誤處理：讀取失敗時顯示錯誤，[retries] 送出新的值時重新讀取。
+     * 失敗後原本的資料流已經結束，必須重新訂閱才能恢復。
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun statesWithRetry(
+        inputs: Flow<AnalyticsInputs>,
+        controls: StateFlow<AnalyticsControls>,
+        retries: Flow<Int>,
+        todayProvider: () -> LocalDate = { LocalDate.now() },
+    ): Flow<AnalyticsUiState> = flow {
+        var hasFailed = false
+        emitAll(
+            retries.flatMapLatest {
+                states(inputs, controls, todayProvider)
+                    .onStart { if (hasFailed) emit(emptyState(controls.value)) }
+                    .catch { emit(emptyState(controls.value).copy(isLoading = false, hasLoadError = true)) }
+                    .onEach { hasFailed = it.hasLoadError }
+            },
+        )
+    }
+
+    /** 尚未載入報表的狀態，保留使用者目前的選擇 */
+    private fun emptyState(controls: AnalyticsControls) = AnalyticsUiState(
+        isLoading = true,
+        mode = controls.mode,
+        selectedAccountId = controls.selectedAccountId,
+        fundsPeriod = controls.fundsPeriod,
+        trendPeriod = controls.trendPeriod,
+        trendScope = controls.trendScope,
+        selectedTrendSymbol = controls.selectedTrendSymbol,
+        donutDimension = controls.donutDimension,
+        stressTargetMaintenanceRatioPercent = controls.stressTargetMaintenanceRatioPercent,
+    )
+
+    /**
      * 分頁的選取狀態不等計算完成就更新；該分頁沒有報表時顯示載入中，已有報表時先顯示舊的再更新。
      */
     fun states(
@@ -177,7 +219,6 @@ class AnalyticsReportBuilder @Inject constructor(
             diagnosticThresholds = prefs.diagnosticThresholds,
             incomeCoverageBasis = prefs.incomeCoverageBasis,
             hasLoadError = false,
-            errorMessage = null,
         )
         return when (controls.mode) {
             AnalyticsMode.FUNDS -> state.copy(fundsReport = scope.fundsReport(controls.fundsPeriod))

@@ -4,13 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.WorkInfo
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.scan
@@ -22,7 +20,6 @@ import tw.com.investlife.domain.analytics.AnalyticsPeriod
 import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.analytics.DonutDimension
 import tw.com.investlife.domain.analytics.HoldingTrendScope
-import tw.com.investlife.domain.analytics.UnifiedStressTestUseCase
 import tw.com.investlife.domain.model.CreditLoan
 import tw.com.investlife.domain.model.CreditLoanPayment
 import tw.com.investlife.domain.model.CreditLoanRateTier
@@ -151,33 +148,13 @@ class AnalyticsViewModel @Inject constructor(
         marketBundleFlow,
         loanBundleFlow,
         marketRevisionFlow,
-        retryTrigger,
-    ) { ledger, market, loans, _, _ ->
+    ) { ledger, market, loans, _ ->
         AnalyticsInputs(ledger, market, loans)
     }
 
     // 不加 onStart 重置，避免離開超過 5 秒回來時閃回資金分頁並重設門檻表單
-    val uiState: StateFlow<AnalyticsUiState> = reportBuilder.states(inputsFlow, controls)
+    val uiState: StateFlow<AnalyticsUiState> = reportBuilder.statesWithRetry(inputsFlow, controls, retryTrigger)
         .flowOn(Dispatchers.Default)
-        .catch { e ->
-            if (e is CancellationException) throw e
-            val current = controls.value
-            emit(
-                AnalyticsUiState(
-                    isLoading = false,
-                    mode = current.mode,
-                    selectedAccountId = current.selectedAccountId,
-                    fundsPeriod = current.fundsPeriod,
-                    trendPeriod = current.trendPeriod,
-                    trendScope = current.trendScope,
-                    selectedTrendSymbol = current.selectedTrendSymbol,
-                    donutDimension = current.donutDimension,
-                    stressTargetMaintenanceRatioPercent = current.stressTargetMaintenanceRatioPercent,
-                    hasLoadError = true,
-                    errorMessage = "無法載入投資分析資料，請稍後再試。",
-                ),
-            )
-        }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000L),

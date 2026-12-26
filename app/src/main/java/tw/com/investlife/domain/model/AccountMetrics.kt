@@ -62,7 +62,7 @@ data class AccountMetrics(
     val maintenanceRatioPercent: BigDecimal? = null,
     /** 27. 計算整戶維持率時缺少有效報價之代號清單（大寫去重排序） */
     val missingQuoteSymbols: List<String> = emptyList(),
-    /** 28. XIRR 為 null 是因為第一筆投入至今不足 30 天 */
+    /** 28. XIRR 為 null 是因為資金平均投入不足 30 天 */
     val isXirrPeriodTooShort: Boolean = false,
 ) {
     /** 帳戶目前是否持有融資或融券整戶維持率部位 */

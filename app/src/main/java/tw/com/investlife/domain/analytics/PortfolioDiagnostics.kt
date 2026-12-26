@@ -14,6 +14,7 @@ import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.IncomeCoverageBasis
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.TradeLotMatch
+import tw.com.investlife.domain.usecase.AccountExternalFlow
 import tw.com.investlife.domain.usecase.CreditLoanScheduleCalculator
 import tw.com.investlife.domain.usecase.ExternalCashFlowBuilder
 import tw.com.investlife.domain.usecase.LiabilityMath
@@ -904,12 +905,15 @@ class PortfolioDiagnosticsUseCase @Inject constructor(
             val nav0 = navByDate.getValue(d0)
             val nav1 = navByDate.getValue(d1)
             val common = nav0.keys.intersect(nav1.keys)
-            val flow = externalFlows
-                .filter { it.accountId in common && it.date.isAfter(d0) && !it.date.isAfter(d1) }
-                .sumOf { it.portfolioInflowAmount }
-            val denominator = common.sumOf { nav0.getValue(it) }.add(flow.max(BigDecimal.ZERO))
+            // 存入與提領分開計算：先相抵的話，同一段期間大額存入又提領時，損益會全部算在原本的小額資金上
+            val flows = withoutInternalTransfers(
+                externalFlows.filter { it.accountId in common && it.date.isAfter(d0) && !it.date.isAfter(d1) },
+            )
+            val deposits = flows.sumOf { it.portfolioInflowAmount.max(BigDecimal.ZERO) }
+            val withdrawals = flows.sumOf { it.portfolioInflowAmount.negate().max(BigDecimal.ZERO) }
+            val denominator = common.sumOf { nav0.getValue(it) }.add(deposits)
             if (denominator.signum() <= 0) continue
-            val numerator = common.sumOf { nav1.getValue(it) }.subtract(flow.min(BigDecimal.ZERO))
+            val numerator = common.sumOf { nav1.getValue(it) }.add(withdrawals)
             val growth = numerator.divide(denominator, FinancialConstants.DIVISION_CONTEXT).max(BigDecimal.ZERO)
             index = index.multiply(growth, FinancialConstants.DIVISION_CONTEXT)
             if (index > peak) peak = index
@@ -928,6 +932,21 @@ class PortfolioDiagnosticsUseCase @Inject constructor(
             sampleDays = dates.size,
             coveredDays = ChronoUnit.DAYS.between(dates.first(), dates.last()),
         )
+    }
+
+    /** 去掉同一天、同金額，從一個帳戶轉到另一個帳戶的資金 */
+    private fun withoutInternalTransfers(flows: List<AccountExternalFlow>): List<AccountExternalFlow> {
+        val remaining = flows.toMutableList()
+        for (deposit in flows) {
+            if (deposit.portfolioInflowAmount.signum() <= 0) continue
+            val withdrawal = remaining.firstOrNull {
+                it.date == deposit.date && it.accountId != deposit.accountId &&
+                    it.portfolioInflowAmount.negate().compareTo(deposit.portfolioInflowAmount) == 0
+            } ?: continue
+            remaining.remove(withdrawal)
+            remaining.remove(deposit)
+        }
+        return remaining
     }
 
     private fun buildStressResult(summary: PledgeLoanStatusSummary): PledgeStressResult? {

@@ -3,6 +3,7 @@ package tw.com.investlife
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -180,6 +181,47 @@ class AnalyticsReportBuilderTest {
         val resubscribed = builder.states(inputs, controls) { today }.first()
         assertEquals(AnalyticsMode.HEALTH, resubscribed.mode)
         assertFalse(resubscribed.hasLoadError)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun statesWithRetry_rereadsAfterAFailedLoad() = runTest {
+        val (builder, _) = newBuilder()
+        var shouldFail = true
+        val inputs = flow {
+            if (shouldFail) error("資料庫讀取失敗")
+            emit(sampleInputs())
+        }
+        val controls = MutableStateFlow(AnalyticsControls(mode = AnalyticsMode.HOLDINGS))
+        val retries = MutableStateFlow(0)
+        val collected = mutableListOf<tw.com.investlife.ui.analytics.AnalyticsUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            builder.statesWithRetry(inputs, controls, retries) { today }.collect { collected += it }
+        }
+
+        testScheduler.advanceUntilIdle()
+        assertTrue(collected.last().hasLoadError)
+        assertFalse(collected.last().isLoading)
+        assertEquals(AnalyticsMode.HOLDINGS, collected.last().mode)
+
+        // 再次失敗也要先顯示載入中，使用者才知道有反應
+        collected.clear()
+        retries.value++
+        testScheduler.advanceUntilIdle()
+        assertTrue(collected.first().isLoading)
+        assertTrue(collected.last().hasLoadError)
+
+        shouldFail = false
+        retries.value++
+        testScheduler.advanceUntilIdle()
+        assertFalse(collected.last().hasLoadError)
+        assertNotNull(collected.last().holdingsReport)
+
+        // 恢復後切換分頁仍有反應
+        controls.value = controls.value.copy(mode = AnalyticsMode.FUNDS)
+        testScheduler.advanceUntilIdle()
+        assertEquals(AnalyticsMode.FUNDS, collected.last().mode)
+        assertNotNull(collected.last().fundsReport)
     }
 
     private class CountingMarketBundleRepo : MarketBundleRepository {
