@@ -75,6 +75,15 @@ internal fun TradeReplayConfirmDialog(
                     color = colors.textSecondary,
                 )
 
+                if (preview.resetManualAllocationOnTarget) {
+                    HorizontalDivider()
+                    Text(
+                        text = stringResource(R.string.trade_replay_manual_reset_warning),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.warning,
+                    )
+                }
+
                 if (preview.baselineDiscrepancies.isNotEmpty()) {
                     HorizontalDivider()
                     Text(

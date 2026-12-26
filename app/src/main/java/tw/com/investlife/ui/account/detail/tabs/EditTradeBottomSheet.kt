@@ -38,6 +38,7 @@ import tw.com.investlife.ui.components.DateFieldButton
 import tw.com.investlife.ui.components.LocalDatePickerDialog
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
+import tw.com.investlife.ui.components.SHORT_PRIVACY_MASK
 import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.home.toDisplayLabel
 import tw.com.investlife.ui.theme.InvestLifeTheme
@@ -63,6 +64,7 @@ private val EDITABLE_TRADE_TYPES = listOf(
 @Composable
 internal fun EditTradeBottomSheet(
     transaction: Transaction,
+    isPrivacyMode: Boolean,
     onDismissRequest: () -> Unit,
     onPreviewCost: (String, TradeType, BigDecimal, BigDecimal, LocalDate) -> TradeCostBreakdown?,
     onSubmitEdit: (EditTradeRequest, onSuccess: () -> Unit, onComplete: () -> Unit) -> Unit,
@@ -196,7 +198,7 @@ internal fun EditTradeBottomSheet(
                 value = feeInput,
                 onValueChange = { feeInput = it },
                 label = { Text(stringResource(R.string.trade_edit_fee_label)) },
-                placeholder = { Text(effectiveFee.formatFinancial()) },
+                placeholder = { Text(if (isPrivacyMode) SHORT_PRIVACY_MASK else effectiveFee.formatFinancial()) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Decimal,
@@ -210,7 +212,7 @@ internal fun EditTradeBottomSheet(
                 value = taxInput,
                 onValueChange = { taxInput = it },
                 label = { Text(stringResource(R.string.trade_edit_tax_label)) },
-                placeholder = { Text(effectiveTax.formatFinancial()) },
+                placeholder = { Text(if (isPrivacyMode) SHORT_PRIVACY_MASK else effectiveTax.formatFinancial()) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Decimal,
@@ -262,13 +264,13 @@ internal fun EditTradeBottomSheet(
                 )
                 PrivacyMaskableText(
                     text = "NT$ ${effectiveFee.formatFinancial()} / ${effectiveTax.formatFinancial()}",
-                    isMasked = InvestLifeTheme.isPrivacyMode,
+                    isMasked = isPrivacyMode,
                     style = InvestLifeTheme.financialTypography.listValue,
                 )
             }
             if (!isNoteOnly) {
                 Text(
-                    text = stringResource(R.string.trade_backdated_hint),
+                    text = stringResource(R.string.trade_edit_replay_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textSecondary,
                 )

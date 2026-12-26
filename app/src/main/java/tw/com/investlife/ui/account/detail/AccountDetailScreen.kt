@@ -147,6 +147,9 @@ fun AccountDetailScreen(
     onDismissTradeReplay: () -> Unit = {},
     onOpenTradeDetail: (transactionId: Long) -> Unit,
     onCloseTradeDetail: () -> Unit,
+    editingTrade: Transaction? = null,
+    onOpenEditTrade: (Transaction) -> Unit = {},
+    onCloseEditTrade: () -> Unit = {},
     onEditTrade: (EditTradeRequest, onSuccess: () -> Unit, onComplete: () -> Unit) -> Unit = { _, _, _ -> },
     onDeleteTrade: (transactionId: Long) -> Unit,
     onPreviewTradeCost: (String, TradeType, BigDecimal, BigDecimal, LocalDate) -> TradeCostBreakdown?,
@@ -263,23 +266,23 @@ fun AccountDetailScreen(
             onDismiss = onDismissTradeReplay,
         )
     }
-    var editingTradeTarget by remember { mutableStateOf<Transaction?>(null) }
     tradeDetail?.let { detail ->
         TradeDetailDialog(
             detail = detail,
             isPrivacyMode = uiState.isPrivacyMode,
             onEdit = {
-                editingTradeTarget = detail.transaction
+                onOpenEditTrade(detail.transaction)
                 onCloseTradeDetail()
             },
             onDelete = { onDeleteTrade(detail.transaction.id) },
             onDismiss = onCloseTradeDetail,
         )
     }
-    editingTradeTarget?.let { target ->
+    editingTrade?.let { target ->
         EditTradeBottomSheet(
             transaction = target,
-            onDismissRequest = { editingTradeTarget = null },
+            isPrivacyMode = uiState.isPrivacyMode,
+            onDismissRequest = onCloseEditTrade,
             onPreviewCost = onPreviewTradeCost,
             onSubmitEdit = onEditTrade,
         )

@@ -308,6 +308,8 @@ class AccountDetailViewModel private constructor(
     private val errorState = MutableStateFlow<String?>(null)
     private val _tradeDetail = MutableStateFlow<TradeDetailUiModel?>(null)
     val tradeDetail: StateFlow<TradeDetailUiModel?> = _tradeDetail.asStateFlow()
+    private val _editingTrade = MutableStateFlow<Transaction?>(null)
+    val editingTrade: StateFlow<Transaction?> = _editingTrade.asStateFlow()
     private val _pendingTradeReplay = MutableStateFlow<PendingTradeReplayUiModel?>(null)
     val pendingTradeReplay: StateFlow<PendingTradeReplayUiModel?> = _pendingTradeReplay.asStateFlow()
     private var pendingReplayCommitAction: (suspend () -> Unit)? = null
@@ -1245,6 +1247,14 @@ class AccountDetailViewModel private constructor(
         _tradeDetail.value = null
     }
 
+    fun openEditTrade(transaction: Transaction) {
+        _editingTrade.value = transaction
+    }
+
+    fun closeEditTrade() {
+        _editingTrade.value = null
+    }
+
     fun deleteTrade(transactionId: Long) {
         closeTradeDetail()
         launchCatching("刪除交易失敗") { deleteTradeUseCase(transactionId) }
@@ -1258,7 +1268,10 @@ class AccountDetailViewModel private constructor(
         launchCatching("修改交易失敗") {
             try {
                 val preview = replayPositionTradesUseCase.previewEditTrade(request)
-                if (preview.affectedClosings.isEmpty() && preview.baselineDiscrepancies.isEmpty()) {
+                if (preview.affectedClosings.isEmpty() &&
+                    preview.baselineDiscrepancies.isEmpty() &&
+                    !preview.resetManualAllocationOnTarget
+                ) {
                     replayPositionTradesUseCase.commitEditTrade(request)
                     onSuccess()
                 } else {

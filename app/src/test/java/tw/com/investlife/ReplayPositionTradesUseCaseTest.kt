@@ -340,7 +340,7 @@ class ReplayPositionTradesUseCaseTest {
             TradeType.DAY_TRADE_BUY_FIRST,
             TradeType.DAY_TRADE_SELL_FIRST,
         )
-        val splitRatios = listOf("2" to "1", "1" to "2")
+        val splitRatios = listOf("2" to "1", "1" to "2", "3" to "2")
         var checked = 0
         repeat(60) { seed ->
             val random = Random(seed)
@@ -668,6 +668,211 @@ class ReplayPositionTradesUseCaseTest {
         assertEquals(0, BigDecimal("11").compareTo(updated.tax))
         assertEquals(origLots, h.store.lots.toMap())
         assertEquals(origMatches, h.store.matches.toMap())
-        assertEquals(listOf(buy.date), h.dirtyDates)
+        assertTrue("僅改備註不應標記快照失效", h.dirtyDates.isEmpty())
+    }
+
+    @Test
+    fun editTrade_whenBaselineFifoFails_preservesOtherManualAllocations() = runTest {
+        val h = Harness().open()
+        val buy1 = h.trade(TradeType.BUY_CASH, 1000, "100", day = 0)
+        val lot1 = h.store.lots.values.single { it.buyTxId == buy1.id }
+        // day 10 賣出 lot1（1000 股）
+        val sell1 = h.trade(TradeType.SELL_CASH, 1000, "150", day = 10, lots = listOf(LotAllocation(lot1.id, BigDecimal("1000"))))
+        val buy2 = h.trade(TradeType.BUY_CASH, 1000, "120", day = 12)
+        val buy3 = h.trade(TradeType.BUY_CASH, 1000, "130", day = 14)
+        val lot3 = h.store.lots.values.single { it.buyTxId == buy3.id }
+        // day 15 手動指定賣出 lot3（1000 股，非 FIFO；FIFO 會選 buy2）
+        val sell2 = h.trade(TradeType.SELL_CASH, 1000, "160", day = 15, lots = listOf(LotAllocation(lot3.id, BigDecimal("1000"))))
+
+        // 模擬舊資料異常：暫將 buy1 改為 100 股
+        // → day 10 前僅 buy1(100) < sell1(1000)，純 FIFO 基線一定失敗
+        // → 若未以 extractStoredAllocations 保護既有配對，sell2 會被靜默改配成 buy2
+        h.store.transactions[buy1.id] = buy1.copy(shares = BigDecimal("100"))
+        val preview = h.replay.previewEditTrade(
+            EditTradeRequest(
+                transactionId = buy1.id,
+                tradeType = TradeType.BUY_CASH,
+                shares = BigDecimal("1000"),
+                price = buy1.price,
+                date = buy1.date,
+                note = "修正買進股數",
+            ),
+        )
+        assertTrue(preview.affectedClosings.isEmpty())
+        h.replay.commitEditTrade(
+            EditTradeRequest(
+                transactionId = buy1.id,
+                tradeType = TradeType.BUY_CASH,
+                shares = BigDecimal("1000"),
+                price = buy1.price,
+                date = buy1.date,
+                note = "修正買進股數",
+            ),
+        )
+        assertEquals(setOf(lot1.id), h.store.matches.values.filter { it.closeTxId == sell1.id }.map { it.lotId }.toSet())
+        assertEquals(setOf(lot3.id), h.store.matches.values.filter { it.closeTxId == sell2.id }.map { it.lotId }.toSet())
+        // 確認 buy2 仍完整保留（未被 FIFO 誤賣）
+        assertEquals(0, BigDecimal("1000").compareTo(h.store.lots.values.single { it.buyTxId == buy2.id }.remainingShares))
+    }
+
+    @Test
+    fun editTrade_manualLotClose_flagsResetManualAllocationOnTarget() = runTest {
+        val h = Harness().open()
+        h.trade(TradeType.BUY_CASH, 1000, "100", day = 0)
+        val buy2 = h.trade(TradeType.BUY_CASH, 1000, "120", day = 2)
+        val lot2 = h.store.lots.values.single { it.buyTxId == buy2.id }
+        val manualSell = h.trade(
+            TradeType.SELL_CASH,
+            1000,
+            "150",
+            day = 10,
+            lots = listOf(LotAllocation(lot2.id, BigDecimal("1000"))),
+        )
+
+        val preview = h.replay.previewEditTrade(
+            EditTradeRequest(
+                transactionId = manualSell.id,
+                tradeType = TradeType.SELL_CASH,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("155"),
+                date = manualSell.date,
+                note = "調價",
+            ),
+        )
+        assertTrue("修改手動指定批次的平倉應提示將重設為 FIFO", preview.resetManualAllocationOnTarget)
+    }
+
+    @Test
+    fun editTrade_dayTradeFlip_removesOrphanedLotAndRemapsMatches() = runTest {
+        val h = Harness().open()
+        // buyFirst 先建立（id=1, day 10），再補登 sellFirst（id=2, day 5）→ sellFirst 開倉、buyFirst 平倉
+        val buyFirst = h.trade(TradeType.DAY_TRADE_BUY_FIRST, 1000, "95", day = 10)
+        val sellFirst = h.replay.commitBackdatedTrade(h.req(TradeType.DAY_TRADE_SELL_FIRST, 1000, "100", day = 5))
+        assertTrue("初始狀態 sellFirst 應有開倉批次", h.store.lots.values.any { it.buyTxId == sellFirst.id })
+        assertTrue("初始狀態 buyFirst 為平倉不應有批次", h.store.lots.values.none { it.buyTxId == buyFirst.id })
+
+        // 把 sellFirst 的日期移到 day 10（同日 id=1 buyFirst 先執行 → 轉為開倉、id=2 sellFirst 後執行 → 轉為平倉）
+        h.replay.commitEditTrade(
+            EditTradeRequest(
+                transactionId = sellFirst.id,
+                tradeType = TradeType.DAY_TRADE_SELL_FIRST,
+                shares = sellFirst.shares,
+                price = sellFirst.price,
+                date = baseDate.plusDays(10),
+                note = "翻轉角色",
+            ),
+        )
+
+        assertTrue("sellFirst 轉平倉後孤兒批次必須被刪除", h.store.lots.values.none { it.buyTxId == sellFirst.id })
+        val newBuyLot = h.store.lots.values.single { it.buyTxId == buyFirst.id }
+        assertEquals(0, BigDecimal.ZERO.compareTo(newBuyLot.remainingShares))
+        val match = h.store.matches.values.single()
+        assertEquals(sellFirst.id, match.closeTxId)
+        assertEquals(buyFirst.id, match.openTxId)
+        assertEquals(newBuyLot.id, match.lotId)
+    }
+
+    @Test
+    fun editTrade_shortSaleAndCover_cascadesBorrowFeeAndInterest() = runTest {
+        val h = Harness().open(shortRate = "0.002")
+        val shortOpen = h.trade(TradeType.SELL_SHORT, 1000, "100", day = 0)
+        val shortCover = h.trade(TradeType.BUY_SHORT, 1000, "90", day = 20)
+        val origBorrowFee = shortOpen.borrowFee
+        val origLeverage = shortOpen.leverageAmount
+        h.dirtyDates.clear()
+
+        val editReq = EditTradeRequest(
+            transactionId = shortOpen.id,
+            tradeType = TradeType.SELL_SHORT,
+            shares = BigDecimal("1000"),
+            price = BigDecimal("120"),
+            date = baseDate.plusDays(5),
+            note = "修正融券價與日期",
+        )
+        val preview = h.replay.previewEditTrade(editReq)
+        assertEquals(1, preview.affectedClosings.size)
+        assertEquals(shortCover.id, preview.affectedClosings.single().transactionId)
+        assertTrue(preview.affectedClosings.single().pnlDelta > BigDecimal.ZERO)
+
+        val updatedOpen = h.replay.commitEditTrade(editReq)
+        assertTrue("融券價格提高，借券費應重算變大", updatedOpen.borrowFee > origBorrowFee)
+        assertTrue("融券價格提高，保證金／槓桿金額應重算變大", updatedOpen.leverageAmount > origLeverage)
+        assertEquals(listOf(shortOpen.date), h.dirtyDates)
+        val updatedCover = h.store.transactions.getValue(shortCover.id)
+        assertEquals(0, preview.affectedClosings.single().afterRealizedPnl.compareTo(updatedCover.realizedPnl ?: BigDecimal.ZERO))
+    }
+
+    @Test
+    fun backdatedSell_pledgeReleasedDateAndSplitScaling() = runTest {
+        val h = Harness().open()
+        h.trade(TradeType.BUY_CASH, 1200, "200", day = 0)
+        h.split("2", "1", day = 5) // 分割後 2400 股
+        val loanId = h.pledgeRepo.upsertLoan(
+            PledgeLoan(
+                accountId = h.accountId,
+                lender = "券商",
+                loanType = PledgeLoanType.BROKER_UNRESTRICTED,
+                annualRate = BigDecimal("0.025"),
+                startDate = baseDate.plusDays(2),
+            ),
+        )
+        h.pledgeRepo.upsertCollateral(
+            PledgeCollateral(
+                loanId = loanId,
+                stockSymbol = symbol,
+                stockName = symbol,
+                shares = BigDecimal("1000"),
+                source = PledgeCollateralSource.ACCOUNT_INVENTORY,
+                sourceAccountId = h.accountId,
+                pledgedDate = baseDate.plusDays(2),
+                releasedDate = baseDate.plusDays(12),
+            ),
+        )
+        h.trade(TradeType.SELL_CASH, 100, "110", day = 20)
+        h.dirtyDates.clear()
+
+        // 第 8 天（分割後 2400 股、質押 1000 股已放大為 2000 股、且尚未解質）：補登賣出 500 股會只剩 1900 股 → 必須拒絕
+        try {
+            h.replay.commitBackdatedTrade(h.req(TradeType.SELL_CASH, 500, "105", day = 8))
+            fail("分割後質押應放大為 2000 股，補登賣出 500 股應被拒絕")
+        } catch (e: InsufficientInventoryException) {
+            assertTrue(e.message.orEmpty().contains("質押"))
+        }
+        assertTrue(h.dirtyDates.isEmpty())
+
+        // 第 14 天（解質日 day 12 之後）：補登賣出 500 股應放行
+        val saved = h.replay.commitBackdatedTrade(h.req(TradeType.SELL_CASH, 500, "105", day = 14))
+        assertTrue(saved.id > 0L)
+        assertEquals(listOf(baseDate.plusDays(14)), h.dirtyDates)
+    }
+
+    @Test
+    fun sameDayRetry_preservesPairedDayTradeRoles() = runTest {
+        val h = Harness().open()
+        val sellFirst = h.trade(TradeType.DAY_TRADE_SELL_FIRST, 1000, "100", day = 5)
+        val buyFirst = h.trade(TradeType.DAY_TRADE_BUY_FIRST, 1000, "95", day = 5)
+        // 模擬同日存在先賣後買的現股交易（id=3 SELL_CASH, id=4 BUY_CASH）→ 強制觸發同日重試排序
+        val tempBuy = h.trade(TradeType.BUY_CASH, 1000, "90", day = 0)
+        val sellCash = h.trade(TradeType.SELL_CASH, 1000, "110", day = 5)
+        val buyCash = h.trade(TradeType.BUY_CASH, 1000, "105", day = 5)
+        // 把 tempBuy 移除，使第 5 天出現 [SELL_FIRST(id=1), BUY_FIRST(id=2), SELL_CASH(id=4), BUY_CASH(id=5)] 必須重試
+        h.store.transactions.remove(tempBuy.id)
+        h.store.lots.entries.removeAll { it.value.buyTxId == tempBuy.id }
+        h.store.matches.entries.removeAll { it.value.openTxId == tempBuy.id }
+
+        // 修改 buyCash 價格觸發整段重算，第一順位重試會把純開倉 BUY_CASH 提前並保留當沖配對順序
+        h.replay.commitEditTrade(
+            EditTradeRequest(
+                transactionId = buyCash.id,
+                tradeType = TradeType.BUY_CASH,
+                shares = buyCash.shares,
+                price = BigDecimal("106"),
+                date = buyCash.date,
+                note = "觸發同日重試",
+            ),
+        )
+        assertTrue("DAY_TRADE_SELL_FIRST 應維持開倉角色", !h.store.transactions.getValue(sellFirst.id).isClosing)
+        assertTrue("DAY_TRADE_BUY_FIRST 應維持平倉角色", h.store.transactions.getValue(buyFirst.id).isClosing)
+        assertTrue("SELL_CASH 應為平倉", h.store.transactions.getValue(sellCash.id).isClosing)
     }
 }

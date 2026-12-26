@@ -23,7 +23,7 @@ interface InventoryLotDao {
     @Query("SELECT * FROM inventory_lots WHERE accountId = :accountId AND buyDate <= :upToDate ORDER BY customSortOrder ASC, buyDate ASC, id ASC")
     suspend fun getByAccountUpTo(accountId: Long, upToDate: LocalDate): List<InventoryLotEntity>
 
-    @Query("SELECT * FROM inventory_lots WHERE accountId = :accountId AND stockSymbol = :stockSymbol ORDER BY buyDate ASC, customSortOrder ASC, id ASC")
+    @Query("SELECT * FROM inventory_lots WHERE accountId = :accountId AND UPPER(TRIM(stockSymbol)) = UPPER(TRIM(:stockSymbol)) ORDER BY buyDate ASC, customSortOrder ASC, id ASC")
     suspend fun getByAccountAndSymbol(accountId: Long, stockSymbol: String): List<InventoryLotEntity>
 
     @Query("SELECT * FROM inventory_lots WHERE id IN (:ids)")

@@ -51,6 +51,7 @@ data class TradeReplayPreview(
     val baselineDiscrepancies: List<TradePnlImpact>,
     val earliestAffectedDate: LocalDate,
     val isEdit: Boolean = false,
+    val resetManualAllocationOnTarget: Boolean = false,
 )
 
 @Immutable
@@ -113,7 +114,7 @@ class ReplayPositionTradesUseCase @Inject constructor(
             )
             val overridesFee = request.overrideFee?.let { mapOf(candidateTx.id to it) }.orEmpty()
             val overridesTax = request.overrideTax?.let { mapOf(candidateTx.id to it) }.orEmpty()
-            val (baselineDiscrepancies, mutated) = computeBaselineAndMutated(
+            val result = computeBaselineAndMutated(
                 ctx = ctx,
                 nextTransactions = ctx.transactions + candidateTx,
                 recomputeCostForTxIds = setOf(candidateTx.id),
@@ -122,15 +123,15 @@ class ReplayPositionTradesUseCase @Inject constructor(
                 manualOverride = request.selectedLotAllocations?.takeIf { it.isNotEmpty() }
                     ?.let { mapOf(candidateTx.id to it) }.orEmpty(),
             )
-            val targetTx = mutated.transactions.single { it.id == candidateTx.id }.copy(id = 0L)
-            val affected = computeAffectedClosings(ctx.transactions, mutated.transactions, excludedTxId = candidateTx.id)
-            val earliest = (listOf(request.date) + affected.map { it.date }).min()
+            val targetTx = result.mutated.transactions.single { it.id == candidateTx.id }.copy(id = 0L)
+            val affected = computeAffectedClosings(ctx.transactions, result.mutated.transactions, excludedTxId = candidateTx.id)
+            val earliest = (listOf(request.date) + affected.map { it.date } + result.baselineDiscrepancies.map { it.date }).min()
             TradeReplayPreview(
                 stockSymbol = targetTx.stockSymbol,
                 stockName = targetTx.stockName,
                 targetTransaction = targetTx,
                 affectedClosings = affected,
-                baselineDiscrepancies = baselineDiscrepancies,
+                baselineDiscrepancies = result.baselineDiscrepancies,
                 earliestAffectedDate = earliest,
                 isEdit = false,
             )
@@ -158,7 +159,7 @@ class ReplayPositionTradesUseCase @Inject constructor(
             )
             val overridesFee = request.overrideFee?.let { mapOf(tempId to it) }.orEmpty()
             val overridesTax = request.overrideTax?.let { mapOf(tempId to it) }.orEmpty()
-            val (_, mutated) = computeBaselineAndMutated(
+            val mutated = computeBaselineAndMutated(
                 ctx = ctx,
                 nextTransactions = ctx.transactions + candidateTx,
                 recomputeCostForTxIds = setOf(tempId),
@@ -166,7 +167,7 @@ class ReplayPositionTradesUseCase @Inject constructor(
                 overrideTaxesByTxId = overridesTax,
                 manualOverride = request.selectedLotAllocations?.takeIf { it.isNotEmpty() }
                     ?.let { mapOf(tempId to it) }.orEmpty(),
-            )
+            ).mutated
 
             val replayedTarget = mutated.transactions.single { it.id == tempId }
             val realTxId = transactionRepository.insert(replayedTarget.copy(id = 0L))
@@ -240,7 +241,7 @@ class ReplayPositionTradesUseCase @Inject constructor(
 
             val edited = buildEditedTransaction(existing, request)
             val nextTxs = ctx.transactions.map { if (it.id == existing.id) edited else it }
-            val (baselineDiscrepancies, mutated) = computeBaselineAndMutated(
+            val result = computeBaselineAndMutated(
                 ctx = ctx,
                 nextTransactions = nextTxs,
                 recomputeCostForTxIds = setOf(existing.id),
@@ -248,17 +249,18 @@ class ReplayPositionTradesUseCase @Inject constructor(
                 overrideTaxesByTxId = request.overrideTax?.let { mapOf(existing.id to it) }.orEmpty(),
                 dropManualForTxIds = setOf(existing.id),
             )
-            val targetTx = mutated.transactions.single { it.id == existing.id }
-            val affected = computeAffectedClosings(ctx.transactions, mutated.transactions, excludedTxId = existing.id)
-            val earliest = (listOf(existing.date, request.date) + affected.map { it.date }).min()
+            val targetTx = result.mutated.transactions.single { it.id == existing.id }
+            val affected = computeAffectedClosings(ctx.transactions, result.mutated.transactions, excludedTxId = existing.id)
+            val earliest = (listOf(existing.date, request.date) + affected.map { it.date } + result.baselineDiscrepancies.map { it.date }).min()
             TradeReplayPreview(
                 stockSymbol = targetTx.stockSymbol,
                 stockName = targetTx.stockName,
                 targetTransaction = targetTx,
                 affectedClosings = affected,
-                baselineDiscrepancies = baselineDiscrepancies,
+                baselineDiscrepancies = result.baselineDiscrepancies,
                 earliestAffectedDate = earliest,
                 isEdit = true,
+                resetManualAllocationOnTarget = existing.id in result.detectedManual,
             )
         }
     }
@@ -273,20 +275,21 @@ class ReplayPositionTradesUseCase @Inject constructor(
             if (isNoteOnlyEdit(existing, request)) {
                 val updated = existing.copy(note = request.note.trim())
                 transactionRepository.updateAll(listOf(updated))
-                return@transactionRunner updated to existing.date
+                // 僅改備註不影響數值或快照，不標記快照失效
+                return@transactionRunner updated to null
             }
 
             val ctx = loadContext(existing.accountId, existing.stockSymbol)
             val edited = buildEditedTransaction(existing, request)
             val nextTxs = ctx.transactions.map { if (it.id == existing.id) edited else it }
-            val (_, mutated) = computeBaselineAndMutated(
+            val mutated = computeBaselineAndMutated(
                 ctx = ctx,
                 nextTransactions = nextTxs,
                 recomputeCostForTxIds = setOf(existing.id),
                 overrideFeesByTxId = request.overrideFee?.let { mapOf(existing.id to it) }.orEmpty(),
                 overrideTaxesByTxId = request.overrideTax?.let { mapOf(existing.id to it) }.orEmpty(),
                 dropManualForTxIds = setOf(existing.id),
-            )
+            ).mutated
 
             val originalById = ctx.transactions.associateBy { it.id }
             val changedTxs = mutated.transactions.filter { tx -> originalById[tx.id] != tx }
@@ -322,7 +325,9 @@ class ReplayPositionTradesUseCase @Inject constructor(
             val earliest = (listOf(existing.date, request.date) + changedTxs.map { it.date }).min()
             replayedTarget to earliest
         }
-        snapshotInvalidator.markDirty(earliestDate)
+        if (earliestDate != null) {
+            snapshotInvalidator.markDirty(earliestDate)
+        }
         return savedTx
     }
 
@@ -365,6 +370,12 @@ class ReplayPositionTradesUseCase @Inject constructor(
         )
     }
 
+    private data class BaselineAndMutated(
+        val baselineDiscrepancies: List<TradePnlImpact>,
+        val detectedManual: Map<Long, List<LotAllocation>>,
+        val mutated: PositionReplayCalculator.Output,
+    )
+
     private fun computeBaselineAndMutated(
         ctx: ReplayContext,
         nextTransactions: List<Transaction>,
@@ -373,7 +384,8 @@ class ReplayPositionTradesUseCase @Inject constructor(
         overrideTaxesByTxId: Map<Long, BigDecimal>,
         manualOverride: Map<Long, List<LotAllocation>> = emptyMap(),
         dropManualForTxIds: Set<Long> = emptySet(),
-    ): Pair<List<TradePnlImpact>, PositionReplayCalculator.Output> {
+    ): BaselineAndMutated {
+        // 偵測手動配對時不納入質押檢查，避免既有質押限制讓 FIFO 基線失敗而誤清手動保護
         val baselineFifo = runCatching {
             replayCalculator.replay(
                 PositionReplayCalculator.Input(
@@ -382,17 +394,17 @@ class ReplayPositionTradesUseCase @Inject constructor(
                     transactions = ctx.transactions,
                     existingLotsByBuyTxId = ctx.lotsByBuyTxId,
                     splits = ctx.splits,
-                    pledgeCollaterals = ctx.pledgeCollaterals,
+                    pledgeCollaterals = emptyList(),
                     feeRoundingMode = ctx.feeRoundingMode,
                     today = ctx.today,
                 ),
             )
         }.getOrNull()
 
-        val detectedManual = if (baselineFifo != null) {
-            replayCalculator.detectManualAllocations(ctx.existingMatches, baselineFifo.matches)
-        } else {
-            emptyMap()
+        val detectedManual = when {
+            baselineFifo != null -> replayCalculator.detectManualAllocations(ctx.existingMatches, baselineFifo.matches)
+            ctx.existingMatches.isNotEmpty() -> replayCalculator.extractStoredAllocations(ctx.existingMatches)
+            else -> emptyMap()
         }
         val baselineWithManual = if (detectedManual.isNotEmpty()) {
             runCatching {
@@ -411,7 +423,20 @@ class ReplayPositionTradesUseCase @Inject constructor(
                 )
             }.getOrNull()
         } else {
-            baselineFifo
+            runCatching {
+                replayCalculator.replay(
+                    PositionReplayCalculator.Input(
+                        account = ctx.account,
+                        stockSymbol = ctx.symbol,
+                        transactions = ctx.transactions,
+                        existingLotsByBuyTxId = ctx.lotsByBuyTxId,
+                        splits = ctx.splits,
+                        pledgeCollaterals = ctx.pledgeCollaterals,
+                        feeRoundingMode = ctx.feeRoundingMode,
+                        today = ctx.today,
+                    ),
+                )
+            }.getOrNull()
         }
 
         val discrepancies = if (baselineWithManual != null) {
@@ -437,7 +462,11 @@ class ReplayPositionTradesUseCase @Inject constructor(
                 today = ctx.today,
             ),
         )
-        return discrepancies to mutated
+        return BaselineAndMutated(
+            baselineDiscrepancies = discrepancies,
+            detectedManual = detectedManual,
+            mutated = mutated,
+        )
     }
 
     private fun computeAffectedClosings(

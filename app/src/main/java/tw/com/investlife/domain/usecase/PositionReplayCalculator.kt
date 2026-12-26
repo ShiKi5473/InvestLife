@@ -100,6 +100,20 @@ class PositionReplayCalculator(
                 nextTempLotIdStart = nextTempLotId,
                 defaultCustomSortOrder = baseCustomSortOrder,
             ) ?: run {
+                val dayTradesThenOpenings = orderedInitial.sortedWith(
+                    compareBy<Transaction>(
+                        { dayTradesThenOpeningsPriority(it.tradeType) },
+                        { if (it.id > 0L) 0 else 1 },
+                        { if (it.id > 0L) it.id else 0L },
+                    ),
+                )
+                val keepDayTradeOrder = orderedInitial.sortedWith(
+                    compareBy<Transaction>(
+                        { openingsBeforeClosingsKeepDayTradeOrder(it.tradeType) },
+                        { if (it.id > 0L) 0 else 1 },
+                        { if (it.id > 0L) it.id else 0L },
+                    ),
+                )
                 val openingsFirst = orderedInitial.sortedWith(
                     compareBy<Transaction>(
                         { dayRetryPriority(it.tradeType) },
@@ -107,34 +121,37 @@ class PositionReplayCalculator(
                         { if (it.id > 0L) it.id else 0L },
                     ),
                 )
-                if (openingsFirst == orderedInitial) {
-                    // 沒有重排空間，再跑一次以拋出原本的詳細錯誤訊息
-                    tryReplayDay(
+                val candidates = listOf(dayTradesThenOpenings, keepDayTradeOrder, openingsFirst)
+                    .distinct()
+                    .filter { it != orderedInitial }
+
+                var matched: DayReplayResult? = null
+                for (candidate in candidates) {
+                    matched = tryReplayDay(
                         input = input,
                         date = date,
-                        dayTxs = orderedInitial,
+                        dayTxs = candidate,
                         priorTxs = replayedTxs,
                         priorLots = lotsById,
                         daySplits = daySplits,
                         activeCollaterals = activeCollaterals,
                         nextTempLotIdStart = nextTempLotId,
                         defaultCustomSortOrder = baseCustomSortOrder,
-                        rethrow = true,
-                    )!!
-                } else {
-                    tryReplayDay(
-                        input = input,
-                        date = date,
-                        dayTxs = openingsFirst,
-                        priorTxs = replayedTxs,
-                        priorLots = lotsById,
-                        daySplits = daySplits,
-                        activeCollaterals = activeCollaterals,
-                        nextTempLotIdStart = nextTempLotId,
-                        defaultCustomSortOrder = baseCustomSortOrder,
-                        rethrow = true,
-                    )!!
+                    )
+                    if (matched != null) break
                 }
+                matched ?: tryReplayDay(
+                    input = input,
+                    date = date,
+                    dayTxs = candidates.lastOrNull() ?: orderedInitial,
+                    priorTxs = replayedTxs,
+                    priorLots = lotsById,
+                    daySplits = daySplits,
+                    activeCollaterals = activeCollaterals,
+                    nextTempLotIdStart = nextTempLotId,
+                    defaultCustomSortOrder = baseCustomSortOrder,
+                    rethrow = true,
+                )!!
             }
 
             replayedTxs += dayResult.transactions
@@ -202,18 +219,41 @@ class PositionReplayCalculator(
         for ((closeTxId, matches) in existingByClose) {
             val existingSummary = matches
                 .groupBy { it.lotId }
-                .mapValues { (_, list) -> list.sumOf { it.matchedShares }.stripTrailingZeros() }
+                .mapValues { (_, list) -> list.sumOf { it.matchedShares } }
             val fifoSummary = fifoByClose[closeTxId].orEmpty()
                 .groupBy { it.lotId }
-                .mapValues { (_, list) -> list.sumOf { it.matchedShares }.stripTrailingZeros() }
-            if (existingSummary != fifoSummary) {
+                .mapValues { (_, list) -> list.sumOf { it.matchedShares } }
+            val differs = existingSummary.keys != fifoSummary.keys ||
+                existingSummary.any { (lotId, existingShares) ->
+                    val fifoShares = fifoSummary[lotId] ?: return@any true
+                    existingShares.subtract(fifoShares).abs() > MANUAL_SHARE_TOLERANCE
+                }
+            if (differs) {
                 result[closeTxId] = existingSummary.map { (lotId, shares) ->
-                    LotAllocation(lotId = lotId, sharesToClose = shares)
+                    LotAllocation(lotId = lotId, sharesToClose = shares.stripTrailingZeros())
                 }
             }
         }
         return result
     }
+
+    /**
+     * 當基準 FIFO 無法完成重算時，直接將資料庫既有配對轉為手動指定清單，避免靜默重設為 FIFO。
+     */
+    fun extractStoredAllocations(
+        existingMatches: List<TradeLotMatch>,
+    ): Map<Long, List<LotAllocation>> = existingMatches
+        .groupBy { it.closeTxId }
+        .mapValues { (_, matches) ->
+            matches
+                .groupBy { it.lotId }
+                .map { (lotId, list) ->
+                    LotAllocation(
+                        lotId = lotId,
+                        sharesToClose = list.sumOf { it.matchedShares }.stripTrailingZeros(),
+                    )
+                }
+        }
 
     private data class DayReplayResult(
         val transactions: List<Transaction>,
@@ -452,7 +492,41 @@ class PositionReplayCalculator(
         TradeType.DAY_TRADE_SHORT_SELL -> closableLots.isNotEmpty()
     }
 
-    /** 同日重試時，先買進／開倉再平倉（排除先賣後買當沖的先賣方，避免誤排到買進後面） */
+    /** 同日重試第一順位：先保留當沖原始順序（避免先買現股被同日先賣當沖誤配），再純開倉、最後純平倉 */
+    private fun dayTradesThenOpeningsPriority(tradeType: TradeType): Int = when (tradeType) {
+        TradeType.DAY_TRADE_BUY_FIRST,
+        TradeType.DAY_TRADE_MARGIN_BUY,
+        TradeType.DAY_TRADE_SELL_FIRST,
+        TradeType.DAY_TRADE_SHORT_SELL -> 0
+
+        TradeType.BUY_CASH,
+        TradeType.BUY_MARGIN,
+        TradeType.SELL_SHORT,
+        TradeType.STOCK_DIVIDEND -> 1
+
+        TradeType.SELL_CASH,
+        TradeType.SELL_MARGIN,
+        TradeType.BUY_SHORT -> 2
+    }
+
+    /** 同日重試第二順位：先純開倉、保留當沖原始順序、最後純平倉 */
+    private fun openingsBeforeClosingsKeepDayTradeOrder(tradeType: TradeType): Int = when (tradeType) {
+        TradeType.BUY_CASH,
+        TradeType.BUY_MARGIN,
+        TradeType.SELL_SHORT,
+        TradeType.STOCK_DIVIDEND -> 0
+
+        TradeType.DAY_TRADE_BUY_FIRST,
+        TradeType.DAY_TRADE_MARGIN_BUY,
+        TradeType.DAY_TRADE_SELL_FIRST,
+        TradeType.DAY_TRADE_SHORT_SELL -> 1
+
+        TradeType.SELL_CASH,
+        TradeType.SELL_MARGIN,
+        TradeType.BUY_SHORT -> 2
+    }
+
+    /** 同日重試第二順位：先買進／開倉再平倉（排除先賣後買當沖的先賣方，避免誤排到買進後面） */
     private fun dayRetryPriority(tradeType: TradeType): Int = when (tradeType) {
         TradeType.BUY_CASH,
         TradeType.BUY_MARGIN,
@@ -490,6 +564,7 @@ class PositionReplayCalculator(
 
     companion object {
         const val NEW_TX_TEMP_ID = -1L
+        private val MANUAL_SHARE_TOLERANCE = BigDecimal("0.000001")
         private val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy/MM/dd")
     }
 }

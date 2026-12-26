@@ -172,37 +172,51 @@ fun AddSellTradeBottomSheet(
                 .filter { !it.lot.buyDate.isAfter(date) && it.adjustedRemainingShares > BigDecimal.ZERO }
         }
     }
-    val isLongPledgeRestricted = selectedType == TradeType.SELL_CASH
+    val isLongPledgeRestricted = selectedType == TradeType.SELL_CASH || selectedType == TradeType.DAY_TRADE_SELL_FIRST
     val pledgedShares = if (isLongPledgeRestricted) {
         (holding?.pledgedShares ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
     } else {
         BigDecimal.ZERO
     }
-    val rawAvailableShares = remember(effectiveLots, holding, date, selectedType) {
-        val fromLots = effectiveLots.fold(BigDecimal.ZERO) { acc, lot -> acc.add(lot.adjustedRemainingShares) }
-        val hasLaterClosings = holding != null && holding.transactions.any { it.isClosing && it.date.isAfter(date) }
-        if (!hasLaterClosings || holding == null) {
-            fromLots
-        } else {
-            // 補登日期早於後續平倉時，改以該日以前的交易推算當時可賣股數（實際寫入前仍會整段重算驗證）
-            val origins = selectedType.closableOriginTypes()
-            val closeTypes = TradeType.entries.filter { it.closableOriginTypes().any { o -> o in origins } }.toSet()
-            holding.transactions
-                .filter { !it.date.isAfter(date) }
-                .fold(BigDecimal.ZERO) { acc, tx ->
-                    when {
-                        tx.tradeType in origins -> acc.add(tx.shares)
-                        tx.isClosing && tx.tradeType in closeTypes -> acc.subtract(tx.shares)
-                        else -> acc
-                    }
-                }
-                .max(fromLots)
-                .max(BigDecimal.ZERO)
+    val hasLaterReplayTrigger = remember(holding, date) {
+        holding != null && holding.transactions.any {
+            (it.isClosing || it.tradeType.isDayTrade) && !it.date.isBefore(date)
         }
     }
-    val isBackdatedClose = remember(holding, date) {
-        holding != null && holding.transactions.any { it.isClosing && it.date.isAfter(date) }
+    val rawAvailableShares = remember(effectiveLots, holding, date, selectedType, hasLaterReplayTrigger) {
+        val fromLots = effectiveLots.fold(BigDecimal.ZERO) { acc, lot -> acc.add(lot.adjustedRemainingShares) }
+        if (!hasLaterReplayTrigger || holding == null) {
+            fromLots
+        } else {
+            // 補登日期早於或等於後續平倉／當沖時，依日期順序與分割比例推算當時可賣股數（實際寫入前仍會整段重算驗證）
+            val origins = selectedType.closableOriginTypes()
+            val closeTypes = TradeType.entries.filter { it.closableOriginTypes().any { o -> o in origins } }.toSet()
+            val trades = holding.transactions
+                .filter { !it.date.isAfter(date) }
+                .sortedWith(compareBy({ it.date }, { it.id }))
+            val splits = holding.splits
+                .filter { !it.effectiveDate.isAfter(date) }
+                .sortedBy { it.effectiveDate }
+            var held = BigDecimal.ZERO
+            var tradeIdx = 0
+            fun applyTradesWhile(predicate: (java.time.LocalDate) -> Boolean) {
+                while (tradeIdx < trades.size && predicate(trades[tradeIdx].date)) {
+                    val tx = trades[tradeIdx++]
+                    when {
+                        !tx.isClosing && tx.tradeType in origins -> held = held.add(tx.shares)
+                        tx.isClosing && tx.tradeType in closeTypes -> held = held.subtract(tx.shares)
+                    }
+                }
+            }
+            for (split in splits) {
+                applyTradesWhile { it.isBefore(split.effectiveDate) }
+                held = ApplyStockSplitUseCase.sharesAfterSplit(held.max(BigDecimal.ZERO), split)
+            }
+            applyTradesWhile { !it.isAfter(date) }
+            held.max(fromLots).max(BigDecimal.ZERO)
+        }
     }
+    val isBackdatedClose = hasLaterReplayTrigger
     val effectiveAvailableShares = remember(rawAvailableShares, pledgedShares) {
         rawAvailableShares.subtract(pledgedShares).max(BigDecimal.ZERO)
     }
