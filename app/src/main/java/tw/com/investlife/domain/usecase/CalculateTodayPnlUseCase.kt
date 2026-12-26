@@ -9,7 +9,6 @@ import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
 import java.math.BigDecimal
 import java.math.RoundingMode
-import java.time.Instant
 import java.time.LocalDate
 import javax.inject.Inject
 
@@ -79,9 +78,7 @@ class CalculateTodayPnlUseCase @Inject constructor(
         marketDate: LocalDate,
     ): SymbolTodayPnl {
         // 手動輸入的報價沒有 quoteDate，改以寫入時間（台北時區）判斷是否過期，避免漲跌每天重複計算
-        val effectiveQuoteDate = quote.quoteDate ?: quote.updatedAtEpochMillis
-            .takeIf { it > 0L }
-            ?.let { Instant.ofEpochMilli(it).atZone(RecurringScheduleProcessor.TAIPEI_ZONE).toLocalDate() }
+        val effectiveQuoteDate = quote.priceDate
         val staleDate = effectiveQuoteDate?.takeIf { it.isBefore(marketDate) }
         val lastPrice = if (staleDate == null) {
             quote.lastPrice
@@ -116,8 +113,12 @@ class CalculateTodayPnlUseCase @Inject constructor(
             }
 
         val (longLots, shortLots) = ApplyStockSplitUseCase.partitionLongShort(lots, txById)
-        val adjustedLong = applyStockSplitUseCase.adjustLots(longLots, splits, transactions, marketDate)
-        val adjustedShort = applyStockSplitUseCase.adjustLots(shortLots, splits, transactions, marketDate)
+        val referencePrice = effectiveQuoteDate
+            ?.takeIf { quote.lastPrice.signum() > 0 }
+            ?.let { it to quote.lastPrice }
+        val unitDates = ApplyStockSplitUseCase.findUnitDates(splits, transactions, referencePrice = referencePrice)
+        val adjustedLong = applyStockSplitUseCase.adjustLots(longLots, splits, transactions, marketDate, unitDates)
+        val adjustedShort = applyStockSplitUseCase.adjustLots(shortLots, splits, transactions, marketDate, unitDates)
         val heldLong = heldPnl(adjustedLong)
         val heldShort = heldPnl(adjustedShort).negate()
 

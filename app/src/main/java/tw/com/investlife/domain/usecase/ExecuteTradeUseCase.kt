@@ -196,14 +196,17 @@ class ExecuteTradeUseCase @Inject constructor(
             } else {
                 val splits = stockSplitRepository.getSplitsForSymbolUpTo(
                     stockSymbol = request.stockSymbol,
-                    upToDate = request.date,
+                    upToDate = LocalDate.MAX,
                 )
                 val symbolTransactions = if (splits.isEmpty()) {
                     openingTxMap.values.toList()
                 } else {
                     transactionRepository.getByAccountUpTo(request.accountId, LocalDate.MAX)
-                        .filter { it.stockSymbol == request.stockSymbol }
+                        .filter { it.stockSymbol.trim().equals(request.stockSymbol.trim(), ignoreCase = true) }
                 }
+
+                val unitDates = ApplyStockSplitUseCase.findUnitDates(splits, symbolTransactions, request)
+                val requestUnitDate = ApplyStockSplitUseCase.findPendingUnitDate(splits, symbolTransactions, request)
 
                 // Part 2：檢查帳戶庫存擔保質押股數，僅現股賣出／先賣當沖受現股質押限制，且僅計入現股來源批次
                 if (request.tradeType == TradeType.SELL_CASH ||
@@ -238,9 +241,16 @@ class ExecuteTradeUseCase @Inject constructor(
                                 splitsForSymbol = splits,
                                 transactions = symbolTransactions,
                                 asOfDate = request.date,
+                                unitDates = unitDates,
                             ).sumOf { it.adjustedRemainingShares }
                             val sellableShares = spotTotalShares.subtract(pledgedShares).max(BigDecimal.ZERO)
-                            if (request.shares > sellableShares) {
+                            val requestedSharesOnDate = ApplyStockSplitUseCase.sharesOnDate(
+                                shares = request.shares,
+                                tradeDate = request.date,
+                                unitDate = requestUnitDate,
+                                splits = splits,
+                            )
+                            if (requestedSharesOnDate > sellableShares) {
                                 throw InsufficientInventoryException(
                                     "已質押 ${pledgedShares.stripTrailingZeros().toPlainString()} 股，請先解除質押",
                                 )
@@ -260,6 +270,8 @@ class ExecuteTradeUseCase @Inject constructor(
                     transactions = symbolTransactions,
                     feeRoundingMode = prefs.feeRoundingMode,
                     selectedLots = request.selectedLotAllocations.takeIf { useManualSelection },
+                    unitDates = unitDates,
+                    requestUnitDate = requestUnitDate,
                 )
                 val txId = transactionRepository.insert(result.transaction)
                 val matches = result.matches.map { it.copy(closeTxId = txId) }

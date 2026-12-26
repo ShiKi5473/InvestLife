@@ -222,6 +222,8 @@ data class SellableHoldingOption(
     val splits: List<StockSplit> = emptyList(),
     val lotOriginTypeById: Map<Long, tw.com.investlife.domain.model.TradeType> = emptyMap(),
     val pledgedShares: BigDecimal = BigDecimal.ZERO,
+    val latestQuoteDate: LocalDate? = null,
+    val latestQuotePrice: BigDecimal? = null,
 )
 
 @Immutable

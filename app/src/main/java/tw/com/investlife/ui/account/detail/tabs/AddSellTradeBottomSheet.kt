@@ -165,7 +165,17 @@ fun AddSellTradeBottomSheet(
                 ?: typeFilteredHoldings.firstOrNull()
         }
     }
-    val effectiveLots = remember(holding, date, eligibleOriginTypes) {
+    val unitDates = remember(holding) {
+        if (holding == null) {
+            emptyMap()
+        } else {
+            val referencePrice = holding.latestQuoteDate?.let { d ->
+                holding.latestQuotePrice?.takeIf { it.signum() > 0 }?.let { p -> d to p }
+            }
+            ApplyStockSplitUseCase.findUnitDates(holding.splits, holding.transactions, referencePrice = referencePrice)
+        }
+    }
+    val effectiveLots = remember(holding, date, eligibleOriginTypes, unitDates) {
         if (holding == null) {
             emptyList()
         } else if (holding.rawLots.isNotEmpty()) {
@@ -174,6 +184,7 @@ fun AddSellTradeBottomSheet(
                 splitsForSymbol = holding.splits,
                 transactions = holding.transactions,
                 asOfDate = date,
+                unitDates = unitDates,
             ).filter { item ->
                 val originOk = holding.lotOriginTypeById.isEmpty() ||
                     holding.lotOriginTypeById[item.lot.id] in eligibleOriginTypes
@@ -214,9 +225,10 @@ fun AddSellTradeBottomSheet(
             fun applyTradesWhile(predicate: (java.time.LocalDate) -> Boolean) {
                 while (tradeIdx < trades.size && predicate(trades[tradeIdx].date)) {
                     val tx = trades[tradeIdx++]
+                    val shares = ApplyStockSplitUseCase.sharesOnTradeDate(tx, holding.splits, unitDates)
                     when {
-                        !tx.isClosing && tx.tradeType in origins -> held = held.add(tx.shares)
-                        tx.isClosing && tx.tradeType in closeTypes -> held = held.subtract(tx.shares)
+                        !tx.isClosing && tx.tradeType in origins -> held = held.add(shares)
+                        tx.isClosing && tx.tradeType in closeTypes -> held = held.subtract(shares)
                     }
                 }
             }

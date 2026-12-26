@@ -200,8 +200,16 @@ object LiabilityMath {
         if (matchesForLot.none { match -> splitsAfterOpen.any { !it.effectiveDate.isAfter(match.closeDate) } }) {
             return matchesForLot.map { it.closeDate to it.matchedShares }
         }
+        val symbolTxs = transactions.filter { it.stockSymbol.trim().equals(lot.stockSymbol.trim(), ignoreCase = true) }
+        val unitDates = ApplyStockSplitUseCase.findUnitDates(splitsForSymbol, symbolTxs)
         val estimated = matchesForLot.map { match ->
-            val settled = applyStockSplitUseCase.computeSettledFactor(lot, splitsForSymbol, transactions, match.closeDate)
+            val settled = applyStockSplitUseCase.computeSettledFactor(
+                lot,
+                splitsForSymbol,
+                symbolTxs,
+                match.closeDate,
+                unitDates,
+            )
             val factor = if (settled.signum() > 0) {
                 settled
             } else {

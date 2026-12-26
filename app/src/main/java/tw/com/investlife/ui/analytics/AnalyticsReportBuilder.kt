@@ -47,6 +47,7 @@ import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.model.Transaction
+import tw.com.investlife.domain.model.toReferencePrices
 import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.StockPriceHistoryRepository
 import tw.com.investlife.domain.usecase.AccountLedgerData
@@ -332,6 +333,9 @@ class AnalyticsReportBuilder @Inject constructor(
         private val longShortLots by lazy {
             ApplyStockSplitUseCase.partitionLongShort(openLots, transactions.associateBy { it.id })
         }
+        private val referencePrices by lazy {
+            quoteBySymbol.values.toReferencePrices()
+        }
         private val longHoldings by lazy {
             applyStockSplitUseCase.adjustHoldings(
                 lots = longShortLots.first,
@@ -345,6 +349,7 @@ class AnalyticsReportBuilder @Inject constructor(
                     transactions = transactions,
                 ).inventoryPortionBySymbol,
                 adjustCostWithDividendInventory = market.prefs.adjustCostWithDividendInventory,
+                referencePrices = referencePrices,
             )
         }
 
@@ -480,6 +485,7 @@ class AnalyticsReportBuilder @Inject constructor(
                 transactions = transactions,
                 asOfDate = today,
                 adjustCostWithDividendInventory = false,
+                referencePrices = referencePrices,
             )
             return longHoldings.mapNotNull { toPosition(it, isShort = false) } +
                 shortHoldings.mapNotNull { toPosition(it, isShort = true) }

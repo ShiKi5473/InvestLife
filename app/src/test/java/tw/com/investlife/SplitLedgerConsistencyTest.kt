@@ -133,8 +133,9 @@ class SplitLedgerConsistencyTest {
             )
             trade(TradeType.BUY_CASH, 1_000)
             date = date.plusDays(10)
-            trade(TradeType.SELL_CASH, 300)
-            splitRepo.upsert(StockSplit(stockSymbol = SYMBOL, effectiveDate = date.minusDays(5), numerator = BigDecimal("4"), denominator = BigDecimal.ONE))
+            val lateSplit = StockSplit(stockSymbol = SYMBOL, effectiveDate = date.minusDays(5), numerator = BigDecimal("4"), denominator = BigDecimal.ONE)
+            executeTrade(request(TradeType.SELL_CASH, 300).copy(price = marketPrice(listOf(lateSplit))))
+            splitRepo.upsert(lateSplit)
             replaySharesHeld()
             assertEquals(3_700L, expected.getValue(TradeType.SELL_CASH))
             verifyHoldings()
@@ -238,9 +239,14 @@ class SplitLedgerConsistencyTest {
             stockName = SYMBOL,
             tradeType = type,
             shares = BigDecimal(shares),
-            price = PRICE,
+            price = marketPrice(store.splits.values),
             date = date,
         )
+
+        /** 沒有漲跌、只隨分割換算的股價 */
+        private fun marketPrice(splits: Collection<StockSplit>): BigDecimal = splits
+            .filter { !it.effectiveDate.isAfter(date) }
+            .fold(PRICE) { price, split -> price.multiply(split.denominator).divide(split.numerator, 8, RoundingMode.HALF_UP) }
 
         private fun adjustedLots(): List<AdjustedInventoryLot> = applySplit.adjustLots(
             lots = store.lots.values.filter { it.remainingShares.signum() > 0 },

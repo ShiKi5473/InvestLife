@@ -50,6 +50,13 @@ class HoldingHistory(
         .filter { it.numerator.signum() > 0 && it.denominator.signum() > 0 }
         .groupBy { normalize(it.stockSymbol) }
 
+    private val unitDates: Map<Long, LocalDate> = transactions
+        .groupBy { normalize(it.stockSymbol) }
+        .flatMap { (symbol, list) ->
+            ApplyStockSplitUseCase.findUnitDates(validSplitsBySymbol[symbol].orEmpty(), list).entries
+        }
+        .associate { it.key to it.value }
+
     // 同一天先套用分割、再套用交易
     private val events: List<PositionEvent> = buildList {
         validSplitsBySymbol.forEach { (symbol, list) ->
@@ -64,25 +71,35 @@ class HoldingHistory(
     /**
      * 分割生效日之前的交易，若成交價明顯落在「分割後」的價位（較接近當日收盤 ÷ 分割比例），
      * 代表該筆是以分割後股數登錄（例如事後依券商對帳單補登），先換回分割前股數，
-     * 讓之後套用分割時不會重複放大。沒有當日收盤價可比對時維持原股數。
+     * 讓之後套用分割時不會重複放大。沒有當日收盤價時，改和分割後的成交價比較（見 [ApplyStockSplitUseCase.findUnitDates]）。
      */
     private fun effectiveShares(tx: Transaction, symbol: String): BigDecimal {
-        var shares = tx.shares
-        validSplitsBySymbol[symbol].orEmpty()
+        if (tx.price.signum() <= 0) return tx.shares
+        val splitsAfter = validSplitsBySymbol[symbol].orEmpty()
             .filter { tx.date.isBefore(it.effectiveDate) }
-            .forEach { split ->
-                val ratio = split.ratio
-                if (tx.price.signum() <= 0) return@forEach
-                val close = closeOn(symbol, tx.date) ?: return@forEach
-                val priceToClose = tx.price.divide(close, FinancialConstants.DIVISION_CONTEXT)
-                if (priceToClose in SAME_DAY_PRICE_RANGE) return@forEach
-                val postSplitLevel = close.divide(ratio, FinancialConstants.DIVISION_CONTEXT)
-                val enteredPostSplit = tx.price.subtract(postSplitLevel).abs() < tx.price.subtract(close).abs()
-                if (enteredPostSplit) {
-                    shares = shares.divide(ratio, FinancialConstants.DIVISION_CONTEXT)
-                }
+            .sortedWith(compareBy({ it.effectiveDate }, { it.id }))
+        if (splitsAfter.isEmpty()) return tx.shares
+        val close = closeOn(symbol, tx.date)
+            ?: return ApplyStockSplitUseCase.sharesOnTradeDate(tx, splitsAfter, unitDates)
+        val priceToClose = tx.price.divide(close, FinancialConstants.DIVISION_CONTEXT)
+        if (priceToClose in SAME_DAY_PRICE_RANGE) return tx.shares
+        var factor = BigDecimal.ONE
+        var bestFactor = BigDecimal.ONE
+        var bestDistance = tx.price.subtract(close).abs()
+        for (split in splitsAfter) {
+            factor = factor.multiply(split.ratio, FinancialConstants.DIVISION_CONTEXT)
+            val postSplitLevel = close.divide(factor, FinancialConstants.DIVISION_CONTEXT)
+            val distance = tx.price.subtract(postSplitLevel).abs()
+            if (distance < bestDistance) {
+                bestDistance = distance
+                bestFactor = factor
             }
-        return shares
+        }
+        return if (bestFactor.compareTo(BigDecimal.ONE) == 0) {
+            tx.shares
+        } else {
+            tx.shares.divide(bestFactor, FinancialConstants.DIVISION_CONTEXT)
+        }
     }
 
     /**
