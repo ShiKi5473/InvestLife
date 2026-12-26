@@ -1250,6 +1250,30 @@ class AccountDetailViewModel private constructor(
         launchCatching("刪除交易失敗") { deleteTradeUseCase(transactionId) }
     }
 
+    fun editTrade(
+        request: EditTradeRequest,
+        onSuccess: () -> Unit = {},
+        onComplete: () -> Unit = {},
+    ) {
+        launchCatching("修改交易失敗") {
+            try {
+                val preview = replayPositionTradesUseCase.previewEditTrade(request)
+                if (preview.affectedClosings.isEmpty() && preview.baselineDiscrepancies.isEmpty()) {
+                    replayPositionTradesUseCase.commitEditTrade(request)
+                    onSuccess()
+                } else {
+                    pendingReplayCommitAction = {
+                        replayPositionTradesUseCase.commitEditTrade(request)
+                        onSuccess()
+                    }
+                    _pendingTradeReplay.value = PendingTradeReplayUiModel(preview = preview)
+                }
+            } finally {
+                onComplete()
+            }
+        }
+    }
+
     fun previewTradeCost(
         stockSymbol: String,
         tradeType: TradeType,

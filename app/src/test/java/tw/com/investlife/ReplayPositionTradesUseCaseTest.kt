@@ -430,4 +430,244 @@ class ReplayPositionTradesUseCaseTest {
         }
         assertTrue("隨機測試成功比對筆數不足：$checked", checked >= 15)
     }
+
+    @Test
+    fun editTrade_thenEditBack_restoresExactTransactionsLotsAndMatches() = runTest {
+        val h = Harness().open()
+        val buy1 = h.trade(TradeType.BUY_CASH, 1000, "100", day = 0)
+        h.trade(TradeType.BUY_CASH, 1000, "150", day = 5)
+        val sell = h.trade(TradeType.SELL_CASH, 1000, "200", day = 20)
+
+        val origTxs = h.store.transactions.toMap()
+        val origLots = h.store.lots.toMap()
+        val origMatches = h.store.matches.values.sortedWith(compareBy({ it.closeTxId }, { it.lotId }, { it.matchedShares }))
+        h.dirtyDates.clear()
+
+        // 改寫較早買進的價格與日期，應改變後續賣出的已實現損益
+        val editReq = EditTradeRequest(
+            transactionId = buy1.id,
+            tradeType = buy1.tradeType,
+            shares = BigDecimal("1000"),
+            price = BigDecimal("120"),
+            date = buy1.date.plusDays(1),
+            note = "暫時修改",
+        )
+        val preview = h.replay.previewEditTrade(editReq)
+        assertTrue("preview 不應標記髒資料", h.dirtyDates.isEmpty())
+        assertEquals(1, preview.affectedClosings.size)
+        assertEquals(sell.id, preview.affectedClosings.single().transactionId)
+        assertTrue(preview.affectedClosings.single().pnlDelta < BigDecimal.ZERO)
+
+        h.replay.commitEditTrade(editReq)
+        assertTrue(h.store.transactions.getValue(sell.id).realizedPnl!!.compareTo(origTxs.getValue(sell.id).realizedPnl!!) < 0)
+
+        // 改回原本的值，資料庫所有交易、批次（含 id）、配對明細必須完全還原
+        h.replay.commitEditTrade(
+            EditTradeRequest(
+                transactionId = buy1.id,
+                tradeType = buy1.tradeType,
+                shares = buy1.shares,
+                price = buy1.price,
+                date = buy1.date,
+                note = buy1.note,
+            ),
+        )
+
+        assertEquals(origTxs.keys, h.store.transactions.keys)
+        for ((id, orig) in origTxs) {
+            val now = h.store.transactions.getValue(id)
+            assertEquals("tx=$id date", orig.date, now.date)
+            assertEquals("tx=$id fee", 0, orig.fee.compareTo(now.fee))
+            assertEquals("tx=$id tax", 0, orig.tax.compareTo(now.tax))
+            assertEquals("tx=$id netAmount", 0, orig.netAmount.compareTo(now.netAmount))
+            assertEquals("tx=$id interest", 0, orig.interest.compareTo(now.interest))
+            assertEquals("tx=$id realizedPnl", orig.realizedPnl?.compareTo(now.realizedPnl ?: BigDecimal.ZERO) ?: 0, 0)
+            assertEquals("tx=$id note", orig.note, now.note)
+        }
+        assertEquals(origLots.keys, h.store.lots.keys)
+        for ((id, orig) in origLots) {
+            val now = h.store.lots.getValue(id)
+            assertEquals("lot=$id buyTxId", orig.buyTxId, now.buyTxId)
+            assertEquals("lot=$id buyDate", orig.buyDate, now.buyDate)
+            assertEquals("lot=$id remainingShares", 0, orig.remainingShares.compareTo(now.remainingShares))
+            assertEquals("lot=$id unitCost", 0, orig.unitCost.compareTo(now.unitCost))
+        }
+        val restoredMatches = h.store.matches.values.sortedWith(compareBy({ it.closeTxId }, { it.lotId }, { it.matchedShares }))
+        assertEquals(origMatches.size, restoredMatches.size)
+        origMatches.zip(restoredMatches).forEach { (orig, now) ->
+            assertEquals(orig.closeTxId, now.closeTxId)
+            assertEquals(orig.openTxId, now.openTxId)
+            assertEquals(orig.lotId, now.lotId)
+            assertEquals(0, orig.matchedShares.compareTo(now.matchedShares))
+            assertEquals(0, orig.allocatedCostBasis.compareTo(now.allocatedCostBasis))
+            assertEquals(0, orig.allocatedNetProceeds.compareTo(now.allocatedNetProceeds))
+            assertEquals(0, orig.allocatedFee.compareTo(now.allocatedFee))
+            assertEquals(0, orig.allocatedTax.compareTo(now.allocatedTax))
+            assertEquals(0, orig.realizedPnl.compareTo(now.realizedPnl))
+        }
+    }
+
+    @Test
+    fun editTrade_buyPriceAndDateChange_cascadesPnlAndMarginInterest() = runTest {
+        val h = Harness().open(marginRate = "0.06")
+        val marginBuy = h.trade(TradeType.BUY_MARGIN, 1000, "100", day = 0)
+        val marginSell = h.trade(TradeType.SELL_MARGIN, 1000, "150", day = 30)
+        h.dirtyDates.clear()
+
+        val editReq = EditTradeRequest(
+            transactionId = marginBuy.id,
+            tradeType = TradeType.BUY_MARGIN,
+            shares = BigDecimal("1000"),
+            price = BigDecimal("110"),
+            date = baseDate.plusDays(10),
+            note = "修正買進日與價格",
+        )
+        val preview = h.replay.previewEditTrade(editReq)
+        assertEquals(1, preview.affectedClosings.size)
+        val impact = preview.affectedClosings.single()
+        assertEquals(marginSell.id, impact.transactionId)
+        assertTrue("融資損益應改變", impact.pnlDelta.signum() != 0)
+        assertTrue("持有天數減少，融資利息應變小：${impact.interestDelta}", impact.interestDelta < BigDecimal.ZERO)
+
+        h.replay.commitEditTrade(editReq)
+        assertEquals(listOf(marginBuy.date), h.dirtyDates)
+        val updatedSell = h.store.transactions.getValue(marginSell.id)
+        assertEquals(0, impact.afterRealizedPnl.compareTo(updatedSell.realizedPnl ?: BigDecimal.ZERO))
+        assertEquals(0, impact.afterInterest.compareTo(updatedSell.interest))
+    }
+
+    @Test
+    fun editTrade_rejectedWhenReducingBuyBreaksLaterSellOrPledge() = runTest {
+        val h = Harness().open()
+        val buy = h.trade(TradeType.BUY_CASH, 1000, "100", day = 0)
+        h.trade(TradeType.SELL_CASH, 800, "120", day = 10)
+        val snapshotTxs = h.store.transactions.toMap()
+        val snapshotLots = h.store.lots.toMap()
+        h.dirtyDates.clear()
+
+        try {
+            h.replay.commitEditTrade(
+                EditTradeRequest(
+                    transactionId = buy.id,
+                    tradeType = TradeType.BUY_CASH,
+                    shares = BigDecimal("500"),
+                    price = BigDecimal("100"),
+                    date = buy.date,
+                    note = "",
+                ),
+            )
+            fail("縮減買進股數導致後續賣出不足應被拒絕")
+        } catch (_: InsufficientInventoryException) {
+            // expected
+        }
+        assertEquals(snapshotTxs, h.store.transactions.toMap())
+        assertEquals(snapshotLots, h.store.lots.toMap())
+        assertTrue(h.dirtyDates.isEmpty())
+
+        // 質押情境
+        val hp = Harness().open()
+        val buyP = hp.trade(TradeType.BUY_CASH, 2000, "100", day = 0)
+        val loanId = hp.pledgeRepo.upsertLoan(
+            PledgeLoan(
+                accountId = hp.accountId,
+                lender = "券商",
+                loanType = PledgeLoanType.BROKER_UNRESTRICTED,
+                annualRate = BigDecimal("0.025"),
+                startDate = baseDate.plusDays(1),
+            ),
+        )
+        hp.pledgeRepo.upsertCollateral(
+            PledgeCollateral(
+                loanId = loanId,
+                stockSymbol = symbol,
+                stockName = symbol,
+                shares = BigDecimal("1500"),
+                source = PledgeCollateralSource.ACCOUNT_INVENTORY,
+                sourceAccountId = hp.accountId,
+                pledgedDate = baseDate.plusDays(2),
+            ),
+        )
+        hp.dirtyDates.clear()
+        try {
+            hp.replay.commitEditTrade(
+                EditTradeRequest(
+                    transactionId = buyP.id,
+                    tradeType = TradeType.BUY_CASH,
+                    shares = BigDecimal("1000"),
+                    price = BigDecimal("100"),
+                    date = buyP.date,
+                    note = "",
+                ),
+            )
+            fail("縮減買進股數低於質押股數應被拒絕")
+        } catch (e: InsufficientInventoryException) {
+            assertTrue(e.message.orEmpty().contains("質押"))
+        }
+        assertTrue(hp.dirtyDates.isEmpty())
+    }
+
+    @Test
+    fun editTrade_stockDividendRejected() = runTest {
+        val h = Harness().open()
+        val divTx = h.stockDividend(shares = 100, day = 0)
+        h.dirtyDates.clear()
+
+        try {
+            h.replay.previewEditTrade(
+                EditTradeRequest(
+                    transactionId = divTx.id,
+                    tradeType = TradeType.BUY_CASH,
+                    shares = BigDecimal("100"),
+                    price = BigDecimal("10"),
+                    date = divTx.date,
+                    note = "",
+                ),
+            )
+            fail("股票股利不可透過修改交易修改")
+        } catch (_: TradeNotDeletableException) {
+            // expected
+        }
+        assertTrue(h.dirtyDates.isEmpty())
+    }
+
+    @Test
+    fun editTrade_noteOnlyPreservesExactFeeTaxAndLots() = runTest {
+        val h = Harness().open()
+        val buy = h.trade(TradeType.BUY_CASH, 1000, "100", day = 0)
+        // 模擬券商對帳單自訂手續費與證交稅
+        h.store.transactions[buy.id] = buy.copy(fee = BigDecimal("77"), tax = BigDecimal("11"))
+        val origLots = h.store.lots.toMap()
+        val origMatches = h.store.matches.toMap()
+        h.dirtyDates.clear()
+
+        val preview = h.replay.previewEditTrade(
+            EditTradeRequest(
+                transactionId = buy.id,
+                tradeType = buy.tradeType,
+                shares = buy.shares,
+                price = buy.price,
+                date = buy.date,
+                note = "更新備註",
+            ),
+        )
+        assertTrue(preview.affectedClosings.isEmpty())
+        assertTrue(preview.baselineDiscrepancies.isEmpty())
+
+        val updated = h.replay.commitEditTrade(
+            EditTradeRequest(
+                transactionId = buy.id,
+                tradeType = buy.tradeType,
+                shares = buy.shares,
+                price = buy.price,
+                date = buy.date,
+                note = "更新備註",
+            ),
+        )
+        assertEquals("更新備註", updated.note)
+        assertEquals(0, BigDecimal("77").compareTo(updated.fee))
+        assertEquals(0, BigDecimal("11").compareTo(updated.tax))
+        assertEquals(origLots, h.store.lots.toMap())
+        assertEquals(origMatches, h.store.matches.toMap())
+        assertEquals(listOf(buy.date), h.dirtyDates)
+    }
 }

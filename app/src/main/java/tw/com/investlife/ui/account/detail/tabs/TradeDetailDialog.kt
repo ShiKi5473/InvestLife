@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
+import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.ui.account.detail.TradeDetailUiModel
 import tw.com.investlife.ui.components.GridMetric
@@ -44,6 +45,7 @@ private val DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy/MM/dd")
 internal fun TradeDetailDialog(
     detail: TradeDetailUiModel,
     isPrivacyMode: Boolean,
+    onEdit: () -> Unit = {},
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -84,6 +86,13 @@ internal fun TradeDetailDialog(
                     if (transaction.note.isNotBlank()) {
                         Text(text = transaction.note, style = MaterialTheme.typography.bodyMedium)
                     }
+                    if (transaction.tradeType == TradeType.STOCK_DIVIDEND) {
+                        Text(
+                            text = stringResource(R.string.trade_edit_stock_dividend_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
+                    }
                     detail.deleteBlocker?.let {
                         Text(text = it, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
                     }
@@ -96,7 +105,14 @@ internal fun TradeDetailDialog(
                     Text(stringResource(R.string.common_confirm_delete), color = colors.danger)
                 }
             } else {
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.update_action_close)) }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (transaction.tradeType != TradeType.STOCK_DIVIDEND) {
+                        TextButton(onClick = onEdit) {
+                            Text(stringResource(R.string.trade_edit_action))
+                        }
+                    }
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.update_action_close)) }
+                }
             }
         },
         dismissButton = {

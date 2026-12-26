@@ -219,6 +219,7 @@ fun MainAppShell(
                 onDismissTradeReplay = viewModel::dismissPendingTradeReplay,
                 onOpenTradeDetail = viewModel::openTradeDetail,
                 onCloseTradeDetail = viewModel::closeTradeDetail,
+                onEditTrade = viewModel::editTrade,
                 onDeleteTrade = viewModel::deleteTrade,
                 onPreviewTradeCost = viewModel::previewTradeCost,
                 onPreviewCloseTrade = viewModel::previewCloseTrade,

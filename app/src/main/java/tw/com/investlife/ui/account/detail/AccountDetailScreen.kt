@@ -92,6 +92,7 @@ import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.usecase.CashFlowInputMode
 import tw.com.investlife.domain.usecase.CashFlowPreview
 import tw.com.investlife.domain.usecase.DividendCalculationResult
+import tw.com.investlife.domain.usecase.EditTradeRequest
 import tw.com.investlife.domain.usecase.LotAllocation
 import tw.com.investlife.domain.usecase.PendingDcaItem
 import tw.com.investlife.domain.usecase.TradeCostBreakdown
@@ -104,6 +105,7 @@ import tw.com.investlife.ui.account.detail.tabs.AddBuyTradeBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.AddCashFlowBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.AddSellTradeBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.DividendEditorBottomSheet
+import tw.com.investlife.ui.account.detail.tabs.EditTradeBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.PledgeLoanEditorBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.TradeDetailDialog
 import tw.com.investlife.ui.account.detail.tabs.TradeReplayConfirmDialog
@@ -145,6 +147,7 @@ fun AccountDetailScreen(
     onDismissTradeReplay: () -> Unit = {},
     onOpenTradeDetail: (transactionId: Long) -> Unit,
     onCloseTradeDetail: () -> Unit,
+    onEditTrade: (EditTradeRequest, onSuccess: () -> Unit, onComplete: () -> Unit) -> Unit = { _, _, _ -> },
     onDeleteTrade: (transactionId: Long) -> Unit,
     onPreviewTradeCost: (String, TradeType, BigDecimal, BigDecimal, LocalDate) -> TradeCostBreakdown?,
     onPreviewCloseTrade: (
@@ -260,12 +263,25 @@ fun AccountDetailScreen(
             onDismiss = onDismissTradeReplay,
         )
     }
+    var editingTradeTarget by remember { mutableStateOf<Transaction?>(null) }
     tradeDetail?.let { detail ->
         TradeDetailDialog(
             detail = detail,
             isPrivacyMode = uiState.isPrivacyMode,
+            onEdit = {
+                editingTradeTarget = detail.transaction
+                onCloseTradeDetail()
+            },
             onDelete = { onDeleteTrade(detail.transaction.id) },
             onDismiss = onCloseTradeDetail,
+        )
+    }
+    editingTradeTarget?.let { target ->
+        EditTradeBottomSheet(
+            transaction = target,
+            onDismissRequest = { editingTradeTarget = null },
+            onPreviewCost = onPreviewTradeCost,
+            onSubmitEdit = onEditTrade,
         )
     }
     ActionErrorDialog(message = uiState.errorMessage, onDismiss = onClearError)
