@@ -80,7 +80,7 @@ class BatchImportStatementDraftsUseCase @Inject constructor(
                         }
                         val tradeType = requireNotNull(resolved.tradeType) { "交易缺少交易類型" }
                         require(tradeType != TradeType.DAY_TRADE_SHORT_SELL) {
-                            "不支援匯入資券當沖（DAY_TRADE_SHORT_SELL）"
+                            "不支援匯入資券當沖"
                         }
                         val shares = requireNotNull(resolved.shares?.takeIf { it.signum() > 0 }) {
                             "$symbol 股數必須大於 0"
