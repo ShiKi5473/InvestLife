@@ -432,4 +432,36 @@ class Phase3DomainLogicTest {
         )
         assertEquals(BigDecimal("400"), allowed.transaction.shares)
     }
+
+    @Test
+    fun recordCashFlow_replenishPreview_usesUnclampedProfitAfterLosses() {
+        val store = InMemoryLedgerStore()
+        val useCase = RecordCashFlowUseCase(
+            transactionRunner = FakeDatabaseTransactionRunner(store),
+            cashFlowRepository = FakeCashFlowRepository(store),
+        )
+
+        // 已實現虧損 -50,000，可提領盈餘顯示 0；回補 10,000 後未夾限仍為 -40,000，預覽應維持 0
+        val stillNegative = useCase.previewImpact(
+            mode = CashFlowInputMode.REPLENISH,
+            amount = BigDecimal("10000"),
+            currentInvestedCapital = BigDecimal("500000"),
+            currentWithdrawableProfit = BigDecimal.ZERO,
+            currentCashBalance = BigDecimal("450000"),
+            unclampedWithdrawableProfit = BigDecimal("-50000"),
+        )
+        assertEquals(BigDecimal.ZERO, stillNegative.newWithdrawableProfit)
+        assertEquals(BigDecimal("460000"), stillNegative.newCashBalance)
+
+        // 回補 60,000 後才超出虧損 10,000，預覽應為 10,000
+        val turnsPositive = useCase.previewImpact(
+            mode = CashFlowInputMode.REPLENISH,
+            amount = BigDecimal("60000"),
+            currentInvestedCapital = BigDecimal("500000"),
+            currentWithdrawableProfit = BigDecimal.ZERO,
+            currentCashBalance = BigDecimal("450000"),
+            unclampedWithdrawableProfit = BigDecimal("-50000"),
+        )
+        assertEquals(BigDecimal("10000"), turnsPositive.newWithdrawableProfit)
+    }
 }

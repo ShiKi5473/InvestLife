@@ -92,6 +92,7 @@ class RecordCashFlowUseCase private constructor(
         currentInvestedCapital: BigDecimal,
         currentWithdrawableProfit: BigDecimal,
         currentCashBalance: BigDecimal,
+        unclampedWithdrawableProfit: BigDecimal = currentWithdrawableProfit,
     ): CashFlowPreview {
         val safeAmount = amount.max(BigDecimal.ZERO)
         return when (mode) {
@@ -105,7 +106,7 @@ class RecordCashFlowUseCase private constructor(
 
             CashFlowInputMode.REPLENISH -> CashFlowPreview(
                 newInvestedCapital = currentInvestedCapital,
-                newWithdrawableProfit = currentWithdrawableProfit.add(safeAmount),
+                newWithdrawableProfit = unclampedWithdrawableProfit.add(safeAmount).max(BigDecimal.ZERO),
                 newCashBalance = currentCashBalance.add(safeAmount),
                 profitDeducted = BigDecimal.ZERO,
                 capitalDeducted = BigDecimal.ZERO,

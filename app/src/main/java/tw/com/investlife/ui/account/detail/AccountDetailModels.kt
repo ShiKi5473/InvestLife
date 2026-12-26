@@ -122,6 +122,7 @@ data class FundsTabState(
     val cashBalance: BigDecimal = BigDecimal.ZERO,
     val investedCapital: BigDecimal = BigDecimal.ZERO,
     val withdrawableProfit: BigDecimal = BigDecimal.ZERO,
+    val rawWithdrawableProfit: BigDecimal = withdrawableProfit,
     val pledgeLoanOutstanding: BigDecimal = BigDecimal.ZERO,
     val marginLoanOutstanding: BigDecimal = BigDecimal.ZERO,
     val marginMaintenance: MarginMaintenanceUiModel? = null,

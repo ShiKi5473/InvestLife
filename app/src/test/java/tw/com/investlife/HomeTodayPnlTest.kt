@@ -280,4 +280,36 @@ class HomeTodayPnlTest {
         assertAmount("1000", result.heldLong)
         assertAmount("1000", result.total)
     }
+
+    @Test
+    fun manualQuoteWithoutQuoteDate_countsOnlyOnEntryDay() {
+        val buy = tx(1L, TradeType.BUY_CASH, "1000", "100", yesterday)
+        val day1Millis = yesterday.atTime(10, 0)
+            .atZone(tw.com.investlife.domain.usecase.RecurringScheduleProcessor.TAIPEI_ZONE)
+            .toInstant()
+            .toEpochMilli()
+        val manualQuote = quote(date = null).copy(updatedAtEpochMillis = day1Millis)
+        val freshMarketQuote = quote(symbol = "2454", date = today)
+
+        // 輸入當天（yesterday）無較新市場報價 → 計入今日損益
+        val onEntryDay = useCase(
+            openLots = listOf(lot(buy, "1000")),
+            transactions = listOf(buy),
+            splits = emptyList(),
+            quotes = mapOf("2330" to manualQuote),
+            asOfDate = yesterday,
+        ).getValue("2330")
+        assertAmount("10000", onEntryDay.heldLong)
+
+        // 隔天（today）市場行情日期已前進 → 手動報價視為過期，不再重複計入漲跌
+        val nextDay = useCase(
+            openLots = listOf(lot(buy, "1000")),
+            transactions = listOf(buy),
+            splits = emptyList(),
+            quotes = mapOf("2330" to manualQuote, "2454" to freshMarketQuote),
+            asOfDate = today,
+        ).getValue("2330")
+        assertAmount("0", nextDay.heldLong)
+        assertAmount("0", nextDay.total)
+    }
 }

@@ -120,10 +120,14 @@ fun AccountPledgeTab(
 
     // 只有一筆借款時摘要與借款卡完全相同，直接把摘要指標併入借款卡
     val isSingleLoan = state.loans.size == 1
-    val totals = listOf(
-        GridMetric(stringResource(R.string.pledge_cumulative_interest_fee), state.cumulativeInterestAndFees),
-        GridMetric(stringResource(R.string.pledge_leverage_ratio), leverageRatioPercent, isPercent = true),
-    )
+    val totals = buildList {
+        if (state.loans.isNotEmpty()) {
+            add(GridMetric(stringResource(R.string.pledge_cumulative_interest_fee), state.cumulativeInterestAndFees))
+        }
+        if (totalDebt.signum() > 0) {
+            add(GridMetric(stringResource(R.string.pledge_leverage_ratio), leverageRatioPercent, isPercent = true))
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -158,6 +162,20 @@ fun AccountPledgeTab(
                             GridMetric(stringResource(R.string.pledge_total_collateral_mv), state.totalCollateralMarketValue),
                         ) + totals,
                     )
+                }
+            }
+        }
+
+        if (state.loans.isEmpty() && state.marginLoanOutstanding.signum() > 0) {
+            item(key = "margin_summary", contentType = "PledgeSummary") {
+                MetricCard(title = stringResource(R.string.pledge_margin_loan), featured = true) {
+                    PrivacyMaskableText(
+                        amount = state.marginLoanOutstanding,
+                        style = InvestLifeTheme.financialTypography.primaryAsset,
+                        isMasked = isPrivacyMode,
+                        prefix = "NT$ ",
+                    )
+                    MetricGrid(items = totals, isMasked = isPrivacyMode)
                 }
             }
         }
@@ -286,27 +304,45 @@ private fun PledgeLoanCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${loan.loanType.localizedLabel()} · $ratePercent%",
+                        text = listOfNotNull(
+                            loan.loanType.localizedLabel(),
+                            "$ratePercent%",
+                            loan.maturityDate?.let {
+                                stringResource(R.string.pledge_maturity_date_format, it.format(dateFormatter))
+                            },
+                        ).joinToString(" · "),
                         style = labelStyle,
                         color = colors.textSecondary,
                     )
                 }
                 PledgeLoanBadges(summary)
             }
-            if (loan.status == PledgeLoanStatus.ACTIVE) {
+            val hasUnpaidPrincipal = summary.outstandingPrincipal.signum() > 0
+            val isActive = loan.status == PledgeLoanStatus.ACTIVE
+            if (isActive || hasUnpaidPrincipal) {
                 PrivacyMaskableText(
                     amount = summary.outstandingPrincipal,
                     style = InvestLifeTheme.financialTypography.primaryAsset,
                     isMasked = isPrivacyMode,
                     prefix = "NT$ ",
                 )
-                MetricGrid(
-                    isMasked = isPrivacyMode,
-                    items = listOf(
-                        GridMetric(stringResource(R.string.pledge_total_collateral_mv), summary.collateralMarketValue),
-                    ) + extraMetrics,
+            }
+            if (!isActive && hasUnpaidPrincipal) {
+                Text(
+                    text = stringResource(R.string.pledge_closed_with_principal),
+                    style = labelStyle,
+                    color = colors.warning,
                 )
             }
+            MetricGrid(
+                isMasked = isPrivacyMode,
+                items = buildList {
+                    if (isActive) {
+                        add(GridMetric(stringResource(R.string.pledge_total_collateral_mv), summary.collateralMarketValue))
+                    }
+                    addAll(extraMetrics)
+                },
+            )
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (summary.missingQuoteSymbols.isNotEmpty()) {
                     Text(
@@ -326,16 +362,9 @@ private fun PledgeLoanCard(
                         if (valuation.hasQuote) "" else "（${stringResource(R.string.pledge_no_quote)}）",
                     )
                 }
-                val maturityText = loan.maturityDate?.let {
-                    stringResource(R.string.pledge_maturity_date_format, it.format(dateFormatter))
-                }
-                val footer = listOfNotNull(
-                    collateralItems.takeIf { it.isNotEmpty() }?.joinToString("、"),
-                    maturityText,
-                ).joinToString(" · ")
-                if (footer.isNotEmpty()) {
+                if (collateralItems.isNotEmpty()) {
                     Text(
-                        text = footer,
+                        text = collateralItems.joinToString("、"),
                         style = labelStyle,
                         color = colors.textSecondary,
                         maxLines = 2,

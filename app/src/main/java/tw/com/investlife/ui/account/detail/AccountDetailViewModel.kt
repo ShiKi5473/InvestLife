@@ -516,12 +516,21 @@ class AccountDetailViewModel private constructor(
             null
         }
 
+        val marginInterestPaid = ledger.transactions
+            .filter { it.tradeType == TradeType.SELL_MARGIN && !it.date.isAfter(today) }
+            .fold(BigDecimal.ZERO) { acc, tx -> acc.add(tx.interest) }
+        val rawWithdrawableProfit = metrics.tradeRealizedPnl
+            .add(metrics.receivedCashDividend)
+            .subtract(metrics.loanInterestPaid.subtract(marginInterestPaid))
+            .subtract(metrics.withdrawnProfit)
+
         val fundsTab = FundsTabState(
             totalDeposited = totalDeposited,
             totalWithdrawn = totalWithdrawn,
             cashBalance = metrics.cashBalance,
             investedCapital = metrics.investedCapital,
             withdrawableProfit = metrics.withdrawableProfit,
+            rawWithdrawableProfit = rawWithdrawableProfit,
             pledgeLoanOutstanding = metrics.pledgeLoanOutstanding,
             marginLoanOutstanding = metrics.marginLoanOutstanding,
             marginMaintenance = marginMaintenance,
@@ -810,10 +819,12 @@ class AccountDetailViewModel private constructor(
             ctrl.dateRangeFilter.matches(match.closeDate, today) &&
                 (ctrl.selectedStockSymbols.isEmpty() || match.stockSymbol in ctrl.selectedStockSymbols)
         }
-        val realizedGroups = filteredMatches
-            .groupBy { it.stockSymbol }
-            .entries
-            .map { (symbol, symbolMatches) ->
+        val closeTxTypeById = ledger.transactions.associate { it.id to it.tradeType }
+        val matchesBySymbol = filteredMatches.groupBy { it.stockSymbol }
+        val dividendOnlySymbols = realizedDivAddBySymbol.filterValues { it.signum() != 0 }.keys
+        val realizedGroups = (matchesBySymbol.keys + dividendOnlySymbols)
+            .map { symbol ->
+                val symbolMatches = matchesBySymbol[symbol].orEmpty()
                 val totalShares = symbolMatches.fold(BigDecimal.ZERO) { acc, m -> acc.add(m.matchedShares) }
                 val totalCost = symbolMatches.fold(BigDecimal.ZERO) { acc, m -> acc.add(m.allocatedCostBasis) }
                 val totalProceeds = symbolMatches.fold(BigDecimal.ZERO) { acc, m -> acc.add(m.allocatedNetProceeds) }
@@ -822,13 +833,23 @@ class AccountDetailViewModel private constructor(
                 val rawPnl = symbolMatches.fold(BigDecimal.ZERO) { acc, m -> acc.add(m.realizedPnl) }
                 val divAdd = realizedDivAddBySymbol[symbol] ?: BigDecimal.ZERO
                 val totalPnl = rawPnl.add(divAdd)
+                var weightedBuySum = BigDecimal.ZERO
+                var weightedSellSum = BigDecimal.ZERO
+                for (m in symbolMatches) {
+                    // 融券回補方向與多單相反：平倉價是買進價，原部位成本基礎是賣出淨額
+                    val isShortCover = closeTxTypeById[m.closeTxId]?.isBuySide == true
+                    if (isShortCover) {
+                        weightedBuySum = weightedBuySum.add(m.closePrice.multiply(m.matchedShares))
+                        weightedSellSum = weightedSellSum.add(m.allocatedCostBasis)
+                    } else {
+                        weightedBuySum = weightedBuySum.add(m.allocatedCostBasis)
+                        weightedSellSum = weightedSellSum.add(m.closePrice.multiply(m.matchedShares))
+                    }
+                }
                 val avgBuy = if (totalShares > BigDecimal.ZERO) {
-                    totalCost.divide(totalShares, 2, RoundingMode.HALF_UP)
+                    weightedBuySum.divide(totalShares, 2, RoundingMode.HALF_UP)
                 } else {
                     BigDecimal.ZERO
-                }
-                val weightedSellSum = symbolMatches.fold(BigDecimal.ZERO) { acc, m ->
-                    acc.add(m.closePrice.multiply(m.matchedShares))
                 }
                 val avgSell = if (totalShares > BigDecimal.ZERO) {
                     weightedSellSum.divide(totalShares, 2, RoundingMode.HALF_UP)
@@ -841,6 +862,9 @@ class AccountDetailViewModel private constructor(
                 } else {
                     BigDecimal.ZERO
                 }
+                val latestDate = symbolMatches.maxOfOrNull { it.closeDate }
+                    ?: filteredPaidDividends.filter { it.stockSymbol == symbol }.maxOfOrNull { it.payDate }
+                    ?: today
 
                 RealizedStockGroupUiModel(
                     stockSymbol = symbol,
@@ -854,7 +878,7 @@ class AccountDetailViewModel private constructor(
                     totalNetProceeds = totalProceeds,
                     totalRealizedPnl = totalPnl,
                     returnRatePercent = returnRate,
-                    latestCloseDate = symbolMatches.maxOf { it.closeDate },
+                    latestCloseDate = latestDate,
                     matches = symbolMatches.sortedByDescending { it.closeDate },
                 )
             }
@@ -1138,6 +1162,7 @@ class AccountDetailViewModel private constructor(
             currentInvestedCapital = funds.investedCapital,
             currentWithdrawableProfit = funds.withdrawableProfit,
             currentCashBalance = funds.cashBalance,
+            unclampedWithdrawableProfit = funds.rawWithdrawableProfit,
         )
     }
 
@@ -1272,6 +1297,8 @@ class AccountDetailViewModel private constructor(
         launchCatching("定期定額記帳失敗") {
             try {
                 transactionRunner {
+                    val occurrence = recurringScheduleRepository.getOccurrence(scheduleId, dueDate)
+                    require(occurrence?.status == RecurringOccurrenceStatus.PENDING) { "這一期已經記帳或略過，不會重複買進" }
                     val result = executeTradeUseCase(
                         ExecuteTradeRequest(
                             accountId = accountId,
@@ -1306,12 +1333,7 @@ class AccountDetailViewModel private constructor(
 
     fun skipPendingDca(scheduleId: Long, dueDate: LocalDate) {
         launchCatching("略過定期定額失敗") {
-            recurringScheduleRepository.updateOccurrenceStatus(
-                scheduleId = scheduleId,
-                dueDate = dueDate,
-                status = RecurringOccurrenceStatus.SKIPPED,
-                resultRefId = null,
-            )
+            recurringScheduleRepository.skipPendingOccurrence(scheduleId, dueDate)
         }
     }
 

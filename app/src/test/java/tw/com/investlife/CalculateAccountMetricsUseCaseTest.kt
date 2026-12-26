@@ -215,8 +215,8 @@ class CalculateAccountMetricsUseCaseTest {
 
         // 未實現損益（預設不含手續費折扣）：
         // 賣出預估費用：fee = floor(650,000 * 0.001425 * 1.0) = 926；tax = 1,950
-        // 淨清算值 = 650,000 - 926 - 1,950 = 647,124；剩餘成本 = 500,200 => 未實現 = 146,924
-        assertEquals(BigDecimal("146924"), metricsDefault.unrealizedPnl)
+        // 淨清算值 = 650,000 - 926 - 1,950 = 647,124；剩餘成本 = 1,000,399 - 500,200 = 500,199 => 未實現 = 146,925
+        assertEquals(BigDecimal("146925"), metricsDefault.unrealizedPnl)
 
         // 開啟：庫存股利降成本 + 實現含息 + 未實現含手續費折扣
         // 本案例 9,000 股利為除息時持有 1,000 股且目前全數仍持有，應全歸屬庫存成本扣除，不再重複計入已實現損益
@@ -232,9 +232,9 @@ class CalculateAccountMetricsUseCaseTest {
         assertEquals(BigDecimal("97761"), metricsAdjusted.realizedPnl)
         assertEquals(BigDecimal("97761"), metricsAdjusted.tradeRealizedPnl)
         // 賣出預估費用含 0.28 折：fee = floor(650,000 * 0.001425 * 0.28) = 259；tax = 1,950
-        // 淨清算值 = 650,000 - 259 - 1,950 = 647,791；剩餘成本降股利 = 500,200 - 9,000 = 491,200
-        // 未實現 = 647,791 - 491,200 = 156,591
-        assertEquals(BigDecimal("156591"), metricsAdjusted.unrealizedPnl)
+        // 淨清算值 = 650,000 - 259 - 1,950 = 647,791；剩餘成本降股利 = 500,199 - 9,000 = 491,199
+        // 未實現 = 647,791 - 491,199 = 156,592
+        assertEquals(BigDecimal("156592"), metricsAdjusted.unrealizedPnl)
 
         // 若僅開啟實現含息（未開庫存降成本），則全額 9,000 計入已實現損益 = 97,761 + 9,000 = 106,761
         prefsRepo.setAdjustCostWithDividendInventory(false)

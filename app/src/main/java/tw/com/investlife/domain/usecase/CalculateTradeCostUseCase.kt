@@ -17,6 +17,34 @@ object StockSymbolClassifier {
     fun isEtf(stockSymbol: String): Boolean =
         stockSymbol.trim().uppercase().startsWith("00")
 
+    /** 不動產投資信託受益證券（REITs，01xxxT）；依不動產證券化條例第 49 條免徵證交稅 */
+    fun isReit(stockSymbol: String): Boolean {
+        val code = stockSymbol.trim().uppercase()
+        return code.length == 6 && code.startsWith("01") && code.endsWith("T")
+    }
+
+    /** 指數投資證券（ETN，02xxxx）；依證交稅條例適用 0.1% */
+    fun isEtn(stockSymbol: String): Boolean {
+        val code = stockSymbol.trim().uppercase()
+        return code.length == 6 && code.startsWith("02")
+    }
+
+    /** 臺灣存託憑證（TDR，91 開頭 4 碼或 6 碼）；依財政部函釋適用 0.1% */
+    fun isTdr(stockSymbol: String): Boolean {
+        val code = stockSymbol.trim().uppercase()
+        return code.startsWith("91") && (code.length == 4 || code.length == 6)
+    }
+
+    /** 認購（售）權證／牛熊證：上市 03–08 開頭、上櫃 70–73 開頭的 6 碼代號；適用 0.1% */
+    fun isWarrant(stockSymbol: String): Boolean {
+        val code = stockSymbol.trim().uppercase()
+        if (code.length != 6) return false
+        val prefix = code.substring(0, 2)
+        return prefix in WARRANT_PREFIXES
+    }
+
+    private val WARRANT_PREFIXES = setOf("03", "04", "05", "06", "07", "08", "70", "71", "72", "73")
+
     /** 含主動式；槓桿型（L）與反向型（R）債券 ETF 不適用停徵證交稅，不列入 */
     fun isBondEtf(stockSymbol: String): Boolean =
         isEtf(stockSymbol) && stockSymbol.trim().uppercase().last() in "BCD"
@@ -122,12 +150,21 @@ class CalculateTradeCostUseCase @Inject constructor() {
         val fee = if (rawFee > minimumFee) rawFee else minimumFee
 
         val isBondEtfTaxExempt = isEtf != false && StockSymbolClassifier.isBondEtfTaxExempt(stockSymbol, tradeDate)
+        val isReitExempt = isEtf != false && StockSymbolClassifier.isReit(stockSymbol)
         val isDayTradeTaxReduced = !tradeDate.isAfter(FinancialConstants.DAY_TRADE_TAX_REDUCED_UNTIL)
         val resolvedIsEtf = isEtf ?: StockSymbolClassifier.isEtf(stockSymbol)
+        val isPointOnePercentSecurity = resolvedIsEtf ||
+            (
+                isEtf != false && (
+                    StockSymbolClassifier.isEtn(stockSymbol) ||
+                        StockSymbolClassifier.isTdr(stockSymbol) ||
+                        StockSymbolClassifier.isWarrant(stockSymbol)
+                    )
+                )
         val tax = when {
             tradeType.isBuySide -> BigDecimal.ZERO
-            isBondEtfTaxExempt -> BigDecimal.ZERO
-            resolvedIsEtf -> grossAmount.multiply(FinancialConstants.TW_TAX_RATE_ETF).setScale(0, RoundingMode.FLOOR)
+            isBondEtfTaxExempt || isReitExempt -> BigDecimal.ZERO
+            isPointOnePercentSecurity -> grossAmount.multiply(FinancialConstants.TW_TAX_RATE_ETF).setScale(0, RoundingMode.FLOOR)
             tradeType == TradeType.DAY_TRADE_SHORT_SELL || !isDayTradeTaxReduced ->
                 grossAmount.multiply(FinancialConstants.TW_TAX_RATE_NORMAL).setScale(0, RoundingMode.FLOOR)
             dayTradeEligibleShares != null -> {

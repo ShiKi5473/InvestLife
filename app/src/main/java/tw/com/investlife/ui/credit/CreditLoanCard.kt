@@ -3,6 +3,7 @@ package tw.com.investlife.ui.credit
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -62,6 +63,7 @@ internal fun CreditLoanCard(
     val spacing = InvestLifeTheme.spacing
     val loan = card.loan
     val isRepaid = card.remaining.isEmpty()
+    val isDisbursed = !card.today.isBefore(loan.startDate)
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -92,7 +94,7 @@ internal fun CreditLoanCard(
                 OverflowMenu(
                     contentDescription = stringResource(R.string.common_more_actions),
                     items = buildList {
-                        if (!isRepaid) {
+                        if (!isRepaid && isDisbursed) {
                             add(
                                 OverflowMenuItem(
                                     label = stringResource(R.string.credit_loan_simulate_button),
@@ -120,7 +122,7 @@ internal fun CreditLoanCard(
                 modifier = Modifier.padding(end = spacing.cardPadding),
                 verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
             ) {
-                OutstandingSection(card, isPrivacyMode)
+                if (isDisbursed) OutstandingSection(card, isPrivacyMode) else NotDisbursedSection(card, isPrivacyMode)
                 if (!isRepaid) RemainingPlanSection(card, isPrivacyMode)
                 Text(
                     text = loanTermsText(card),
@@ -137,6 +139,24 @@ internal fun CreditLoanCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun NotDisbursedSection(card: CreditLoanCardUiModel, isPrivacyMode: Boolean) {
+    val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        PrivacyMaskableText(
+            amount = card.loan.principal,
+            style = InvestLifeTheme.financialTypography.primaryAsset,
+            isMasked = isPrivacyMode,
+            prefix = "NT$ ",
+        )
+        Text(
+            text = stringResource(R.string.credit_loan_not_disbursed_format, card.loan.startDate.format(dateFormatter)),
+            style = InvestLifeTheme.financialTypography.secondaryLabel,
+            color = InvestLifeTheme.colors.textSecondary,
+        )
     }
 }
 
@@ -163,7 +183,7 @@ private fun OutstandingSection(card: CreditLoanCardUiModel, isPrivacyMode: Boole
             trackColor = colors.surfaceElevated,
             drawStopIndicator = {},
         )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(
                 text = stringResource(
                     R.string.credit_loan_repaid_ratio_format,
@@ -226,6 +246,7 @@ private fun PlanLine(label: String, amount: BigDecimal, isPrivacyMode: Boolean, 
             style = labelStyle,
             color = InvestLifeTheme.colors.textSecondary,
             modifier = Modifier.weight(1f),
+            maxLines = 2,
         )
         if (amountLabel == null) {
             PrivacyMaskableText(
@@ -273,14 +294,17 @@ internal fun CreditLoanPaymentRow(
         title = when {
             periodNo != null -> stringResource(R.string.credit_loan_schedule_period_format, periodNo)
             payment.principal.signum() > 0 -> stringResource(R.string.credit_loan_payment_type_prepayment)
-            payment.interest.signum() > 0 -> stringResource(R.string.credit_loan_payment_interest_label)
+            payment.interest.signum() > 0 -> stringResource(R.string.credit_loan_payment_type_interest)
             else -> stringResource(R.string.credit_loan_payment_type_other)
         },
         supporting = buildList {
             add(dateText)
             // 只有一種款項時與右側總額相同，不重複
-            if (payment.interest.signum() > 0 && payment.principal.signum() > 0) {
+            val total = payment.totalCashOutflow
+            if (payment.principal.signum() > 0 && payment.principal < total) {
                 add(stringResource(R.string.credit_loan_payment_principal_format, masked(payment.principal)))
+            }
+            if (payment.interest.signum() > 0 && payment.interest < total) {
                 add(stringResource(R.string.credit_loan_payment_interest_format, masked(payment.interest)))
             }
         }.joinToString(" · "),

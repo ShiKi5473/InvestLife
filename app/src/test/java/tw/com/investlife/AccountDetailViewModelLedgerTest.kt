@@ -1,0 +1,292 @@
+package tw.com.investlife
+
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.Dividend
+import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.domain.usecase.AllocateDividendUseCase
+import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
+import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
+import tw.com.investlife.domain.usecase.CalculateDividendNhiUseCase
+import tw.com.investlife.domain.usecase.CalculatePledgeStatusUseCase
+import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
+import tw.com.investlife.domain.usecase.ExecuteTradeRequest
+import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
+import tw.com.investlife.domain.usecase.RecordCashFlowUseCase
+import tw.com.investlife.domain.usecase.RecordStockDividendUseCase
+import tw.com.investlife.ui.account.detail.AccountDetailViewModel
+import java.math.BigDecimal
+import java.time.LocalDate
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AccountDetailViewModelLedgerTest {
+
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    private class TestEnv {
+        val store = InMemoryLedgerStore()
+        val txRunner = FakeDatabaseTransactionRunner(store)
+        val accountRepo = FakeAccountRepository(store)
+        val cashFlowRepo = FakeCashFlowRepository(store)
+        val txRepo = FakeTransactionRepository(store)
+        val lotRepo = FakeInventoryLotRepository(store)
+        val matchRepo = FakeTradeLotMatchRepository(store)
+        val dividendRepo = FakeDividendRepository(store)
+        val splitRepo = FakeStockSplitRepository(store)
+        val quoteRepo = FakeStockQuoteRepository()
+        val prefsRepo = FakeUserPreferencesRepository()
+        val pledgeRepo = FakePledgeRepository(store)
+        val splitUseCase = ApplyStockSplitUseCase()
+        val costUseCase = CalculateTradeCostUseCase()
+        val allocateDividend = AllocateDividendUseCase(splitUseCase)
+        val metricsUseCase = CalculateAccountMetricsUseCase(
+            accountRepository = accountRepo,
+            cashFlowRepository = cashFlowRepo,
+            transactionRepository = txRepo,
+            inventoryLotRepository = lotRepo,
+            dividendRepository = dividendRepo,
+            stockSplitRepository = splitRepo,
+            userPreferencesRepository = prefsRepo,
+            applyStockSplitUseCase = splitUseCase,
+            calculateTradeCostUseCase = costUseCase,
+            pledgeRepository = pledgeRepo,
+        )
+        val executeTrade = ExecuteTradeUseCase(
+            transactionRunner = txRunner,
+            accountRepository = accountRepo,
+            transactionRepository = txRepo,
+            inventoryLotRepository = lotRepo,
+            tradeLotMatchRepository = matchRepo,
+            stockSplitRepository = splitRepo,
+            userPreferencesRepository = prefsRepo,
+            calculateTradeCostUseCase = costUseCase,
+            applyStockSplitUseCase = splitUseCase,
+            pledgeRepository = pledgeRepo,
+        )
+        val recordCashFlow = RecordCashFlowUseCase(txRunner, cashFlowRepo)
+        val nhiUseCase = CalculateDividendNhiUseCase()
+        val recordDividend = RecordStockDividendUseCase(
+            dividendRepository = dividendRepo,
+            transactionRepository = txRepo,
+            inventoryLotRepository = lotRepo,
+            calculateDividendNhiUseCase = nhiUseCase,
+            transactionRunner = txRunner,
+        )
+        val pledgeStatus = CalculatePledgeStatusUseCase()
+
+        suspend fun createAccount(): Long = accountRepo.upsertAccount(
+            Account(
+                name = "測試帳戶",
+                initialCapital = BigDecimal("1000000"),
+                initialDate = LocalDate.of(2026, 1, 2),
+                feeDiscount = BigDecimal("0.28"),
+            ),
+        )
+
+        fun viewModel(accountId: Long) = AccountDetailViewModel(
+            accountIdForTest = accountId,
+            accountRepository = accountRepo,
+            cashFlowRepository = cashFlowRepo,
+            transactionRepository = txRepo,
+            inventoryLotRepository = lotRepo,
+            tradeLotMatchRepository = matchRepo,
+            dividendRepository = dividendRepo,
+            stockSplitRepository = splitRepo,
+            stockQuoteRepository = quoteRepo,
+            userPreferencesRepository = prefsRepo,
+            pledgeRepository = pledgeRepo,
+            transactionRunner = txRunner,
+            calculateAccountMetricsUseCase = metricsUseCase,
+            calculateTradeCostUseCase = costUseCase,
+            applyStockSplitUseCase = splitUseCase,
+            allocateDividendUseCase = allocateDividend,
+            executeTradeUseCase = executeTrade,
+            recordCashFlowUseCase = recordCashFlow,
+            recordStockDividendUseCase = recordDividend,
+            calculateDividendNhiUseCase = nhiUseCase,
+            calculatePledgeStatusUseCase = pledgeStatus,
+        )
+    }
+
+    @Test
+    fun realizedTab_includesUnsoldSymbolDividends_toMatchAccountMetrics() = runTest {
+        val env = TestEnv()
+        val accountId = env.createAccount()
+        env.prefsRepo.setAdjustCostWithDividendRealized(true)
+        env.prefsRepo.setAdjustCostWithDividendInventory(false)
+
+        // 2317: 買進並賣出產生已實現損益
+        env.executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2317",
+                stockName = "鴻海",
+                tradeType = TradeType.BUY_CASH,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("100"),
+                date = LocalDate.of(2026, 2, 1),
+            ),
+        )
+        env.executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2317",
+                stockName = "鴻海",
+                tradeType = TradeType.SELL_CASH,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("106"),
+                date = LocalDate.of(2026, 3, 1),
+            ),
+        )
+        // 2330: 未賣出但領取現金股利 10,000
+        env.executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.BUY_CASH,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("500"),
+                date = LocalDate.of(2026, 2, 1),
+            ),
+        )
+        env.dividendRepo.upsert(
+            Dividend(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                exDate = LocalDate.of(2026, 4, 1),
+                payDate = LocalDate.of(2026, 4, 20),
+                cashPerShare = BigDecimal("10"),
+                stockPerShare = BigDecimal.ZERO,
+                heldShares = BigDecimal("1000"),
+                nhiFee = BigDecimal.ZERO,
+                remittanceFee = BigDecimal.ZERO,
+                netCash = BigDecimal("10000"),
+            ),
+        )
+
+        val expected = env.metricsUseCase(
+            accountId = accountId,
+            currentPrices = emptyMap(),
+            valuationDate = LocalDate.of(2026, 12, 26),
+        ).realizedPnl
+
+        val vm = env.viewModel(accountId).also(mainDispatcherRule::track)
+        val collector = launch { vm.uiState.collect {} }
+        try {
+            advanceUntilIdle()
+            val state = vm.uiState.first { !it.isLoading }
+            assertEquals(0, expected.compareTo(state.realizedTab.totalRealizedPnl))
+            val divOnly = state.realizedTab.groups.single { it.stockSymbol == "2330" }
+            assertEquals(0, BigDecimal.ZERO.compareTo(divOnly.totalMatchedShares))
+            assertEquals(0, BigDecimal("10000").compareTo(divOnly.totalRealizedPnl))
+        } finally {
+            collector.cancel()
+        }
+    }
+
+    @Test
+    fun realizedTab_shortCover_doesNotSwapBuyAndSellAvgPrices() = runTest {
+        val env = TestEnv()
+        val accountId = env.createAccount()
+        env.executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.SELL_SHORT,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("100"),
+                date = LocalDate.of(2026, 2, 1),
+            ),
+        )
+        env.executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.BUY_SHORT,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("80"),
+                date = LocalDate.of(2026, 2, 10),
+            ),
+        )
+
+        val vm = env.viewModel(accountId).also(mainDispatcherRule::track)
+        val collector = launch { vm.uiState.collect {} }
+        try {
+            advanceUntilIdle()
+            val state = vm.uiState.first { !it.isLoading }
+            val group = state.realizedTab.groups.single { it.stockSymbol == "2330" }
+            assertEquals(0, BigDecimal("80.00").compareTo(group.avgBuyCost))
+            assertTrue("Expected sell avg near 99.66, got ${group.avgSellPrice}", group.avgSellPrice > BigDecimal("99"))
+            assertTrue("Expected profit > 19000, got ${group.totalRealizedPnl}", group.totalRealizedPnl > BigDecimal("19000"))
+        } finally {
+            collector.cancel()
+        }
+    }
+
+    @Test
+    fun inventory_preservesManualSortOrderAfterAddingNewLot() = runTest {
+        val env = TestEnv()
+        val accountId = env.createAccount()
+        env.executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.BUY_CASH,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("500"),
+                date = LocalDate.of(2026, 2, 1),
+            ),
+        )
+        env.executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2317",
+                stockName = "鴻海",
+                tradeType = TradeType.BUY_CASH,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("100"),
+                date = LocalDate.of(2026, 2, 1),
+            ),
+        )
+        // 手動排序：2330 在前 (0)，2317 在後 (1)
+        env.lotRepo.updateSymbolSortOrders(accountId, mapOf("2330" to 0, "2317" to 1))
+        // 加碼 2317（新批次的 customSortOrder 為 0）
+        env.executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2317",
+                stockName = "鴻海",
+                tradeType = TradeType.BUY_CASH,
+                shares = BigDecimal("500"),
+                price = BigDecimal("105"),
+                date = LocalDate.of(2026, 2, 5),
+            ),
+        )
+
+        val vm = env.viewModel(accountId).also(mainDispatcherRule::track)
+        val collector = launch { vm.uiState.collect {} }
+        try {
+            advanceUntilIdle()
+            val state = vm.uiState.first { !it.isLoading }
+            val bySymbol = state.inventoryTab.holdings.associateBy { it.stockSymbol }
+            assertEquals(0, bySymbol.getValue("2330").customSortOrder)
+            assertEquals(1, bySymbol.getValue("2317").customSortOrder)
+        } finally {
+            collector.cancel()
+        }
+    }
+}

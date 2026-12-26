@@ -9,6 +9,7 @@ import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.Instant
 import java.time.LocalDate
 import javax.inject.Inject
 
@@ -77,7 +78,11 @@ class CalculateTodayPnlUseCase @Inject constructor(
         quote: StockQuote,
         marketDate: LocalDate,
     ): SymbolTodayPnl {
-        val staleDate = quote.quoteDate?.takeIf { it.isBefore(marketDate) }
+        // 手動輸入的報價沒有 quoteDate，改以寫入時間（台北時區）判斷是否過期，避免漲跌每天重複計算
+        val effectiveQuoteDate = quote.quoteDate ?: quote.updatedAtEpochMillis
+            .takeIf { it > 0L }
+            ?.let { Instant.ofEpochMilli(it).atZone(RecurringScheduleProcessor.TAIPEI_ZONE).toLocalDate() }
+        val staleDate = effectiveQuoteDate?.takeIf { it.isBefore(marketDate) }
         val lastPrice = if (staleDate == null) {
             quote.lastPrice
         } else {

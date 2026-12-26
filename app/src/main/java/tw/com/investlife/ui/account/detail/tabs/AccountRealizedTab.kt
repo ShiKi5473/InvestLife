@@ -110,17 +110,30 @@ fun AccountRealizedTab(
                 contentType = { _, _ -> "RealizedGroupRow" },
             ) { index, group ->
                 val isExpanded = expandedSymbol == group.stockSymbol
+                val hasMatches = group.totalMatchedShares.signum() > 0
                 RecordRow(
-                    title = "${group.stockSymbol} ${group.stockName}",
-                    supporting = stringResource(
-                        R.string.realized_matched_shares_format,
-                        if (isPrivacyMode) SHORT_PRIVACY_MASK else group.totalMatchedShares.formatShares(),
-                    ),
+                    title = "${group.stockSymbol} ${group.stockName}".trim(),
+                    supporting = if (hasMatches) {
+                        stringResource(
+                            R.string.realized_matched_shares_format,
+                            if (isPrivacyMode) SHORT_PRIVACY_MASK else group.totalMatchedShares.formatShares(),
+                        )
+                    } else {
+                        stringResource(R.string.realized_dividend_only_label)
+                    },
                     index = index,
                     count = state.groups.size,
                     isExpanded = isExpanded,
-                    onClick = { expandedSymbol = if (isExpanded) null else group.stockSymbol },
-                    details = { RealizedGroupDetails(group, isPrivacyMode) },
+                    onClick = {
+                        if (hasMatches) {
+                            expandedSymbol = if (isExpanded) null else group.stockSymbol
+                        }
+                    },
+                    details = if (hasMatches) {
+                        { RealizedGroupDetails(group, isPrivacyMode) }
+                    } else {
+                        null
+                    },
                 ) {
                     PrivacyMaskableText(
                         amount = group.totalRealizedPnl,
@@ -128,7 +141,9 @@ fun AccountRealizedTab(
                         trendColoring = true,
                         isMasked = isPrivacyMode,
                     )
-                    TrendPercentText(value = group.returnRatePercent, isMasked = isPrivacyMode)
+                    if (group.totalMatchedCost.signum() > 0) {
+                        TrendPercentText(value = group.returnRatePercent, isMasked = isPrivacyMode)
+                    }
                 }
             }
         }
@@ -149,10 +164,12 @@ private fun RealizedGroupDetails(group: RealizedStockGroupUiModel, isPrivacyMode
     HorizontalDivider(color = colors.cardBorder)
     MetricGrid(
         isMasked = isPrivacyMode,
+        columns = 2,
         items = listOf(
             GridMetric(stringResource(R.string.realized_avg_buy_cost_label), group.avgBuyCost, scale = 2),
             GridMetric(stringResource(R.string.realized_avg_sell_price_label), group.avgSellPrice, scale = 2),
-            GridMetric(stringResource(R.string.realized_fee_tax_total_label), group.totalFee.add(group.totalTax)),
+            GridMetric(stringResource(R.string.realized_fee_total_label), group.totalFee),
+            GridMetric(stringResource(R.string.realized_tax_total_label), group.totalTax),
         ),
     )
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

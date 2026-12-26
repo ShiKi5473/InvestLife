@@ -669,6 +669,10 @@ private fun MatchedStockDetailCard(
                     when {
                         StockSymbolClassifier.isBondEtfTaxExempt(item.symbol, tradeDate) ->
                             R.string.inventory_tax_badge_bond_etf_exempt
+                        StockSymbolClassifier.isReit(item.symbol) -> R.string.inventory_tax_badge_reit_exempt
+                        StockSymbolClassifier.isEtn(item.symbol) -> R.string.inventory_tax_badge_etn
+                        StockSymbolClassifier.isTdr(item.symbol) -> R.string.inventory_tax_badge_tdr
+                        StockSymbolClassifier.isWarrant(item.symbol) -> R.string.inventory_tax_badge_warrant
                         item.isEtf -> R.string.inventory_tax_badge_etf
                         else -> R.string.inventory_tax_badge_stock
                     },

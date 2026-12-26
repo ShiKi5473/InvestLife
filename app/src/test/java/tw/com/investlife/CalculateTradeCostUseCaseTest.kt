@@ -270,4 +270,35 @@ class CalculateTradeCostUseCaseTest {
         ).netAmount.subtract(buyCost.netAmount)
         assertTrue(prevTickPnl.signum() < 0)
     }
+
+    @Test
+    fun securitiesTax_appliesReitExemptAndEtnTdrWarrantPointOnePercent() {
+        fun sellTax(symbol: String, price: String = "100"): BigDecimal = useCase(
+            shares = BigDecimal("1000"),
+            price = BigDecimal(price),
+            tradeType = TradeType.SELL_CASH,
+            feeDiscount = BigDecimal("0.28"),
+            stockSymbol = symbol,
+            tradeDate = LocalDate.of(2026, 12, 24),
+        ).tax
+
+        // REIT (01xxxT): 不動產證券化條例第 49 條免稅
+        assertEquals(BigDecimal.ZERO, sellTax("01001T"))
+        assertEquals(BigDecimal.ZERO, sellTax("01009T"))
+        // ETN (02xxxx): 0.1%
+        assertEquals(BigDecimal("20"), sellTax("020029", price = "20"))
+        // TDR (91 開頭 4 碼或 6 碼): 0.1%
+        assertEquals(BigDecimal("100"), sellTax("9105"))
+        assertEquals(BigDecimal("100"), sellTax("910322"))
+        // 權證 (上市 03-08 / 上櫃 70-73 六碼): 0.1%
+        assertEquals(BigDecimal("100"), sellTax("030001"))
+        assertEquals(BigDecimal("100"), sellTax("080123"))
+        assertEquals(BigDecimal("100"), sellTax("700001"))
+        assertEquals(BigDecimal("100"), sellTax("739999"))
+        // 一般股票仍為 0.3%
+        assertEquals(BigDecimal("300"), sellTax("2330"))
+        // ETF 與債券 ETF
+        assertEquals(BigDecimal("100"), sellTax("0050"))
+        assertEquals(BigDecimal.ZERO, sellTax("00679B"))
+    }
 }
