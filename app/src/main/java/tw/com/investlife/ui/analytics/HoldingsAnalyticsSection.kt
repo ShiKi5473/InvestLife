@@ -247,7 +247,7 @@ private fun PnlRankingCard(report: HoldingsAnalyticsReport, isPrivacyMode: Boole
                     text = "${item.stockSymbol} ${item.stockName}".trim(),
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textPrimary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )

@@ -140,7 +140,10 @@ object XirrCalculator {
 
             if (nextR.subtract(r, MC).abs() <= STEP_TOLERANCE) {
                 val (checkNpv, _) = evaluateNpvAndDerivative(flows, nextR) ?: return null
-                return if (checkNpv.abs() <= BigDecimal("1e-4")) nextR else null
+                // 極深虧損時 (1+r)^(-t) 會放大現值量級，以相對誤差判斷是否已收斂
+                val scale = maxPresentValueMagnitude(flows, nextR)
+                val tolerance = BigDecimal("1e-4").max(scale.multiply(BigDecimal("1e-6"), MC))
+                return if (checkNpv.abs() <= tolerance) nextR else null
             }
             r = nextR
         }
@@ -240,6 +243,26 @@ object XirrCalculator {
             }
         }
         return npv to derivative
+    }
+
+    private fun maxPresentValueMagnitude(
+        flows: List<NormalizedCashFlow>,
+        rate: BigDecimal,
+    ): BigDecimal {
+        val base = BigDecimal.ONE.add(rate, MC)
+        if (base.signum() <= 0) return BigDecimal.ZERO
+        val lnBase = BigDecimalMath.ln(base)
+        var maxMag = BigDecimal.ZERO
+        for (flow in flows) {
+            val mag = if (flow.yearFraction.signum() == 0) {
+                flow.amount.abs()
+            } else {
+                val discount = discountFactorOrNull(lnBase, flow.yearFraction) ?: return BigDecimal.ZERO
+                flow.amount.multiply(discount, MC).abs()
+            }
+            if (mag > maxMag) maxMag = mag
+        }
+        return maxMag
     }
 
     /** (1 + r)^(−t)；ln(1 + r) 由呼叫端每輪只算一次，超出可計算範圍時為 null。 */

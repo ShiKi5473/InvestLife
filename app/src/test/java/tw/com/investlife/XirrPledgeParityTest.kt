@@ -7,6 +7,7 @@ import org.junit.Test
 import tw.com.investlife.domain.analytics.ConcentrationSnapshot
 import tw.com.investlife.domain.analytics.PortfolioDiagnosticsUseCase
 import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.AccountMetrics
 import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.model.DailySnapshot
@@ -41,7 +42,7 @@ class XirrPledgeParityTest {
             nonCashDrawOn: LocalDate? = null,
             nonCashRepayOn: LocalDate? = null,
             equivalentWithdrawCapitalOn: LocalDate? = null,
-        ): BigDecimal {
+        ): AccountMetrics {
             val store = InMemoryLedgerStore()
             val txRunner = FakeDatabaseTransactionRunner(store)
             val accountRepo = FakeAccountRepository(store)
@@ -150,13 +151,13 @@ class XirrPledgeParityTest {
                 currentPrices = mapOf("0050" to BigDecimal(stockPriceEnd)),
                 valuationDate = valuationDate,
                 computeXirr = true,
-            ).annualizedReturnXirrPercent!!
+            )
         }
 
         // 1. 零報酬情境下，年中加入不入帳撥款 10 萬元（含還本 4 萬元）XIRR 仍與無撥款相同（0.00%，不會被算成 -10% 虧損）
-        val flatNoDraw = runScenario(stockPriceEnd = "160")
-        val flatWithDraw = runScenario(stockPriceEnd = "160", nonCashDrawOn = drawDate)
-        val flatWithDrawAndRepay = runScenario(stockPriceEnd = "160", nonCashDrawOn = drawDate, nonCashRepayOn = repayDate)
+        val flatNoDraw = runScenario(stockPriceEnd = "160").annualizedReturnXirrPercent!!
+        val flatWithDraw = runScenario(stockPriceEnd = "160", nonCashDrawOn = drawDate).annualizedReturnXirrPercent!!
+        val flatWithDrawAndRepay = runScenario(stockPriceEnd = "160", nonCashDrawOn = drawDate, nonCashRepayOn = repayDate).annualizedReturnXirrPercent!!
         assertEquals(0, BigDecimal.ZERO.compareTo(flatNoDraw))
         assertTrue(flatNoDraw.subtract(flatWithDraw).abs() <= BigDecimal("0.01"))
         assertTrue(flatNoDraw.subtract(flatWithDrawAndRepay).abs() <= BigDecimal("0.01"))
@@ -164,12 +165,13 @@ class XirrPledgeParityTest {
         // 2. 有報酬（+10 萬）時：
         //    - 估值日當天的不入帳撥款 10 萬與無撥款完全相同（容差 0.01%）
         //    - 年中（4/1）的不入帳撥款 10 萬與同日提領本金 10 萬的 XIRR 完全一致（外部現金流等價）
-        val gainNoDraw = runScenario(stockPriceEnd = "180")
-        val gainDrawAtValuation = runScenario(stockPriceEnd = "180", nonCashDrawOn = valuationDate)
+        val gainNoDraw = runScenario(stockPriceEnd = "180").annualizedReturnXirrPercent!!
+        val gainDrawAtValuation = runScenario(stockPriceEnd = "180", nonCashDrawOn = valuationDate).annualizedReturnXirrPercent!!
         assertTrue(gainNoDraw.subtract(gainDrawAtValuation).abs() <= BigDecimal("0.01"))
 
-        val gainMidYearDraw = runScenario(stockPriceEnd = "180", nonCashDrawOn = drawDate)
-        val gainMidYearWithdraw = runScenario(stockPriceEnd = "180", equivalentWithdrawCapitalOn = drawDate)
+        val gainMidYearDrawMetrics = runScenario(stockPriceEnd = "180", nonCashDrawOn = drawDate)
+        val gainMidYearDraw = gainMidYearDrawMetrics.annualizedReturnXirrPercent!!
+        val gainMidYearWithdraw = runScenario(stockPriceEnd = "180", equivalentWithdrawCapitalOn = drawDate).annualizedReturnXirrPercent!!
         assertTrue(gainMidYearDraw.subtract(gainMidYearWithdraw).abs() <= BigDecimal("0.01"))
 
         // 3. 驗證 TWR（PortfolioDiagnosticsUseCase.computeDrawdown）仍將不入帳撥款視為流出而維持最大回撤不變
@@ -191,7 +193,7 @@ class XirrPledgeParityTest {
         }
         val facts = PortfolioDiagnosticsUseCase()(
             asOfDate = dates.last(),
-            accountMetrics = listOf(account to gainMidYearDraw),
+            accountMetrics = listOf(account to gainMidYearDrawMetrics),
             concentration = ConcentrationSnapshot(1, "0050", "台灣50", BigDecimal("100"), BigDecimal("100")),
             pledgeSummaries = listOf(pledgeSummary),
             dividends = emptyList(),
