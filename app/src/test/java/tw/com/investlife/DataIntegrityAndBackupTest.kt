@@ -46,11 +46,14 @@ import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
 import tw.com.investlife.worker.StaticBundleSyncWorker
 import java.io.File
+import java.lang.reflect.Method
+import java.lang.reflect.ParameterizedType
 import java.lang.reflect.Proxy
+import java.lang.reflect.WildcardType
 import java.math.BigDecimal
 import java.nio.file.Files
 import java.time.LocalDate
-import java.time.YearMonth
+import kotlin.coroutines.Continuation
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DataIntegrityAndBackupTest {
@@ -68,15 +71,23 @@ class DataIntegrityAndBackupTest {
             arrayOf(T::class.java),
         ) { _, method, args ->
             val handled = handler(method.name, args)
-            when {
-                handled !== NOT_HANDLED -> handled
-                method.returnType == List::class.java -> emptyList<Any>()
-                method.returnType == Int::class.javaPrimitiveType -> 0
-                method.returnType == Long::class.javaPrimitiveType -> 0L
-                method.returnType == Boolean::class.javaPrimitiveType -> false
+            if (handled !== NOT_HANDLED) return@newProxyInstance handled
+            when (method.valueType()) {
+                List::class.java -> emptyList<Any>()
+                Int::class.javaPrimitiveType, Int::class.javaObjectType -> 0
+                Long::class.javaPrimitiveType, Long::class.javaObjectType -> 0L
+                Boolean::class.javaPrimitiveType, Boolean::class.javaObjectType -> false
                 else -> Unit
             }
         } as T
+    }
+
+    /** suspend 函式在 JVM 上一律回傳 Object，真正的型別在最後一個 Continuation 參數裡 */
+    private fun Method.valueType(): Class<*> {
+        val continuation = genericParameterTypes.lastOrNull() as? ParameterizedType
+        if (continuation?.rawType != Continuation::class.java) return returnType
+        val value = (continuation.actualTypeArguments.single() as WildcardType).lowerBounds.single()
+        return ((value as? ParameterizedType)?.rawType ?: value) as Class<*>
     }
 
     private data class BackupEnv(
