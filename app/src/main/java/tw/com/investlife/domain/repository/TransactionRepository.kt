@@ -14,5 +14,6 @@ interface TransactionRepository {
     suspend fun getEarliestDate(): LocalDate?
     suspend fun getSymbolsTradedAfter(afterDate: LocalDate): List<String>
     suspend fun insert(transaction: Transaction): Long
+    suspend fun updateAll(transactions: List<Transaction>)
     suspend fun deleteById(id: Long)
 }

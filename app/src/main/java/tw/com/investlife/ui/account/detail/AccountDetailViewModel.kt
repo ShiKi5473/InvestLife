@@ -84,6 +84,9 @@ import tw.com.investlife.domain.usecase.CashFlowInputMode
 import tw.com.investlife.domain.usecase.CashFlowPreview
 import tw.com.investlife.domain.usecase.DividendCalculationResult
 import tw.com.investlife.domain.usecase.DeleteTradeUseCase
+import tw.com.investlife.domain.usecase.EditTradeRequest
+import tw.com.investlife.domain.usecase.InsufficientInventoryException
+import tw.com.investlife.domain.usecase.ReplayPositionTradesUseCase
 import tw.com.investlife.domain.usecase.EnsureStockQuoteCachedUseCase
 import tw.com.investlife.domain.usecase.ExecuteTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
@@ -289,9 +292,25 @@ class AccountDetailViewModel private constructor(
         applyStockSplitUseCase = applyStockSplitUseCase,
         snapshotInvalidator = snapshotInvalidator,
     )
+    private val replayPositionTradesUseCase = ReplayPositionTradesUseCase(
+        transactionRunner = transactionRunner,
+        accountRepository = accountRepository,
+        transactionRepository = transactionRepository,
+        inventoryLotRepository = inventoryLotRepository,
+        tradeLotMatchRepository = tradeLotMatchRepository,
+        stockSplitRepository = stockSplitRepository,
+        userPreferencesRepository = userPreferencesRepository,
+        calculateTradeCostUseCase = calculateTradeCostUseCase,
+        applyStockSplitUseCase = applyStockSplitUseCase,
+        pledgeRepository = pledgeRepository,
+        snapshotInvalidator = snapshotInvalidator,
+    )
     private val errorState = MutableStateFlow<String?>(null)
     private val _tradeDetail = MutableStateFlow<TradeDetailUiModel?>(null)
     val tradeDetail: StateFlow<TradeDetailUiModel?> = _tradeDetail.asStateFlow()
+    private val _pendingTradeReplay = MutableStateFlow<PendingTradeReplayUiModel?>(null)
+    val pendingTradeReplay: StateFlow<PendingTradeReplayUiModel?> = _pendingTradeReplay.asStateFlow()
+    private var pendingReplayCommitAction: (suspend () -> Unit)? = null
     private val isUserRefreshingState = MutableStateFlow(false)
     private val _statementImportState = MutableStateFlow(
         StatementImportUiState(
@@ -1280,6 +1299,27 @@ class AccountDetailViewModel private constructor(
         )
     }
 
+    fun confirmPendingTradeReplay() {
+        val current = _pendingTradeReplay.value ?: return
+        val action = pendingReplayCommitAction ?: return
+        if (current.isSubmitting) return
+        _pendingTradeReplay.value = current.copy(isSubmitting = true)
+        launchCatching("重算並儲存交易失敗") {
+            try {
+                action()
+                _pendingTradeReplay.value = null
+                pendingReplayCommitAction = null
+            } finally {
+                _pendingTradeReplay.value = _pendingTradeReplay.value?.copy(isSubmitting = false)
+            }
+        }
+    }
+
+    fun dismissPendingTradeReplay() {
+        _pendingTradeReplay.value = null
+        pendingReplayCommitAction = null
+    }
+
     fun executeTrade(
         stockSymbol: String,
         stockName: String,
@@ -1292,21 +1332,44 @@ class AccountDetailViewModel private constructor(
         onSuccess: () -> Unit = {},
         onComplete: () -> Unit = {},
     ) {
+        val request = ExecuteTradeRequest(
+            accountId = accountId,
+            stockSymbol = stockSymbol.trim().uppercase(),
+            stockName = stockName.trim().ifBlank { stockSymbol.trim().uppercase() },
+            tradeType = tradeType,
+            shares = shares,
+            price = price,
+            date = date,
+            note = note.trim(),
+            selectedLotAllocations = selectedLotAllocations,
+        )
         launchCatching("交易執行失敗") {
             try {
-                executeTradeUseCase(
-                    ExecuteTradeRequest(
-                        accountId = accountId,
-                        stockSymbol = stockSymbol.trim().uppercase(),
-                        stockName = stockName.trim().ifBlank { stockSymbol.trim().uppercase() },
-                        tradeType = tradeType,
-                        shares = shares,
-                        price = price,
-                        date = date,
-                        note = note.trim(),
-                        selectedLotAllocations = selectedLotAllocations,
-                    ),
-                )
+                if (replayPositionTradesUseCase.needsReplayForNewTrade(request)) {
+                    val preview = replayPositionTradesUseCase.previewBackdatedTrade(request)
+                    if (preview.affectedClosings.isEmpty() && preview.baselineDiscrepancies.isEmpty()) {
+                        replayPositionTradesUseCase.commitBackdatedTrade(request)
+                        ensureStockQuoteCachedUseCase(
+                            stockSymbol = stockSymbol,
+                            stockName = stockName,
+                            price = price,
+                        )
+                        onSuccess()
+                    } else {
+                        pendingReplayCommitAction = {
+                            replayPositionTradesUseCase.commitBackdatedTrade(request)
+                            ensureStockQuoteCachedUseCase(
+                                stockSymbol = stockSymbol,
+                                stockName = stockName,
+                                price = price,
+                            )
+                            onSuccess()
+                        }
+                        _pendingTradeReplay.value = PendingTradeReplayUiModel(preview = preview)
+                    }
+                    return@launchCatching
+                }
+                executeTradeUseCase(request)
                 // 若尚無該股報價快取，寫入成交價作為預設即時價基準，並保留上市／上櫃市場別
                 ensureStockQuoteCachedUseCase(
                     stockSymbol = stockSymbol,

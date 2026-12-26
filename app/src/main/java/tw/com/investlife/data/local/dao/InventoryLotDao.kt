@@ -44,6 +44,9 @@ interface InventoryLotDao {
     @Query("UPDATE inventory_lots SET customSortOrder = :sortOrder WHERE accountId = :accountId AND stockSymbol = :stockSymbol")
     suspend fun updateSortOrderForSymbol(accountId: Long, stockSymbol: String, sortOrder: Int)
 
+    @Query("DELETE FROM inventory_lots WHERE buyTxId = :buyTxId")
+    suspend fun deleteByBuyTxId(buyTxId: Long)
+
     @Query("DELETE FROM inventory_lots")
     suspend fun deleteAll()
 }

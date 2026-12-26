@@ -24,6 +24,9 @@ interface TradeLotMatchDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(matches: List<TradeLotMatchEntity>)
 
+    @Query("DELETE FROM trade_lot_matches WHERE accountId = :accountId AND UPPER(TRIM(stockSymbol)) = :normalizedSymbol")
+    suspend fun deleteByAccountAndSymbol(accountId: Long, normalizedSymbol: String)
+
     @Query("DELETE FROM trade_lot_matches")
     suspend fun deleteAll()
 }

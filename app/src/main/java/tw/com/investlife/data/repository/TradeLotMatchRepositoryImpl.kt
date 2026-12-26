@@ -28,4 +28,8 @@ class TradeLotMatchRepositoryImpl @Inject constructor(
             dao.insertAll(matches.map { it.toEntity() })
         }
     }
+
+    override suspend fun deleteByAccountAndSymbol(accountId: Long, stockSymbol: String) {
+        dao.deleteByAccountAndSymbol(accountId, stockSymbol.trim().uppercase())
+    }
 }

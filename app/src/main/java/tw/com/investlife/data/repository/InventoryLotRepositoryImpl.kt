@@ -37,6 +37,12 @@ class InventoryLotRepositoryImpl @Inject constructor(
     override suspend fun getAllLots(): List<InventoryLot> =
         dao.getAll().map { it.toDomain() }
 
+    override suspend fun getAllLotsForSymbol(
+        accountId: Long,
+        stockSymbol: String,
+    ): List<InventoryLot> = dao.getByAccountAndSymbol(accountId, stockSymbol)
+        .map { it.toDomain() }
+
     override suspend fun getOpenLotsByAccount(
         accountId: Long,
         upToDate: LocalDate,
@@ -68,6 +74,10 @@ class InventoryLotRepositoryImpl @Inject constructor(
         if (lots.isNotEmpty()) {
             dao.updateAll(lots.map { it.toEntity() })
         }
+    }
+
+    override suspend fun deleteByBuyTxId(buyTxId: Long) {
+        dao.deleteByBuyTxId(buyTxId)
     }
 
     override suspend fun updateSymbolSortOrders(

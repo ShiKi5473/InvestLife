@@ -202,6 +202,13 @@ data class TradeDetailUiModel(
     val deleteBlocker: String?,
 )
 
+/** 補登較早交易或修改交易等待使用者確認重算影響 */
+@Immutable
+data class PendingTradeReplayUiModel(
+    val preview: tw.com.investlife.domain.usecase.TradeReplayPreview,
+    val isSubmitting: Boolean = false,
+)
+
 @Immutable
 data class SellableHoldingOption(
     val stockSymbol: String,

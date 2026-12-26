@@ -961,6 +961,12 @@ private class FakeTransactionDao : TransactionDao {
     override suspend fun getSymbolsTradedAfter(afterDate: LocalDate): List<String> = emptyList()
     override suspend fun insert(transaction: TransactionEntity): Long { items.add(transaction); return transaction.id }
     override suspend fun insertAll(transactions: List<TransactionEntity>) { items.addAll(transactions) }
+    override suspend fun updateAll(transactions: List<TransactionEntity>) {
+        transactions.forEach { tx ->
+            val idx = items.indexOfFirst { it.id == tx.id }
+            if (idx >= 0) items[idx] = tx else items.add(tx)
+        }
+    }
     override suspend fun deleteById(id: Long) { items.removeAll { it.id == id } }
     override suspend fun deleteAll() { items.clear() }
 }
@@ -978,6 +984,7 @@ private class FakeInventoryLotDao : InventoryLotDao {
     override suspend fun insertAll(lots: List<InventoryLotEntity>) { items.addAll(lots) }
     override suspend fun updateAll(lots: List<InventoryLotEntity>) {}
     override suspend fun updateSortOrderForSymbol(accountId: Long, stockSymbol: String, sortOrder: Int) {}
+    override suspend fun deleteByBuyTxId(buyTxId: Long) { items.removeAll { it.buyTxId == buyTxId } }
     override suspend fun deleteAll() { items.clear() }
 }
 
@@ -988,6 +995,9 @@ private class FakeTradeLotMatchDao : TradeLotMatchDao {
     override fun observeByAccount(accountId: Long): Flow<List<TradeLotMatchEntity>> = MutableStateFlow(emptyList())
     override suspend fun getByAccount(accountId: Long): List<TradeLotMatchEntity> = items.filter { it.accountId == accountId }
     override suspend fun insertAll(matches: List<TradeLotMatchEntity>) { items.addAll(matches) }
+    override suspend fun deleteByAccountAndSymbol(accountId: Long, normalizedSymbol: String) {
+        items.removeAll { it.accountId == accountId && it.stockSymbol.trim().uppercase() == normalizedSymbol }
+    }
     override suspend fun deleteAll() { items.clear() }
 }
 

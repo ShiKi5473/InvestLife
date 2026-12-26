@@ -276,6 +276,14 @@ class FakeTransactionRepository(private val store: InMemoryLedgerStore) : Transa
         return id
     }
 
+    override suspend fun updateAll(transactions: List<Transaction>) {
+        transactions.forEach { tx ->
+            require(tx.id in store.transactions) { "Transaction ${tx.id} does not exist" }
+            store.transactions[tx.id] = tx
+        }
+        flow.value = store.transactions.values.toList()
+    }
+
     /** 與資料庫的外鍵相同：開倉批次與平倉配對會一起刪除 */
     override suspend fun deleteById(id: Long) {
         store.transactions.remove(id)
@@ -297,6 +305,13 @@ class FakeInventoryLotRepository(private val store: InMemoryLedgerStore) : Inven
         }
 
     override suspend fun getAllLots(): List<InventoryLot> = store.lots.values
+        .sortedWith(compareBy<InventoryLot> { it.buyDate }.thenBy { it.customSortOrder }.thenBy { it.id })
+
+    override suspend fun getAllLotsForSymbol(
+        accountId: Long,
+        stockSymbol: String,
+    ): List<InventoryLot> = store.lots.values
+        .filter { it.accountId == accountId && it.stockSymbol == stockSymbol }
         .sortedWith(compareBy<InventoryLot> { it.buyDate }.thenBy { it.customSortOrder }.thenBy { it.id })
 
     override suspend fun getOpenLotsByAccount(
@@ -339,6 +354,11 @@ class FakeInventoryLotRepository(private val store: InMemoryLedgerStore) : Inven
         flow.value = store.lots.values.toList()
     }
 
+    override suspend fun deleteByBuyTxId(buyTxId: Long) {
+        store.lots.values.removeAll { it.buyTxId == buyTxId }
+        flow.value = store.lots.values.toList()
+    }
+
     override suspend fun updateSymbolSortOrders(
         accountId: Long,
         symbolOrders: Map<String, Int>,
@@ -367,6 +387,14 @@ class FakeTradeLotMatchRepository(private val store: InMemoryLedgerStore) : Trad
         matches.forEach { match ->
             val id = if (match.id == 0L) store.nextMatchId++ else match.id
             store.matches[id] = match.copy(id = id)
+        }
+        flow.value = store.matches.values.toList()
+    }
+
+    override suspend fun deleteByAccountAndSymbol(accountId: Long, stockSymbol: String) {
+        val norm = stockSymbol.trim().uppercase()
+        store.matches.values.removeAll {
+            it.accountId == accountId && it.stockSymbol.trim().uppercase() == norm
         }
         flow.value = store.matches.values.toList()
     }

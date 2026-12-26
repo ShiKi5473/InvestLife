@@ -178,8 +178,30 @@ fun AddSellTradeBottomSheet(
     } else {
         BigDecimal.ZERO
     }
-    val rawAvailableShares = remember(effectiveLots) {
-        effectiveLots.fold(BigDecimal.ZERO) { acc, lot -> acc.add(lot.adjustedRemainingShares) }
+    val rawAvailableShares = remember(effectiveLots, holding, date, selectedType) {
+        val fromLots = effectiveLots.fold(BigDecimal.ZERO) { acc, lot -> acc.add(lot.adjustedRemainingShares) }
+        val hasLaterClosings = holding != null && holding.transactions.any { it.isClosing && it.date.isAfter(date) }
+        if (!hasLaterClosings || holding == null) {
+            fromLots
+        } else {
+            // 補登日期早於後續平倉時，改以該日以前的交易推算當時可賣股數（實際寫入前仍會整段重算驗證）
+            val origins = selectedType.closableOriginTypes()
+            val closeTypes = TradeType.entries.filter { it.closableOriginTypes().any { o -> o in origins } }.toSet()
+            holding.transactions
+                .filter { !it.date.isAfter(date) }
+                .fold(BigDecimal.ZERO) { acc, tx ->
+                    when {
+                        tx.tradeType in origins -> acc.add(tx.shares)
+                        tx.isClosing && tx.tradeType in closeTypes -> acc.subtract(tx.shares)
+                        else -> acc
+                    }
+                }
+                .max(fromLots)
+                .max(BigDecimal.ZERO)
+        }
+    }
+    val isBackdatedClose = remember(holding, date) {
+        holding != null && holding.transactions.any { it.isClosing && it.date.isAfter(date) }
     }
     val effectiveAvailableShares = remember(rawAvailableShares, pledgedShares) {
         rawAvailableShares.subtract(pledgedShares).max(BigDecimal.ZERO)
@@ -409,6 +431,14 @@ fun AddSellTradeBottomSheet(
                     isError = priceError != null,
                     supportingText = priceError?.let { err -> { Text(err) } },
                     modifier = Modifier.weight(1f),
+                )
+            }
+
+            if (isBackdatedClose) {
+                Text(
+                    text = stringResource(R.string.trade_backdated_hint),
+                    style = InvestLifeTheme.financialTypography.secondaryLabel,
+                    color = colors.warning,
                 )
             }
 

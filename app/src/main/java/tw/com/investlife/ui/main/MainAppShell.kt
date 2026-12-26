@@ -196,6 +196,7 @@ fun MainAppShell(
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val statementImportState by viewModel.statementImportState.collectAsStateWithLifecycle()
             val tradeDetail by viewModel.tradeDetail.collectAsStateWithLifecycle()
+            val pendingTradeReplay by viewModel.pendingTradeReplay.collectAsStateWithLifecycle()
 
             AccountDetailScreen(
                 uiState = uiState,
@@ -213,6 +214,9 @@ fun MainAppShell(
                 onRecordCashFlow = viewModel::recordCashFlow,
                 onDeleteCashFlow = viewModel::deleteCashFlow,
                 tradeDetail = tradeDetail,
+                pendingTradeReplay = pendingTradeReplay,
+                onConfirmTradeReplay = viewModel::confirmPendingTradeReplay,
+                onDismissTradeReplay = viewModel::dismissPendingTradeReplay,
                 onOpenTradeDetail = viewModel::openTradeDetail,
                 onCloseTradeDetail = viewModel::closeTradeDetail,
                 onDeleteTrade = viewModel::deleteTrade,

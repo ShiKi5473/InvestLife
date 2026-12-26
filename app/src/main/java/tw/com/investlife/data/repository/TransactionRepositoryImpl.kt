@@ -41,6 +41,12 @@ class TransactionRepositoryImpl @Inject constructor(
     override suspend fun insert(transaction: Transaction): Long =
         dao.insert(transaction.toEntity())
 
+    override suspend fun updateAll(transactions: List<Transaction>) {
+        if (transactions.isNotEmpty()) {
+            dao.updateAll(transactions.map { it.toEntity() })
+        }
+    }
+
     override suspend fun deleteById(id: Long) =
         dao.deleteById(id)
 }

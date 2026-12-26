@@ -106,6 +106,7 @@ import tw.com.investlife.ui.account.detail.tabs.AddSellTradeBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.DividendEditorBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.PledgeLoanEditorBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.TradeDetailDialog
+import tw.com.investlife.ui.account.detail.tabs.TradeReplayConfirmDialog
 import tw.com.investlife.ui.account.detail.tabs.UpdateQuotePriceBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.toBadgeTone
 import tw.com.investlife.ui.components.ActionErrorDialog
@@ -139,6 +140,9 @@ fun AccountDetailScreen(
     onRecordCashFlow: (CashFlowInputMode, BigDecimal, LocalDate, String, onSuccess: () -> Unit) -> Unit,
     onDeleteCashFlow: (Long) -> Unit,
     tradeDetail: TradeDetailUiModel?,
+    pendingTradeReplay: PendingTradeReplayUiModel? = null,
+    onConfirmTradeReplay: () -> Unit = {},
+    onDismissTradeReplay: () -> Unit = {},
     onOpenTradeDetail: (transactionId: Long) -> Unit,
     onCloseTradeDetail: () -> Unit,
     onDeleteTrade: (transactionId: Long) -> Unit,
@@ -246,6 +250,15 @@ fun AccountDetailScreen(
             snackbarHostState.showSnackbar(msg)
             pendingImportedCount = null
         }
+    }
+    pendingTradeReplay?.let { pending ->
+        TradeReplayConfirmDialog(
+            preview = pending.preview,
+            isPrivacyMode = uiState.isPrivacyMode,
+            isSubmitting = pending.isSubmitting,
+            onConfirm = onConfirmTradeReplay,
+            onDismiss = onDismissTradeReplay,
+        )
     }
     tradeDetail?.let { detail ->
         TradeDetailDialog(

@@ -8,4 +8,5 @@ interface TradeLotMatchRepository {
     fun observeByAccount(accountId: Long): Flow<List<TradeLotMatch>>
     suspend fun getByAccount(accountId: Long): List<TradeLotMatch>
     suspend fun insertAll(matches: List<TradeLotMatch>)
+    suspend fun deleteByAccountAndSymbol(accountId: Long, stockSymbol: String)
 }
