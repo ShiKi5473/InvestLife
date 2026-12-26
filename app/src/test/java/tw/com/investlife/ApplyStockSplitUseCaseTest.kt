@@ -330,6 +330,15 @@ class ApplyStockSplitUseCaseTest {
                 referencePrice = splitDate.minusDays(1) to BigDecimal("10.5"),
             ),
         )
+        // 已有分割後的交易時以成交價為準，較早的報價不可改變結果
+        assertEquals(
+            mapOf(1L to splitDate),
+            ApplyStockSplitUseCase.findUnitDates(
+                splitsForSymbol = listOf(split24),
+                transactions = listOf(preBuy, trade(2L, splitDate.plusDays(10), "10.5")),
+                referencePrice = splitDate.plusDays(9) to BigDecimal("0.5"),
+            ),
+        )
         // 同日多筆分割後交易的順序不影響結果（一律以 id 排序）
         val afterLowId = trade(2L, splitDate.plusDays(3), "10.5")
         val afterHighId = trade(3L, splitDate.plusDays(3), "260")
