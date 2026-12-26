@@ -29,6 +29,21 @@ data class Transaction(
     val interest: BigDecimal = BigDecimal.ZERO,
     val leverageAmount: BigDecimal = BigDecimal.ZERO,
 ) {
+    /** 當沖類型可能是開倉或平倉，以是否有已實現損益區分 */
+    val isClosing: Boolean
+        get() = realizedPnl != null ||
+            tradeType == TradeType.SELL_CASH ||
+            tradeType == TradeType.SELL_MARGIN ||
+            tradeType == TradeType.BUY_SHORT
+
+    /** 這筆交易建立或沖銷的部位 */
+    val positionKey: PositionKey
+        get() = PositionKey(
+            accountId = accountId,
+            stockSymbol = stockSymbol.trim().uppercase(),
+            kind = (if (isClosing) tradeType.closableOriginTypes().firstOrNull() ?: tradeType else tradeType).positionKind,
+        )
+
     val signedCashFlow: BigDecimal
         get() = when (tradeType) {
             TradeType.STOCK_DIVIDEND -> BigDecimal.ZERO

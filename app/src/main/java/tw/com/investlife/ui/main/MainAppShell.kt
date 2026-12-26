@@ -178,6 +178,7 @@ fun MainAppShell(
                 onRecordCashFlow = viewModel::recordCashFlow,
                 onDeleteCashFlow = viewModel::deleteCashFlow,
                 onPreviewTradeCost = viewModel::previewTradeCost,
+                onPreviewCloseTrade = viewModel::previewCloseTrade,
                 onExecuteTrade = viewModel::executeTrade,
                 onUpdateQuotePrice = viewModel::updateStockQuotePrice,
                 onCalculateDividendPreview = viewModel::calculateDividendPreview,

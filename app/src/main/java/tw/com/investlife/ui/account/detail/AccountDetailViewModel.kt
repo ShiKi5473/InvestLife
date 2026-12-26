@@ -27,6 +27,7 @@ import tw.com.investlife.data.remote.TwseClosingSyncService
 import tw.com.investlife.domain.input.ParseResult
 import tw.com.investlife.domain.input.StockLookupEntry
 import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.AdjustedHoldingSummary
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CashFlowType
@@ -568,11 +569,13 @@ class AccountDetailViewModel private constructor(
             dividends = paidDividends,
             longOpenLots = openLongLots,
             allSplits = market.splits,
+            transactions = ledger.transactions,
         )
 
         val adjustedSummaries = applyStockSplitUseCase.adjustHoldings(
             lots = openLongLots,
             allSplits = market.splits,
+            transactions = ledger.transactions,
             asOfDate = today,
             receivedDividendsBySymbol = divAllocation.inventoryPortionBySymbol,
             adjustCostWithDividendInventory = prefs.adjustCostWithDividendInventory,
@@ -580,6 +583,7 @@ class AccountDetailViewModel private constructor(
         val adjustedShortSummaries = applyStockSplitUseCase.adjustHoldings(
             lots = openShortLots,
             allSplits = market.splits,
+            transactions = ledger.transactions,
             asOfDate = today,
             adjustCostWithDividendInventory = false,
         )
@@ -623,7 +627,6 @@ class AccountDetailViewModel private constructor(
             }
             val todayPnl = todayPnlBySymbol[CalculateTodayPnlUseCase.normalize(summary.stockSymbol)]?.heldLong
                 ?: BigDecimal.ZERO
-            val minSortOrder = summary.lots.minOfOrNull { it.lot.customSortOrder } ?: 0
 
             InventoryHoldingUiModel(
                 stockSymbol = summary.stockSymbol,
@@ -639,7 +642,7 @@ class AccountDetailViewModel private constructor(
                 todayPnl = todayPnl,
                 unrealizedPnl = unrealizedPnl,
                 returnRatePercent = returnRate,
-                customSortOrder = minSortOrder,
+                customSortOrder = summary.manualSortOrder(),
                 lots = summary.lots,
                 isShortPosition = false,
                 pledgedShares = pledgedSharesBySymbol[summary.stockSymbol.trim().uppercase()] ?: BigDecimal.ZERO,
@@ -679,7 +682,6 @@ class AccountDetailViewModel private constructor(
             }
             val todayPnl = todayPnlBySymbol[CalculateTodayPnlUseCase.normalize(summary.stockSymbol)]?.heldShort
                 ?: BigDecimal.ZERO
-            val minSortOrder = summary.lots.minOfOrNull { it.lot.customSortOrder } ?: 0
 
             InventoryHoldingUiModel(
                 stockSymbol = summary.stockSymbol,
@@ -695,7 +697,7 @@ class AccountDetailViewModel private constructor(
                 todayPnl = todayPnl,
                 unrealizedPnl = unrealizedPnl,
                 returnRatePercent = returnRate,
-                customSortOrder = minSortOrder,
+                customSortOrder = summary.manualSortOrder(),
                 lots = summary.lots,
                 isShortPosition = true,
             )
@@ -793,6 +795,7 @@ class AccountDetailViewModel private constructor(
             dividends = filteredPaidDividends,
             longOpenLots = openLongLots,
             allSplits = market.splits,
+            transactions = ledger.transactions,
         )
         val filteredDivTotalBySymbol = filteredPaidDividends
             .groupBy { it.stockSymbol }
@@ -874,10 +877,7 @@ class AccountDetailViewModel private constructor(
             BigDecimal.ZERO
         }
 
-        val latestTradeDateBySymbol = ledger.transactions
-            .groupBy { it.stockSymbol }
-            .mapValues { (_, txs) -> txs.maxOf { it.date } }
-
+        val transactionsBySymbol = ledger.transactions.groupBy { it.stockSymbol }
         val openLotsBySymbol = ledger.openLots.groupBy { it.stockSymbol }
         val splitsBySymbol = market.splits.groupBy { it.stockSymbol }
         val lotOriginTypeById = ledger.openLots.associate { lot ->
@@ -894,9 +894,10 @@ class AccountDetailViewModel private constructor(
                     stockName = first.stockName,
                     totalAvailableShares = symbolHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.shares) },
                     latestPrice = first.currentPrice,
-                    latestTradeDate = latestTradeDateBySymbol[first.stockSymbol] ?: today,
+                    latestTradeDate = transactionsBySymbol[first.stockSymbol]?.maxOf { it.date } ?: today,
                     lots = symbolHoldings.flatMap { it.lots },
                     rawLots = openLotsBySymbol[first.stockSymbol].orEmpty(),
+                    transactions = transactionsBySymbol[first.stockSymbol].orEmpty(),
                     splits = splitsBySymbol[first.stockSymbol].orEmpty(),
                     lotOriginTypeById = openLotsBySymbol[first.stockSymbol]
                         .orEmpty()
@@ -1034,6 +1035,7 @@ class AccountDetailViewModel private constructor(
         val spotCashSummaries = applyStockSplitUseCase.adjustHoldings(
             lots = spotCashLots,
             allSplits = market.splits,
+            transactions = ledger.transactions,
             asOfDate = today,
             adjustCostWithDividendInventory = false,
         )
@@ -1170,7 +1172,6 @@ class AccountDetailViewModel private constructor(
         shares: BigDecimal,
         price: BigDecimal,
         tradeDate: LocalDate = LocalDate.now(),
-        dayTradeEligibleShares: BigDecimal? = null,
     ): TradeCostBreakdown? {
         val account = uiState.value.account ?: return null
         if (shares <= BigDecimal.ZERO || price <= BigDecimal.ZERO) return null
@@ -1182,7 +1183,35 @@ class AccountDetailViewModel private constructor(
             price = price,
             feeRoundingMode = uiState.value.feeRoundingMode,
             tradeDate = tradeDate,
-            dayTradeEligibleShares = dayTradeEligibleShares,
+        )
+    }
+
+    /** 以實際下單的規則試算平倉結果；可沖銷的股數不足時回傳 null */
+    fun previewCloseTrade(
+        holding: SellableHoldingOption,
+        tradeType: TradeType,
+        shares: BigDecimal,
+        price: BigDecimal,
+        date: LocalDate,
+        selectedLotAllocations: List<LotAllocation>?,
+    ): Transaction? {
+        val account = uiState.value.account ?: return null
+        return executeTradeUseCase.previewClose(
+            account = account,
+            request = ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = holding.stockSymbol,
+                stockName = holding.stockName,
+                tradeType = tradeType,
+                shares = shares,
+                price = price,
+                date = date,
+                selectedLotAllocations = selectedLotAllocations,
+            ),
+            openLots = holding.rawLots,
+            transactions = holding.transactions,
+            splits = holding.splits,
+            feeRoundingMode = uiState.value.feeRoundingMode,
         )
     }
 
@@ -1584,15 +1613,17 @@ class AccountDetailViewModel private constructor(
         val lots = inventoryLotRepository.getOpenLotsForSymbol(accountId, normSymbol)
         val txsById = transactionRepository.getByIds(lots.map { it.buyTxId }.distinct()).associateBy { it.id }
         val splits = stockSplitRepository.getSplitsForSymbolUpTo(normSymbol, asOfDate)
-        val adjustedInventoryShares = lots
-            .filter { lot ->
+        val adjustedInventoryShares = applyStockSplitUseCase.adjustLots(
+            lots = lots.filter { lot ->
                 !lot.buyDate.isAfter(asOfDate) &&
                     lot.remainingShares > BigDecimal.ZERO &&
                     txsById[lot.buyTxId]?.tradeType in TradeType.SPOT_CASH_ORIGIN_TYPES
-            }
-            .fold(BigDecimal.ZERO) { acc, lot ->
-                acc.add(applyStockSplitUseCase.adjustLot(lot, splits, asOfDate).adjustedRemainingShares)
-            }
+            },
+            splitsForSymbol = splits,
+            transactions = transactionRepository.getByAccountUpTo(accountId, asOfDate)
+                .filter { it.stockSymbol == normSymbol },
+            asOfDate = asOfDate,
+        ).sumOf { it.adjustedRemainingShares }
         val activePledged = pledgeRepository.getActiveAccountCollateralsForSymbol(accountId, normSymbol)
             .filter { !it.pledgedDate.isAfter(asOfDate) && (it.releasedDate == null || it.releasedDate.isAfter(asOfDate)) }
             .fold(BigDecimal.ZERO) { acc, col ->
@@ -1754,6 +1785,9 @@ class AccountDetailViewModel private constructor(
             block()
         }
     }
+
+    /** 加碼或配股的批次可能還是預設的 0，最大值才是使用者拖曳後的位置 */
+    private fun AdjustedHoldingSummary.manualSortOrder(): Int = lots.maxOfOrNull { it.lot.customSortOrder } ?: 0
 
     private fun List<InventoryHoldingUiModel>.sortHoldings(
         field: HoldingSortField,

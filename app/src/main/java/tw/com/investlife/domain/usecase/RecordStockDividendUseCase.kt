@@ -95,6 +95,10 @@ class RecordStockDividendUseCase @Inject constructor(
                     remainingShares = wholeStockShares,
                     unitCost = BigDecimal.ZERO,
                     buyDate = dividend.payDate,
+                    // 沿用使用者拖曳排序的位置
+                    customSortOrder = inventoryLotRepository
+                        .getOpenLotsForSymbol(dividend.accountId, normalizedSymbol)
+                        .maxOfOrNull { it.customSortOrder } ?: 0,
                 ),
             )
             dividendRepository.upsert(

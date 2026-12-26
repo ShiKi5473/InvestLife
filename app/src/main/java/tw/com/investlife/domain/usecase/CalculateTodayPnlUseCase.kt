@@ -111,8 +111,8 @@ class CalculateTodayPnlUseCase @Inject constructor(
             }
 
         val (longLots, shortLots) = ApplyStockSplitUseCase.partitionLongShort(lots, txById)
-        val adjustedLong = longLots.map { applyStockSplitUseCase.adjustLot(it, splits, marketDate) }
-        val adjustedShort = shortLots.map { applyStockSplitUseCase.adjustLot(it, splits, marketDate) }
+        val adjustedLong = applyStockSplitUseCase.adjustLots(longLots, splits, transactions, marketDate)
+        val adjustedShort = applyStockSplitUseCase.adjustLots(shortLots, splits, transactions, marketDate)
         val heldLong = heldPnl(adjustedLong)
         val heldShort = heldPnl(adjustedShort).negate()
 
@@ -132,7 +132,7 @@ class CalculateTodayPnlUseCase @Inject constructor(
             val signedShares = tx.signed(tx.shares)
             total = total.subtract(signedShares.multiply(tx.price.subtract(previousClose)))
             openingShares = openingShares.subtract(signedShares)
-            if (!tx.isClosing()) {
+            if (!tx.isClosing) {
                 openedAmount = openedAmount.add(tx.shares.multiply(tx.price))
             }
         }
@@ -152,11 +152,6 @@ class CalculateTodayPnlUseCase @Inject constructor(
             quotes.mapNotNull { it.quoteDate }.maxOrNull() ?: asOfDate
 
         fun normalize(symbol: String): String = symbol.trim().uppercase()
-
-        private val CLOSING_TYPES = setOf(TradeType.SELL_CASH, TradeType.SELL_MARGIN, TradeType.BUY_SHORT)
-
-        /** 當沖類型可能是開倉或平倉，以是否有已實現損益區分 */
-        private fun Transaction.isClosing(): Boolean = realizedPnl != null || tradeType in CLOSING_TYPES
 
         private fun Transaction.signed(value: BigDecimal): BigDecimal =
             if (tradeType.isBuySide) value else value.negate()

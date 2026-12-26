@@ -171,56 +171,53 @@ object LiabilityMath {
     }
 
     /**
-     * 將 [TradeLotMatch.matchedShares]（平倉日分割後單位）換算回所屬批次買進日（分割前）單位。
+     * 計算單筆融券批次尚未攤入損益的借券費，HALF_UP 取到整數。
      */
-    fun matchSharesToPreSplit(
-        lot: InventoryLot,
-        match: TradeLotMatch,
-        splitsForSymbol: List<StockSplit>,
+    fun shortBorrowFeeLeft(
+        openTx: Transaction,
+        remainingShares: BigDecimal,
+        originalShares: BigDecimal,
     ): BigDecimal {
-        if (match.matchedShares.signum() <= 0) return BigDecimal.ZERO
-        val hasApplicableSplit = splitsForSymbol.any { split ->
-            split.effectiveDate.isAfter(lot.buyDate) &&
-                !split.effectiveDate.isAfter(match.closeDate) &&
-                split.numerator.signum() > 0 &&
-                split.denominator.signum() > 0
-        }
-        if (!hasApplicableSplit) return match.matchedShares
-
-        val adjustedAtClose = applyStockSplitUseCase.adjustLot(
-            lot = lot,
-            splitsForSymbol = splitsForSymbol,
-            asOfDate = match.closeDate,
-        )
-        if (adjustedAtClose.adjustedOriginalShares.signum() > 0 && lot.originalShares.signum() > 0) {
-            return match.matchedShares
-                .multiply(lot.originalShares, FinancialConstants.DIVISION_CONTEXT)
-                .divide(adjustedAtClose.adjustedOriginalShares, 16, RoundingMode.HALF_UP)
-        }
-        val splitFactor = adjustedAtClose.splitFactor
-        if (splitFactor.signum() > 0) {
-            return match.matchedShares.divide(splitFactor, 16, RoundingMode.HALF_UP)
-        }
-        return BigDecimal.ZERO
+        if (originalShares.signum() <= 0 || remainingShares.signum() <= 0) return BigDecimal.ZERO
+        return openTx.borrowFee
+            .multiply(remainingShares, FinancialConstants.DIVISION_CONTEXT)
+            .divide(originalShares, 0, RoundingMode.HALF_UP)
     }
 
     /**
-     * 還原單一批次在指定日期 [asOfDate] 的剩餘股數（買進日分割前單位）。
-     * `remaining(lot, D) = lot.remainingShares + Σ preSplitMatchedShares（同 lotId 且 closeDate > D）`
+     * 將批次的平倉配對（平倉日分割後單位）換算回買進日（分割前）單位，回傳 `(closeDate, preSplitShares)`。
+     * 經過分割的批次，合計固定等於該批已平倉的股數（原始 − 剩餘），不受畸零股捨去影響。
+     *
+     * @param transactions 這檔股票的全部交易
      */
-    fun reconstructRemainingSharesOn(
+    fun matchSharesToPreSplit(
         lot: InventoryLot,
         matchesForLot: List<TradeLotMatch>,
         splitsForSymbol: List<StockSplit>,
-        asOfDate: LocalDate,
-    ): BigDecimal {
-        if (lot.buyDate.isAfter(asOfDate)) return BigDecimal.ZERO
-        val preSplitMatches = matchesForLot
-            .asSequence()
-            .filter { it.lotId == lot.id && it.closeDate.isAfter(asOfDate) }
-            .map { it.closeDate to matchSharesToPreSplit(lot, it, splitsForSymbol) }
-            .toList()
-        return reconstructRemainingSharesOn(lot, preSplitMatches, asOfDate)
+        transactions: List<Transaction>,
+    ): List<Pair<LocalDate, BigDecimal>> {
+        val splitsAfterOpen = splitsForSymbol.filter { it.effectiveDate.isAfter(lot.buyDate) }
+        if (matchesForLot.none { match -> splitsAfterOpen.any { !it.effectiveDate.isAfter(match.closeDate) } }) {
+            return matchesForLot.map { it.closeDate to it.matchedShares }
+        }
+        val estimated = matchesForLot.map { match ->
+            val settled = applyStockSplitUseCase.computeSettledFactor(lot, splitsForSymbol, transactions, match.closeDate)
+            val factor = if (settled.signum() > 0) {
+                settled
+            } else {
+                applyStockSplitUseCase.computeSplitFactor(splitsForSymbol, lot.buyDate, match.closeDate)
+            }
+            match.matchedShares.divide(factor, FinancialConstants.DIVISION_CONTEXT)
+        }
+        val estimatedTotal = estimated.fold(BigDecimal.ZERO, BigDecimal::add)
+        val closedShares = lot.originalShares.subtract(lot.remainingShares).max(BigDecimal.ZERO)
+        return matchesForLot.zip(estimated) { match, shares ->
+            match.closeDate to if (estimatedTotal.signum() > 0) {
+                shares.multiply(closedShares).divide(estimatedTotal, FinancialConstants.DIVISION_CONTEXT)
+            } else {
+                BigDecimal.ZERO
+            }
+        }
     }
 
     /**

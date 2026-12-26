@@ -63,8 +63,10 @@ import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
 import tw.com.investlife.ui.components.SHORT_PRIVACY_MASK
 import tw.com.investlife.ui.components.formatFinancial
+import tw.com.investlife.ui.components.formatShares
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.toDecimalInputOrNull
+import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -75,7 +77,7 @@ fun AddBuyTradeBottomSheet(
     recentTenStocks: List<StockFilterOption>,
     stockDirectory: List<StockSuggestionUiModel> = emptyList(),
     onDismissRequest: () -> Unit,
-    onPreviewCost: (String, TradeType, BigDecimal, BigDecimal, LocalDate, BigDecimal?) -> TradeCostBreakdown?,
+    onPreviewCost: (String, TradeType, BigDecimal, BigDecimal, LocalDate) -> TradeCostBreakdown?,
     onSubmitTrade: (
         stockSymbol: String,
         stockName: String,
@@ -130,7 +132,8 @@ fun AddBuyTradeBottomSheet(
         mutableStateOf<String?>(resolvedInitialSymbol.takeIf { it.isNotBlank() })
     }
     var noteInput by remember { mutableStateOf(initialDraft?.note.orEmpty()) }
-    var date by remember { mutableStateOf(initialDraft?.date ?: LocalDate.now()) }
+    val today = remember { LocalDate.now(WorkScheduler.TAIPEI_ZONE) }
+    var date by remember { mutableStateOf(initialDraft?.date ?: today) }
     var showDatePicker by remember { mutableStateOf(false) }
     var savedCount by remember { mutableStateOf(0) }
     var isSubmitting by remember { mutableStateOf(false) }
@@ -181,7 +184,7 @@ fun AddBuyTradeBottomSheet(
         null
     }
     val preview = if (sharesValid && parsedPrice != null && parsedPrice > BigDecimal.ZERO && symbolInput.isNotBlank()) {
-        onPreviewCost(symbolInput.trim().uppercase(), selectedType, parsedShares!!, parsedPrice, date, null)
+        onPreviewCost(symbolInput.trim().uppercase(), selectedType, parsedShares!!, parsedPrice, date)
     } else {
         null
     }
@@ -545,6 +548,7 @@ fun AddBuyTradeBottomSheet(
     if (showDatePicker) {
         LocalDatePickerDialog(
             initialDate = date,
+            maxDate = today,
             onDismiss = { showDatePicker = false },
             onConfirm = { picked ->
                 date = picked
@@ -593,7 +597,7 @@ private fun StockSuggestionRow(
                         add(
                             stringResource(
                                 R.string.inventory_suggestion_held_format,
-                                item.heldShares.stripTrailingZeros().toPlainString(),
+                                if (InvestLifeTheme.isPrivacyMode) SHORT_PRIVACY_MASK else item.heldShares.formatShares(),
                             ),
                         )
                     }

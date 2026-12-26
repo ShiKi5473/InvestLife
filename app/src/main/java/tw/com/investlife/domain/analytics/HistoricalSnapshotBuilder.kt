@@ -76,9 +76,12 @@ class HistoricalSnapshotBuilder @Inject constructor() {
                 lot.originalShares.signum() > 0
             ) {
                 val symbolSplits = validSplitsBySymbol[normalize(lot.stockSymbol)].orEmpty()
-                val preSplitMatches = matchesByLotId[lot.id].orEmpty().map { match ->
-                    match.closeDate to LiabilityMath.matchSharesToPreSplit(lot, match, symbolSplits)
-                }
+                val preSplitMatches = LiabilityMath.matchSharesToPreSplit(
+                    lot = lot,
+                    matchesForLot = matchesByLotId[lot.id].orEmpty(),
+                    splitsForSymbol = symbolSplits,
+                    transactions = ledger.transactions,
+                )
                 LeverageLotState(lot = lot, openTx = openTx, preSplitMatches = preSplitMatches)
             } else {
                 null

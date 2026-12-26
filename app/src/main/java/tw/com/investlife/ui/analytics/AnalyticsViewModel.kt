@@ -268,11 +268,13 @@ class AnalyticsViewModel @Inject constructor(
                     dividends = filteredDividends,
                     longOpenLots = longFilteredLots,
                     allSplits = market.splits,
+                    transactions = filteredTxs,
                 )
 
                 val adjustedHoldings = applyStockSplitUseCase.adjustHoldings(
                     lots = longFilteredLots,
                     allSplits = market.splits,
+                    transactions = filteredTxs,
                     asOfDate = today,
                     receivedDividendsBySymbol = divAllocation.inventoryPortionBySymbol,
                     adjustCostWithDividendInventory = market.prefs.adjustCostWithDividendInventory,
@@ -280,6 +282,7 @@ class AnalyticsViewModel @Inject constructor(
                 val adjustedShortHoldings = applyStockSplitUseCase.adjustHoldings(
                     lots = shortFilteredLots,
                     allSplits = market.splits,
+                    transactions = filteredTxs,
                     asOfDate = today,
                     adjustCostWithDividendInventory = false,
                 )

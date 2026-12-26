@@ -23,6 +23,27 @@ class CalculatePledgeStatusUseCaseTest {
     private val calculateStatus = CalculatePledgeStatusUseCase()
 
     @Test
+    fun pledgedSharesAcrossReverseSplit_areWholeShares() {
+        fun split(date: LocalDate, numerator: String, denominator: String) = StockSplit(
+            stockSymbol = "2002",
+            effectiveDate = date,
+            numerator = BigDecimal(numerator),
+            denominator = BigDecimal(denominator),
+        )
+        // 105 股 2 併 1 → 52 股，再 1 拆 4 → 208 股（不是 210 股）；傳入順序不影響結果
+        val splits = listOf(split(LocalDate.of(2026, 6, 1), "4", "1"), split(LocalDate.of(2026, 3, 1), "1", "2"))
+        fun adjustedOn(date: LocalDate) = CalculatePledgeStatusUseCase.adjustSharesForSplits(
+            baseShares = BigDecimal("105"),
+            startDate = LocalDate.of(2026, 1, 1),
+            asOfDate = date,
+            splits = splits,
+        )
+        assertEquals(0, adjustedOn(LocalDate.of(2026, 2, 1)).compareTo(BigDecimal("105")))
+        assertEquals(0, adjustedOn(LocalDate.of(2026, 4, 1)).compareTo(BigDecimal("52")))
+        assertEquals(0, adjustedOn(LocalDate.of(2026, 7, 1)).compareTo(BigDecimal("208")))
+    }
+
+    @Test
     fun maintenanceRatio_thresholds_splits_andMissingQuotes_behaveCorrectly() {
         val baseLoan = PledgeLoan(
             id = 1L,

@@ -3,9 +3,10 @@ package tw.com.investlife.domain.analytics
 import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.HistoricalClose
 import tw.com.investlife.domain.model.InventoryLot
+import tw.com.investlife.domain.model.PositionKey
+import tw.com.investlife.domain.model.PositionKind
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeLotMatch
-import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import java.math.BigDecimal
@@ -17,8 +18,8 @@ import java.time.temporal.ChronoUnit
  * 以交易紀錄、分割、批次／沖銷明細與逐日收盤價，還原任一過去日期的「各股持股、收盤價與未沖銷成本」。
  * 供歷史市值回補（[HistoricalSnapshotBuilder]）與趨勢圖（單一股票／目前持有）共用，確保兩邊口徑一致。
  *
- * - 持股：依日期套用交易（買方加、賣方減，淨部位 = 多 − 空）與分割；分割在生效日當天、該日交易之前放大股數，
- *   與 [ApplyStockSplitUseCase]「lotDate < effectiveDate」一致。
+ * - 持股：依日期套用交易與分割，淨部位 = 多 − 空；分割在生效日當天、該日交易之前換算股數並捨去畸零股，
+ *   與 [ApplyStockSplitUseCase] 一致。沒有未沖銷批次的部位一律視為 0。
  * - 成本：買進日 ≤ 當日的批次剩餘成本 ＋ 開倉日 ≤ 當日 < 平倉日的配對成本（多單為正、空單為負）。
  * - 收盤價：取當日或往前最近一筆，最多沿用 [MAX_CARRY_FORWARD_DAYS] 天；超過即視為缺價。
  */
@@ -70,9 +71,11 @@ class HoldingHistory(
         validSplitsBySymbol[symbol].orEmpty()
             .filter { tx.date.isBefore(it.effectiveDate) }
             .forEach { split ->
-                val ratio = split.numerator.divide(split.denominator, FinancialConstants.DIVISION_CONTEXT)
-                if (ratio.compareTo(BigDecimal.ONE) == 0 || tx.price.signum() <= 0) return@forEach
+                val ratio = split.ratio
+                if (tx.price.signum() <= 0) return@forEach
                 val close = closeOn(symbol, tx.date) ?: return@forEach
+                val priceToClose = tx.price.divide(close, FinancialConstants.DIVISION_CONTEXT)
+                if (priceToClose in SAME_DAY_PRICE_RANGE) return@forEach
                 val postSplitLevel = close.divide(ratio, FinancialConstants.DIVISION_CONTEXT)
                 val enteredPostSplit = tx.price.subtract(postSplitLevel).abs() < tx.price.subtract(close).abs()
                 if (enteredPostSplit) {
@@ -94,59 +97,53 @@ class HoldingHistory(
         symbols: Set<String>? = null,
     ): List<Map<String, SymbolValuation>> {
         val filter = symbols?.map(::normalize)?.toSet()
-        val positions = mutableMapOf<String, BigDecimal>()
+        val positions = mutableMapOf<PositionKey, BigDecimal>()
         var eventIndex = 0
         return dates.map { date ->
             while (eventIndex < events.size && !events[eventIndex].date.isAfter(date)) {
                 apply(events[eventIndex], positions)
                 eventIndex++
             }
-            val costs = costBasisBySymbol(date, filter)
-            val keys = (positions.filterValues { it.signum() != 0 }.keys + costs.keys)
-                .filter { filter == null || it in filter }
-                .toSet()
-            keys.associateWith { symbol ->
-                val shares = positions[symbol] ?: BigDecimal.ZERO
+            openCostBasis(date, filter).entries.groupBy { it.key.stockSymbol }.mapValues { (symbol, costs) ->
+                val shares = costs.sumOf { (key, _) -> signed(positions[key] ?: BigDecimal.ZERO, key) }
                 SymbolValuation(
                     shares = shares,
                     close = if (shares.signum() == 0) null else closeOn(symbol, date),
-                    costBasis = costs[symbol] ?: BigDecimal.ZERO,
+                    costBasis = costs.sumOf { (key, cost) -> signed(cost, key) },
                 )
             }
         }
     }
 
-    private fun apply(event: PositionEvent, positions: MutableMap<String, BigDecimal>) {
+    private fun apply(event: PositionEvent, positions: MutableMap<PositionKey, BigDecimal>) {
         when (event) {
-            is PositionEvent.Split -> {
-                val current = positions[event.symbol]
-                if (current != null && current.signum() != 0) {
-                    val ratio = event.split.numerator.divide(event.split.denominator, FinancialConstants.DIVISION_CONTEXT)
-                    positions[event.symbol] = current.multiply(ratio, FinancialConstants.DIVISION_CONTEXT)
-                }
+            is PositionEvent.Split -> positions.replaceAll { key, shares ->
+                if (key.stockSymbol == event.symbol) ApplyStockSplitUseCase.sharesAfterSplit(shares, event.split) else shares
             }
             is PositionEvent.Trade -> {
-                val signed = if (event.tx.tradeType.isBuySide) event.shares else event.shares.negate()
-                positions[event.symbol] = (positions[event.symbol] ?: BigDecimal.ZERO).add(signed)
+                val key = event.tx.positionKey
+                val change = if (event.tx.isClosing) event.shares.negate() else event.shares
+                positions[key] = (positions[key] ?: BigDecimal.ZERO).add(change)
             }
         }
     }
 
-    private fun costBasisBySymbol(date: LocalDate, filter: Set<String>?): Map<String, BigDecimal> {
-        val result = mutableMapOf<String, BigDecimal>()
+    /** 當日仍有未沖銷批次的部位與其成本 */
+    private fun openCostBasis(date: LocalDate, filter: Set<String>?): Map<PositionKey, BigDecimal> {
+        val result = mutableMapOf<PositionKey, BigDecimal>()
+        fun addCost(accountId: Long, stockSymbol: String, openTxId: Long, cost: BigDecimal) {
+            val symbol = normalize(stockSymbol)
+            if (filter != null && symbol !in filter) return
+            val kind = txById[openTxId]?.tradeType?.positionKind ?: PositionKind.SPOT
+            result.merge(PositionKey(accountId, symbol, kind), cost, BigDecimal::add)
+        }
         lots.forEach { lot ->
             if (lot.buyDate.isAfter(date) || lot.remainingShares.signum() <= 0) return@forEach
-            val symbol = normalize(lot.stockSymbol)
-            if (filter != null && symbol !in filter) return@forEach
-            val cost = lot.remainingShares.multiply(lot.unitCost).multiply(signForOrigin(txById[lot.buyTxId]?.tradeType))
-            result[symbol] = (result[symbol] ?: BigDecimal.ZERO).add(cost)
+            addCost(lot.accountId, lot.stockSymbol, lot.buyTxId, lot.remainingShares.multiply(lot.unitCost))
         }
         matches.forEach { match ->
             if (match.openDate.isAfter(date) || !match.closeDate.isAfter(date)) return@forEach
-            val symbol = normalize(match.stockSymbol)
-            if (filter != null && symbol !in filter) return@forEach
-            val cost = match.allocatedCostBasis.multiply(signForOrigin(txById[match.openTxId]?.tradeType))
-            result[symbol] = (result[symbol] ?: BigDecimal.ZERO).add(cost)
+            addCost(match.accountId, match.stockSymbol, match.openTxId, match.allocatedCostBasis)
         }
         return result
     }
@@ -169,8 +166,10 @@ class HoldingHistory(
         return found?.takeIf { ChronoUnit.DAYS.between(it.date, date) <= MAX_CARRY_FORWARD_DAYS }?.close
     }
 
-    private fun signForOrigin(type: TradeType?): BigDecimal =
-        if (ApplyStockSplitUseCase.isShortOriginType(type)) BigDecimal.ONE.negate() else BigDecimal.ONE
+    private fun signed(value: BigDecimal, key: PositionKey): BigDecimal = when (key.kind) {
+        PositionKind.SPOT, PositionKind.MARGIN -> value
+        PositionKind.SHORT, PositionKind.DAY_TRADE_SHORT -> value.negate()
+    }
 
     private sealed class PositionEvent(val date: LocalDate, val symbol: String, val order: Int, val tieBreaker: Long) {
         class Split(date: LocalDate, symbol: String, val split: StockSplit) :
@@ -184,6 +183,9 @@ class HoldingHistory(
     companion object {
         /** 停牌或無成交時，最多沿用前一筆收盤價的天數 */
         const val MAX_CARRY_FORWARD_DAYS: Long = 31
+
+        /** 漲跌幅限制 10%，成交價與同一天收盤價的比值不會超出這個範圍；範圍內不需要猜測分割單位 */
+        private val SAME_DAY_PRICE_RANGE = BigDecimal("0.8")..BigDecimal("1.25")
 
         fun normalize(symbol: String): String = symbol.trim().uppercase()
     }

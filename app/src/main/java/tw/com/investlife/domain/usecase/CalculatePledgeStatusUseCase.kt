@@ -168,18 +168,10 @@ class CalculatePledgeStatusUseCase @Inject constructor() {
             startDate: LocalDate,
             asOfDate: LocalDate,
             splits: List<StockSplit>,
-        ): BigDecimal {
-            var factor = BigDecimal.ONE
-            for (split in splits) {
-                if (split.effectiveDate.isAfter(startDate) && !split.effectiveDate.isAfter(asOfDate)) {
-                    val splitRatio = split.numerator.divide(split.denominator, FinancialConstants.DIVISION_CONTEXT)
-                    factor = factor.multiply(splitRatio, FinancialConstants.DIVISION_CONTEXT)
-                }
-            }
-            val raw = baseShares.multiply(factor, FinancialConstants.DIVISION_CONTEXT)
-            val rounded = raw.setScale(0, RoundingMode.HALF_UP)
-            return if (raw.subtract(rounded).abs() <= BigDecimal("0.0001")) rounded else raw
-        }
+        ): BigDecimal = splits
+            .filter { it.effectiveDate.isAfter(startDate) && !it.effectiveDate.isAfter(asOfDate) }
+            .sortedBy { it.effectiveDate }
+            .fold(baseShares) { shares, split -> ApplyStockSplitUseCase.sharesAfterSplit(shares, split) }
     }
 }
 

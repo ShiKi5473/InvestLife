@@ -249,11 +249,13 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             dividends = dividends,
             longOpenLots = longLots,
             allSplits = splits,
+            transactions = transactions,
         )
 
         val longHoldings = applyStockSplitUseCase.adjustHoldings(
             lots = longLots,
             allSplits = splits,
+            transactions = transactions,
             asOfDate = valuationDate,
             receivedDividendsBySymbol = dividendAllocation.inventoryPortionBySymbol,
             adjustCostWithDividendInventory = prefs.adjustCostWithDividendInventory,
@@ -262,6 +264,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
         val shortHoldings = applyStockSplitUseCase.adjustHoldings(
             lots = shortLots,
             allSplits = splits,
+            transactions = transactions,
             asOfDate = valuationDate,
             adjustCostWithDividendInventory = false,
         )
@@ -353,23 +356,16 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             unrealizedPnl = unrealizedPnl.add(shortHolding.totalCostBasis.subtract(coverOutlay))
         }
 
-        // 4b. 融資融券整戶擔保維持率（逐批計算，不可使用合併現股後的 adjustHoldings，且不退回成本價）
-        val splitsByUpperSymbol = splits.groupBy { it.stockSymbol.trim().uppercase() }
+        // 4b. 融資融券整戶擔保維持率（逐批計算，不可使用合併現股後的持股合計，且不退回成本價）
         val upperPrices = currentPrices.entries.associate { (k, v) -> k.trim().uppercase() to v }
         val missingMaintenanceQuoteSymbols = linkedSetOf<String>()
         var marginCollateralMarketValue = BigDecimal.ZERO
         var shortMarketValueForMaintenance = BigDecimal.ZERO
 
-        for (lot in longLots) {
-            val openTx = txById[lot.buyTxId]
+        for (adjusted in longHoldings.flatMap { it.lots }) {
+            val openTx = txById[adjusted.lot.buyTxId]
             if (openTx?.tradeType != TradeType.BUY_MARGIN || openTx.leverageAmount.signum() <= 0) continue
-            val sym = lot.stockSymbol.trim().uppercase()
-            val adjusted = applyStockSplitUseCase.adjustLot(
-                lot = lot,
-                splitsForSymbol = splitsByUpperSymbol[sym].orEmpty(),
-                asOfDate = valuationDate,
-            )
-            if (adjusted.adjustedRemainingShares.signum() <= 0) continue
+            val sym = adjusted.lot.stockSymbol.trim().uppercase()
             val quotePrice = upperPrices[sym]?.takeIf {
                 if (allowZeroQuoteInMaintenance) it.signum() >= 0 else it.signum() > 0
             }
@@ -381,16 +377,10 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             }
         }
 
-        for (lot in shortLots) {
-            val openTx = txById[lot.buyTxId]
+        for (adjusted in shortHoldings.flatMap { it.lots }) {
+            val openTx = txById[adjusted.lot.buyTxId]
             if (openTx?.tradeType != TradeType.SELL_SHORT || openTx.leverageAmount.signum() <= 0) continue
-            val sym = lot.stockSymbol.trim().uppercase()
-            val adjusted = applyStockSplitUseCase.adjustLot(
-                lot = lot,
-                splitsForSymbol = splitsByUpperSymbol[sym].orEmpty(),
-                asOfDate = valuationDate,
-            )
-            if (adjusted.adjustedRemainingShares.signum() <= 0) continue
+            val sym = adjusted.lot.stockSymbol.trim().uppercase()
             val quotePrice = upperPrices[sym]?.takeIf {
                 if (allowZeroQuoteInMaintenance) it.signum() >= 0 else it.signum() > 0
             }

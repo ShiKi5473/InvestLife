@@ -4,8 +4,11 @@ import tw.com.investlife.domain.model.AdjustedHoldingSummary
 import tw.com.investlife.domain.model.AdjustedInventoryLot
 import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.InventoryLot
+import tw.com.investlife.domain.model.PositionKey
+import tw.com.investlife.domain.model.PositionKind
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.domain.model.Transaction
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -14,149 +17,88 @@ import javax.inject.Inject
 /**
  * 動態還原股票分割／反分割比例的 UseCase。
  * 查詢歷史持股與均價時，將交易日之後生效的 StockSplitEntity 比例累乘，不修改資料庫中的原始紀錄。
+ *
+ * 換發新股依持股合計計算，不是逐筆買進計算，因此不足 1 股的部分以整個部位（見 [PositionKey]）合併捨去一次，
+ * 再依比例由各批分攤：單批可能是小數，但部位合計一定是整數，成本不變。
  */
 class ApplyStockSplitUseCase @Inject constructor() {
 
-    private fun applicableSplits(
-        splitsForSymbol: List<StockSplit>,
-        lotBuyDate: LocalDate,
-        asOfDate: LocalDate,
-    ): List<StockSplit> = splitsForSymbol
-        .asSequence()
-        .filter { split ->
-            split.effectiveDate.isAfter(lotBuyDate) &&
-                !split.effectiveDate.isAfter(asOfDate) &&
-                split.numerator > BigDecimal.ZERO &&
-                split.denominator > BigDecimal.ZERO
-        }
-        .sortedWith(compareBy<StockSplit> { it.effectiveDate }.thenBy { it.id })
-        .toList()
-
-    private fun snapIfNearInt(value: BigDecimal): BigDecimal {
-        if (value <= BigDecimal.ZERO) return BigDecimal.ZERO
-        val nearestInt = value.setScale(0, RoundingMode.HALF_UP)
-        if (value.subtract(nearestInt).abs() <= SNAP_EPSILON) {
-            return nearestInt
-        }
-        val stripped = value.stripTrailingZeros()
-        return if (stripped.scale() < 0) stripped.setScale(0) else stripped
-    }
-
-    private fun normalizePostSplitShares(raw: BigDecimal): BigDecimal {
-        if (raw <= BigDecimal.ZERO) return BigDecimal.ZERO
-        val nearestInt = raw.setScale(0, RoundingMode.HALF_UP)
-        if (raw.subtract(nearestInt).abs() <= SNAP_EPSILON) {
-            return nearestInt
-        }
-        return raw.setScale(0, RoundingMode.FLOOR)
-    }
-
     /**
-     * 計算單一交易／庫存日期在指定基準日前的累積分割倍率：
+     * 計算單一交易／庫存日期在指定基準日前的累積分割倍率（不含畸零股捨去）：
      * factor = ∏ (numerator / denominator)，條件為 lotDate < split.effectiveDate <= asOfDate
      */
     fun computeSplitFactor(
         splitsForSymbol: List<StockSplit>,
         lotBuyDate: LocalDate,
         asOfDate: LocalDate,
+    ): BigDecimal = effectiveSplits(splitsForSymbol, asOfDate)
+        .filter { it.effectiveDate.isAfter(lotBuyDate) }
+        .fold(BigDecimal.ONE) { factor, split -> factor.multiply(split.ratio, FinancialConstants.DIVISION_CONTEXT) }
+
+    /**
+     * 計算 [lot] 從買進日到 [asOfDate] 的實際倍率，包含各次分割捨去畸零股的影響。
+     *
+     * @param transactions 這檔股票到 [asOfDate] 為止的全部交易
+     */
+    fun computeSettledFactor(
+        lot: InventoryLot,
+        splitsForSymbol: List<StockSplit>,
+        transactions: List<Transaction>,
+        asOfDate: LocalDate,
     ): BigDecimal {
-        var factor = BigDecimal.ONE
-        for (split in applicableSplits(splitsForSymbol, lotBuyDate, asOfDate)) {
-            val ratio = split.numerator.divide(
-                split.denominator,
-                FinancialConstants.DIVISION_CONTEXT,
-            )
-            factor = factor.multiply(ratio, FinancialConstants.DIVISION_CONTEXT)
-        }
-        return factor
+        val key = lot.positionKey(transactions.associateBy { it.id })
+        return settleSplits(
+            splits = effectiveSplits(splitsForSymbol, asOfDate),
+            positionTransactions = transactions.filter { it.positionKey == key },
+        ).factorFor(lot)
     }
 
     /**
-     * 將單筆 InventoryLot 依分割倍率動態還原為顯示與估值用庫存批次
+     * 將同一檔股票的庫存批次還原為 [asOfDate] 當時的股數，回傳順序與 [lots] 相同。
+     *
+     * @param transactions 這檔股票到 [asOfDate] 為止的全部交易，用來還原每次分割當時的整體持股；
+     *   只看目前剩餘的批次無法得知分割時捨去多少（之後可能已賣出一部分）
      */
-    fun adjustLot(
-        lot: InventoryLot,
+    fun adjustLots(
+        lots: List<InventoryLot>,
         splitsForSymbol: List<StockSplit>,
-        asOfDate: LocalDate = LocalDate.now(),
-    ): AdjustedInventoryLot {
-        val activeSplits = applicableSplits(splitsForSymbol, lot.buyDate, asOfDate)
-        var factor = BigDecimal.ONE
-        for (split in activeSplits) {
-            val ratio = split.numerator.divide(
-                split.denominator,
-                FinancialConstants.DIVISION_CONTEXT,
-            )
-            factor = factor.multiply(ratio, FinancialConstants.DIVISION_CONTEXT)
+        transactions: List<Transaction>,
+        asOfDate: LocalDate,
+    ): List<AdjustedInventoryLot> {
+        val splits = effectiveSplits(splitsForSymbol, asOfDate)
+        if (splits.none { split -> lots.any { it.buyDate.isBefore(split.effectiveDate) } }) {
+            return lots.map { it.withAdjustedShares(snapIfNearInt(it.remainingShares)) }
         }
 
-        val rawCostBasis = lot.remainingShares.multiply(lot.unitCost)
-        val costBasis = rawCostBasis.setScale(0, RoundingMode.HALF_UP)
-
-        val adjustedOriginal: BigDecimal
-        val adjustedRemaining: BigDecimal
-        val adjustedUnitCost: BigDecimal
-
-        if (activeSplits.isEmpty()) {
-            adjustedOriginal = snapIfNearInt(lot.originalShares)
-            adjustedRemaining = snapIfNearInt(lot.remainingShares)
-            adjustedUnitCost = if (adjustedRemaining > BigDecimal.ZERO) {
-                lot.unitCost
-            } else {
-                BigDecimal.ZERO
+        val txById = transactions.associateBy { it.id }
+        val txsByPosition = transactions.groupBy { it.positionKey }
+        val adjusted = arrayOfNulls<AdjustedInventoryLot>(lots.size)
+        lots.indices.groupBy { lots[it].positionKey(txById) }.forEach { (key, indices) ->
+            val settled = settleSplits(splits, txsByPosition[key].orEmpty())
+            val exactShares = indices.map { index ->
+                lots[index].remainingShares.multiply(settled.factorFor(lots[index]), FinancialConstants.DIVISION_CONTEXT)
             }
-        } else {
-            var currentOriginal = lot.originalShares
-            for (split in activeSplits) {
-                val ratio = split.numerator.divide(
-                    split.denominator,
-                    FinancialConstants.DIVISION_CONTEXT,
-                )
-                currentOriginal = normalizePostSplitShares(
-                    currentOriginal.multiply(ratio, FinancialConstants.DIVISION_CONTEXT),
-                )
-            }
-            adjustedOriginal = currentOriginal
-
-            adjustedRemaining = when {
-                lot.remainingShares <= BigDecimal.ZERO ||
-                    adjustedOriginal <= BigDecimal.ZERO ||
-                    lot.originalShares <= BigDecimal.ZERO -> BigDecimal.ZERO
-                lot.remainingShares.compareTo(lot.originalShares) == 0 -> adjustedOriginal
-                else -> normalizePostSplitShares(
-                    lot.remainingShares
-                        .multiply(adjustedOriginal, FinancialConstants.DIVISION_CONTEXT)
-                        .divide(lot.originalShares, FinancialConstants.DIVISION_CONTEXT),
-                )
-            }
-
-            adjustedUnitCost = if (adjustedRemaining > BigDecimal.ZERO) {
-                rawCostBasis.divide(adjustedRemaining, 8, RoundingMode.HALF_UP)
-            } else {
-                BigDecimal.ZERO
+            allocateWholeShares(exactShares).forEachIndexed { position, shares ->
+                adjusted[indices[position]] = lots[indices[position]].withAdjustedShares(shares)
             }
         }
-
-        return AdjustedInventoryLot(
-            lot = lot,
-            splitFactor = factor,
-            adjustedOriginalShares = adjustedOriginal,
-            adjustedRemainingShares = adjustedRemaining,
-            adjustedUnitCost = adjustedUnitCost,
-            costBasis = costBasis,
-        )
+        return adjusted.map { checkNotNull(it) }
     }
 
     /**
      * 將所有未沖銷庫存批次依標的彙總，還原股數與均價（支援選項：以現金股利降成本）
+     *
+     * @param transactions 批次所屬帳戶的全部交易（見 [adjustLots]）
      */
     fun adjustHoldings(
         lots: List<InventoryLot>,
         allSplits: List<StockSplit>,
+        transactions: List<Transaction>,
         asOfDate: LocalDate = LocalDate.now(),
         receivedDividendsBySymbol: Map<String, BigDecimal> = emptyMap(),
         adjustCostWithDividendInventory: Boolean = false,
     ): List<AdjustedHoldingSummary> {
-        val splitsBySymbol = allSplits.groupBy { it.stockSymbol }
+        val splitsBySymbol = allSplits.groupBy { it.stockSymbol.trim().uppercase() }
 
         return lots
             .asSequence()
@@ -165,10 +107,12 @@ class ApplyStockSplitUseCase @Inject constructor() {
             .entries
             .sortedBy { it.key }
             .mapNotNull { (symbol, symbolLots) ->
-                val symbolSplits = splitsBySymbol[symbol].orEmpty()
-                val adjustedLots = symbolLots
-                    .map { lot -> adjustLot(lot = lot, splitsForSymbol = symbolSplits, asOfDate = asOfDate) }
-                    .filter { it.adjustedRemainingShares > BigDecimal.ZERO }
+                val adjustedLots = adjustLots(
+                    lots = symbolLots,
+                    splitsForSymbol = splitsBySymbol[symbol.trim().uppercase()].orEmpty(),
+                    transactions = transactions,
+                    asOfDate = asOfDate,
+                ).filter { it.adjustedRemainingShares > BigDecimal.ZERO }
 
                 if (adjustedLots.isEmpty()) return@mapNotNull null
 
@@ -200,6 +144,81 @@ class ApplyStockSplitUseCase @Inject constructor() {
             }
     }
 
+    private fun effectiveSplits(splitsForSymbol: List<StockSplit>, asOfDate: LocalDate): List<StockSplit> =
+        splitsForSymbol
+            .filter { !it.effectiveDate.isAfter(asOfDate) }
+            .sortedWith(compareBy({ it.effectiveDate }, { it.id }))
+
+    /** 一次分割對某個部位的實際倍率：捨去畸零股後的股數 ÷ 分割前股數 */
+    private data class SettledSplit(val effectiveDate: LocalDate, val ratio: BigDecimal)
+
+    private fun settleSplits(
+        splits: List<StockSplit>,
+        positionTransactions: List<Transaction>,
+    ): List<SettledSplit> {
+        val trades = positionTransactions.sortedBy { it.date }
+        var held = BigDecimal.ZERO
+        var nextTrade = 0
+        return splits.map { split ->
+            while (nextTrade < trades.size && trades[nextTrade].date.isBefore(split.effectiveDate)) {
+                val trade = trades[nextTrade++]
+                held = if (trade.isClosing) held.subtract(trade.shares) else held.add(trade.shares)
+            }
+            val settled = sharesAfterSplit(held, split)
+            // 先登錄賣出、之後才補登分割時，還原的持股可能不是正數，只能套用原始比例
+            val ratio = if (held.signum() > 0) {
+                settled.divide(held, FinancialConstants.DIVISION_CONTEXT)
+            } else {
+                split.ratio
+            }
+            held = settled
+            SettledSplit(split.effectiveDate, ratio)
+        }
+    }
+
+    private fun List<SettledSplit>.factorFor(lot: InventoryLot): BigDecimal =
+        filter { it.effectiveDate.isAfter(lot.buyDate) }
+            .fold(BigDecimal.ONE) { factor, split -> factor.multiply(split.ratio, FinancialConstants.DIVISION_CONTEXT) }
+
+    /** 將各批股數依比例縮放，使合計等於捨去畸零股後的整數；換算誤差併入股數最多的一批 */
+    private fun allocateWholeShares(exactShares: List<BigDecimal>): List<BigDecimal> {
+        val total = exactShares.fold(BigDecimal.ZERO, BigDecimal::add)
+        val whole = floorToWholeShares(total)
+        if (whole.signum() == 0) return exactShares.map { BigDecimal.ZERO }
+        val allocated = exactShares.mapTo(mutableListOf()) { shares ->
+            shares.multiply(whole)
+                .divide(total, FinancialConstants.DIVISION_CONTEXT)
+                .setScale(LOT_SHARES_SCALE, RoundingMode.HALF_UP)
+        }
+        val largest = allocated.indices.maxBy { allocated[it] }
+        val residual = whole.subtract(allocated.fold(BigDecimal.ZERO, BigDecimal::add))
+        allocated[largest] = allocated[largest].add(residual)
+        return allocated.map(::stripFraction)
+    }
+
+    private fun InventoryLot.withAdjustedShares(shares: BigDecimal): AdjustedInventoryLot =
+        AdjustedInventoryLot(
+            lot = this,
+            adjustedRemainingShares = shares,
+            adjustedUnitCost = when {
+                shares.signum() <= 0 -> BigDecimal.ZERO
+                shares.compareTo(snapIfNearInt(remainingShares)) == 0 -> unitCost
+                else -> remainingShares.multiply(unitCost).divide(shares, 8, RoundingMode.HALF_UP)
+            },
+            costBasis = remainingCost,
+        )
+
+    private fun snapIfNearInt(value: BigDecimal): BigDecimal {
+        if (value <= BigDecimal.ZERO) return BigDecimal.ZERO
+        val nearestInt = value.setScale(0, RoundingMode.HALF_UP)
+        return if (value.subtract(nearestInt).abs() <= SNAP_EPSILON) nearestInt else stripFraction(value)
+    }
+
+    private fun stripFraction(value: BigDecimal): BigDecimal {
+        val stripped = value.stripTrailingZeros()
+        return if (stripped.scale() < 0) stripped.setScale(0) else stripped
+    }
+
     companion object {
         fun isShortOriginType(tradeType: TradeType?): Boolean =
             tradeType == TradeType.SELL_SHORT ||
@@ -211,10 +230,35 @@ class ApplyStockSplitUseCase @Inject constructor() {
          */
         fun partitionLongShort(
             openLots: List<InventoryLot>,
-            txById: Map<Long, tw.com.investlife.domain.model.Transaction>,
+            txById: Map<Long, Transaction>,
         ): Pair<List<InventoryLot>, List<InventoryLot>> =
             openLots.partition { lot -> !isShortOriginType(txById[lot.buyTxId]?.tradeType) }
 
+        /** 部位在 [split] 生效當天的股數，不足 1 股的部分捨去 */
+        fun sharesAfterSplit(shares: BigDecimal, split: StockSplit): BigDecimal =
+            floorToWholeShares(
+                shares.multiply(split.numerator).divide(split.denominator, FinancialConstants.DIVISION_CONTEXT),
+            )
+
+        /** 換算誤差造成的 99.999999… 先還原為整數，再捨去不足 1 股的部分 */
+        fun floorToWholeShares(shares: BigDecimal): BigDecimal {
+            if (shares <= BigDecimal.ZERO) return BigDecimal.ZERO
+            val nearestInt = shares.setScale(0, RoundingMode.HALF_UP)
+            return if (shares.subtract(nearestInt).abs() <= SNAP_EPSILON) {
+                nearestInt
+            } else {
+                shares.setScale(0, RoundingMode.FLOOR)
+            }
+        }
+
+        private fun InventoryLot.positionKey(txById: Map<Long, Transaction>): PositionKey = PositionKey(
+            accountId = accountId,
+            stockSymbol = stockSymbol.trim().uppercase(),
+            kind = txById[buyTxId]?.tradeType?.positionKind ?: PositionKind.SPOT,
+        )
+
         private val SNAP_EPSILON = BigDecimal("0.000001")
+
+        private const val LOT_SHARES_SCALE = 8
     }
 }

@@ -85,6 +85,7 @@ import tw.com.investlife.domain.model.PledgeLoanEventType
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.PledgeLoanType
 import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.usecase.CashFlowInputMode
 import tw.com.investlife.domain.usecase.CashFlowPreview
 import tw.com.investlife.domain.usecase.DividendCalculationResult
@@ -132,7 +133,15 @@ fun AccountDetailScreen(
     onPreviewCashFlow: (CashFlowInputMode, BigDecimal) -> CashFlowPreview,
     onRecordCashFlow: (CashFlowInputMode, BigDecimal, LocalDate, String) -> Unit,
     onDeleteCashFlow: (Long) -> Unit,
-    onPreviewTradeCost: (String, TradeType, BigDecimal, BigDecimal, LocalDate, BigDecimal?) -> TradeCostBreakdown?,
+    onPreviewTradeCost: (String, TradeType, BigDecimal, BigDecimal, LocalDate) -> TradeCostBreakdown?,
+    onPreviewCloseTrade: (
+        holding: SellableHoldingOption,
+        tradeType: TradeType,
+        shares: BigDecimal,
+        price: BigDecimal,
+        date: LocalDate,
+        selectedLotAllocations: List<LotAllocation>?,
+    ) -> Transaction?,
     onExecuteTrade: (
         stockSymbol: String,
         stockName: String,
@@ -570,7 +579,7 @@ fun AccountDetailScreen(
                 sellableHoldings = uiState.realizedTab.sellableHoldings,
                 manualLotSelectionEnabled = uiState.manualLotSelectionEnabled,
                 onDismissRequest = { showAddActionSheet = false },
-                onPreviewCost = onPreviewTradeCost,
+                onPreviewClose = onPreviewCloseTrade,
                 onSubmitSell = onExecuteTrade,
             )
 
@@ -693,7 +702,7 @@ fun AccountDetailScreen(
             initialSymbol = target.stockSymbol,
             initialTradeType = resolveInitialCloseTradeType(sellable, target.isShortPosition),
             onDismissRequest = { quickSellTarget = null },
-            onPreviewCost = onPreviewTradeCost,
+            onPreviewClose = onPreviewCloseTrade,
             onSubmitSell = onExecuteTrade,
         )
     }
@@ -763,7 +772,7 @@ fun AccountDetailScreen(
                 manualLotSelectionEnabled = uiState.manualLotSelectionEnabled,
                 initialDraft = target.draft,
                 onDismissRequest = { quickEntryTarget = null },
-                onPreviewCost = onPreviewTradeCost,
+                onPreviewClose = onPreviewCloseTrade,
                 onSubmitSell = onExecuteTrade,
             )
 

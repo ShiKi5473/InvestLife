@@ -1,7 +1,9 @@
 package tw.com.investlife.domain.usecase
 
 import androidx.compose.runtime.Immutable
-import tw.com.investlife.domain.model.FinancialConstants
+import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.AdjustedInventoryLot
+import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeLotMatch
@@ -20,7 +22,6 @@ import tw.com.investlife.domain.repository.UserPreferencesRepository
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
-import java.time.temporal.ChronoUnit
 import javax.inject.Inject
 
 /**
@@ -31,6 +32,16 @@ data class LotAllocation(
     val lotId: Long,
     val sharesToClose: BigDecimal,
 )
+
+/** 整批沖銷選取的批次。分割後單批可能是小數，合計不足 1 股的部分留在最後面的批次 */
+fun List<AdjustedInventoryLot>.toWholeShareAllocations(): List<LotAllocation> {
+    var toClose = ApplyStockSplitUseCase.floorToWholeShares(sumOf { it.adjustedRemainingShares })
+    return mapNotNull { item ->
+        val shares = item.adjustedRemainingShares.min(toClose)
+        toClose = toClose.subtract(shares)
+        LotAllocation(item.lot.id, shares).takeIf { shares.signum() > 0 }
+    }
+}
 
 @Immutable
 data class ExecuteTradeRequest(
@@ -76,11 +87,16 @@ class ExecuteTradeUseCase @Inject constructor(
     private val pledgeRepository: PledgeRepository = NoOpPledgeRepository,
     private val snapshotInvalidator: SnapshotInvalidator = NoOpSnapshotInvalidator,
 ) {
+    private val closeTradeCalculator = CloseTradeCalculator(calculateTradeCostUseCase, applyStockSplitUseCase)
 
     suspend operator fun invoke(request: ExecuteTradeRequest): ExecuteTradeResult {
         require(request.shares > BigDecimal.ZERO) { "交易股數必須大於 0" }
         require(request.price > BigDecimal.ZERO) { "成交價格必須大於 0" }
         require(request.stockSymbol.isNotBlank()) { "股票代號不可為空" }
+        // 庫存股數立即變動，現金要到成交日才計入；未來的日期會讓中間這段時間的淨資產算錯
+        require(!request.date.isAfter(LocalDate.now(RecurringScheduleProcessor.TAIPEI_ZONE))) {
+            "${request.stockSymbol} 的成交日期 ${request.date} 晚於今天，請修改日期"
+        }
 
         snapshotInvalidator.markDirty(request.date)
         return transactionRunner {
@@ -96,19 +112,14 @@ class ExecuteTradeUseCase @Inject constructor(
                 .getByIds(openLots.map { it.buyTxId }.distinct())
                 .associateBy { it.id }
 
-            val compatibleOpenLots = findCompatibleOpenLots(
+            val closableLots = closeTradeCalculator.closableLots(
                 tradeType = request.tradeType,
                 openLots = openLots,
-                openingTxMap = openingTxMap,
+                openingTxById = openingTxMap,
                 tradeDate = request.date,
             )
 
-            val shouldCloseExisting = shouldClosePosition(
-                tradeType = request.tradeType,
-                compatibleOpenLots = compatibleOpenLots,
-            )
-
-            if (!shouldCloseExisting) {
+            if (!shouldClosePosition(request.tradeType, closableLots)) {
                 val computed = calculateTradeCostUseCase(
                     account = account,
                     stockSymbol = request.stockSymbol,
@@ -157,6 +168,8 @@ class ExecuteTradeUseCase @Inject constructor(
                     remainingShares = request.shares,
                     unitCost = unitCost,
                     buyDate = request.date,
+                    // 加碼時沿用使用者拖曳排序的位置
+                    customSortOrder = openLots.maxOfOrNull { it.customSortOrder } ?: 0,
                 )
                 val lotId = inventoryLotRepository.insert(newLot)
                 val savedTx = Transaction(
@@ -185,6 +198,12 @@ class ExecuteTradeUseCase @Inject constructor(
                     stockSymbol = request.stockSymbol,
                     upToDate = request.date,
                 )
+                val symbolTransactions = if (splits.isEmpty()) {
+                    openingTxMap.values.toList()
+                } else {
+                    transactionRepository.getByAccountUpTo(request.accountId, request.date)
+                        .filter { it.stockSymbol == request.stockSymbol }
+                }
 
                 // Part 2：檢查帳戶庫存擔保質押股數，僅現股賣出／先賣當沖受現股質押限制，且僅計入現股來源批次
                 if (request.tradeType == TradeType.SELL_CASH ||
@@ -211,19 +230,15 @@ class ExecuteTradeUseCase @Inject constructor(
                                 )
                             }
                         if (pledgedShares > BigDecimal.ZERO) {
-                            val spotTotalShares = openLots
-                                .filter { lot ->
+                            val spotTotalShares = applyStockSplitUseCase.adjustLots(
+                                lots = openLots.filter { lot ->
                                     !lot.buyDate.isAfter(request.date) &&
                                         openingTxMap[lot.buyTxId]?.tradeType in TradeType.SPOT_CASH_ORIGIN_TYPES
-                                }
-                                .fold(BigDecimal.ZERO) { acc, lot ->
-                                    val adjusted = applyStockSplitUseCase.adjustLot(
-                                        lot = lot,
-                                        splitsForSymbol = splits,
-                                        asOfDate = request.date,
-                                    )
-                                    acc.add(adjusted.adjustedRemainingShares)
-                                }
+                                },
+                                splitsForSymbol = splits,
+                                transactions = symbolTransactions,
+                                asOfDate = request.date,
+                            ).sumOf { it.adjustedRemainingShares }
                             val sellableShares = spotTotalShares.subtract(pledgedShares).max(BigDecimal.ZERO)
                             if (request.shares > sellableShares) {
                                 throw InsufficientInventoryException(
@@ -236,459 +251,70 @@ class ExecuteTradeUseCase @Inject constructor(
 
                 val useManualSelection = prefs.manualLotSelectionEnabled &&
                     !request.selectedLotAllocations.isNullOrEmpty()
-
-                val closeResult = if (useManualSelection) {
-                    closeManually(
-                        allocations = request.selectedLotAllocations!!,
-                        requestedShares = request.shares,
-                        compatibleOpenLots = compatibleOpenLots,
-                        splits = splits,
-                        tradeDate = request.date,
-                    )
-                } else {
-                    closeByFifo(
-                        requestedShares = request.shares,
-                        compatibleOpenLots = compatibleOpenLots,
-                        splits = splits,
-                        tradeDate = request.date,
-                    )
-                }
-
-                // M1：賣出先依實際配對結果計算當日同日現股買進沖銷股數，再重算證交稅
-                val dayTradeEligibleShares = if (
-                    request.tradeType == TradeType.SELL_CASH ||
-                    request.tradeType == TradeType.DAY_TRADE_SELL_FIRST
-                ) {
-                    closeResult.matchedSlices.fold(BigDecimal.ZERO) { acc, slice ->
-                        val originType = openingTxMap[slice.lot.buyTxId]?.tradeType
-                        val isSameDayCashLot = slice.lot.buyDate == request.date &&
-                            (originType == TradeType.BUY_CASH || originType == TradeType.DAY_TRADE_BUY_FIRST)
-                        if (isSameDayCashLot) acc.add(slice.closedPostSplitShares) else acc
-                    }
-                } else {
-                    null
-                }
-
-                val computed = calculateTradeCostUseCase(
+                val result = closeTradeCalculator.close(
                     account = account,
-                    stockSymbol = request.stockSymbol,
-                    tradeType = request.tradeType,
-                    shares = request.shares,
-                    price = request.price,
-                    feeRoundingMode = prefs.feeRoundingMode,
-                    isEtf = request.isEtf,
-                    tradeDate = request.date,
-                    dayTradeEligibleShares = dayTradeEligibleShares,
-                )
-
-                val fee = request.overrideFee ?: computed.fee
-                val tax = request.overrideTax ?: computed.tax
-                val netAmount = if (request.tradeType.isBuySide) {
-                    computed.grossAmount.add(fee)
-                } else {
-                    computed.grossAmount.subtract(fee).subtract(tax)
-                }
-
-                // M5b：依沖銷開倉明細計算融資償還／利息或融券退還保證金／借券費／保證金利息
-                var closingLeverageAmount = BigDecimal.ZERO
-                var closingInterest = BigDecimal.ZERO
-                var closedBorrowFee = BigDecimal.ZERO
-                val sliceExtraPnlAdjustments = mutableListOf<BigDecimal>()
-
-                for (slice in closeResult.matchedSlices) {
-                    val openTx = openingTxMap[slice.lot.buyTxId]
-                    val shareRatio = if (openTx != null &&
-                        openTx.leverageAmount > BigDecimal.ZERO &&
-                        slice.lot.originalShares > BigDecimal.ZERO
-                    ) {
-                        slice.closedPreSplitShares.divide(
-                            slice.lot.originalShares,
-                            FinancialConstants.DIVISION_CONTEXT,
-                        )
-                    } else {
-                        null
-                    }
-                    val daysHeld = if (openTx != null) {
-                        ChronoUnit.DAYS.between(openTx.date, request.date).coerceAtLeast(0L)
-                    } else {
-                        0L
-                    }
-
-                    when {
-                        request.tradeType == TradeType.SELL_MARGIN && openTx != null && shareRatio != null -> {
-                            val repaidLoan = openTx.leverageAmount
-                                .multiply(shareRatio, FinancialConstants.DIVISION_CONTEXT)
-                                .setScale(0, RoundingMode.HALF_UP)
-                                .min(openTx.leverageAmount)
-                            val marginInterest = repaidLoan
-                                .multiply(account.marginRate)
-                                .multiply(BigDecimal.valueOf(daysHeld))
-                                .divide(BigDecimal("365"), 0, RoundingMode.FLOOR)
-                            closingLeverageAmount = closingLeverageAmount.add(repaidLoan)
-                            closingInterest = closingInterest.add(marginInterest)
-                            sliceExtraPnlAdjustments.add(marginInterest.negate())
-                        }
-                        request.tradeType == TradeType.BUY_SHORT && openTx != null && shareRatio != null -> {
-                            val returnedDeposit = openTx.leverageAmount
-                                .multiply(shareRatio, FinancialConstants.DIVISION_CONTEXT)
-                                .setScale(0, RoundingMode.HALF_UP)
-                            val releasedProceeds = openTx.netAmount
-                                .multiply(shareRatio, FinancialConstants.DIVISION_CONTEXT)
-                                .setScale(0, RoundingMode.HALF_UP)
-                            val returnedTotal = returnedDeposit.add(releasedProceeds)
-                            val sliceBorrowFee = openTx.borrowFee
-                                .multiply(shareRatio, FinancialConstants.DIVISION_CONTEXT)
-                                .setScale(0, RoundingMode.HALF_UP)
-                            val shortInterest = returnedTotal
-                                .multiply(account.shortRate)
-                                .multiply(BigDecimal.valueOf(daysHeld))
-                                .divide(BigDecimal("365"), 0, RoundingMode.FLOOR)
-                            closingLeverageAmount = closingLeverageAmount.add(returnedTotal)
-                            closingInterest = closingInterest.add(shortInterest)
-                            closedBorrowFee = closedBorrowFee.add(sliceBorrowFee)
-                            sliceExtraPnlAdjustments.add(shortInterest.subtract(sliceBorrowFee))
-                        }
-                        else -> sliceExtraPnlAdjustments.add(BigDecimal.ZERO)
-                    }
-                }
-
-                val matchedCostBasis = closeResult.matchedCostBasis.setScale(0, RoundingMode.HALF_UP)
-                val basePnl = if (request.tradeType.isSellSide) {
-                    netAmount.subtract(matchedCostBasis)
-                } else {
-                    matchedCostBasis.subtract(netAmount)
-                }
-                val realizedPnl = when (request.tradeType) {
-                    TradeType.SELL_MARGIN -> basePnl.subtract(closingInterest)
-                    TradeType.BUY_SHORT -> basePnl.subtract(closedBorrowFee).add(closingInterest)
-                    else -> basePnl
-                }
-
-                val closingTx = Transaction(
-                    accountId = request.accountId,
-                    stockSymbol = request.stockSymbol,
-                    stockName = request.stockName,
-                    tradeType = request.tradeType,
-                    shares = request.shares,
-                    price = request.price,
-                    fee = fee,
-                    tax = tax,
-                    netAmount = netAmount,
-                    date = request.date,
-                    note = request.note,
-                    realizedPnl = realizedPnl,
-                    matchedCostBasis = matchedCostBasis,
-                    borrowFee = BigDecimal.ZERO,
-                    interest = closingInterest,
-                    leverageAmount = closingLeverageAmount,
-                )
-                val txId = transactionRepository.insert(closingTx)
-                inventoryLotRepository.updateLots(closeResult.updatedLots)
-
-                val matches = buildLotMatches(
-                    closeTxId = txId,
                     request = request,
-                    totalFee = fee,
-                    totalTax = tax,
-                    totalNetAmount = netAmount,
-                    totalMatchedCostBasis = matchedCostBasis,
-                    matchedSlices = closeResult.matchedSlices,
-                    sliceExtraPnlAdjustments = sliceExtraPnlAdjustments,
+                    closableLots = closableLots,
+                    splits = splits,
+                    transactions = symbolTransactions,
+                    feeRoundingMode = prefs.feeRoundingMode,
+                    selectedLots = request.selectedLotAllocations.takeIf { useManualSelection },
                 )
+                val txId = transactionRepository.insert(result.transaction)
+                val matches = result.matches.map { it.copy(closeTxId = txId) }
+                inventoryLotRepository.updateLots(result.updatedLots)
                 tradeLotMatchRepository.insertAll(matches)
 
                 ExecuteTradeResult(
-                    transaction = closingTx.copy(id = txId),
-                    updatedLots = closeResult.updatedLots,
+                    transaction = result.transaction.copy(id = txId),
+                    updatedLots = result.updatedLots,
                     lotMatches = matches,
                 )
             }
         }
     }
 
-    private fun buildLotMatches(
-        closeTxId: Long,
+    /**
+     * 以 [invoke] 相同的規則試算平倉交易，不寫入資料；可沖銷的股數不足時回傳 null。
+     *
+     * @param openLots 這檔股票的全部未沖銷批次
+     * @param transactions 這檔股票的全部交易
+     */
+    fun previewClose(
+        account: Account,
         request: ExecuteTradeRequest,
-        totalFee: BigDecimal,
-        totalTax: BigDecimal,
-        totalNetAmount: BigDecimal,
-        totalMatchedCostBasis: BigDecimal,
-        matchedSlices: List<MatchedLotSlice>,
-        sliceExtraPnlAdjustments: List<BigDecimal> = emptyList(),
-    ): List<TradeLotMatch> {
-        if (matchedSlices.isEmpty()) return emptyList()
-
-        var usedFee = BigDecimal.ZERO
-        var usedTax = BigDecimal.ZERO
-        var usedNet = BigDecimal.ZERO
-        var usedCost = BigDecimal.ZERO
-
-        return matchedSlices.mapIndexed { index, slice ->
-            val isLast = index == matchedSlices.lastIndex
-            val ratio = slice.closedPostSplitShares.divide(
-                request.shares,
-                FinancialConstants.DIVISION_CONTEXT,
-            )
-
-            val allocFee = if (isLast) {
-                totalFee.subtract(usedFee)
-            } else {
-                totalFee.multiply(ratio).setScale(0, RoundingMode.HALF_UP)
-            }
-            val allocTax = if (isLast) {
-                totalTax.subtract(usedTax)
-            } else {
-                totalTax.multiply(ratio).setScale(0, RoundingMode.HALF_UP)
-            }
-            val allocNet = if (isLast) {
-                totalNetAmount.subtract(usedNet)
-            } else {
-                totalNetAmount.multiply(ratio).setScale(0, RoundingMode.HALF_UP)
-            }
-            val allocCost = if (isLast) {
-                totalMatchedCostBasis.subtract(usedCost)
-            } else {
-                slice.rawCostBasis.setScale(0, RoundingMode.HALF_UP)
-            }
-
-            usedFee = usedFee.add(allocFee)
-            usedTax = usedTax.add(allocTax)
-            usedNet = usedNet.add(allocNet)
-            usedCost = usedCost.add(allocCost)
-
-            val baseSlicePnl = if (request.tradeType.isSellSide) {
-                allocNet.subtract(allocCost)
-            } else {
-                allocCost.subtract(allocNet)
-            }
-            val extraAdj = sliceExtraPnlAdjustments.getOrElse(index) { BigDecimal.ZERO }
-            val slicePnl = baseSlicePnl.add(extraAdj)
-
-            TradeLotMatch(
-                closeTxId = closeTxId,
-                openTxId = slice.lot.buyTxId,
-                lotId = slice.lot.id,
-                accountId = request.accountId,
-                stockSymbol = request.stockSymbol,
-                stockName = request.stockName,
-                matchedShares = slice.closedPostSplitShares,
-                openDate = slice.lot.buyDate,
-                openUnitCost = slice.adjustedUnitCost,
-                closeDate = request.date,
-                closePrice = request.price,
-                allocatedCostBasis = allocCost,
-                allocatedNetProceeds = allocNet,
-                allocatedFee = allocFee,
-                allocatedTax = allocTax,
-                realizedPnl = slicePnl,
-            )
-        }
-    }
-
-    private fun findCompatibleOpenLots(
-        tradeType: TradeType,
         openLots: List<InventoryLot>,
-        openingTxMap: Map<Long, Transaction>,
-        tradeDate: LocalDate,
-    ): List<InventoryLot> {
-        val eligibleOriginTypes: Set<TradeType> = tradeType.closableOriginTypes()
-
-        if (eligibleOriginTypes.isEmpty()) return emptyList()
-
-        val filtered = openLots.filter { lot ->
-            val dateMatches = if (tradeType == TradeType.DAY_TRADE_SELL_FIRST) {
-                lot.buyDate == tradeDate
-            } else {
-                !lot.buyDate.isAfter(tradeDate)
-            }
-            dateMatches && openingTxMap[lot.buyTxId]?.tradeType in eligibleOriginTypes
-        }
-
-        return if (tradeType.isDayTrade) {
-            filtered.sortedWith(
-                compareByDescending<InventoryLot> { it.buyDate == tradeDate }
-                    .thenBy { it.buyDate }
-                    .thenBy { it.customSortOrder }
-                    .thenBy { it.id },
-            )
-        } else {
-            filtered.sortedWith(
-                compareBy<InventoryLot> { it.buyDate }
-                    .thenBy { it.customSortOrder }
-                    .thenBy { it.id },
-            )
-        }
+        transactions: List<Transaction>,
+        splits: List<StockSplit>,
+        feeRoundingMode: FeeRoundingMode,
+    ): Transaction? = try {
+        closeTradeCalculator.close(
+            account = account,
+            request = request,
+            closableLots = closeTradeCalculator.closableLots(
+                tradeType = request.tradeType,
+                openLots = openLots,
+                openingTxById = transactions.associateBy { it.id },
+                tradeDate = request.date,
+            ),
+            splits = splits,
+            transactions = transactions,
+            feeRoundingMode = feeRoundingMode,
+            selectedLots = request.selectedLotAllocations,
+        ).transaction
+    } catch (_: InsufficientInventoryException) {
+        null
     }
 
     private fun shouldClosePosition(
         tradeType: TradeType,
-        compatibleOpenLots: List<InventoryLot>,
+        closableLots: List<InventoryLot>,
     ): Boolean = when (tradeType) {
         TradeType.BUY_CASH, TradeType.BUY_MARGIN, TradeType.SELL_SHORT, TradeType.STOCK_DIVIDEND -> false
         TradeType.SELL_CASH, TradeType.SELL_MARGIN, TradeType.BUY_SHORT -> true
         TradeType.DAY_TRADE_SELL_FIRST,
         TradeType.DAY_TRADE_BUY_FIRST,
         TradeType.DAY_TRADE_MARGIN_BUY,
-        TradeType.DAY_TRADE_SHORT_SELL -> compatibleOpenLots.isNotEmpty()
-    }
-
-    private data class MatchedLotSlice(
-        val lot: InventoryLot,
-        val closedPostSplitShares: BigDecimal,
-        val closedPreSplitShares: BigDecimal,
-        val adjustedUnitCost: BigDecimal,
-        val rawCostBasis: BigDecimal,
-    )
-
-    private data class LotClosingComputation(
-        val updatedLots: List<InventoryLot>,
-        val matchedCostBasis: BigDecimal,
-        val matchedSlices: List<MatchedLotSlice>,
-    )
-
-    private fun closeByFifo(
-        requestedShares: BigDecimal,
-        compatibleOpenLots: List<InventoryLot>,
-        splits: List<StockSplit>,
-        tradeDate: LocalDate,
-    ): LotClosingComputation {
-        var remainingToClose = requestedShares
-        var totalCostBasis = BigDecimal.ZERO
-        val updatedLots = mutableListOf<InventoryLot>()
-        val slices = mutableListOf<MatchedLotSlice>()
-
-        for (lot in compatibleOpenLots) {
-            if (remainingToClose <= BigDecimal.ZERO) break
-
-            val adjustedLot = applyStockSplitUseCase.adjustLot(
-                lot = lot,
-                splitsForSymbol = splits,
-                asOfDate = tradeDate,
-            )
-            val availablePostSplit = adjustedLot.adjustedRemainingShares
-            if (availablePostSplit <= BigDecimal.ZERO) continue
-
-            val closePostSplit = if (availablePostSplit <= remainingToClose) {
-                availablePostSplit
-            } else {
-                remainingToClose
-            }
-
-            val isFullLotClose = closePostSplit.compareTo(availablePostSplit) == 0
-            val consumedPreSplit = if (isFullLotClose) {
-                lot.remainingShares
-            } else {
-                lot.remainingShares
-                    .multiply(closePostSplit, FinancialConstants.DIVISION_CONTEXT)
-                    .divide(availablePostSplit, 16, RoundingMode.HALF_UP)
-            }
-            val newRemainingPreSplit = if (isFullLotClose) {
-                BigDecimal.ZERO
-            } else {
-                lot.remainingShares.subtract(consumedPreSplit).max(BigDecimal.ZERO)
-            }
-
-            val rawSliceCost = consumedPreSplit.multiply(lot.unitCost)
-            totalCostBasis = totalCostBasis.add(rawSliceCost)
-            updatedLots.add(lot.copy(remainingShares = newRemainingPreSplit))
-            slices.add(
-                MatchedLotSlice(
-                    lot = lot,
-                    closedPostSplitShares = closePostSplit,
-                    closedPreSplitShares = consumedPreSplit,
-                    adjustedUnitCost = adjustedLot.adjustedUnitCost.setScale(4, RoundingMode.HALF_UP),
-                    rawCostBasis = rawSliceCost,
-                ),
-            )
-            remainingToClose = remainingToClose.subtract(closePostSplit)
-        }
-
-        if (remainingToClose > BigDecimal("0.0001")) {
-            throw InsufficientInventoryException(
-                "庫存股數不足，尚欠 ${remainingToClose.stripTrailingZeros().toPlainString()} 股無法沖銷",
-            )
-        }
-
-        return LotClosingComputation(
-            updatedLots = updatedLots,
-            matchedCostBasis = totalCostBasis,
-            matchedSlices = slices,
-        )
-    }
-
-    private fun closeManually(
-        allocations: List<LotAllocation>,
-        requestedShares: BigDecimal,
-        compatibleOpenLots: List<InventoryLot>,
-        splits: List<StockSplit>,
-        tradeDate: LocalDate,
-    ): LotClosingComputation {
-        val totalAllocated = allocations.fold(BigDecimal.ZERO) { acc, item ->
-            require(item.sharesToClose > BigDecimal.ZERO) { "指定沖銷股數必須大於 0" }
-            acc.add(item.sharesToClose)
-        }
-        require(totalAllocated.compareTo(requestedShares) == 0) {
-            "指定沖銷總股數 ($totalAllocated) 必須等於成交股數 ($requestedShares)"
-        }
-
-        val compatibleById = compatibleOpenLots.associateBy { it.id }
-        val groupedAllocations = allocations.groupBy { it.lotId }
-        val updatedLots = mutableListOf<InventoryLot>()
-        val slices = mutableListOf<MatchedLotSlice>()
-        var totalCostBasis = BigDecimal.ZERO
-
-        for ((lotId, lotAllocations) in groupedAllocations) {
-            val lot = compatibleById[lotId]
-                ?: throw InsufficientInventoryException("指定的庫存批次 (ID=$lotId) 不存在或類型不相容")
-
-            val adjustedLot = applyStockSplitUseCase.adjustLot(
-                lot = lot,
-                splitsForSymbol = splits,
-                asOfDate = tradeDate,
-            )
-            val availablePostSplit = adjustedLot.adjustedRemainingShares
-            val closePostSplit = lotAllocations.fold(BigDecimal.ZERO) { acc, it ->
-                acc.add(it.sharesToClose)
-            }
-
-            if (availablePostSplit <= BigDecimal.ZERO || closePostSplit > availablePostSplit) {
-                throw InsufficientInventoryException(
-                    "庫存批次 (ID=$lotId) 可用股數不足：可用 $availablePostSplit，欲沖銷 $closePostSplit",
-                )
-            }
-
-            val isFullLotClose = closePostSplit.compareTo(availablePostSplit) == 0
-            val consumedPreSplit = if (isFullLotClose) {
-                lot.remainingShares
-            } else {
-                lot.remainingShares
-                    .multiply(closePostSplit, FinancialConstants.DIVISION_CONTEXT)
-                    .divide(availablePostSplit, 16, RoundingMode.HALF_UP)
-            }
-            val newRemainingPreSplit = if (isFullLotClose) {
-                BigDecimal.ZERO
-            } else {
-                lot.remainingShares.subtract(consumedPreSplit).max(BigDecimal.ZERO)
-            }
-
-            val rawSliceCost = consumedPreSplit.multiply(lot.unitCost)
-            totalCostBasis = totalCostBasis.add(rawSliceCost)
-            updatedLots.add(lot.copy(remainingShares = newRemainingPreSplit))
-            slices.add(
-                MatchedLotSlice(
-                    lot = lot,
-                    closedPostSplitShares = closePostSplit,
-                    closedPreSplitShares = consumedPreSplit,
-                    adjustedUnitCost = adjustedLot.adjustedUnitCost.setScale(4, RoundingMode.HALF_UP),
-                    rawCostBasis = rawSliceCost,
-                ),
-            )
-        }
-
-        return LotClosingComputation(
-            updatedLots = updatedLots,
-            matchedCostBasis = totalCostBasis,
-            matchedSlices = slices,
-        )
+        TradeType.DAY_TRADE_SHORT_SELL -> closableLots.isNotEmpty()
     }
 }

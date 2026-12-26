@@ -293,7 +293,18 @@ class HistoricalBackfillTest {
         val history = tw.com.investlife.domain.analytics.HoldingHistory(
             transactions = listOf(preSplitUnits, postSplitUnits),
             splits = listOf(split),
-            lots = emptyList(),
+            lots = listOf(preSplitUnits, postSplitUnits).map { trade ->
+                InventoryLot(
+                    id = trade.id,
+                    accountId = trade.accountId,
+                    stockSymbol = trade.stockSymbol,
+                    buyTxId = trade.id,
+                    originalShares = trade.shares,
+                    remainingShares = trade.shares,
+                    unitCost = trade.price,
+                    buyDate = trade.date,
+                )
+            },
             matches = emptyList(),
             closes = closes,
         )
@@ -304,6 +315,22 @@ class HistoricalBackfillTest {
         // 分割後：200 × 22 = 4400 股；若未辨識單位會變成 100×22 + 2200×22 = 50,600 股
         assertDecimal("4400", after.getValue("00631L").shares)
         assertDecimal("44000", after.getValue("00631L").marketValue!!)
+    }
+
+    @Test
+    fun holdingHistory_capitalReductionCloseToOne_doesNotReinterpretNormalTradePrice() {
+        // 減資 0.95：成交價 103、當日收盤 100，屬於正常盤中價差，不是以減資後股數登錄
+        val trade = tx(id = 12L, type = TradeType.BUY_CASH, date = d(3), shares = "1000", price = "103", net = "103000")
+        val history = tw.com.investlife.domain.analytics.HoldingHistory(
+            transactions = listOf(trade),
+            splits = listOf(split.copy(numerator = BigDecimal("95"), denominator = BigDecimal("100"))),
+            lots = listOf(lot.copy(buyTxId = trade.id, remainingShares = BigDecimal("1000"))),
+            matches = emptyList(),
+            closes = listOf(close(d(3), "100")),
+        )
+        val (before, after) = history.valuations(listOf(d(4), d(6)))
+        assertDecimal("1000", before.getValue("00631L").shares)
+        assertDecimal("950", after.getValue("00631L").shares)
     }
 
     // ---------- 交易所回應解析 ----------

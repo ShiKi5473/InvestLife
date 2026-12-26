@@ -46,6 +46,7 @@ class AllocateDividendUseCaseTest {
             dividends = listOf(dividend),
             longOpenLots = listOf(remainingLot),
             allSplits = emptyList(),
+            transactions = listOf(openingTransaction(remainingLot)),
         )
 
         assertEquals(BigDecimal("5000"), result.inventoryPortionBySymbol["2330"])
@@ -94,6 +95,7 @@ class AllocateDividendUseCaseTest {
             dividends = listOf(dividend),
             longOpenLots = listOf(lot),
             allSplits = listOf(splitBeforeEx),
+            transactions = listOf(openingTransaction(lot)),
         )
 
         assertEquals(BigDecimal("10000"), result.inventoryPortionBySymbol["0050"])
@@ -133,6 +135,7 @@ class AllocateDividendUseCaseTest {
             dividends = listOf(divAccount1, divAccount2),
             longOpenLots = listOf(lotAccount2),
             allSplits = emptyList(),
+            transactions = listOf(openingTransaction(lotAccount2)),
         )
 
         assertEquals(BigDecimal.ZERO, result.inventoryPortionByDividendId[10L])

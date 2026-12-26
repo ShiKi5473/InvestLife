@@ -98,6 +98,13 @@ class SnapshotParityTest {
         assertDecimal("0", LiabilityMath.shortCollateralLeft(shortTx.copy(leverageAmount = BigDecimal.ZERO), BigDecimal("500"), BigDecimal("1000")))
     }
 
+    private fun remainingOn(lot: InventoryLot, matches: List<TradeLotMatch>, split: StockSplit, date: LocalDate): BigDecimal =
+        LiabilityMath.reconstructRemainingSharesOn(
+            lot = lot,
+            preSplitMatches = LiabilityMath.matchSharesToPreSplit(lot, matches, listOf(split), listOf(openingTransaction(lot))),
+            asOfDate = date,
+        )
+
     @Test
     fun liabilityMath_reconstructRemainingShares_handlesSplitsAndReverseSplits() {
         // 正向 1 拆 4：買 1000 股 (1/10) -> 分割 (1/20) 成 4000 股 -> 賣 1000 股 (1/25) -> 賣 3000 股 (2/01)
@@ -122,11 +129,11 @@ class SnapshotParityTest {
             sampleMatch(lotId = 1L, matchedShares = "1000", openDate = LocalDate.of(2026, 1, 10), closeDate = LocalDate.of(2026, 1, 25)),
             sampleMatch(lotId = 1L, matchedShares = "3000", openDate = LocalDate.of(2026, 1, 10), closeDate = LocalDate.of(2026, 2, 1)),
         )
-        assertDecimal("0", LiabilityMath.reconstructRemainingSharesOn(lot, matches, listOf(split), LocalDate.of(2026, 1, 9)))
-        assertDecimal("1000", LiabilityMath.reconstructRemainingSharesOn(lot, matches, listOf(split), LocalDate.of(2026, 1, 15)))
-        assertDecimal("1000", LiabilityMath.reconstructRemainingSharesOn(lot, matches, listOf(split), LocalDate.of(2026, 1, 24)))
-        assertDecimal("750", LiabilityMath.reconstructRemainingSharesOn(lot, matches, listOf(split), LocalDate.of(2026, 1, 25)))
-        assertDecimal("0", LiabilityMath.reconstructRemainingSharesOn(lot, matches, listOf(split), LocalDate.of(2026, 2, 1)))
+        assertDecimal("0", remainingOn(lot, matches, split, LocalDate.of(2026, 1, 9)))
+        assertDecimal("1000", remainingOn(lot, matches, split, LocalDate.of(2026, 1, 15)))
+        assertDecimal("1000", remainingOn(lot, matches, split, LocalDate.of(2026, 1, 24)))
+        assertDecimal("750", remainingOn(lot, matches, split, LocalDate.of(2026, 1, 25)))
+        assertDecimal("0", remainingOn(lot, matches, split, LocalDate.of(2026, 2, 1)))
 
         // 反分割 3 合 1：1000 股反分割後為 333 股，全數平倉後仍須還原為買進日 1000 股
         val reverseSplit = StockSplit(
@@ -140,8 +147,8 @@ class SnapshotParityTest {
         val revMatches = listOf(
             sampleMatch(lotId = 2L, stockSymbol = "00632R", matchedShares = "333", openDate = LocalDate.of(2026, 1, 10), closeDate = LocalDate.of(2026, 1, 25)),
         )
-        assertDecimal("1000", LiabilityMath.reconstructRemainingSharesOn(revLot, revMatches, listOf(reverseSplit), LocalDate.of(2026, 1, 15)))
-        assertDecimal("0", LiabilityMath.reconstructRemainingSharesOn(revLot, revMatches, listOf(reverseSplit), LocalDate.of(2026, 1, 25)))
+        assertDecimal("1000", remainingOn(revLot, revMatches, reverseSplit, LocalDate.of(2026, 1, 15)))
+        assertDecimal("0", remainingOn(revLot, revMatches, reverseSplit, LocalDate.of(2026, 1, 25)))
     }
 
     // ---------- 2. (a) 帳本最後一天 與 (b) 過去日期對帳測試 ----------

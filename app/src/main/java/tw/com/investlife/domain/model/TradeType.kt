@@ -1,6 +1,23 @@
 package tw.com.investlife.domain.model
 
 /**
+ * 部位類別。同一類的批次由同一種交易平倉，股票分割時的畸零股也合併計算。
+ */
+enum class PositionKind {
+    SPOT,
+    MARGIN,
+    SHORT,
+    DAY_TRADE_SHORT,
+}
+
+/** 同一帳戶、同一檔股票、同一類別的部位 */
+data class PositionKey(
+    val accountId: Long,
+    val stockSymbol: String,
+    val kind: PositionKind,
+)
+
+/**
  * 台股交易類型
  */
 enum class TradeType {
@@ -56,6 +73,15 @@ enum class TradeType {
 
     val isMarginRelated: Boolean
         get() = this == BUY_MARGIN || this == SELL_MARGIN
+
+    /** 開倉建立的部位類別；只能平倉的類型則是被沖銷的部位類別 */
+    val positionKind: PositionKind
+        get() = when (this) {
+            BUY_CASH, SELL_CASH, DAY_TRADE_BUY_FIRST, STOCK_DIVIDEND -> PositionKind.SPOT
+            BUY_MARGIN, SELL_MARGIN, DAY_TRADE_MARGIN_BUY -> PositionKind.MARGIN
+            SELL_SHORT, BUY_SHORT, DAY_TRADE_SHORT_SELL -> PositionKind.SHORT
+            DAY_TRADE_SELL_FIRST -> PositionKind.DAY_TRADE_SHORT
+        }
 
     /**
      * 依平倉交易類型回傳可被沖銷的開倉交易類型集合。

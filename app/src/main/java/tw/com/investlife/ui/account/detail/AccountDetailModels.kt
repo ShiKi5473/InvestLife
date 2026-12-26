@@ -12,6 +12,7 @@ import tw.com.investlife.domain.model.PledgeLoanEvent
 import tw.com.investlife.domain.model.PledgeRiskLevel
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeLotMatch
+import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.usecase.PendingDcaItem
 import tw.com.investlife.domain.usecase.PledgeLoanStatusSummary
 import java.math.BigDecimal
@@ -201,6 +202,7 @@ data class SellableHoldingOption(
     val latestTradeDate: LocalDate,
     val lots: List<AdjustedInventoryLot>,
     val rawLots: List<InventoryLot> = emptyList(),
+    val transactions: List<Transaction> = emptyList(),
     val splits: List<StockSplit> = emptyList(),
     val lotOriginTypeById: Map<Long, tw.com.investlife.domain.model.TradeType> = emptyMap(),
     val pledgedShares: BigDecimal = BigDecimal.ZERO,

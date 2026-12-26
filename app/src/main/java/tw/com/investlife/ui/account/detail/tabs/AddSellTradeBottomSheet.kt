@@ -39,9 +39,10 @@ import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
 import tw.com.investlife.domain.model.LedgerDraft
 import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.LotAllocation
-import tw.com.investlife.domain.usecase.TradeCostBreakdown
+import tw.com.investlife.domain.usecase.toWholeShareAllocations
 import tw.com.investlife.ui.account.detail.SellableHoldingOption
 import tw.com.investlife.ui.components.AppBottomSheet
 import tw.com.investlife.ui.components.FinancialText
@@ -49,8 +50,10 @@ import tw.com.investlife.ui.components.LocalDatePickerDialog
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.SHORT_PRIVACY_MASK
+import tw.com.investlife.ui.components.formatShares
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.toDecimalInputOrNull
+import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -62,7 +65,14 @@ fun AddSellTradeBottomSheet(
     sellableHoldings: List<SellableHoldingOption>,
     manualLotSelectionEnabled: Boolean,
     onDismissRequest: () -> Unit,
-    onPreviewCost: (String, TradeType, BigDecimal, BigDecimal, LocalDate, BigDecimal?) -> TradeCostBreakdown?,
+    onPreviewClose: (
+        holding: SellableHoldingOption,
+        tradeType: TradeType,
+        shares: BigDecimal,
+        price: BigDecimal,
+        date: LocalDate,
+        selectedLots: List<LotAllocation>?,
+    ) -> Transaction?,
     onSubmitSell: (
         stockSymbol: String,
         stockName: String,
@@ -129,7 +139,8 @@ fun AddSellTradeBottomSheet(
             }
         }
     }
-    var date by remember { mutableStateOf(initialDraft?.date ?: LocalDate.now()) }
+    val today = remember { LocalDate.now(WorkScheduler.TAIPEI_ZONE) }
+    var date by remember { mutableStateOf(initialDraft?.date ?: today) }
     var showDatePicker by remember { mutableStateOf(false) }
 
     val splitAdjuster = remember { ApplyStockSplitUseCase() }
@@ -147,14 +158,16 @@ fun AddSellTradeBottomSheet(
         if (holding == null) {
             emptyList()
         } else if (holding.rawLots.isNotEmpty()) {
-            holding.rawLots
-                .filter { lot ->
+            splitAdjuster.adjustLots(
+                lots = holding.rawLots.filter { lot ->
                     val originOk = holding.lotOriginTypeById.isEmpty() ||
                         holding.lotOriginTypeById[lot.id] in eligibleOriginTypes
                     originOk && !lot.buyDate.isAfter(date) && lot.remainingShares > BigDecimal.ZERO
-                }
-                .map { lot -> splitAdjuster.adjustLot(lot, holding.splits, date) }
-                .filter { it.adjustedRemainingShares > BigDecimal.ZERO }
+                },
+                splitsForSymbol = holding.splits,
+                transactions = holding.transactions,
+                asOfDate = date,
+            ).filter { it.adjustedRemainingShares > BigDecimal.ZERO }
         } else {
             holding.lots
                 .filter { !it.lot.buyDate.isAfter(date) && it.adjustedRemainingShares > BigDecimal.ZERO }
@@ -195,13 +208,12 @@ fun AddSellTradeBottomSheet(
         derivedStateOf { selectedLotMap.filterValues { it }.keys.toSet() }
     }
 
-    val parsedShares = if (manualLotSelectionEnabled && holding != null) {
-        effectiveLots
-            .filter { it.lot.id in selectedLotIds }
-            .fold(BigDecimal.ZERO) { acc, lot -> acc.add(lot.adjustedRemainingShares) }
+    val selectedAllocations = if (manualLotSelectionEnabled) {
+        effectiveLots.filter { it.lot.id in selectedLotIds }.toWholeShareAllocations()
     } else {
-        sharesInput.toDecimalInputOrNull()
+        null
     }
+    val parsedShares = selectedAllocations?.sumOf { it.sharesToClose } ?: sharesInput.toDecimalInputOrNull()
     val sharesValid = parsedShares != null &&
         parsedShares > BigDecimal.ZERO &&
         parsedShares <= effectiveAvailableShares &&
@@ -228,84 +240,14 @@ fun AddSellTradeBottomSheet(
         null
     }
 
-    val dayTradeEligibleShares = remember(
-        effectiveLots,
-        parsedShares,
-        selectedType,
-        date,
-        manualLotSelectionEnabled,
-        selectedLotIds,
-        selectedSymbol,
-    ) {
-        val currentHolding = holding ?: return@remember null
-        val requestedShares = parsedShares ?: return@remember null
-        when {
-            requestedShares <= BigDecimal.ZERO || selectedType != TradeType.SELL_CASH -> null
-            manualLotSelectionEnabled -> effectiveLots
-                .filter { adj ->
-                    adj.lot.id in selectedLotIds &&
-                        adj.lot.buyDate == date &&
-                        currentHolding.lotOriginTypeById[adj.lot.id] in setOf(
-                            TradeType.BUY_CASH,
-                            TradeType.DAY_TRADE_BUY_FIRST,
-                        )
-                }
-                .fold(BigDecimal.ZERO) { acc, adj -> acc.add(adj.adjustedRemainingShares) }
-            else -> {
-                var remaining: BigDecimal = requestedShares
-                var eligible = BigDecimal.ZERO
-                for (adj in effectiveLots) {
-                    if (remaining <= BigDecimal.ZERO) break
-                    val take = remaining.min(adj.adjustedRemainingShares)
-                    val originType = currentHolding.lotOriginTypeById[adj.lot.id]
-                    if (adj.lot.buyDate == date &&
-                        (originType == null || originType == TradeType.BUY_CASH || originType == TradeType.DAY_TRADE_BUY_FIRST)
-                    ) {
-                        eligible = eligible.add(take)
-                    }
-                    remaining = remaining.subtract(take)
-                }
-                eligible
-            }
-        }
-    }
-
-    val previewCost = if (holding != null && parsedShares != null && parsedShares > BigDecimal.ZERO &&
-        parsedPrice != null && parsedPrice > BigDecimal.ZERO
-    ) {
-        onPreviewCost(holding.stockSymbol, selectedType, parsedShares, parsedPrice, date, dayTradeEligibleShares)
-    } else {
-        null
-    }
-
-    // 預估沖銷成本與預估實現損益
-    val estimatedCostBasis = remember(effectiveLots, parsedShares, manualLotSelectionEnabled, selectedLotIds) {
-        if (effectiveLots.isEmpty() || parsedShares == null || parsedShares <= BigDecimal.ZERO) {
-            BigDecimal.ZERO
-        } else if (manualLotSelectionEnabled) {
-            effectiveLots
-                .filter { it.lot.id in selectedLotIds }
-                .fold(BigDecimal.ZERO) { acc, lot -> acc.add(lot.costBasis) }
+    val previewTrade = remember(holding, selectedType, parsedShares, parsedPrice, date, selectedAllocations) {
+        if (holding == null || parsedShares == null || parsedShares <= BigDecimal.ZERO ||
+            parsedPrice == null || parsedPrice <= BigDecimal.ZERO
+        ) {
+            null
         } else {
-            var remaining: BigDecimal = parsedShares
-            var sum = BigDecimal.ZERO
-            for (lot in effectiveLots) {
-                if (remaining <= BigDecimal.ZERO) break
-                val take = remaining.min(lot.adjustedRemainingShares)
-                val sliceCost = if (take.compareTo(lot.adjustedRemainingShares) == 0) {
-                    lot.costBasis
-                } else {
-                    take.multiply(lot.adjustedUnitCost)
-                }
-                sum = sum.add(sliceCost)
-                remaining = remaining.subtract(take)
-            }
-            sum.setScale(0, RoundingMode.HALF_UP)
+            onPreviewClose(holding, selectedType, parsedShares, parsedPrice, date, selectedAllocations)
         }
-    }
-    val estimatedPnl = previewCost?.let { cost ->
-        if (selectedType.isSellSide) cost.netAmount.subtract(estimatedCostBasis)
-        else estimatedCostBasis.subtract(cost.netAmount)
     }
 
     val colors = InvestLifeTheme.colors
@@ -407,7 +349,7 @@ fun AddSellTradeBottomSheet(
                                             } else {
                                                 stringResource(
                                                     R.string.realized_lot_summary_format,
-                                                    adjLot.adjustedRemainingShares.stripTrailingZeros().toPlainString(),
+                                                    adjLot.adjustedRemainingShares.formatShares(),
                                                     adjLot.adjustedUnitCost.setScale(2, RoundingMode.HALF_UP).toPlainString(),
                                                 )
                                             },
@@ -443,7 +385,7 @@ fun AddSellTradeBottomSheet(
                         Text(
                             stringResource(
                                 R.string.realized_close_shares_label_format,
-                                effectiveAvailableShares.stripTrailingZeros().toPlainString(),
+                                if (InvestLifeTheme.isPrivacyMode) SHORT_PRIVACY_MASK else effectiveAvailableShares.formatShares(),
                             ),
                         )
                     },
@@ -475,7 +417,7 @@ fun AddSellTradeBottomSheet(
                 Text(
                     text = stringResource(
                         R.string.sell_pledged_cap_notice,
-                        pledgedShares.stripTrailingZeros().toPlainString(),
+                        if (InvestLifeTheme.isPrivacyMode) SHORT_PRIVACY_MASK else pledgedShares.formatShares(),
                     ),
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                     color = colors.warning,
@@ -511,7 +453,7 @@ fun AddSellTradeBottomSheet(
                 )
             }
 
-            if (previewCost != null && estimatedPnl != null) {
+            if (previewTrade != null) {
                 MetricCard(title = stringResource(R.string.realized_preview_card_title)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -526,7 +468,7 @@ fun AddSellTradeBottomSheet(
                                 color = colors.textSecondary,
                             )
                             PrivacyMaskableText(
-                                amount = previewCost.netAmount,
+                                amount = previewTrade.netAmount,
                                 style = InvestLifeTheme.financialTypography.cardMetric,
                                 color = colors.brandAccent,
                                 prefix = "NT$ ",
@@ -541,8 +483,8 @@ fun AddSellTradeBottomSheet(
                                 } else {
                                     stringResource(
                                         R.string.realized_preview_fee_tax_format,
-                                        previewCost.fee.toPlainString(),
-                                        previewCost.tax.toPlainString(),
+                                        previewTrade.fee.toPlainString(),
+                                        previewTrade.tax.toPlainString(),
                                     )
                                 },
                                 style = InvestLifeTheme.financialTypography.secondaryLabel,
@@ -556,7 +498,7 @@ fun AddSellTradeBottomSheet(
                                 color = colors.textSecondary,
                             )
                             PrivacyMaskableText(
-                                amount = estimatedPnl,
+                                amount = previewTrade.realizedPnl ?: BigDecimal.ZERO,
                                 style = InvestLifeTheme.financialTypography.cardMetric,
                                 trendColoring = true,
                                 prefix = "NT$ ",
@@ -573,13 +515,6 @@ fun AddSellTradeBottomSheet(
                     val price = parsedPrice ?: return@Button
                     if (isSubmitting) return@Button
                     isSubmitting = true
-                    val allocations = if (manualLotSelectionEnabled) {
-                        effectiveLots
-                            .filter { selectedLotMap[it.lot.id] == true }
-                            .map { LotAllocation(it.lot.id, it.adjustedRemainingShares) }
-                    } else {
-                        null
-                    }
                     onSubmitSell(
                         target.stockSymbol,
                         target.stockName,
@@ -588,7 +523,7 @@ fun AddSellTradeBottomSheet(
                         price,
                         date,
                         noteInput,
-                        allocations,
+                        selectedAllocations,
                         { onDismissRequest() },
                         { isSubmitting = false },
                     )
@@ -608,6 +543,7 @@ fun AddSellTradeBottomSheet(
     if (showDatePicker) {
         LocalDatePickerDialog(
             initialDate = date,
+            maxDate = today,
             onDismiss = { showDatePicker = false },
             onConfirm = { picked ->
                 date = picked

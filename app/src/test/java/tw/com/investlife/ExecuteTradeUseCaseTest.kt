@@ -4,10 +4,13 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.AdjustedInventoryLot
+import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.PledgeCollateral
 import tw.com.investlife.domain.model.PledgeCollateralSource
 import tw.com.investlife.domain.model.PledgeLoan
@@ -15,12 +18,15 @@ import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.PledgeLoanType
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
 import tw.com.investlife.domain.usecase.ExecuteTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
 import tw.com.investlife.domain.usecase.InsufficientInventoryException
 import tw.com.investlife.domain.usecase.LotAllocation
+import tw.com.investlife.domain.usecase.RecurringScheduleProcessor
+import tw.com.investlife.domain.usecase.toWholeShareAllocations
 import java.math.BigDecimal
 import java.time.LocalDate
 
@@ -119,6 +125,156 @@ class ExecuteTradeUseCaseTest {
         val lot2 = store.lots.getValue(buy2.createdLot!!.id)
         assertEquals(0, lot1.remainingShares.compareTo(BigDecimal.ZERO))
         assertEquals(0, lot2.remainingShares.compareTo(BigDecimal("500")))
+    }
+
+    private fun request(
+        tradeType: TradeType,
+        shares: String,
+        price: String,
+        date: LocalDate,
+        symbol: String = "2330",
+    ) = ExecuteTradeRequest(
+        accountId = accountId,
+        stockSymbol = symbol,
+        stockName = symbol,
+        tradeType = tradeType,
+        shares = BigDecimal(shares),
+        price = BigDecimal(price),
+        date = date,
+    )
+
+    private suspend fun preview(request: ExecuteTradeRequest): Transaction? = executeTrade.previewClose(
+        account = accountRepo.getAccountById(accountId)!!,
+        request = request,
+        // 畫面拿到的批次依使用者拖曳的順序排列，與沖銷順序不同
+        openLots = store.lots.values.filter { it.remainingShares.signum() > 0 }
+            .sortedWith(compareBy({ it.customSortOrder }, { it.id })),
+        transactions = store.transactions.values.toList(),
+        splits = store.splits.values.toList(),
+        feeRoundingMode = prefsRepo.getSnapshot().feeRoundingMode,
+    )
+
+    @Test
+    fun tradeDatedAfterToday_isRejectedWithoutTouchingInventory() = runTest {
+        val today = LocalDate.now(RecurringScheduleProcessor.TAIPEI_ZONE)
+        executeTrade(request(TradeType.BUY_CASH, "1000", "100", today.minusDays(3)))
+
+        listOf(TradeType.SELL_CASH, TradeType.BUY_CASH).forEach { type ->
+            try {
+                executeTrade(request(type, "1000", "100", today.plusDays(1)))
+                fail("成交日期晚於今天應被拒絕")
+            } catch (e: IllegalArgumentException) {
+                assertEquals("2330 的成交日期 ${today.plusDays(1)} 晚於今天，請修改日期", e.message)
+            }
+        }
+        assertEquals(1, store.transactions.size)
+        assertEquals(0, store.lots.values.single().remainingShares.compareTo(BigDecimal("1000")))
+
+        executeTrade(request(TradeType.SELL_CASH, "1000", "100", today))
+        assertEquals(0, store.lots.values.single().remainingShares.signum())
+    }
+
+    @Test
+    fun buyingMore_keepsManualSortPosition() = runTest {
+        executeTrade(request(TradeType.BUY_CASH, "1000", "100", LocalDate.of(2026, 1, 10)))
+        lotRepo.updateSymbolSortOrders(accountId, mapOf("2330" to 3))
+
+        val second = executeTrade(request(TradeType.BUY_CASH, "1000", "110", LocalDate.of(2026, 1, 11)))
+        val other = executeTrade(request(TradeType.BUY_CASH, "1000", "50", LocalDate.of(2026, 1, 11), symbol = "2317"))
+
+        assertEquals(3, store.lots.getValue(second.createdLot!!.id).customSortOrder)
+        assertEquals(0, store.lots.getValue(other.createdLot!!.id).customSortOrder)
+    }
+
+    @Test
+    fun previewClose_usesSameLotOrderAndTaxAsActualSale() = runTest {
+        // 舊批次 @50 被拖曳到較後面，當天又買進 @100；實際賣出仍先沖舊批次，不適用當沖稅率
+        executeTrade(request(TradeType.BUY_CASH, "1000", "50", LocalDate.of(2026, 1, 10)))
+        executeTrade(request(TradeType.BUY_CASH, "1000", "100", LocalDate.of(2026, 3, 2)))
+        store.lots.values.toList().forEachIndexed { index, lot -> store.lots[lot.id] = lot.copy(customSortOrder = 1 - index) }
+
+        val sell = request(TradeType.SELL_CASH, "1500", "110", LocalDate.of(2026, 3, 2))
+        val expected = preview(sell)!!
+        assertEquals(expected, executeTrade(sell).transaction.copy(id = 0L))
+        assertNull(preview(request(TradeType.SELL_CASH, "501", "110", LocalDate.of(2026, 3, 2))))
+    }
+
+    @Test
+    fun previewClose_includesMarginInterestAndShortBorrowFee() = runTest {
+        executeTrade(request(TradeType.BUY_MARGIN, "1000", "100", LocalDate.of(2026, 1, 10)))
+        val sellMargin = request(TradeType.SELL_MARGIN, "1000", "110", LocalDate.of(2026, 4, 10))
+        val marginPreview = preview(sellMargin)!!
+        val marginActual = executeTrade(sellMargin).transaction
+        assertTrue(marginActual.interest.signum() > 0)
+        assertEquals(
+            marginPreview.netAmount.subtract(marginPreview.matchedCostBasis).subtract(marginPreview.interest),
+            marginPreview.realizedPnl,
+        )
+        assertEquals(marginActual.realizedPnl, marginPreview.realizedPnl)
+
+        executeTrade(request(TradeType.SELL_SHORT, "1000", "100", LocalDate.of(2026, 1, 10)))
+        val cover = request(TradeType.BUY_SHORT, "1000", "90", LocalDate.of(2026, 4, 10))
+        assertEquals(preview(cover)!!.realizedPnl, executeTrade(cover).transaction.realizedPnl)
+    }
+
+    @Test
+    fun partialCloses_sumToOriginalCostLoanAndBorrowFee() = runTest {
+        val marginBuy = executeTrade(request(TradeType.BUY_MARGIN, "3000", "33.35", LocalDate.of(2026, 1, 10))).transaction
+        val marginSells = List(3) { day ->
+            executeTrade(request(TradeType.SELL_MARGIN, "1000", "35", LocalDate.of(2026, 2, 10 + day))).transaction
+        }
+        assertEquals(0, marginSells.sumOf { it.matchedCostBasis!! }.compareTo(marginBuy.netAmount))
+        assertEquals(0, marginSells.sumOf { it.leverageAmount }.compareTo(marginBuy.leverageAmount))
+
+        val shortSell = executeTrade(request(TradeType.SELL_SHORT, "3000", "33.35", LocalDate.of(2026, 1, 10))).transaction
+        val covers = List(3) { day ->
+            executeTrade(request(TradeType.BUY_SHORT, "1000", "30", LocalDate.of(2026, 2, 10 + day))).transaction
+        }
+        assertEquals(0, covers.sumOf { it.leverageAmount }.compareTo(shortSell.leverageAmount.add(shortSell.netAmount)))
+        val totalBorrowFee = covers.sumOf {
+            it.matchedCostBasis!!.subtract(it.netAmount).add(it.interest).subtract(it.realizedPnl!!)
+        }
+        assertEquals(0, totalBorrowFee.compareTo(shortSell.borrowFee))
+    }
+
+    @Test
+    fun dayTradeSellFirst_exceedingSameDayBuy_suggestsSplittingTheEntry() = runTest {
+        val date = LocalDate.of(2026, 3, 2)
+        executeTrade(request(TradeType.BUY_CASH, "1000", "100", date))
+        try {
+            executeTrade(request(TradeType.DAY_TRADE_SELL_FIRST, "3000", "102", date))
+            fail("超過當天買進股數應提示分兩筆記錄")
+        } catch (e: InsufficientInventoryException) {
+            assertEquals("當天可沖銷的只有 1000 股，請分成兩筆記錄：先記 1000 股，再記其餘 2000 股", e.message)
+        }
+        // 依提示分兩筆可以完成
+        executeTrade(request(TradeType.DAY_TRADE_SELL_FIRST, "1000", "102", date))
+        val opened = executeTrade(request(TradeType.DAY_TRADE_SELL_FIRST, "2000", "102", date))
+        assertNotNull(opened.createdLot)
+    }
+
+    @Test
+    fun wholeShareAllocations_leaveFractionInLastSelectedLot() {
+        fun lot(id: Long, shares: String) = AdjustedInventoryLot(
+            lot = InventoryLot(
+                id = id,
+                accountId = 1L,
+                stockSymbol = "2330",
+                buyTxId = id,
+                originalShares = BigDecimal.ONE,
+                remainingShares = BigDecimal.ONE,
+                unitCost = BigDecimal.TEN,
+                buyDate = LocalDate.of(2026, 1, 10),
+            ),
+            adjustedRemainingShares = BigDecimal(shares),
+            adjustedUnitCost = BigDecimal.TEN,
+            costBasis = BigDecimal.TEN,
+        )
+        assertEquals(
+            listOf(LotAllocation(1L, BigDecimal("33.4")), LotAllocation(2L, BigDecimal("32.6"))),
+            listOf(lot(1L, "33.4"), lot(2L, "33.4")).toWholeShareAllocations(),
+        )
+        assertEquals(emptyList<LotAllocation>(), listOf(lot(1L, "0.7")).toWholeShareAllocations())
     }
 
     @Test

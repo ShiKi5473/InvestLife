@@ -19,4 +19,7 @@ data class StockSplit(
         require(numerator > BigDecimal.ZERO) { "分割比例分子必須大於 0" }
         require(denominator > BigDecimal.ZERO) { "分割比例分母必須大於 0" }
     }
+
+    val ratio: BigDecimal
+        get() = numerator.divide(denominator, FinancialConstants.DIVISION_CONTEXT)
 }

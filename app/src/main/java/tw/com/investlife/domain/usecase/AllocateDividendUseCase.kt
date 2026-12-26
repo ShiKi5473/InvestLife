@@ -4,6 +4,7 @@ import tw.com.investlife.domain.math.BigDecimalMath
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.Transaction
 import java.math.BigDecimal
 import java.math.RoundingMode
 import javax.inject.Inject
@@ -28,6 +29,7 @@ class AllocateDividendUseCase @Inject constructor(
         dividends: List<Dividend>,
         longOpenLots: List<InventoryLot>,
         allSplits: List<StockSplit>,
+        transactions: List<Transaction>,
     ): DividendAllocationResult {
         if (dividends.isEmpty()) return DividendAllocationResult()
 
@@ -44,19 +46,14 @@ class AllocateDividendUseCase @Inject constructor(
         for (div in dividends) {
             val symbol = div.stockSymbol.trim().uppercase()
             val symbolSplits = splitsBySymbol[symbol].orEmpty()
-            val stillHeldAtExDate = lotsByAccountAndSymbol[div.accountId to symbol]
-                .orEmpty()
-                .asSequence()
+            val stillHeldAtExDate = applyStockSplitUseCase.adjustLots(
                 // 除息日當天買進不參與當次除息
-                .filter { it.buyDate.isBefore(div.exDate) }
-                .fold(BigDecimal.ZERO) { acc, lot ->
-                    val adjusted = applyStockSplitUseCase.adjustLot(
-                        lot = lot,
-                        splitsForSymbol = symbolSplits,
-                        asOfDate = div.exDate,
-                    )
-                    acc.add(adjusted.adjustedRemainingShares)
-                }
+                lots = lotsByAccountAndSymbol[div.accountId to symbol].orEmpty()
+                    .filter { it.buyDate.isBefore(div.exDate) },
+                splitsForSymbol = symbolSplits,
+                transactions = transactions,
+                asOfDate = div.exDate,
+            ).sumOf { it.adjustedRemainingShares }
 
             val ratio = if (div.heldShares.signum() <= 0 || stillHeldAtExDate.signum() <= 0) {
                 BigDecimal.ZERO
