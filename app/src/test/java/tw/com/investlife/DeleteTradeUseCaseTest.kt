@@ -344,8 +344,19 @@ class DeleteTradeUseCaseTest {
                     null
                 }
                 ledger.delete(sale.id)
-                laterBuy?.let { ledger.delete(it.id) }
-                ledger.state().assertSameAs(before, "seed=$seed step=$step 賣出 $shares 股", sharesTolerance = "0.1")
+                val deletedLaterBuy = laterBuy != null && runCatching { ledger.delete(laterBuy.id) }.isSuccess
+                if (laterBuy == null || deletedLaterBuy) {
+                    ledger.state().assertSameAs(before, "seed=$seed step=$step 賣出 $shares 股", sharesTolerance = "0.1")
+                } else {
+                    // 補登的買進在分割前且分割後已有其他平倉時不允許刪除，但刪除該筆賣出仍須還原原本各批與配對
+                    val afterDelete = ledger.state()
+                    assertEquals("seed=$seed step=$step", before.transactions + laterBuy, afterDelete.transactions)
+                    assertEquals("seed=$seed step=$step", before.matches, afterDelete.matches)
+                    before.remainingByLot.forEach { (lotId, expected) ->
+                        val actual = afterDelete.remainingByLot.getValue(lotId)
+                        assertTrue("seed=$seed step=$step 批次 $lotId：$actual，應為 $expected", actual.subtract(expected).abs() < BigDecimal("0.1"))
+                    }
+                }
                 deletedSales++
                 ledger.trade(TradeType.SELL_CASH, shares, day)
             }
