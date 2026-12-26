@@ -197,11 +197,14 @@ object LiabilityMath {
         transactions: List<Transaction>,
     ): List<Pair<LocalDate, BigDecimal>> {
         val splitsAfterOpen = splitsForSymbol.filter { it.effectiveDate.isAfter(lot.buyDate) }
-        if (matchesForLot.none { match -> splitsAfterOpen.any { !it.effectiveDate.isAfter(match.closeDate) } }) {
-            return matchesForLot.map { it.closeDate to it.matchedShares }
-        }
+        if (matchesForLot.isEmpty() || splitsAfterOpen.isEmpty()) return matchesForLot.map { it.closeDate to it.matchedShares }
         val symbolTxs = transactions.filter { it.stockSymbol.trim().equals(lot.stockSymbol.trim(), ignoreCase = true) }
         val unitDates = ApplyStockSplitUseCase.findUnitDates(splitsForSymbol, symbolTxs)
+        // 買進與平倉之間沒有分割，也沒有哪一邊以分割後單位記錄時，股數不必換算
+        val isSameUnit = lot.buyTxId !in unitDates && matchesForLot.none { match ->
+            match.closeTxId in unitDates || splitsAfterOpen.any { !it.effectiveDate.isAfter(match.closeDate) }
+        }
+        if (isSameUnit) return matchesForLot.map { it.closeDate to it.matchedShares }
         val estimated = matchesForLot.map { match ->
             val settled = applyStockSplitUseCase.computeSettledFactor(
                 lot,
@@ -215,7 +218,9 @@ object LiabilityMath {
             } else {
                 applyStockSplitUseCase.computeSplitFactor(splitsForSymbol, lot.buyDate, match.closeDate)
             }
-            match.matchedShares.divide(factor, FinancialConstants.DIVISION_CONTEXT)
+            ApplyStockSplitUseCase
+                .sharesOnDate(match.matchedShares, match.closeDate, unitDates[match.closeTxId], splitsForSymbol)
+                .divide(factor, FinancialConstants.DIVISION_CONTEXT)
         }
         val estimatedTotal = estimated.fold(BigDecimal.ZERO, BigDecimal::add)
         val closedShares = lot.originalShares.subtract(lot.remainingShares).max(BigDecimal.ZERO)

@@ -455,7 +455,7 @@ internal class AccountDetailStateCalculator(
                         .orEmpty()
                         .associate { lot -> lot.id to lotOriginTypeById.getValue(lot.id) },
                     pledgedShares = pledgedSharesBySymbol[first.stockSymbol.trim().uppercase()] ?: BigDecimal.ZERO,
-                    latestQuoteDate = quote?.priceDate,
+                    latestQuoteDate = quote?.quoteDate,
                     latestQuotePrice = quote?.lastPrice,
                 )
             }

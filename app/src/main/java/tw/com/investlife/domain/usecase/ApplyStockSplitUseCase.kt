@@ -526,11 +526,15 @@ class ApplyStockSplitUseCase @Inject constructor() {
 
         private const val SHORT_TERM_DAYS = 90L
 
-        /** 相隔天數以內，股價漲跌仍屬合理的最大倍數 */
+        /**
+         * 相隔天數以內，股價漲跌仍屬合理的最大倍數。
+         * 股票常在大漲途中分割（2025 年有 1 拆 4 前後十個月漲七倍的例子），正確的紀錄被誤判會少算股數，
+         * 因此超過三個月就採寬鬆的上限，寧可認不出比例小的分割。
+         */
         private val PLAUSIBLE_PRICE_MOVES = listOf(
             SHORT_TERM_DAYS to BigDecimal("2.5"),
-            365L to BigDecimal("3.5"),
-            1_095L to BigDecimal("8"),
+            365L to BigDecimal("10"),
+            1_095L to BigDecimal("15"),
             1_825L to BigDecimal("40"),
             2_920L to BigDecimal("80"),
         )

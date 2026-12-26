@@ -705,6 +705,48 @@ class MarginMaintenanceAndStressTest {
         assertTrue(marginRow.maintenanceRatioPercent!! > baseMetrics.maintenanceRatioPercent!!)
     }
 
+    /** 模擬跌價不可改變股數單位的判斷，否則市場下跌反而讓淨資產增加 */
+    @Test
+    fun stressTestMatrix_keepsSplitUnitsWhenPriceDrops() = runTest {
+        val accId = accountRepo.upsertAccount(
+            Account(name = "分割帳戶", initialCapital = BigDecimal("500000"), initialDate = LocalDate.of(2026, 1, 1)),
+        )
+        // 分割前買進，但以分割後的股數與價格記錄
+        executeTrade(
+            ExecuteTradeRequest(
+                accountId = accId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.BUY_CASH,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("47"),
+                date = LocalDate.of(2026, 4, 20),
+            ),
+        )
+        val splits = listOf(StockSplit(1L, "2330", LocalDate.of(2026, 5, 4), BigDecimal("4"), BigDecimal.ONE))
+        val account = accountRepo.getAccountById(accId)!!
+        val ledgerData = AccountLedgerData(
+            cashFlows = emptyList(),
+            transactions = txRepo.getByAccountUpTo(accId, valuationDate),
+            openLots = lotRepo.getOpenLotsByAccount(accId, valuationDate),
+            dividends = emptyList(),
+            splits = splits,
+        )
+        val price = BigDecimal("45")
+        val baseMetrics = calculateMetrics.calculate(account, ledgerData, mapOf("2330" to price), valuationDate, AppPreferences())
+        assertEquals(0, BigDecimal("45000").compareTo(baseMetrics.stockMarketValue))
+
+        val report = stressTestUseCase(
+            asOfDate = valuationDate,
+            accounts = listOf(StressTestAccountInput(account, ledgerData, baseMetrics)),
+            pledgeInputs = emptyList(),
+            quotesBySymbol = mapOf("2330" to StockQuote("2330", "台積電", "TSE", price, price, BigDecimal.ZERO, BigDecimal.ZERO)),
+            allSplits = splits,
+        )
+        // 1000 股 × 45 元 × 40%
+        assertEquals(0, BigDecimal("-18000").compareTo(report.scenarios.last().navChangeAmount))
+    }
+
     @Test
     fun stressTestMatrix_3xEtfAtMinus40_clampsPriceToZero_andCountsAsCallNotMissingQuote() = runTest {
         val accId = accountRepo.upsertAccount(
