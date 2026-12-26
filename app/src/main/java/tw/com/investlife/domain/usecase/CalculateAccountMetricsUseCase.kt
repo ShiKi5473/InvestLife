@@ -294,6 +294,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             applyStockSplitUseCase.adjustHoldings(
                 lots = longLots,
                 allSplits = splits,
+                transactions = transactions,
                 asOfDate = valuationDate,
                 adjustCostWithDividendInventory = false,
             )
