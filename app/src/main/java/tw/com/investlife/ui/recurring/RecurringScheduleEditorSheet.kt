@@ -53,6 +53,8 @@ import tw.com.investlife.domain.model.RecurringHolidayPolicy
 import tw.com.investlife.domain.model.RecurringSchedule
 import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.model.TwStockCatalog
+import tw.com.investlife.domain.usecase.RecurringScheduleCalculator
+import tw.com.investlife.domain.usecase.RecurringScheduleProcessor
 import tw.com.investlife.ui.account.detail.StockSuggestionUiModel
 import tw.com.investlife.ui.components.AppBottomSheet
 import tw.com.investlife.ui.components.LocalDatePickerDialog
@@ -63,6 +65,16 @@ import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
+private val STOCK_SYMBOL_PATTERN = Regex("[0-9]{4,6}[A-Z]?")
+
+/** 輸入內容對應的股票代號；只輸入名稱且清單中沒有時為 null，否則會存成永遠查不到股價的代號 */
+private fun resolveStockSymbol(input: String, directory: List<StockSuggestionUiModel>): String? {
+    val text = input.trim()
+    val match = directory.firstOrNull { it.symbol.equals(text, ignoreCase = true) }
+        ?: directory.firstOrNull { it.name == text }
+    return match?.symbol ?: text.uppercase().takeIf(STOCK_SYMBOL_PATTERN::matches)
+}
+
 private enum class DcaSizingMode {
     BY_AMOUNT,
     BY_SHARES,
@@ -72,6 +84,7 @@ private enum class DcaSizingMode {
 @Composable
 internal fun RecurringScheduleEditorSheet(
     initialSchedule: RecurringSchedule?,
+    pendingCount: Int,
     defaultType: RecurringScheduleType,
     defaultTargetId: Long,
     accounts: List<Account>,
@@ -150,7 +163,7 @@ internal fun RecurringScheduleEditorSheet(
     var executionMode by remember {
         mutableStateOf(initialSchedule?.executionMode ?: RecurringExecutionMode.PENDING_CONFIRMATION)
     }
-    var startDate by remember { mutableStateOf(initialSchedule?.startDate ?: LocalDate.now()) }
+    var startDate by remember { mutableStateOf(initialSchedule?.startDate ?: LocalDate.now(RecurringScheduleProcessor.TAIPEI_ZONE)) }
     var endDate by remember { mutableStateOf(initialSchedule?.endDate) }
     var showStartDatePicker by remember { mutableStateOf(false) }
     var showEndDatePicker by remember { mutableStateOf(false) }
@@ -187,27 +200,25 @@ internal fun RecurringScheduleEditorSheet(
         )
     }
 
+    val monthlyDays = RecurringScheduleCalculator.readMonthlyDays(monthlyDaysInput)
     val daysSpec = if (frequencyType == RecurringFrequencyType.MONTHLY_DAYS) {
-        monthlyDaysInput.trim()
+        monthlyDays.days.joinToString(",")
     } else {
         weekdayOptions.map { it.first }.filter { it in weeklyTokens }.joinToString(",")
     }
-    val parsedMonthlyValid = monthlyDaysInput
-        .split(',', ' ', '、')
-        .mapNotNull { it.trim().toIntOrNull() }
-        .any { it in 1..31 }
     val daysValid = if (frequencyType == RecurringFrequencyType.MONTHLY_DAYS) {
-        parsedMonthlyValid
+        monthlyDays.isValid
     } else {
         weeklyTokens.isNotEmpty()
     }
 
+    val resolvedSymbol = remember(stockDirectory, symbolInput) { resolveStockSymbol(symbolInput, stockDirectory) }
     val parsedAmount = amountInput.toDecimalInputOrNull()
     val parsedShares = sharesInput.toDecimalInputOrNull()
     val targetValid = when (scheduleType) {
         RecurringScheduleType.CREDIT_LOAN_REPAYMENT -> selectedLoan != null
         RecurringScheduleType.STOCK_DCA -> selectedAccountId > 0L &&
-            symbolInput.isNotBlank() &&
+            resolvedSymbol != null &&
             when (dcaSizingMode) {
                 DcaSizingMode.BY_AMOUNT -> parsedAmount != null && parsedAmount > BigDecimal.ZERO
                 DcaSizingMode.BY_SHARES -> parsedShares != null &&
@@ -361,6 +372,16 @@ internal fun RecurringScheduleEditorSheet(
                 },
                 label = { Text(stringResource(R.string.common_stock_symbol_required_label)) },
                 singleLine = true,
+                supportingText = if (symbolInput.isBlank()) {
+                    null
+                } else {
+                    {
+                        Text(
+                            stockDirectory.firstOrNull { it.symbol == resolvedSymbol }?.name
+                                ?: if (resolvedSymbol == null) stringResource(R.string.recurring_symbol_hint) else "",
+                        )
+                    }
+                },
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -459,6 +480,13 @@ internal fun RecurringScheduleEditorSheet(
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                     color = colors.warning,
                 )
+                if (pendingCount > 0 && initialSchedule?.executionMode == RecurringExecutionMode.PENDING_CONFIRMATION) {
+                    Text(
+                        text = stringResource(R.string.recurring_auto_execute_pending_warning, pendingCount),
+                        style = InvestLifeTheme.financialTypography.secondaryLabel,
+                        color = colors.warning,
+                    )
+                }
             }
         }
 
@@ -486,6 +514,19 @@ internal fun RecurringScheduleEditorSheet(
                 onValueChange = { monthlyDaysInput = it },
                 label = { Text(stringResource(R.string.recurring_days_monthly_label)) },
                 singleLine = true,
+                isError = monthlyDays.invalidTokens.isNotEmpty(),
+                supportingText = if (monthlyDays.invalidTokens.isEmpty()) {
+                    null
+                } else {
+                    {
+                        Text(
+                            stringResource(
+                                R.string.recurring_days_monthly_error,
+                                monthlyDays.invalidTokens.joinToString("、"),
+                            ),
+                        )
+                    }
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
         } else {
@@ -571,6 +612,14 @@ internal fun RecurringScheduleEditorSheet(
             }
         }
 
+        if (initialSchedule == null && startDate.isBefore(LocalDate.now(RecurringScheduleProcessor.TAIPEI_ZONE))) {
+            Text(
+                text = stringResource(R.string.recurring_past_start_hint),
+                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                color = colors.warning,
+            )
+        }
+
         SettingSwitchRow(
             title = stringResource(R.string.recurring_enabled_switch),
             checked = isEnabled,
@@ -598,7 +647,7 @@ internal fun RecurringScheduleEditorSheet(
                         scheduleType = scheduleType,
                         targetId = resolvedTargetId,
                         stockSymbol = if (scheduleType == RecurringScheduleType.STOCK_DCA) {
-                            symbolInput.trim().uppercase()
+                            resolvedSymbol
                         } else {
                             null
                         },

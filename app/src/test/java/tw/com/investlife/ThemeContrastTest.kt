@@ -1,16 +1,19 @@
 package tw.com.investlife
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tw.com.investlife.ui.theme.DarkBackground
 import tw.com.investlife.ui.theme.DarkCardBackground
+import tw.com.investlife.ui.theme.DarkFinancialColors
 import tw.com.investlife.ui.theme.DarkSurfaceElevated
 import tw.com.investlife.ui.theme.DarkSurfaceVariant
 import tw.com.investlife.ui.theme.DarkTextMuted
 import tw.com.investlife.ui.theme.LightBackground
 import tw.com.investlife.ui.theme.LightCardBackground
+import tw.com.investlife.ui.theme.LightFinancialColors
 import tw.com.investlife.ui.theme.LightSurfaceElevated
 import tw.com.investlife.ui.theme.LightSurfaceVariant
 import tw.com.investlife.ui.theme.LightTextMuted
@@ -63,6 +66,34 @@ class ThemeContrastTest {
         pairs.forEach { (label, pair) ->
             val ratio = wcagContrastRatio(pair.first, pair.second)
             assertTrue("$label contrast ratio was $ratio (< 4.5)", ratio >= 4.5)
+        }
+    }
+
+    /** 語意色常用於小字，也會疊在自己的淡底色上（標籤膠囊），兩種情況在每種表面都要看得清楚。 */
+    @Test
+    fun semanticColors_meetWcagAaOnEverySurfaceAndOnTheirOwnContainer() {
+        listOf("Dark" to DarkFinancialColors, "Light" to LightFinancialColors).forEach { (theme, colors) ->
+            val surfaces = with(colors) { listOf(background, cardBackground, cardHeroTop, surfaceElevated) }
+            val semantic = with(colors) {
+                mapOf(
+                    "profit" to (profit to profitContainer),
+                    "loss" to (loss to lossContainer),
+                    "flat" to (flat to flatContainer),
+                    "brandAccent" to (brandAccent to brandAccentContainer),
+                    "warning" to (warning to warningContainer),
+                    "danger" to (danger to dangerContainer),
+                    "safe" to (safe to safeContainer),
+                )
+            }
+            semantic.forEach { (name, pair) ->
+                val (foreground, container) = pair
+                surfaces.forEach { surface ->
+                    listOf(surface, container.compositeOver(surface)).forEach { background ->
+                        val ratio = wcagContrastRatio(foreground, background)
+                        assertTrue("$theme $name on $background was $ratio (< 4.5)", ratio >= 4.5)
+                    }
+                }
+            }
         }
     }
 }

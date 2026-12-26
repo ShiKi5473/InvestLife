@@ -29,6 +29,15 @@ data class DueScheduleInstance(
     val calendarConfirmed: Boolean,
 )
 
+/** 每月扣款日的輸入內容；[invalidTokens] 為不是 1–31 的部分 */
+@Immutable
+data class MonthlyDaysInput(
+    val days: List<Int>,
+    val invalidTokens: List<String>,
+) {
+    val isValid: Boolean get() = days.isNotEmpty() && invalidTokens.isEmpty()
+}
+
 @Immutable
 data class PendingDcaItem(
     val scheduleId: Long,
@@ -47,14 +56,7 @@ data class PendingDcaItem(
  */
 class RecurringScheduleCalculator @Inject constructor() {
 
-    fun parseMonthlyDays(daysSpec: String): List<Int> = daysSpec
-        .split(',', ' ', '、')
-        .asSequence()
-        .mapNotNull { it.trim().toIntOrNull() }
-        .filter { it in 1..31 }
-        .distinct()
-        .sorted()
-        .toList()
+    fun parseMonthlyDays(daysSpec: String): List<Int> = readMonthlyDays(daysSpec).days
 
     fun parseWeeklyDays(daysSpec: String): Set<DayOfWeek> = daysSpec
         .split(',', ' ', '、')
@@ -66,7 +68,7 @@ class RecurringScheduleCalculator @Inject constructor() {
         frequencyType: RecurringFrequencyType,
         daysSpec: String,
     ): Boolean = when (frequencyType) {
-        RecurringFrequencyType.MONTHLY_DAYS -> parseMonthlyDays(daysSpec).isNotEmpty()
+        RecurringFrequencyType.MONTHLY_DAYS -> readMonthlyDays(daysSpec).isValid
         RecurringFrequencyType.WEEKLY_DAYS -> parseWeeklyDays(daysSpec).isNotEmpty()
     }
 
@@ -292,10 +294,19 @@ class RecurringScheduleCalculator @Inject constructor() {
             .toList()
     }
 
-    private companion object {
-        const val HOLIDAY_LOOKAHEAD_DAYS = 14L
+    companion object {
+        private const val HOLIDAY_LOOKAHEAD_DAYS = 14L
 
         /** 每月排程兩期最多相隔 31 天，再加上連假順延 */
-        const val NEXT_OCCURRENCE_SCAN_DAYS = 31L + HOLIDAY_LOOKAHEAD_DAYS
+        private const val NEXT_OCCURRENCE_SCAN_DAYS = 31L + HOLIDAY_LOOKAHEAD_DAYS
+
+        /** 中文輸入法常打出全形逗號與空格；「6日、16日」的單位也視為分隔 */
+        private val MONTHLY_DAY_SEPARATORS = Regex("[,，、;；日號\\s\u3000]+")
+
+        fun readMonthlyDays(input: String): MonthlyDaysInput {
+            val tokens = input.split(MONTHLY_DAY_SEPARATORS).filter { it.isNotEmpty() }
+            val (valid, invalid) = tokens.partition { it.toIntOrNull() in 1..31 }
+            return MonthlyDaysInput(days = valid.map { it.toInt() }.distinct().sorted(), invalidTokens = invalid)
+        }
     }
 }

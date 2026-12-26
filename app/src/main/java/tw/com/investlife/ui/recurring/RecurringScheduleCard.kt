@@ -32,6 +32,7 @@ import tw.com.investlife.R
 import tw.com.investlife.domain.model.CreditLoanFundSource
 import tw.com.investlife.domain.model.RecurringExecutionMode
 import tw.com.investlife.domain.model.RecurringFrequencyType
+import tw.com.investlife.domain.model.RecurringHolidayPolicy
 import tw.com.investlife.domain.model.RecurringOccurrence
 import tw.com.investlife.domain.model.RecurringOccurrenceStatus
 import tw.com.investlife.domain.model.RecurringScheduleType
@@ -167,16 +168,26 @@ private fun scheduleSummary(card: RecurringScheduleCardUiModel): String {
                     },
                 ),
             )
-            shares != null -> add(shares.formatShares() + stringResource(R.string.common_shares_suffix))
+            shares != null -> add(
+                (if (InvestLifeTheme.isPrivacyMode) SHORT_PRIVACY_MASK else shares.formatShares()) +
+                    stringResource(R.string.common_shares_suffix),
+            )
             amount != null -> {
                 val amountText = if (InvestLifeTheme.isPrivacyMode) SHORT_PRIVACY_MASK else amount.formatFinancial()
                 add("NT$ $amountText")
             }
         }
-        if (schedule.scheduleType == RecurringScheduleType.STOCK_DCA && card.targetSubtitle.isNotBlank()) {
-            add(card.targetSubtitle)
+        if (schedule.scheduleType == RecurringScheduleType.STOCK_DCA) {
+            if (card.targetSubtitle.isNotBlank()) add(card.targetSubtitle)
+            if (schedule.executionMode == RecurringExecutionMode.AUTO_EXECUTE) {
+                add(stringResource(R.string.recurring_mode_auto))
+            }
         }
-        if (schedule.executionMode == RecurringExecutionMode.AUTO_EXECUTE) add(stringResource(R.string.recurring_mode_auto))
+        when (schedule.holidayPolicy) {
+            RecurringHolidayPolicy.NEXT_TRADING_DAY -> Unit
+            RecurringHolidayPolicy.PREVIOUS_TRADING_DAY -> add(stringResource(R.string.recurring_holiday_prev))
+            RecurringHolidayPolicy.CALENDAR_DAY -> add(stringResource(R.string.recurring_holiday_calendar))
+        }
         schedule.endDate?.let { add(stringResource(R.string.recurring_until_format, it.format(dateFormatter))) }
     }.joinToString(" · ")
 }
@@ -189,7 +200,11 @@ private fun NextOccurrenceText(card: RecurringScheduleCardUiModel) {
     if (!card.schedule.isEnabled || next == null) {
         Text(
             text = stringResource(
-                if (card.schedule.isEnabled) R.string.recurring_next_none else R.string.recurring_next_paused,
+                when {
+                    !card.schedule.isEnabled -> R.string.recurring_next_paused
+                    card.isLoanRepaid -> R.string.recurring_next_loan_repaid
+                    else -> R.string.recurring_next_none
+                },
             ),
             style = InvestLifeTheme.financialTypography.secondaryLabel,
             color = colors.textMuted,
@@ -201,15 +216,16 @@ private fun NextOccurrenceText(card: RecurringScheduleCardUiModel) {
         style = InvestLifeTheme.financialTypography.listValue,
         color = colors.textPrimary,
     )
-    val note = when {
-        next.dueDate != next.scheduledFor ->
-            stringResource(R.string.recurring_next_moved_format, next.dueDate.monthValue, next.dueDate.dayOfMonth)
-        !next.calendarConfirmed -> stringResource(R.string.recurring_next_unconfirmed)
-        else -> null
+    val notes = buildList {
+        if (card.runsAfterCloseToday) add(stringResource(R.string.recurring_next_after_close))
+        if (next.dueDate != next.scheduledFor) {
+            add(stringResource(R.string.recurring_next_moved_format, next.dueDate.monthValue, next.dueDate.dayOfMonth))
+        }
+        if (!next.calendarConfirmed) add(stringResource(R.string.recurring_next_unconfirmed))
     }
-    if (note != null) {
+    if (notes.isNotEmpty()) {
         Text(
-            text = note,
+            text = notes.joinToString(" · "),
             style = InvestLifeTheme.financialTypography.secondaryLabel,
             color = colors.textMuted,
         )
@@ -224,8 +240,18 @@ private fun OccurrenceRow(occurrence: RecurringOccurrence) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val dateText = occurrence.scheduledFor.format(dateFormatter)
         FinancialText(
-            text = occurrence.scheduledFor.format(dateFormatter),
+            text = if (occurrence.dueDate == occurrence.scheduledFor) {
+                dateText
+            } else {
+                stringResource(
+                    R.string.recurring_occurrence_moved_format,
+                    dateText,
+                    occurrence.dueDate.monthValue,
+                    occurrence.dueDate.dayOfMonth,
+                )
+            },
             style = InvestLifeTheme.financialTypography.secondaryLabel,
             color = InvestLifeTheme.colors.textSecondary,
         )

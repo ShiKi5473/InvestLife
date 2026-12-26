@@ -41,12 +41,18 @@ data class ProfitCalculatorUiState(
     val discountValid: Boolean = true,
     val buyCost: TradeCostBreakdown? = null,
     val sellCost: TradeCostBreakdown? = null,
-    val netPnl: BigDecimal = BigDecimal.ZERO,
+    /** 條件不完整時為 null，不以 0 表示。 */
+    val netPnl: BigDecimal? = null,
     val returnRatePercent: BigDecimal? = null,
     val breakevenPrice: BigDecimal? = null,
 ) {
     val selectedAccount: Account?
         get() = accounts.firstOrNull { it.id == selectedAccountId }
+
+    // 清空重填的過程不算錯誤
+    val showsSharesError: Boolean get() = !sharesValid && sharesInput.isNotBlank()
+    val showsBuyError: Boolean get() = !buyValid && buyPriceInput.isNotBlank()
+    val showsSellError: Boolean get() = !sellValid && sellPriceInput.isNotBlank()
 }
 
 private data class CalculatorInputSnapshot(
@@ -163,10 +169,10 @@ class ProfitCalculatorViewModel @Inject constructor(
         val netPnl = if (buyCost != null && sellCost != null) {
             sellCost.netAmount.subtract(buyCost.netAmount)
         } else {
-            BigDecimal.ZERO
+            null
         }
 
-        val returnRatePercent = if (buyCost != null && sellCost != null && buyCost.netAmount.signum() > 0) {
+        val returnRatePercent = if (buyCost != null && netPnl != null && buyCost.netAmount.signum() > 0) {
             netPnl.multiply(BigDecimal("100"))
                 .divide(buyCost.netAmount, 2, RoundingMode.HALF_UP)
         } else {
