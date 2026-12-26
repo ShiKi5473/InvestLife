@@ -165,15 +165,17 @@ fun AddSellTradeBottomSheet(
                 ?: typeFilteredHoldings.firstOrNull()
         }
     }
-    val unitDates = remember(holding) {
-        if (holding == null) {
-            emptyMap()
-        } else {
-            val referencePrice = holding.latestQuoteDate?.let { d ->
-                holding.latestQuotePrice?.takeIf { it.signum() > 0 }?.let { p -> d to p }
-            }
-            ApplyStockSplitUseCase.findUnitDates(holding.splits, holding.transactions, referencePrice = referencePrice)
-        }
+    // M10：以股票代號（而非會隨報價異動的 holding 物件）作為 remember key，避免即時報價更新時清空使用者輸入
+    val matchingDraft = initialDraft?.takeIf {
+        resolvedInitialSymbol == null || selectedSymbol.equals(resolvedInitialSymbol, ignoreCase = true)
+    }
+    var priceInput by remember(selectedSymbol, selectedType) {
+        val initialPrice = if (initialDraft != null) matchingDraft?.price else holding?.latestPrice
+        mutableStateOf(initialPrice?.stripTrailingZeros()?.toPlainString().orEmpty())
+    }
+    val parsedPrice = priceInput.toDecimalInputOrNull()
+    val unitDates = remember(holding, date, parsedPrice) {
+        holding?.unitDatesForTrade(date, parsedPrice).orEmpty()
     }
     val effectiveLots = remember(holding, date, eligibleOriginTypes, unitDates) {
         if (holding == null) {
@@ -245,17 +247,9 @@ fun AddSellTradeBottomSheet(
         rawAvailableShares.subtract(pledgedShares).max(BigDecimal.ZERO)
     }
 
-    // M10：以股票代號（而非會隨報價異動的 holding 物件）作為 remember key，避免即時報價更新時清空使用者輸入
-    val matchingDraft = initialDraft?.takeIf {
-        resolvedInitialSymbol == null || selectedSymbol.equals(resolvedInitialSymbol, ignoreCase = true)
-    }
     var sharesInput by remember(selectedSymbol, selectedType) {
         val initialShares = if (initialDraft != null) matchingDraft?.shares else effectiveAvailableShares
         mutableStateOf(initialShares?.stripTrailingZeros()?.toPlainString().orEmpty())
-    }
-    var priceInput by remember(selectedSymbol, selectedType) {
-        val initialPrice = if (initialDraft != null) matchingDraft?.price else holding?.latestPrice
-        mutableStateOf(initialPrice?.stripTrailingZeros()?.toPlainString().orEmpty())
     }
     var noteInput by remember { mutableStateOf(initialDraft?.note.orEmpty()) }
     var isSubmitting by remember { mutableStateOf(false) }
@@ -292,7 +286,6 @@ fun AddSellTradeBottomSheet(
     } else {
         null
     }
-    val parsedPrice = priceInput.toDecimalInputOrNull()
     val priceError = if (priceInput.isNotBlank() && (parsedPrice == null || parsedPrice <= BigDecimal.ZERO)) {
         stringResource(R.string.realized_price_positive_error)
     } else {

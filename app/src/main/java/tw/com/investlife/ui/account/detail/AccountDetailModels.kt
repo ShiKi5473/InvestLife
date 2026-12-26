@@ -12,7 +12,10 @@ import tw.com.investlife.domain.model.PledgeLoanEvent
 import tw.com.investlife.domain.model.PledgeRiskLevel
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeLotMatch
+import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
+import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
+import tw.com.investlife.domain.usecase.ExecuteTradeRequest
 import tw.com.investlife.domain.usecase.PendingDcaItem
 import tw.com.investlife.domain.usecase.PledgeLoanStatusSummary
 import java.math.BigDecimal
@@ -224,7 +227,31 @@ data class SellableHoldingOption(
     val pledgedShares: BigDecimal = BigDecimal.ZERO,
     val latestQuoteDate: LocalDate? = null,
     val latestQuotePrice: BigDecimal? = null,
-)
+) {
+    /**
+     * 判斷這檔的交易使用分割前或分割後單位，條件和存檔時相同：還沒有分割後的交易時，以正要記錄的 [price] 比較。
+     * 尚未輸入成交價時才用報價。
+     */
+    fun unitDatesForTrade(date: LocalDate, price: BigDecimal?): Map<Long, LocalDate> =
+        ApplyStockSplitUseCase.findUnitDates(
+            splitsForSymbol = splits,
+            transactions = transactions,
+            pendingTrade = price?.takeIf { it.signum() > 0 }?.let {
+                ExecuteTradeRequest(
+                    accountId = transactions.firstOrNull()?.accountId ?: 0L,
+                    stockSymbol = stockSymbol,
+                    stockName = stockName,
+                    tradeType = TradeType.SELL_CASH,
+                    shares = BigDecimal.ONE,
+                    price = it,
+                    date = date,
+                )
+            },
+            referencePrice = latestQuoteDate?.let { quoteDate ->
+                latestQuotePrice?.takeIf { it.signum() > 0 }?.let { quoteDate to it }
+            },
+        )
+}
 
 @Immutable
 data class RealizedTabState(

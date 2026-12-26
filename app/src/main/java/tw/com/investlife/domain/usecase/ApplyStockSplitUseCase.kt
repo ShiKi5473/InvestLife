@@ -381,22 +381,22 @@ class ApplyStockSplitUseCase @Inject constructor() {
             pendingTrade: ExecuteTradeRequest?,
             referencePrice: Pair<LocalDate, BigDecimal>?,
         ): List<PricePoint?> {
-            val prices = (
+            val tradePrices = (
                 transactions.map {
-                    PricePoint(it.date, it.price, if (it.id > 0L) it.id else Long.MAX_VALUE - 2)
+                    PricePoint(it.date, it.price, if (it.id > 0L) it.id else Long.MAX_VALUE - 1)
                 } +
-                    listOfNotNull(
-                        pendingTrade?.let { PricePoint(it.date, it.price, Long.MAX_VALUE - 1) },
-                        referencePrice?.let { (date, price) -> PricePoint(date, price, Long.MAX_VALUE, isQuote = true) },
-                    )
+                    listOfNotNull(pendingTrade?.let { PricePoint(it.date, it.price, Long.MAX_VALUE) })
                 )
                 .filter { it.price.signum() > 0 }
                 .sortedWith(compareBy<PricePoint>({ it.date }, { it.order }))
-            // 每次分割之後、下一次分割之前最早的成交價
+            val quote = referencePrice?.takeIf { it.second.signum() > 0 }
+                ?.let { (date, price) -> PricePoint(date, price, Long.MAX_VALUE, isQuote = true) }
+            // 每次分割之後、下一次分割之前最早的成交價；沒有成交才用報價
             return splits.mapIndexed { index, split ->
                 val nextSplitDate = splits.getOrNull(index + 1)?.effectiveDate
-                prices.firstOrNull { !it.date.isBefore(split.effectiveDate) }
-                    ?.takeIf { nextSplitDate == null || it.date.isBefore(nextSplitDate) }
+                (tradePrices + listOfNotNull(quote)).firstOrNull {
+                    !it.date.isBefore(split.effectiveDate) && (nextSplitDate == null || it.date.isBefore(nextSplitDate))
+                }
             }
         }
 

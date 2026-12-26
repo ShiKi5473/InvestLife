@@ -33,6 +33,7 @@ import tw.com.investlife.domain.usecase.LiabilityMath
 import tw.com.investlife.domain.usecase.LotAllocation
 import tw.com.investlife.domain.usecase.ReplayPositionTradesUseCase
 import tw.com.investlife.domain.usecase.TradeNotDeletableException
+import tw.com.investlife.ui.account.detail.SellableHoldingOption
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -786,6 +787,41 @@ class DeleteTradeUseCaseTest {
             asOfDate = start.plusDays(440),
         )
         assertEquals(BigDecimal("1000"), adjusted.single().adjustedRemainingShares)
+    }
+
+    /** 只有報價時，賣出畫面的可賣股數要和存檔時以成交價判斷的結果相同 */
+    @Test
+    fun sellSheetUnits_matchUnitsUsedWhenSaving() = runTest {
+        val ledger = Ledger().open()
+        ledger.trade(TradeType.BUY_CASH, 1_000, day = 0, price = "47")
+        ledger.split("4", "1", day = 30)
+        val transactions = ledger.store.transactions.values.toList()
+        val splits = ledger.store.splits.values.toList()
+        val option = SellableHoldingOption(
+            stockSymbol = "2330",
+            stockName = "台積電",
+            totalAvailableShares = BigDecimal("4000"),
+            latestPrice = BigDecimal("49"),
+            latestTradeDate = start,
+            lots = emptyList(),
+            transactions = transactions,
+            splits = splits,
+            latestQuoteDate = start.plusDays(39),
+            latestQuotePrice = BigDecimal("49"),
+        )
+        val saleDate = start.plusDays(40)
+        fun sellable(price: BigDecimal?) = ledger.applySplit.adjustLots(
+            lots = ledger.store.lots.values.toList(),
+            splitsForSymbol = splits,
+            transactions = transactions,
+            asOfDate = saleDate,
+            unitDates = option.unitDatesForTrade(saleDate, price),
+        ).sumOf { it.adjustedRemainingShares }.stripTrailingZeros().toPlainString()
+        assertEquals("1000", sellable(BigDecimal("49")))
+        assertEquals("4000", sellable(null))
+
+        ledger.trade(TradeType.SELL_CASH, 1_000, day = 40, price = "49")
+        assertEquals(0, ledger.remainingShares().single().signum())
     }
 
     /** 1 拆 4 後十個月內漲到 7 倍的正確帳本：賣出、刪除不相關的買進、補登都不可改變股數單位 */
