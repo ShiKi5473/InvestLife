@@ -1243,6 +1243,8 @@ class AccountDetailViewModel private constructor(
         launchCatching("定期定額記帳失敗") {
             try {
                 transactionRunner {
+                    val occurrence = recurringScheduleRepository.getOccurrence(scheduleId, dueDate)
+                    require(occurrence?.status == RecurringOccurrenceStatus.PENDING) { "這一期已經記帳或略過，不會重複買進" }
                     val result = executeTradeUseCase(
                         ExecuteTradeRequest(
                             accountId = accountId,
@@ -1277,12 +1279,7 @@ class AccountDetailViewModel private constructor(
 
     fun skipPendingDca(scheduleId: Long, dueDate: LocalDate) {
         launchCatching("略過定期定額失敗") {
-            recurringScheduleRepository.updateOccurrenceStatus(
-                scheduleId = scheduleId,
-                dueDate = dueDate,
-                status = RecurringOccurrenceStatus.SKIPPED,
-                resultRefId = null,
-            )
+            recurringScheduleRepository.skipPendingOccurrence(scheduleId, dueDate)
         }
     }
 

@@ -18,13 +18,11 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -36,6 +34,7 @@ import tw.com.investlife.domain.model.CreditLoan
 import tw.com.investlife.domain.model.CreditLoanPayment
 import tw.com.investlife.domain.model.CreditLoanRateTier
 import tw.com.investlife.domain.usecase.PrepaymentSimulation
+import tw.com.investlife.ui.components.ActionErrorDialog
 import tw.com.investlife.ui.components.EmptyStateCard
 import tw.com.investlife.ui.components.InvestLifeTopAppBar
 import tw.com.investlife.ui.components.LoadingStateCard
@@ -49,15 +48,8 @@ import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.math.BigDecimal
 import java.time.format.DateTimeFormatter
 
-private data class LoanEditorTarget(
-    val loan: CreditLoan?,
-    val tiers: List<CreditLoanRateTier>,
-)
-
-private data class PaymentEditorTarget(
-    val card: CreditLoanCardUiModel,
-    val editingPayment: CreditLoanPayment?,
-)
+/** 表單目標為新增而非編輯既有紀錄 */
+private const val NEW_RECORD_ID = 0L
 
 private const val COLLAPSED_PAYMENT_COUNT = 3
 
@@ -77,10 +69,11 @@ fun CreditLoanScreen(
 ) {
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
-    val snackbarHostState = remember { SnackbarHostState() }
 
-    var editorTarget by remember { mutableStateOf<LoanEditorTarget?>(null) }
-    var paymentTarget by remember { mutableStateOf<PaymentEditorTarget?>(null) }
+    // 表單欄位會跨行程重建保留，開啟中的目標也要一起保留，否則下次開別筆時會帶入上一筆的內容
+    var editorLoanId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var paymentLoanId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var editingPaymentId by rememberSaveable { mutableLongStateOf(NEW_RECORD_ID) }
     var planLoanId by rememberSaveable { mutableStateOf<Long?>(null) }
     var simulationLoanId by rememberSaveable { mutableStateOf<Long?>(null) }
     var deleteConfirmPayment by remember { mutableStateOf<CreditLoanPayment?>(null) }
@@ -88,12 +81,6 @@ fun CreditLoanScreen(
     var showAllLoanIds by rememberSaveable { mutableStateOf(emptySet<Long>()) }
     val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
     var deleteConfirmLoan by remember { mutableStateOf<CreditLoan?>(null) }
-
-    LaunchedEffect(uiState.errorMessage) {
-        val message = uiState.errorMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message)
-        onClearError()
-    }
 
     deleteConfirmLoan?.let { loan ->
         AlertDialog(
@@ -120,29 +107,32 @@ fun CreditLoanScreen(
         )
     }
 
-    editorTarget?.let { target ->
+    val editedCard = uiState.loans.firstOrNull { it.loan.id == editorLoanId }
+    if (editedCard != null || (editorLoanId == NEW_RECORD_ID && !uiState.isLoading)) {
         CreditLoanEditorSheet(
-            initialLoan = target.loan,
-            initialTiers = target.tiers,
+            initialLoan = editedCard?.loan,
+            initialTiers = editedCard?.rateTiers.orEmpty(),
             accounts = uiState.accounts,
-            onDismiss = { editorTarget = null },
+            onDismiss = { editorLoanId = null },
             onSave = { loan, tiers ->
-                onSaveLoan(loan, tiers) { editorTarget = null }
+                onSaveLoan(loan, tiers) { editorLoanId = null }
             },
         )
     }
 
-    paymentTarget?.let { target ->
+    uiState.loans.firstOrNull { it.loan.id == paymentLoanId }?.let { card ->
         CreditLoanPaymentSheet(
-            card = target.card,
+            card = card,
             isPrivacyMode = uiState.isPrivacyMode,
-            editingPayment = target.editingPayment,
-            onDismiss = { paymentTarget = null },
+            editingPayment = card.payments.firstOrNull { it.id == editingPaymentId },
+            onDismiss = { paymentLoanId = null },
             onSave = { payment ->
-                onSavePayment(payment) { paymentTarget = null }
+                onSavePayment(payment) { paymentLoanId = null }
             },
         )
     }
+
+    ActionErrorDialog(message = uiState.errorMessage, onDismiss = onClearError)
 
     deleteConfirmPayment?.let { payment ->
         AlertDialog(
@@ -195,7 +185,6 @@ fun CreditLoanScreen(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = colors.background,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             InvestLifeTopAppBar(
                 title = stringResource(R.string.credit_loan_screen_title),
@@ -208,7 +197,7 @@ fun CreditLoanScreen(
                             tint = colors.textSecondary,
                         )
                     }
-                    IconButton(onClick = { editorTarget = LoanEditorTarget(loan = null, tiers = emptyList()) }) {
+                    IconButton(onClick = { editorLoanId = NEW_RECORD_ID }) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = stringResource(R.string.credit_loan_add_button),
@@ -243,9 +232,7 @@ fun CreditLoanScreen(
                         description = stringResource(R.string.credit_loan_empty_subtitle),
                         icon = Icons.Rounded.AccountBalanceWallet,
                         actionLabel = stringResource(R.string.credit_loan_add_button),
-                        onAction = {
-                            editorTarget = LoanEditorTarget(loan = null, tiers = emptyList())
-                        },
+                        onAction = { editorLoanId = NEW_RECORD_ID },
                     )
                 }
             } else {
@@ -271,11 +258,14 @@ fun CreditLoanScreen(
                         CreditLoanCard(
                             card = card,
                             isPrivacyMode = uiState.isPrivacyMode,
-                            onEditLoan = { editorTarget = LoanEditorTarget(card.loan, card.rateTiers) },
+                            onEditLoan = { editorLoanId = loanId },
                             onDeleteLoan = { deleteConfirmLoan = card.loan },
                             onViewPlan = { planLoanId = loanId },
                             onSimulatePrepayment = { simulationLoanId = loanId },
-                            onAddPayment = { paymentTarget = PaymentEditorTarget(card, editingPayment = null) },
+                            onAddPayment = {
+                                editingPaymentId = NEW_RECORD_ID
+                                paymentLoanId = loanId
+                            },
                             modifier = Modifier.padding(bottom = sectionGap),
                         )
                     }
@@ -295,7 +285,10 @@ fun CreditLoanScreen(
                             isPrivacyMode = uiState.isPrivacyMode,
                             dateText = payment.paidDate.format(dateFormatter),
                             onClick = { expandedPaymentId = if (isExpanded) null else payment.id },
-                            onEdit = { paymentTarget = PaymentEditorTarget(card, editingPayment = payment) },
+                            onEdit = {
+                                editingPaymentId = payment.id
+                                paymentLoanId = loanId
+                            },
                             onDelete = { deleteConfirmPayment = payment },
                         )
                     }

@@ -14,7 +14,6 @@ interface RecurringScheduleRepository {
     suspend fun getScheduleById(id: Long): RecurringSchedule?
     suspend fun upsertSchedule(schedule: RecurringSchedule): Long
     suspend fun updateLastProcessedDate(scheduleId: Long, lastProcessedDate: LocalDate)
-    suspend fun setScheduleEnabled(scheduleId: Long, isEnabled: Boolean)
     suspend fun deleteScheduleById(id: Long)
 
     fun observeAllOccurrences(): Flow<List<RecurringOccurrence>>
@@ -34,6 +33,9 @@ interface RecurringScheduleRepository {
         status: RecurringOccurrenceStatus,
         resultRefId: Long? = null,
     )
+
+    /** 略過仍待確認的一期；已記帳或已略過者不變。 */
+    suspend fun skipPendingOccurrence(scheduleId: Long, dueDate: LocalDate)
 }
 
 object NoOpRecurringScheduleRepository : RecurringScheduleRepository {
@@ -43,7 +45,6 @@ object NoOpRecurringScheduleRepository : RecurringScheduleRepository {
     override suspend fun getScheduleById(id: Long): RecurringSchedule? = null
     override suspend fun upsertSchedule(schedule: RecurringSchedule): Long = 0L
     override suspend fun updateLastProcessedDate(scheduleId: Long, lastProcessedDate: LocalDate) = Unit
-    override suspend fun setScheduleEnabled(scheduleId: Long, isEnabled: Boolean) = Unit
     override suspend fun deleteScheduleById(id: Long) = Unit
 
     override fun observeAllOccurrences(): Flow<List<RecurringOccurrence>> = flowOf(emptyList())
@@ -61,4 +62,5 @@ object NoOpRecurringScheduleRepository : RecurringScheduleRepository {
         status: RecurringOccurrenceStatus,
         resultRefId: Long?,
     ) = Unit
+    override suspend fun skipPendingOccurrence(scheduleId: Long, dueDate: LocalDate) = Unit
 }

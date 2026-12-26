@@ -796,6 +796,7 @@
     <string name="credit_loan_status_closed">已結清</string>
     <string name="credit_loan_total_outstanding_label">未償本金合計</string>
     <string name="credit_loan_repaid_ratio_format">未償本金 · 已還 %s%%</string>
+    <string name="credit_loan_not_disbursed_format">尚未撥款 · 預計 %s 撥款</string>
     <string name="credit_loan_next_payment_format">第 %1$d 期 · %2$s 應繳</string>
     <string name="credit_loan_next_payment_overdue">這一期已過繳款日，尚未登錄還款</string>
     <string name="credit_loan_payoff_format">預計 %1$s 還清（剩 %2$d 期）</string>
@@ -813,7 +814,8 @@
     <string name="credit_loan_payment_interest_format">利息 %s</string>
     <string name="credit_loan_payment_extra_cost_format">違約金與費用 %s</string>
     <string name="credit_loan_payment_type_prepayment">提前還本</string>
-    <string name="credit_loan_payment_type_other">其他費用</string>
+    <string name="credit_loan_payment_type_interest">利息</string>
+    <string name="credit_loan_payment_type_other">違約金或費用</string>
     <string name="credit_loan_fund_external">外部資金</string>
     <string name="credit_loan_fund_account_cash">帳戶現金</string>
     <string name="credit_loan_delete_payment_desc">刪除還款</string>
@@ -901,7 +903,11 @@
     <string name="recurring_holiday_calendar">依日曆日</string>
     <string name="recurring_mode_pending">逐筆確認</string>
     <string name="recurring_mode_auto">自動執行</string>
-    <string name="recurring_auto_execute_disclaimer">券商實際成交價可能不同，建議使用待確認模式</string>
+    <string name="recurring_auto_execute_disclaimer">券商實際成交價可能不同，想核對金額請選「逐筆確認」</string>
+    <string name="recurring_auto_execute_pending_warning">還有 %d 筆待確認，改成自動執行後會一併依當日收盤價記帳；不需要的請先略過</string>
+    <string name="recurring_symbol_hint">請從清單選擇，或輸入股票代號</string>
+    <string name="recurring_past_start_hint">開始日期早於今天，會補登到今天為止的各期</string>
+    <string name="recurring_days_monthly_error">看不懂「%s」，請輸入 1 到 31 的日期</string>
     <string name="recurring_status_pending">待確認</string>
     <string name="recurring_status_done">已完成</string>
     <string name="recurring_status_skipped">已略過</string>
@@ -937,7 +943,10 @@
     <string name="recurring_next_format">下次 %s</string>
     <string name="recurring_next_moved_format">原定 %1$d/%2$d 遇休市調整</string>
     <string name="recurring_next_unconfirmed">遇國定假日可能再調整</string>
-    <string name="recurring_next_none">已到結束日期，不會再執行</string>
+    <string name="recurring_next_none">結束日期前沒有下一次執行</string>
+    <string name="recurring_next_loan_repaid">貸款已還清，不會再扣款</string>
+    <string name="recurring_next_after_close">今天收盤後執行</string>
+    <string name="recurring_occurrence_moved_format">%1$s（原定 %2$d/%3$d）</string>
     <string name="recurring_next_paused">已停用</string>
     <string name="recurring_show_history_format">看近 %d 次紀錄</string>
     <string name="recurring_pending_card_title">定期定額待確認（%d 筆）</string>
@@ -957,6 +966,8 @@
     <string name="recurring_notify_credit_body">應繳日 %1$s · 本金 NT$ %2$s · 利息 NT$ %3$s（可於還款紀錄調整實際利息）</string>
     <string name="recurring_notify_dca_insufficient_title">定期定額現金不足：%1$s · %2$s</string>
     <string name="recurring_notify_dca_insufficient_body">需要交割款 NT$ %1$s，但帳戶可用現金僅 NT$ %2$s，本次未自動委託。</string>
+    <string name="recurring_notify_dca_budget_title">定期定額預算不足 1 股：%1$s · %2$s</string>
+    <string name="recurring_notify_dca_budget_body">預算 NT$ %1$s，但收盤價為 NT$ %2$s，本期略過。可提高預算或改用定股。</string>
     <string name="recurring_notify_dca_done_title">定期定額已自動記帳：%1$s · %2$s</string>
     <string name="recurring_notify_dca_done_body">買進 %1$s 股 · 收盤參考價 NT$ %2$s</string>
     <string name="home_liabilities_mixed_title">選擇檢視的負債模組</string>

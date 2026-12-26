@@ -34,9 +34,6 @@ interface RecurringScheduleDao {
     @Query("UPDATE recurring_schedules SET lastProcessedDate = :lastProcessedDate WHERE id = :scheduleId")
     suspend fun updateLastProcessedDate(scheduleId: Long, lastProcessedDate: LocalDate)
 
-    @Query("UPDATE recurring_schedules SET isEnabled = :isEnabled WHERE id = :scheduleId")
-    suspend fun setScheduleEnabled(scheduleId: Long, isEnabled: Boolean)
-
     @Query("DELETE FROM recurring_schedules WHERE id = :id")
     suspend fun deleteScheduleById(id: Long)
 
@@ -81,6 +78,11 @@ interface RecurringScheduleDao {
         status: RecurringOccurrenceStatus,
         resultRefId: Long? = null,
     )
+
+    @Query(
+        "UPDATE recurring_occurrences SET status = 'SKIPPED' WHERE scheduleId = :scheduleId AND dueDate = :dueDate AND status = 'PENDING'",
+    )
+    suspend fun skipPendingOccurrence(scheduleId: Long, dueDate: LocalDate)
 
     @Query("DELETE FROM recurring_occurrences")
     suspend fun deleteAllOccurrences()

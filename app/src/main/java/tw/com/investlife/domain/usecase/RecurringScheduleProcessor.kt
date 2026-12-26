@@ -172,10 +172,7 @@ class RecurringScheduleProcessor @Inject constructor(
                                 prefsFeeRounding = prefs.feeRoundingMode,
                             )
                         ) {
-                            AutoDcaResult.Executed -> {
-                                dcaAutoExecuted++
-                            }
-                            is AutoDcaResult.ExecutedWithNotify -> {
+                            is AutoDcaResult.Executed -> {
                                 dcaAutoExecuted++
                                 notifications += dcaOutcome.notification
                             }
@@ -183,6 +180,7 @@ class RecurringScheduleProcessor @Inject constructor(
                                 dcaInsufficientCash++
                                 notifications += dcaOutcome.notification
                             }
+                            is AutoDcaResult.BudgetTooSmall -> notifications += dcaOutcome.notification
                             AutoDcaResult.DeferredNoPrice, AutoDcaResult.Failed -> Unit
                         }
                     }
@@ -209,30 +207,47 @@ class RecurringScheduleProcessor @Inject constructor(
         )
     }
 
-    suspend fun confirmPendingDcaOccurrence(
+    /**
+     * 儲存排程。由停用轉為啟用、或延長已過期的結束日期時，不補登停止期間的各期：
+     * 那段期間的扣款使用者可能已自行記帳，補登會重複。
+     */
+    suspend fun saveSchedule(schedule: RecurringSchedule, today: LocalDate = LocalDate.now(TAIPEI_ZONE)): Long =
+        processMutex.withLock {
+            val existing = recurringScheduleRepository.getScheduleById(schedule.id)
+            val isResumed = existing != null && schedule.isEnabled &&
+                (!existing.isEnabled || existing.endDate?.isBefore(today) == true)
+            val lastProcessedDate = existing?.lastProcessedDate ?: schedule.lastProcessedDate
+            recurringScheduleRepository.upsertSchedule(
+                schedule.copy(
+                    lastProcessedDate = if (isResumed) {
+                        lastDueDateBefore(today, schedule, lastProcessedDate) ?: lastProcessedDate
+                    } else {
+                        lastProcessedDate
+                    },
+                ),
+            )
+        }
+
+    suspend fun setScheduleEnabled(
         scheduleId: Long,
-        dueDate: LocalDate,
-        tradeTxId: Long,
+        isEnabled: Boolean,
+        today: LocalDate = LocalDate.now(TAIPEI_ZONE),
     ) {
-        recurringScheduleRepository.updateOccurrenceStatus(
-            scheduleId = scheduleId,
-            dueDate = dueDate,
-            status = RecurringOccurrenceStatus.DONE,
-            resultRefId = tradeTxId,
-        )
+        val schedule = recurringScheduleRepository.getScheduleById(scheduleId) ?: return
+        saveSchedule(schedule.copy(isEnabled = isEnabled), today)
     }
 
-    suspend fun skipOccurrence(
-        scheduleId: Long,
-        dueDate: LocalDate,
-    ) {
-        recurringScheduleRepository.updateOccurrenceStatus(
-            scheduleId = scheduleId,
-            dueDate = dueDate,
-            status = RecurringOccurrenceStatus.SKIPPED,
-            resultRefId = null,
-        )
-    }
+    /** 執行日早於 [today] 的最後一期；應扣款日遇休市順延到今天的期別仍要執行 */
+    private suspend fun lastDueDateBefore(
+        today: LocalDate,
+        schedule: RecurringSchedule,
+        lastProcessedDate: LocalDate?,
+    ): LocalDate? = scheduleCalculator.expandDueDates(
+        schedule = schedule,
+        fromDate = lastProcessedDate?.plusDays(1) ?: schedule.startDate,
+        today = today.minusDays(1),
+        calendar = marketBundleRepository.loadTradingCalendar(),
+    ).maxOfOrNull { it.dueDate }
 
     private suspend fun processCreditLoanRepaymentOccurrence(
         schedule: RecurringSchedule,
@@ -367,30 +382,29 @@ class RecurringScheduleProcessor @Inject constructor(
             else -> BigDecimal.ZERO
         }
 
+        if (targetShares.signum() <= 0) {
+            recurringScheduleRepository.updateOccurrenceStatus(
+                schedule.id,
+                occurrence.dueDate,
+                RecurringOccurrenceStatus.SKIPPED,
+            )
+            return AutoDcaResult.BudgetTooSmall {
+                notificationDispatcher.notifyDcaBudgetTooSmall(
+                    scheduleId = schedule.id,
+                    dueDate = occurrence.dueDate,
+                    accountName = account.name,
+                    stockSymbol = symbol,
+                    budget = schedule.amount ?: BigDecimal.ZERO,
+                    price = closePrice,
+                )
+            }
+        }
+
         val metrics = calculateAccountMetricsUseCase(
             accountId = account.id,
             currentPrices = emptyMap(),
             valuationDate = occurrence.scheduledFor,
         )
-
-        if (targetShares.signum() <= 0) {
-            recurringScheduleRepository.updateOccurrenceStatus(
-                schedule.id,
-                occurrence.dueDate,
-                RecurringOccurrenceStatus.INSUFFICIENT_CASH,
-            )
-            val required = schedule.amount ?: closePrice
-            return AutoDcaResult.InsufficientCash {
-                notificationDispatcher.notifyDcaInsufficientCash(
-                    scheduleId = schedule.id,
-                    dueDate = occurrence.dueDate,
-                    accountName = account.name,
-                    stockSymbol = symbol,
-                    requiredAmount = required,
-                    availableCash = metrics.cashBalance,
-                )
-            }
-        }
 
         val cost = calculateTradeCostUseCase(
             account = account,
@@ -445,7 +459,7 @@ class RecurringScheduleProcessor @Inject constructor(
             resultRefId = tradeResult.transaction.id,
         )
 
-        return AutoDcaResult.ExecutedWithNotify {
+        return AutoDcaResult.Executed {
             notificationDispatcher.notifyDcaExecuted(
                 scheduleId = schedule.id,
                 dueDate = occurrence.dueDate,
@@ -470,8 +484,8 @@ class RecurringScheduleProcessor @Inject constructor(
     )
 
     private sealed interface AutoDcaResult {
-        data object Executed : AutoDcaResult
-        data class ExecutedWithNotify(val notification: () -> Unit) : AutoDcaResult
+        data class Executed(val notification: () -> Unit) : AutoDcaResult
+        data class BudgetTooSmall(val notification: () -> Unit) : AutoDcaResult
         data class InsufficientCash(val notification: () -> Unit) : AutoDcaResult
         data object DeferredNoPrice : AutoDcaResult
         data object Failed : AutoDcaResult
