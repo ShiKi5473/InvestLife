@@ -105,6 +105,7 @@ import tw.com.investlife.ui.account.detail.tabs.AddCashFlowBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.AddSellTradeBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.DividendEditorBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.PledgeLoanEditorBottomSheet
+import tw.com.investlife.ui.account.detail.tabs.TradeDetailDialog
 import tw.com.investlife.ui.account.detail.tabs.UpdateQuotePriceBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.toBadgeTone
 import tw.com.investlife.ui.components.ActionErrorDialog
@@ -137,6 +138,10 @@ fun AccountDetailScreen(
     onPreviewCashFlow: (CashFlowInputMode, BigDecimal) -> CashFlowPreview,
     onRecordCashFlow: (CashFlowInputMode, BigDecimal, LocalDate, String) -> Unit,
     onDeleteCashFlow: (Long) -> Unit,
+    tradeDetail: TradeDetailUiModel?,
+    onOpenTradeDetail: (transactionId: Long) -> Unit,
+    onCloseTradeDetail: () -> Unit,
+    onDeleteTrade: (transactionId: Long) -> Unit,
     onPreviewTradeCost: (String, TradeType, BigDecimal, BigDecimal, LocalDate) -> TradeCostBreakdown?,
     onPreviewCloseTrade: (
         holding: SellableHoldingOption,
@@ -240,6 +245,14 @@ fun AccountDetailScreen(
             snackbarHostState.showSnackbar(msg)
             pendingImportedCount = null
         }
+    }
+    tradeDetail?.let { detail ->
+        TradeDetailDialog(
+            detail = detail,
+            isPrivacyMode = uiState.isPrivacyMode,
+            onDelete = { onDeleteTrade(detail.transaction.id) },
+            onDismiss = onCloseTradeDetail,
+        )
     }
     ActionErrorDialog(message = uiState.errorMessage, onDismiss = onClearError)
 
@@ -508,12 +521,14 @@ fun AccountDetailScreen(
                         pendingDcaItems = uiState.inventoryTab.pendingDcaItems,
                         onConfirmPendingDca = { confirmingDcaItem = it },
                         onSkipPendingDca = { onSkipPendingDca(it.scheduleId, it.dueDate) },
+                        onOpenTradeDetail = onOpenTradeDetail,
                         modifier = Modifier.weight(1f),
                     )
 
                     AccountDetailTab.REALIZED -> AccountRealizedTab(
                         state = uiState.realizedTab,
                         isPrivacyMode = uiState.isPrivacyMode,
+                        onOpenTradeDetail = onOpenTradeDetail,
                         modifier = Modifier.weight(1f),
                     )
 

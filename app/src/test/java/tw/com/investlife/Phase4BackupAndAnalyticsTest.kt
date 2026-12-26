@@ -979,6 +979,7 @@ private class FakeTradeLotMatchDao : TradeLotMatchDao {
     override fun observeAll(): Flow<List<TradeLotMatchEntity>> = MutableStateFlow(items.toList())
     override suspend fun getAll(): List<TradeLotMatchEntity> = items.toList()
     override fun observeByAccount(accountId: Long): Flow<List<TradeLotMatchEntity>> = MutableStateFlow(emptyList())
+    override suspend fun getByAccount(accountId: Long): List<TradeLotMatchEntity> = items.filter { it.accountId == accountId }
     override suspend fun insertAll(matches: List<TradeLotMatchEntity>) { items.addAll(matches) }
     override suspend fun deleteAll() { items.clear() }
 }
@@ -1289,5 +1290,6 @@ private class FakeRecurringScheduleDao : RecurringScheduleDao {
             updateOccurrenceStatus(scheduleId, dueDate, RecurringOccurrenceStatus.SKIPPED)
         }
     }
+    override suspend fun skipOccurrenceOfTrade(transactionId: Long) = Unit
     override suspend fun deleteAllOccurrences() { occurrences.clear() }
 }

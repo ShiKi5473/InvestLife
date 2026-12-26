@@ -51,6 +51,7 @@ private const val COLLAPSED_MATCH_COUNT = 10
 fun AccountRealizedTab(
     state: RealizedTabState,
     isPrivacyMode: Boolean,
+    onOpenTradeDetail: (transactionId: Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val spacing = InvestLifeTheme.spacing
@@ -130,7 +131,7 @@ fun AccountRealizedTab(
                         }
                     },
                     details = if (hasMatches) {
-                        { RealizedGroupDetails(group, isPrivacyMode) }
+                        { RealizedGroupDetails(group, isPrivacyMode, onOpenTradeDetail) }
                     } else {
                         null
                     },
@@ -155,7 +156,11 @@ fun AccountRealizedTab(
 }
 
 @Composable
-private fun RealizedGroupDetails(group: RealizedStockGroupUiModel, isPrivacyMode: Boolean) {
+private fun RealizedGroupDetails(
+    group: RealizedStockGroupUiModel,
+    isPrivacyMode: Boolean,
+    onOpenTradeDetail: (transactionId: Long) -> Unit,
+) {
     val colors = InvestLifeTheme.colors
     val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
     var showAll by rememberSaveable(group.stockSymbol) { mutableStateOf(false) }
@@ -172,18 +177,14 @@ private fun RealizedGroupDetails(group: RealizedStockGroupUiModel, isPrivacyMode
             GridMetric(stringResource(R.string.realized_tax_total_label), group.totalTax),
         ),
     )
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column {
         Text(
             text = stringResource(R.string.realized_matches_header_format, group.matches.size),
             style = InvestLifeTheme.financialTypography.secondaryLabel,
             color = colors.textSecondary,
         )
         visibleMatches.forEach { match ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            TradeDetailRow(onClick = { onOpenTradeDetail(match.closeTxId) }) {
                 Column(modifier = Modifier.weight(1f)) {
                     FinancialText(
                         text = "${match.openDate.format(dateFormatter)} → ${match.closeDate.format(dateFormatter)}",

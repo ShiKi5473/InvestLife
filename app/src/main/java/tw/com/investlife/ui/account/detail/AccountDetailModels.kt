@@ -195,6 +195,13 @@ data class RealizedStockGroupUiModel(
     val matches: List<TradeLotMatch>,
 )
 
+/** @property deleteBlocker 不能刪除的原因；null 表示可以刪除 */
+@Immutable
+data class TradeDetailUiModel(
+    val transaction: Transaction,
+    val deleteBlocker: String?,
+)
+
 @Immutable
 data class SellableHoldingOption(
     val stockSymbol: String,

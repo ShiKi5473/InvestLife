@@ -681,6 +681,14 @@
     <string name="realized_dividend_only_label">僅現金股利</string>
     <string name="realized_avg_buy_cost_label">買進均價</string>
     <string name="realized_avg_sell_price_label">賣出均價</string>
+    <string name="trade_detail_open_action">查看交易內容</string>
+    <string name="trade_detail_price_label">成交價</string>
+    <string name="trade_detail_borrow_fee_label">借券費</string>
+    <string name="trade_detail_interest_label">利息</string>
+    <string name="trade_detail_settlement_label">交割金額</string>
+    <string name="trade_delete_confirm_title">刪除這筆交易？</string>
+    <string name="trade_delete_open_msg">會一併移除這批部位，帳戶現金也會恢復。刪除後無法復原。</string>
+    <string name="trade_delete_close_msg">沖銷的股數會回到庫存，這筆損益也會移除。刪除後無法復原。</string>
     <string name="realized_fee_total_label">手續費</string>
     <string name="realized_tax_total_label">證交稅</string>
     <string name="realized_matches_header_format">逐筆配對（%d 筆）</string>

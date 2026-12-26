@@ -57,6 +57,7 @@ fun AccountInventoryTab(
     pendingDcaItems: List<PendingDcaItem> = emptyList(),
     onConfirmPendingDca: (PendingDcaItem) -> Unit = {},
     onSkipPendingDca: (PendingDcaItem) -> Unit = {},
+    onOpenTradeDetail: (transactionId: Long) -> Unit = {},
 ) {
     val spacing = InvestLifeTheme.spacing
     val colors = InvestLifeTheme.colors
@@ -140,6 +141,7 @@ fun AccountInventoryTab(
                             onQuickBuy = { onQuickBuy(holding) },
                             onQuickSell = { onQuickSell(holding) },
                             onQuickDividend = { onQuickDividend(holding) },
+                            onOpenTradeDetail = onOpenTradeDetail,
                             modifier = if (dragEnabled) {
                                 Modifier.reorderable(reorder, holding.stockSymbol)
                             } else {
@@ -191,6 +193,7 @@ fun AccountInventoryTab(
                             onQuickBuy = { onQuickBuy(shortHolding) },
                             onQuickSell = { onQuickSell(shortHolding) },
                             onQuickDividend = { onQuickDividend(shortHolding) },
+                            onOpenTradeDetail = onOpenTradeDetail,
                         )
                     }
                 }

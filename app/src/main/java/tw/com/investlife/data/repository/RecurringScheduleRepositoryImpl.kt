@@ -70,4 +70,7 @@ class RecurringScheduleRepositoryImpl @Inject constructor(
 
     override suspend fun skipPendingOccurrence(scheduleId: Long, dueDate: LocalDate) =
         dao.skipPendingOccurrence(scheduleId, dueDate)
+
+    override suspend fun skipOccurrenceOfTrade(transactionId: Long) =
+        dao.skipOccurrenceOfTrade(transactionId)
 }

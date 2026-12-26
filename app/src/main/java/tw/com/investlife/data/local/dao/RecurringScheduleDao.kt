@@ -84,6 +84,14 @@ interface RecurringScheduleDao {
     )
     suspend fun skipPendingOccurrence(scheduleId: Long, dueDate: LocalDate)
 
+    /** resultRefId 對定期定額是交易編號，對信貸還款是還款紀錄編號，因此要限定排程類型。 */
+    @Query(
+        "UPDATE recurring_occurrences SET status = 'SKIPPED', resultRefId = NULL " +
+            "WHERE status = 'DONE' AND resultRefId = :transactionId " +
+            "AND scheduleId IN (SELECT id FROM recurring_schedules WHERE scheduleType = 'STOCK_DCA')",
+    )
+    suspend fun skipOccurrenceOfTrade(transactionId: Long)
+
     @Query("DELETE FROM recurring_occurrences")
     suspend fun deleteAllOccurrences()
 }

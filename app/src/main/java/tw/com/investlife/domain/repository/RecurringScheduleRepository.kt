@@ -36,6 +36,9 @@ interface RecurringScheduleRepository {
 
     /** 略過仍待確認的一期；已記帳或已略過者不變。 */
     suspend fun skipPendingOccurrence(scheduleId: Long, dueDate: LocalDate)
+
+    /** 刪除定期定額產生的交易時，將該期改為略過；不是定期定額產生的交易則沒有作用。 */
+    suspend fun skipOccurrenceOfTrade(transactionId: Long)
 }
 
 object NoOpRecurringScheduleRepository : RecurringScheduleRepository {
@@ -63,4 +66,5 @@ object NoOpRecurringScheduleRepository : RecurringScheduleRepository {
         resultRefId: Long?,
     ) = Unit
     override suspend fun skipPendingOccurrence(scheduleId: Long, dueDate: LocalDate) = Unit
+    override suspend fun skipOccurrenceOfTrade(transactionId: Long) = Unit
 }

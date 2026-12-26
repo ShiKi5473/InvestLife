@@ -276,8 +276,11 @@ class FakeTransactionRepository(private val store: InMemoryLedgerStore) : Transa
         return id
     }
 
+    /** 與資料庫的外鍵相同：開倉批次與平倉配對會一起刪除 */
     override suspend fun deleteById(id: Long) {
         store.transactions.remove(id)
+        store.lots.values.removeAll { it.buyTxId == id }
+        store.matches.values.removeAll { it.closeTxId == id }
         flow.value = store.transactions.values.toList()
     }
 }
@@ -356,6 +359,9 @@ class FakeTradeLotMatchRepository(private val store: InMemoryLedgerStore) : Trad
 
     override fun observeByAccount(accountId: Long): Flow<List<TradeLotMatch>> =
         flow.map { list -> list.filter { it.accountId == accountId } }
+
+    override suspend fun getByAccount(accountId: Long): List<TradeLotMatch> =
+        store.matches.values.filter { it.accountId == accountId }
 
     override suspend fun insertAll(matches: List<TradeLotMatch>) {
         matches.forEach { match ->
@@ -946,5 +952,17 @@ class FakeRecurringScheduleRepository : tw.com.investlife.domain.repository.Recu
         if (occurrences[scheduleId to dueDate]?.status == tw.com.investlife.domain.model.RecurringOccurrenceStatus.PENDING) {
             updateOccurrenceStatus(scheduleId, dueDate, tw.com.investlife.domain.model.RecurringOccurrenceStatus.SKIPPED, null)
         }
+    }
+
+    override suspend fun skipOccurrenceOfTrade(transactionId: Long) {
+        occurrences.values
+            .filter {
+                it.resultRefId == transactionId &&
+                    it.status == tw.com.investlife.domain.model.RecurringOccurrenceStatus.DONE &&
+                    getScheduleById(it.scheduleId)?.scheduleType == tw.com.investlife.domain.model.RecurringScheduleType.STOCK_DCA
+            }
+            .forEach {
+                updateOccurrenceStatus(it.scheduleId, it.dueDate, tw.com.investlife.domain.model.RecurringOccurrenceStatus.SKIPPED, null)
+            }
     }
 }

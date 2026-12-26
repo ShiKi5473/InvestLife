@@ -20,6 +20,9 @@ class TradeLotMatchRepositoryImpl @Inject constructor(
     override fun observeByAccount(accountId: Long): Flow<List<TradeLotMatch>> =
         dao.observeByAccount(accountId).map { list -> list.map { it.toDomain() } }
 
+    override suspend fun getByAccount(accountId: Long): List<TradeLotMatch> =
+        dao.getByAccount(accountId).map { it.toDomain() }
+
     override suspend fun insertAll(matches: List<TradeLotMatch>) {
         if (matches.isNotEmpty()) {
             dao.insertAll(matches.map { it.toEntity() })

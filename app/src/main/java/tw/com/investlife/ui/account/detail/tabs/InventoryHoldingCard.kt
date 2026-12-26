@@ -68,6 +68,7 @@ internal fun InventoryHoldingCard(
     onQuickBuy: () -> Unit,
     onQuickSell: () -> Unit,
     onQuickDividend: () -> Unit,
+    onOpenTradeDetail: (transactionId: Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = InvestLifeTheme.colors
@@ -98,7 +99,7 @@ internal fun InventoryHoldingCard(
                     HoldingActions(holding, onEditQuote, onQuickBuy, onQuickSell, onQuickDividend)
                     if (holding.lots.isNotEmpty()) {
                         HorizontalDivider(color = colors.cardBorder)
-                        HoldingLots(holding, isPrivacyMode)
+                        HoldingLots(holding, isPrivacyMode, onOpenTradeDetail)
                     }
                 }
             }
@@ -225,24 +226,24 @@ private fun ActionChip(@StringRes labelRes: Int, icon: ImageVector, onClick: () 
 }
 
 @Composable
-private fun HoldingLots(holding: InventoryHoldingUiModel, isPrivacyMode: Boolean) {
+private fun HoldingLots(
+    holding: InventoryHoldingUiModel,
+    isPrivacyMode: Boolean,
+    onOpenTradeDetail: (transactionId: Long) -> Unit,
+) {
     val colors = InvestLifeTheme.colors
     val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
     var showAll by rememberSaveable(holding.stockSymbol) { mutableStateOf(false) }
     val visibleLots = if (showAll) holding.lots else holding.lots.take(COLLAPSED_LOT_COUNT)
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column {
         Text(
             text = stringResource(R.string.inventory_lots_header, holding.lots.size),
             style = InvestLifeTheme.financialTypography.secondaryLabel,
             color = colors.textSecondary,
         )
         visibleLots.forEach { lot ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            TradeDetailRow(onClick = { onOpenTradeDetail(lot.lot.buyTxId) }) {
                 FinancialText(
                     text = stringResource(
                         R.string.inventory_lot_line_format,

@@ -82,6 +82,7 @@ import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
 import tw.com.investlife.domain.usecase.CashFlowInputMode
 import tw.com.investlife.domain.usecase.CashFlowPreview
 import tw.com.investlife.domain.usecase.DividendCalculationResult
+import tw.com.investlife.domain.usecase.DeleteTradeUseCase
 import tw.com.investlife.domain.usecase.EnsureStockQuoteCachedUseCase
 import tw.com.investlife.domain.usecase.ExecuteTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
@@ -276,7 +277,20 @@ class AccountDetailViewModel private constructor(
         ),
     )
     private val calculateTodayPnlUseCase = CalculateTodayPnlUseCase(applyStockSplitUseCase)
+    private val deleteTradeUseCase = DeleteTradeUseCase(
+        transactionRunner = transactionRunner,
+        transactionRepository = transactionRepository,
+        inventoryLotRepository = inventoryLotRepository,
+        tradeLotMatchRepository = tradeLotMatchRepository,
+        stockSplitRepository = stockSplitRepository,
+        pledgeRepository = pledgeRepository,
+        recurringScheduleRepository = recurringScheduleRepository,
+        applyStockSplitUseCase = applyStockSplitUseCase,
+        snapshotInvalidator = snapshotInvalidator,
+    )
     private val errorState = MutableStateFlow<String?>(null)
+    private val _tradeDetail = MutableStateFlow<TradeDetailUiModel?>(null)
+    val tradeDetail: StateFlow<TradeDetailUiModel?> = _tradeDetail.asStateFlow()
     private val isUserRefreshingState = MutableStateFlow(false)
     private val _statementImportState = MutableStateFlow(
         StatementImportUiState(
@@ -1190,6 +1204,25 @@ class AccountDetailViewModel private constructor(
             cashFlowRepository.getEarliestDateInGroupOf(id)?.let { snapshotInvalidator.markDirty(it) }
             cashFlowRepository.deleteGroupOf(id)
         }
+    }
+
+    fun openTradeDetail(transactionId: Long) {
+        launchCatching("載入交易內容失敗") {
+            val transaction = transactionRepository.getByIds(listOf(transactionId)).firstOrNull() ?: return@launchCatching
+            _tradeDetail.value = TradeDetailUiModel(
+                transaction = transaction,
+                deleteBlocker = deleteTradeUseCase.findBlocker(transactionId),
+            )
+        }
+    }
+
+    fun closeTradeDetail() {
+        _tradeDetail.value = null
+    }
+
+    fun deleteTrade(transactionId: Long) {
+        closeTradeDetail()
+        launchCatching("刪除交易失敗") { deleteTradeUseCase(transactionId) }
     }
 
     fun previewTradeCost(
