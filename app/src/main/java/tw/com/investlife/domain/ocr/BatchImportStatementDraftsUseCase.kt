@@ -85,6 +85,9 @@ class BatchImportStatementDraftsUseCase @Inject constructor(
                         val shares = requireNotNull(resolved.shares?.takeIf { it.signum() > 0 }) {
                             "$symbol 股數必須大於 0"
                         }
+                        require(shares.stripTrailingZeros().scale() <= 0) {
+                            "$symbol 股數必須為整數（收到 ${shares.stripTrailingZeros().toPlainString()}）"
+                        }
                         val price = requireNotNull(resolved.price?.takeIf { it.signum() > 0 }) {
                             "$symbol 成交價必須大於 0"
                         }

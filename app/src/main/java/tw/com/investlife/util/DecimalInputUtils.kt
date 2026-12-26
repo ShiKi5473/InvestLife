@@ -6,13 +6,17 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import java.math.BigDecimal
 
+private val VALID_THOUSANDS_NUMBER_REGEX = Regex("""^[+-]?\d{1,3}(?:[,，]\d{3})*(?:\.\d+)?$""")
+
 /**
- * 統一將使用者輸入的數值字串轉為 [BigDecimal]（去除前後空白與半／全形千分位逗號）。
+ * 統一將使用者輸入的數值字串轉為 [BigDecimal]（僅接受合法千分位位置之半／全形逗號，避免「52,3」被誤認為 523）。
  */
 fun String.toDecimalInputOrNull(): BigDecimal? {
-    val cleaned = trim().replace(",", "").replace("，", "")
-    if (cleaned.isEmpty()) return null
-    return cleaned.toBigDecimalOrNull()
+    val trimmed = trim()
+    if (trimmed.isEmpty()) return null
+    val hasComma = ',' in trimmed || '，' in trimmed
+    if (hasComma && !VALID_THOUSANDS_NUMBER_REGEX.matches(trimmed)) return null
+    return trimmed.replace(",", "").replace("，", "").toBigDecimalOrNull()
 }
 
 /**

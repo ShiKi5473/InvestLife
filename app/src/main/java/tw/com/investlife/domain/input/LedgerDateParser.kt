@@ -169,12 +169,12 @@ object LedgerDateParser {
             weekdayOf(m.groupValues[2])?.let { resolveWeekday(m.groupValues[1], it, today) }
         },
         DatePattern(
-            Regex("""(\d{1,3}|[$CN兩]{1,3})\s*[天日]\s*[之以]?前(?![天日])"""),
+            Regex("""(\d{1,3}|[${CN}兩]{1,3})\s*[天日]\s*[之以]?前(?![天日])"""),
         ) { m, today ->
             number(m.groupValues[1])?.let { today.minusDays(it.toLong()) }
         },
         DatePattern(
-            Regex("""前\s*[\d$CN兩幾]{1,2}\s*[天日]|幾\s*[天日]前|[\d$CN兩幾]{1,3}\s*個?(?:$WEEK|月|年)\s*[之以]?前(?![天日])"""),
+            Regex("""前\s*[\d${CN}兩幾]{1,2}\s*[天日]|幾\s*[天日]前|[\d${CN}兩幾]{1,3}\s*個?(?:$WEEK|月|年)\s*[之以]?前(?![天日])"""),
         ) { _, _ -> null },
         DatePattern(Regex("大前[天日]")) { _, today -> today.minusDays(3) },
         DatePattern(Regex("前[天日]")) { _, today -> today.minusDays(2) },
@@ -186,7 +186,7 @@ object LedgerDateParser {
             number(m.groupValues[1])?.let { latestDayOfMonth(it, today) }
         },
         DatePattern(
-            Regex("""(?:上上|上|這|本)個?$WEEK末?|[週周]末|(?:上個?|這個?|本)月[初底]?|(?:\d{1,2}|[$CN]{1,2})月份?|[月年][初底]|今年|去年|前年|前陣子|明[天日]|後[天日]|下個?(?:$WEEK|月)"""),
+            Regex("""(?:上上|上|這|本)個?${WEEK}末?|[週周]末|(?:上個?|這個?|本)月[初底]?|(?:\d{1,2}|[$CN]{1,2})月份?|[月年][初底]|今年|去年|前年|前陣子|明[天日]|後[天日]|下個?(?:$WEEK|月)"""),
         ) { _, _ -> null },
     )
 }

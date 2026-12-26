@@ -1020,11 +1020,11 @@ object LedgerIntentParser {
 
     // 手續費與稅不是成交價，也不需要記（由 App 計算）
     private val COST_REGEX = Regex(
-        """(?:手續費|證交稅|交易稅|稅金|稅|匯費|利息|健保費)\s*[:：]?\s*(?:打|是|為|共)?\s*$NUM\s*(?:折|$DOLLAR錢?)?""" +
-            """|$NUM\s*(?:$DOLLAR錢?)?\s*的?(?:手續費|證交稅|交易稅|匯費)""",
+        """(?:手續費|證交稅|交易稅|稅金|稅|匯費|利息|健保費)\s*[:：]?\s*(?:打|是|為|共)?\s*$NUM\s*(?:折|${DOLLAR}錢?)?""" +
+            """|$NUM\s*(?:${DOLLAR}錢?)?\s*的?(?:手續費|證交稅|交易稅|匯費)""",
     )
     private val TOTAL_AMOUNT_REGEX = Regex(
-        """(?:一共|總共|共計|合計|總計|總價|總額|總金額|成交金額|買入金額|金額|花了|花費|花|共)\s*[:：]?\s*(?:花了|是|為)?\s*($NUM)\s*(?:$DOLLAR錢?)?""",
+        """(?:一共|總共|共計|合計|總計|總價|總額|總金額|成交金額|買入金額|金額|花了|花費|花|共)\s*[:：]?\s*(?:花了|是|為)?\s*($NUM)\s*(?:${DOLLAR}錢?)?""",
     )
     private val ACCOUNT_NUMBER_REGEX = Regex("""(?:帳戶|帳號|卡號|尾號|末[四五]碼)\s*[:：]?\s*\d+""")
     private val NEGATIVE_NUMBER_REGEX = Regex("""(?<![\d\w])-\s*\d[\d,.]*""")
@@ -1041,8 +1041,8 @@ object LedgerIntentParser {
     )
 
     private val EXPLICIT_PER_SHARE_STOCK_PATTERNS = listOf(
-        Regex("""(?:股票股利|配股)\s*每股\s*[:：]?\s*$AMOUNT股?"""),
-        Regex("""每股\s*(?:股票股利|配股|股票)\s*[:：]?\s*$AMOUNT股?"""),
+        Regex("""(?:股票股利|配股)\s*每股\s*[:：]?\s*${AMOUNT}股?"""),
+        Regex("""每股\s*(?:股票股利|配股|股票)\s*[:：]?\s*${AMOUNT}股?"""),
     )
 
     private val EXPLICIT_CASH_DIV_PATTERNS = listOf(
@@ -1050,7 +1050,7 @@ object LedgerIntentParser {
     )
 
     private val EXPLICIT_STOCK_DIV_PATTERNS = listOf(
-        Regex("""(?:股票股利|配股)\s*[:：]?\s*$AMOUNT股?(?!\s*張)"""),
+        Regex("""(?:股票股利|配股)\s*[:：]?\s*${AMOUNT}股?(?!\s*張)"""),
     )
 
     private val GENERIC_PER_SHARE_PATTERNS = listOf(

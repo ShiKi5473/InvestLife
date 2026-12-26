@@ -748,8 +748,7 @@ fun AccountDetailScreen(
                 }
             },
             onEditCandidateInSingleSheet = { target ->
-                showStatementImportSheet = false
-                onResetStatementImport()
+                // 保留其餘辨識結果，關閉單筆表單後可繼續匯入
                 quickEntryTarget = target
             },
         )

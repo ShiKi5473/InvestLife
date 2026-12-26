@@ -78,6 +78,8 @@ class StatementImportParserUseCase private constructor(
 
         var chosenSource = StatementParseSource.RULE_BASED
         var chosenItems = ruleItems
+        var isVerified = true
+        var llmNeedsClarification = false
         val warnings = mutableListOf<String>()
 
         val canUseLlm = useOnDeviceLlm && preferredModel != null && llmEngine != null
@@ -102,28 +104,33 @@ class StatementImportParserUseCase private constructor(
                         source = StatementParseSource.ON_DEVICE_LLM,
                         candidates = emptyList(),
                         rejectedReason = llmAttempt.reason,
+                        isVerified = false,
                     )
                 }
 
                 is LlmLedgerMapResult.NumericVerificationFailed -> {
-                    warnings += "端側 AI 輸出未通過數字一致核對，已回退規則解析"
+                    isVerified = false
+                    warnings += "本機 AI 輸出未通過數字一致核對，已回退規則解析"
                 }
 
                 is LlmLedgerMapResult.NeedsClarification -> {
                     if (ruleItems.isEmpty() && llmAttempt.items.isNotEmpty()) {
                         chosenSource = StatementParseSource.ON_DEVICE_LLM
                         chosenItems = llmAttempt.items
+                        isVerified = false
+                        llmNeedsClarification = true
                         warnings += "部分欄位需人工確認：${llmAttempt.missingFields.joinToString()}"
                     }
                 }
 
                 is LlmLedgerMapResult.ParseError -> {
-                    warnings += "端側 AI 解析失敗（${llmAttempt.message}），已保留規則解析結果"
+                    warnings += "本機 AI 解析失敗（${llmAttempt.message}），已保留規則解析結果"
                 }
             }
         }
 
-        // 對最終結果再跑一次數字溯源確認（純規則亦建立警示資訊供覆核）
+        val catalogBySymbol = catalog.associateBy { it.symbol.uppercase() }
+        // 對最終結果再跑一次數字溯源與合理性檢查
         val candidates = chosenItems.mapIndexed { index, item ->
             val duplicateHint = findDuplicateHint(
                 draft = item.draft,
@@ -135,23 +142,74 @@ class StatementImportParserUseCase private constructor(
                 drafts = listOf(item.draft),
                 allowOcrZeroCorrection = true,
             )
-            val itemWarnings = (verification as? NumericVerificationResult.Verified)?.warnings.orEmpty()
+            val itemWarnings = mutableListOf<String>()
+            var itemRejected = false
+            when (verification) {
+                is NumericVerificationResult.Verified -> itemWarnings += verification.warnings
+                is NumericVerificationResult.Rejected -> {
+                    itemRejected = true
+                    isVerified = false
+                    val detail = verification.ungrounded.joinToString("、") { "${it.field}=${it.value}" }
+                    itemWarnings += if (detail.isNotBlank()) {
+                        "數字核對未通過（$detail），請人工確認"
+                    } else {
+                        "數字核對未通過，請人工確認"
+                    }
+                }
+            }
+            when (val draft = item.draft) {
+                is LedgerDraft.TradeDraft -> {
+                    val shares = draft.shares
+                    if (shares != null && shares.stripTrailingZeros().scale() > 0) {
+                        itemRejected = true
+                        itemWarnings += "股數不是整數（${shares.stripTrailingZeros().toPlainString()}），請人工確認"
+                    }
+                    val entry = draft.stockSymbol?.uppercase()?.let { catalogBySymbol[it] }
+                    val price = draft.price
+                    if (entry != null && price != null && entry.isPriceFarFromLast(price, draft.date, referenceToday)) {
+                        itemRejected = true
+                        itemWarnings += "成交價 ${price.stripTrailingZeros().toPlainString()} 與最近股價差距過大，請人工確認"
+                    }
+                }
+                is LedgerDraft.DividendDraft -> {
+                    if (draft.exDate == null) {
+                        itemRejected = true
+                        itemWarnings += "缺少除息日，請手動補填"
+                    }
+                }
+                is LedgerDraft.CashFlowDraft -> Unit
+            }
+            if (item.needsLotCheck && item.draft is LedgerDraft.TradeDraft && item.draft.tradeType == TradeType.DAY_TRADE_SHORT_SELL) {
+                itemRejected = true
+            }
+            if (llmNeedsClarification) {
+                itemRejected = true
+            }
+            val shouldPreselect = duplicateHint == null && !itemRejected
             StatementImportCandidate(
                 id = "ocr_${index}_${System.identityHashCode(item)}",
                 draft = item.draft,
                 needsLotCheck = item.needsLotCheck,
                 isSuspectedDuplicate = duplicateHint != null,
                 duplicateHint = duplicateHint,
-                numericWarnings = itemWarnings,
-                selected = duplicateHint == null,
+                numericWarnings = itemWarnings.distinct(),
+                selected = shouldPreselect,
             )
         }
+
+        val unrecognizedLines = collectUnrecognizedLines(
+            rawOcrText = cleaned,
+            candidates = candidates,
+            catalogBySymbol = catalogBySymbol,
+        )
 
         return StatementImportParseOutcome(
             rawOcrText = rawOcrText,
             source = chosenSource,
             candidates = candidates,
             warnings = warnings.distinct(),
+            isVerified = isVerified,
+            unrecognizedLines = unrecognizedLines,
         )
     }
 
@@ -243,10 +301,11 @@ class StatementImportParserUseCase private constructor(
 
         val catalogBySymbol = catalog.associateBy { it.symbol.uppercase() }
 
-        // 1. 先判斷是否為股利／收益分配通知書
+        // 1. 先判斷是否為股利／收益分配通知書（支援多筆股利分段）
         if (isDividendSlip(normalized)) {
-            parseDividendSlip(lines, normalized, catalogBySymbol, referenceToday)?.let {
-                return listOf(it)
+            val dividendItems = parseDividendSlips(lines, normalized, catalogBySymbol)
+            if (dividendItems.isNotEmpty()) {
+                return dividendItems
             }
         }
 
@@ -270,6 +329,7 @@ class StatementImportParserUseCase private constructor(
                 parseSingleTradeCard(
                     lines = section.lines,
                     headerDate = headerDate,
+                    referenceToday = referenceToday,
                     catalogBySymbol = catalogBySymbol,
                     catalog = catalog,
                     inheritedYear = section.inheritedYear,
@@ -285,6 +345,7 @@ class StatementImportParserUseCase private constructor(
         parseSingleTradeCard(
             lines = lines,
             headerDate = headerDate,
+            referenceToday = referenceToday,
             catalogBySymbol = catalogBySymbol,
             catalog = catalog,
             inheritedYear = firstYearHeader ?: headerDate.year,
@@ -298,11 +359,34 @@ class StatementImportParserUseCase private constructor(
     private fun isDividendSlip(normalized: String): Boolean =
         DIVIDEND_SLIP_HINTS.any { normalized.contains(it) }
 
+    private fun parseDividendSlips(
+        lines: List<String>,
+        fullText: String,
+        catalogBySymbol: Map<String, StockLookupEntry>,
+    ): List<MappedLedgerDraftItem> {
+        // 依股代號出現處分段，避免多筆股利通知混成一筆
+        val chunks = mutableListOf<MutableList<String>>()
+        for (line in lines) {
+            val hasCode = STOCK_CODE_REGEX.containsMatchIn(ANY_DATE_REGEX.replace(line, " "))
+            val currentHasAmount = chunks.lastOrNull()?.any {
+                CASH_DIV_PER_SHARE_REGEX.containsMatchIn(it) || STOCK_DIV_PER_SHARE_REGEX.containsMatchIn(it)
+            } == true
+            if (chunks.isEmpty() || (hasCode && currentHasAmount)) {
+                chunks += mutableListOf(line)
+            } else {
+                chunks.last() += line
+            }
+        }
+        val items = chunks.mapNotNull { chunk ->
+            parseDividendSlip(chunk, chunk.joinToString("\n"), catalogBySymbol)
+        }
+        return if (items.isNotEmpty()) items else listOfNotNull(parseDividendSlip(lines, fullText, catalogBySymbol))
+    }
+
     private fun parseDividendSlip(
         lines: List<String>,
         fullText: String,
         catalogBySymbol: Map<String, StockLookupEntry>,
-        referenceToday: LocalDate,
     ): MappedLedgerDraftItem? {
         val symbol = findBestStockSymbol(fullText, catalogBySymbol) ?: return null
         val name = catalogBySymbol[symbol]?.name
@@ -343,11 +427,12 @@ class StatementImportParserUseCase private constructor(
             (stockPerShare != null && stockPerShare.signum() > 0)
         if (!hasDividendAmount) return null
 
+        // I8: 缺少除息日時不可靜默填入今天，保留 null 讓上層警告並取消預勾
         return MappedLedgerDraftItem(
             draft = LedgerDraft.DividendDraft(
                 stockSymbol = symbol,
                 stockName = name,
-                exDate = exDate ?: referenceToday,
+                exDate = exDate,
                 payDate = payDate,
                 cashPerShare = cashPerShare,
                 stockPerShare = stockPerShare,
@@ -366,7 +451,11 @@ class StatementImportParserUseCase private constructor(
         catalog: List<StockLookupEntry>,
     ): MappedLedgerDraftItem? {
         val sb = StringBuilder(line)
-        val rowDate = extractAndBlankDate(sb) ?: fallbackDate
+        val rowDate = extractAndBlankDate(sb) ?: extractAndBlankShortDate(sb, fallbackDate) ?: fallbackDate
+        // I3: 讀數字前先清掉時間、列首序號與英數委託單號
+        blankPattern(sb, TIME_TOKEN_REGEX)
+        blankPattern(sb, LEADING_ROW_INDEX_REGEX)
+        blankPattern(sb, ALPHANUMERIC_ORDER_TOKEN_REGEX)
 
         var symbolMatch = findBestStockMatch(sb.toString(), catalogBySymbol)
         var symbol = symbolMatch?.value?.uppercase()
@@ -381,12 +470,19 @@ class StatementImportParserUseCase private constructor(
             symbol = matchCatalogEntriesByText(listOf(sb.toString()), catalog).firstOrNull()?.symbol?.uppercase()
                 ?: return null
         }
-        if (symbolMatch != null) {
-            blankOut(sb, symbolMatch.range.first, symbolMatch.range.last + 1)
-        }
 
         val actionMatch = findTradeAction(sb.toString()) ?: return null
-        blankOut(sb, actionMatch.range.first, actionMatch.range.last + 1)
+        // I5: 券商簡稱與清單不同時，直接清掉代號與動作關鍵字之間的文字，避免名稱中的數字被當成股數
+        if (symbolMatch != null) {
+            if (symbolMatch.range.last < actionMatch.range.first) {
+                blankOut(sb, symbolMatch.range.first, actionMatch.range.last + 1)
+            } else {
+                blankOut(sb, symbolMatch.range.first, symbolMatch.range.last + 1)
+                blankOut(sb, actionMatch.range.first, actionMatch.range.last + 1)
+            }
+        } else {
+            blankOut(sb, actionMatch.range.first, actionMatch.range.last + 1)
+        }
 
         val resolvedName = catalogBySymbol[symbol]?.name
         if (resolvedName != null) {
@@ -467,7 +563,20 @@ class StatementImportParserUseCase private constructor(
 
             if (CARD_STOCK_HEADER_REGEX.matches(line) && hasCardField(currentLines)) {
                 flushSection()
-                sectionYear = currentYear ?: defaultYear
+                sectionYear = yearFromHeaderOrDefault(currentYear, defaultYear)
+                currentLines.add(line)
+                continue
+            }
+
+            // I1: 國泰表格格式可能只有「日期＋名稱＋股數＋金額」而無「成交股數」標籤，遇到下一個日期列且目前段已有欄位即分段
+            val lineStartsNewDate = ANY_DATE_REGEX.containsMatchIn(line) || SHORT_MONTH_DAY_REGEX.containsMatchIn(line)
+            if (lineStartsNewDate &&
+                hasCardField(currentLines) &&
+                currentLines.any { ANY_DATE_REGEX.containsMatchIn(it) || SHORT_MONTH_DAY_REGEX.containsMatchIn(it) } &&
+                !CARD_DATE_LINE_REGEX.containsMatchIn(line)
+            ) {
+                flushSection()
+                sectionYear = yearFromHeaderOrDefault(currentYear, defaultYear)
                 currentLines.add(line)
                 continue
             }
@@ -509,9 +618,13 @@ class StatementImportParserUseCase private constructor(
         return sections
     }
 
+    private fun yearFromHeaderOrDefault(currentYear: Int?, defaultYear: Int): Int =
+        currentYear ?: defaultYear
+
     private fun parseSingleTradeCard(
         lines: List<String>,
         headerDate: LocalDate,
+        referenceToday: LocalDate,
         catalogBySymbol: Map<String, StockLookupEntry>,
         catalog: List<StockLookupEntry>,
         inheritedYear: Int? = null,
@@ -555,7 +668,7 @@ class StatementImportParserUseCase private constructor(
         if (cardDate == null) {
             val effectiveYear = inheritedYear ?: headerDate.year
             for (line in candidateLines) {
-                parseShortMonthDay(line, effectiveYear)?.let {
+                parseShortMonthDay(line, effectiveYear, referenceToday)?.let {
                     cardDate = it
                     return@let
                 }
@@ -704,7 +817,7 @@ class StatementImportParserUseCase private constructor(
                 return@let
             }
             if (isNonTradeLine(line)) continue
-            parseShortMonthDay(line, activeYear ?: referenceToday.year)?.let { return it }
+            parseShortMonthDay(line, activeYear ?: referenceToday.year, referenceToday)?.let { return it }
         }
         return null
     }
@@ -716,13 +829,71 @@ class StatementImportParserUseCase private constructor(
         return gregorianYear.takeIf { it in 1990..2100 }
     }
 
-    private fun parseShortMonthDay(line: String, fallbackYear: Int): LocalDate? {
+    private fun parseShortMonthDay(
+        line: String,
+        fallbackYear: Int,
+        referenceToday: LocalDate,
+    ): LocalDate? {
         if (ANY_DATE_REGEX.containsMatchIn(line)) return null
         val m = SHORT_MONTH_DAY_REGEX.find(line) ?: return null
         val month = m.groupValues[1].toIntOrNull() ?: return null
         val day = m.groupValues[2].toIntOrNull() ?: return null
-        return runCatching { LocalDate.of(fallbackYear, month, day) }.getOrNull()
+        val candidate = runCatching { LocalDate.of(fallbackYear, month, day) }.getOrNull() ?: return null
+        // I7: 未寫年份的月/日若晚於今天，自動減一年（例如 2027-01-04 匯入 12/30 → 2026-12-30）
+        return if (candidate.isAfter(referenceToday)) candidate.minusYears(1) else candidate
     }
+
+    private fun extractAndBlankShortDate(sb: StringBuilder, fallbackDate: LocalDate): LocalDate? {
+        if (ANY_DATE_REGEX.containsMatchIn(sb.toString())) return null
+        val match = SHORT_MONTH_DAY_REGEX.find(sb.toString()) ?: return null
+        val month = match.groupValues[1].toIntOrNull() ?: return null
+        val day = match.groupValues[2].toIntOrNull() ?: return null
+        val candidate = runCatching { LocalDate.of(fallbackDate.year, month, day) }.getOrNull() ?: return null
+        blankOut(sb, match.range.first, match.range.last + 1)
+        return if (candidate.isAfter(fallbackDate)) candidate.minusYears(1) else candidate
+    }
+
+    private fun blankPattern(sb: StringBuilder, regex: Regex) {
+        regex.findAll(sb.toString()).toList().forEach { m ->
+            blankOut(sb, m.range.first, m.range.last + 1)
+        }
+    }
+
+    private fun collectUnrecognizedLines(
+        rawOcrText: String,
+        candidates: List<StatementImportCandidate>,
+        catalogBySymbol: Map<String, StockLookupEntry>,
+    ): List<String> {
+        if (candidates.isEmpty()) return emptyList()
+        val matchedSymbols = candidates.mapNotNull {
+            when (val d = it.draft) {
+                is LedgerDraft.TradeDraft -> d.stockSymbol?.uppercase()
+                is LedgerDraft.DividendDraft -> d.stockSymbol?.uppercase()
+                is LedgerDraft.CashFlowDraft -> null
+            }
+        }.toSet()
+        val matchedNames = matchedSymbols.mapNotNull { catalogBySymbol[it]?.name?.let(::normalizeNameForMatch) }.toSet()
+        return normalizeOcrText(rawOcrText).lines()
+            .map { it.trim() }
+            .filter { line ->
+                line.isNotEmpty() &&
+                    !isNonTradeLine(line) &&
+                    parseYearHeader(line) == null &&
+                    !LABELED_SHARES_REGEX.containsMatchIn(line) &&
+                    !LABELED_PRICE_REGEX.containsMatchIn(line) &&
+                    !LABELED_GROSS_AMOUNT_REGEX.containsMatchIn(line) &&
+                    !LABELED_NET_AMOUNT_REGEX.containsMatchIn(line) &&
+                    !CARD_DATE_LINE_REGEX.containsMatchIn(line) &&
+                    !CARD_CATEGORY_REGEX.containsMatchIn(line) &&
+                    hasTradeActionKeyword(line) &&
+                    matchedSymbols.none { line.contains(it, ignoreCase = true) } &&
+                    matchedNames.none { it.length >= 2 && normalizeNameForMatch(line).contains(it) }
+            }
+            .distinct()
+    }
+
+    private fun hasTradeActionKeyword(line: String): Boolean =
+        ROW_TRADE_ACTIONS.any { (kw, _) -> line.contains(kw) } || line.contains("買進") || line.contains("賣出")
 
     private fun isNoiseSummaryLine(line: String): Boolean =
         NOISE_LINE_KEYWORDS.any { line.contains(it) } ||
@@ -764,12 +935,23 @@ class StatementImportParserUseCase private constructor(
             }
         }
         findTradeAction(fullText)?.let { return it.tradeType }
-        // 支援「買進 現股」或「賣出 現股」顛倒寫法
-        if (fullText.contains("買進") && fullText.contains("現股")) return TradeType.BUY_CASH
-        if (fullText.contains("賣出") && fullText.contains("現股")) return TradeType.SELL_CASH
-        if (fullText.contains("買進")) return TradeType.BUY_CASH
-        if (fullText.contains("賣出")) return TradeType.SELL_CASH
-        return null
+        // I6: 交易別（融資/融券/當沖）與買賣別分開寫時，先各自偵測再組合
+        val isMargin = fullText.contains("融資")
+        val isShort = fullText.contains("融券")
+        val isDayTrade = fullText.contains("當沖") || fullText.contains("現沖")
+        val isBuy = fullText.contains("買進") || fullText.contains("買入") || fullText.contains("回補")
+        val isSell = fullText.contains("賣出") || fullText.contains("放空")
+        return when {
+            isMargin && isBuy -> TradeType.BUY_MARGIN
+            isMargin && isSell -> TradeType.SELL_MARGIN
+            isShort && isSell -> TradeType.SELL_SHORT
+            isShort && isBuy -> TradeType.BUY_SHORT
+            isDayTrade && isBuy -> TradeType.DAY_TRADE_BUY_FIRST
+            isDayTrade && isSell -> TradeType.DAY_TRADE_SELL_FIRST
+            isBuy -> TradeType.BUY_CASH
+            isSell -> TradeType.SELL_CASH
+            else -> null
+        }
     }
 
     private fun filterChromeAndNoiseLines(lines: List<String>): List<String> =
@@ -789,16 +971,25 @@ class StatementImportParserUseCase private constructor(
         catalogBySymbol: Map<String, StockLookupEntry>,
         catalog: List<StockLookupEntry>,
     ): String? {
+        // I2: 先比對股票名稱，再檢查代號；掃描代號前先排除價格／價金／淨收付／股數標籤的數字，避免 4 位數金額撞到其他股號
+        matchCatalogEntriesByText(lines, catalog).firstOrNull()?.let {
+            return it.symbol.uppercase()
+        }
         val cleanedText = lines.joinToString("\n") { line ->
-            val withoutDates = ANY_DATE_REGEX.replace(line, " ")
-            LETTER_ORDER_CODE_REGEX.replace(ACCOUNT_PAIR_REGEX.replace(withoutDates, " "), " ")
+            var working = ANY_DATE_REGEX.replace(line, " ")
+            working = TIME_TOKEN_REGEX.replace(working, " ")
+            working = ACCOUNT_PAIR_REGEX.replace(working, " ")
+            working = LETTER_ORDER_CODE_REGEX.replace(working, " ")
+            working = LABELED_PRICE_REGEX.replace(working, " ")
+            working = LABELED_GROSS_AMOUNT_REGEX.replace(working, " ")
+            working = LABELED_NET_AMOUNT_REGEX.replace(working, " ")
+            working = LABELED_SHARES_REGEX.replace(working, " ")
+            working = parseYearHeader(working)?.let { " " } ?: working
+            working
         }
         val codeMatches = STOCK_CODE_REGEX.findAll(cleanedText).toList()
         codeMatches.firstOrNull { catalogBySymbol.containsKey(it.value.uppercase()) }?.let {
             return it.value.uppercase()
-        }
-        matchCatalogEntriesByText(lines, catalog).firstOrNull()?.let {
-            return it.symbol.uppercase()
         }
         return findBestStockMatch(cleanedText, catalogBySymbol)?.value?.uppercase()
     }
@@ -1234,6 +1425,9 @@ class StatementImportParserUseCase private constructor(
             "買貰別" to "買賣別",
             "買貴別" to "買賣別",
             "買賈別" to "買賣別",
+            "買責" to "買賣",
+            "現股責出" to "現股賣出",
+            "現股員進" to "現股買進",
             "現責" to "現賣",
             "現貰" to "現賣",
             "現貴" to "現賣",
@@ -1256,6 +1450,13 @@ class StatementImportParserUseCase private constructor(
             "現沖貝" to "現沖買",
             "成交服數" to "成交股數",
             "成交股教" to "成交股數",
+            "現服" to "現股",
+            "零服" to "零股",
+            "服利" to "股利",
+            "配服" to "配股",
+            "單償" to "單價",
+            "均償" to "均價",
+            "償金" to "價金",
             "成交慎金" to "成交價金",
             "成交償金" to "成交價金",
             "成交債金" to "成交價金",
@@ -1279,6 +1480,8 @@ class StatementImportParserUseCase private constructor(
             "手鎖費" to "手續費",
             "手讀費" to "手續費",
             "手贖費" to "手續費",
+            "手纜費" to "手續費",
+            "纜費" to "續費",
             "委記書號" to "委託書號",
             "委託畫號" to "委託書號",
             "委記畫號" to "委託書號",
@@ -1329,10 +1532,13 @@ class StatementImportParserUseCase private constructor(
         )
 
         private val OCR_O_CORRUPTION_REGEX = Regex("""[0-9Oo]+(?:,[0-9Oo]{3})*(?:\.[0-9Oo]+)?[A-Za-z]?""")
-        private val ANY_DATE_REGEX = Regex("""(?<!\d)\d{3,4}[/-]\d{1,2}[/-]\d{1,2}(?!\d)""")
-        private val DATE_PARTS_REGEX = Regex("""(\d{3,4})[/-](\d{1,2})[/-](\d{1,2})""")
-        private val YEAR_HEADER_LINE_REGEX = Regex("""^\s*(\d{3,4})\s*年\s*$""")
+        private val ANY_DATE_REGEX = Regex("""(?<!\d)\d{3,4}[/.-]\d{1,2}[/.-]\d{1,2}(?!\d)""")
+        private val DATE_PARTS_REGEX = Regex("""(\d{3,4})[/.-](\d{1,2})[/.-](\d{1,2})""")
+        private val YEAR_HEADER_LINE_REGEX = Regex("""^\s*(\d{3,4})\s*年(?:\s*[vV▾▼▽⌄›»＞])?\s*$""")
         private val SHORT_MONTH_DAY_REGEX = Regex("""(?<![\d/:.-])(0?[1-9]|1[0-2])[/-](0?[1-9]|[12]\d|3[01])(?![\d/:.-])""")
+        private val TIME_TOKEN_REGEX = Regex("""(?<!\d)\d{1,2}:\d{2}(?::\d{2})?(?!\d)""")
+        private val LEADING_ROW_INDEX_REGEX = Regex("""^\s*\d{1,2}\s+(?=\S)""")
+        private val ALPHANUMERIC_ORDER_TOKEN_REGEX = Regex("""(?<![A-Za-z0-9])[A-Za-z]+\d{2,}(?![A-Za-z0-9])""")
         private val CARD_STOCK_HEADER_REGEX = Regex("""^\s*(?:00\d{2,4}[A-Za-z]?|[1-9]\d{3}[A-Za-z]?)\s+(?:\d{3,4}[/-])?\d{1,2}[/-]\d{1,2}\s*$""")
         private val CARD_DATE_LINE_REGEX = Regex("""(?:成交日期|交易日期|成交日|日期)\s*[:：]?\s*(\d{3,4}[/-]\d{1,2}[/-]\d{1,2})""")
         private val CARD_CATEGORY_REGEX = Regex("""(?:類別|買賣別|買賣|交易別)\s*[:：]?\s*([^\n]+)""")

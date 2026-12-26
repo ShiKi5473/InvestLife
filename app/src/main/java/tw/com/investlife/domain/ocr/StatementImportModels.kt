@@ -35,4 +35,6 @@ data class StatementImportParseOutcome(
     val candidates: List<StatementImportCandidate>,
     val warnings: List<String> = emptyList(),
     val rejectedReason: String? = null,
+    val isVerified: Boolean = true,
+    val unrecognizedLines: List<String> = emptyList(),
 )

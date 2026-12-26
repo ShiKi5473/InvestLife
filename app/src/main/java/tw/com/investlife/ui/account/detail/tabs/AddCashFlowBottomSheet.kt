@@ -59,7 +59,12 @@ fun AddCashFlowBottomSheet(
 ) {
     val (resolvedDeposit, resolvedMode) = remember(initialDraft) {
         when (initialDraft?.type) {
-            CashFlowType.ADD_CAPITAL, null -> true to CashFlowInputMode.ADD_CAPITAL
+            CashFlowType.ADD_CAPITAL -> true to CashFlowInputMode.ADD_CAPITAL
+            null -> if (initialDraft?.isWithdrawal == true) {
+                false to CashFlowInputMode.WITHDRAW_PROFIT_FIRST
+            } else {
+                true to CashFlowInputMode.ADD_CAPITAL
+            }
             CashFlowType.REPLENISH -> true to CashFlowInputMode.REPLENISH
             CashFlowType.WITHDRAW_PROFIT -> false to CashFlowInputMode.WITHDRAW_PROFIT_FIRST
             CashFlowType.WITHDRAW_CAPITAL -> false to CashFlowInputMode.WITHDRAW_CAPITAL
