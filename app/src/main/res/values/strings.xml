@@ -767,6 +767,10 @@
     <string name="settings_static_bundle_sync_now_button">立即同步市場資料</string>
     <string name="settings_static_bundle_sync_ok_format">市場資料已同步：更新 %1$d 個檔案、%2$d 筆收盤價</string>
     <string name="settings_static_bundle_sync_failed_format">市場資料同步失敗：%s</string>
+    <string name="settings_static_bundle_failure_network">連不上資料來源，請確認網路後再試</string>
+    <string name="settings_static_bundle_failure_source_not_ready">來源正在更新資料，請稍後再試</string>
+    <string name="settings_static_bundle_failure_app_outdated">資料格式已更新，請先更新 App</string>
+    <string name="settings_static_bundle_failure_not_configured">這個版本沒有設定資料來源</string>
     <string name="settings_yahoo_fallback_title">Yahoo 盤中備援報價</string>
     <string name="settings_yahoo_fallback_subtitle">啟用後會把持股代號送到 Yahoo</string>
     <string name="settings_advanced_backfill_button">逐檔回補歷史收盤價</string>

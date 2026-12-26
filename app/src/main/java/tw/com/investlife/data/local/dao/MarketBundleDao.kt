@@ -10,6 +10,7 @@ import tw.com.investlife.data.local.entity.EtfTopHoldingEntity
 import tw.com.investlife.data.local.entity.MarketHolidayEntity
 import tw.com.investlife.data.local.entity.MarketMetadataEntity
 import tw.com.investlife.data.local.entity.UserMetadataOverrideEntity
+import java.time.LocalDate
 
 @Dao
 interface MarketBundleDao {
@@ -72,6 +73,9 @@ interface MarketBundleDao {
 
     @Upsert
     suspend fun upsertHolidays(items: List<MarketHolidayEntity>)
+
+    @Query("DELETE FROM market_holidays WHERE date BETWEEN :from AND :to")
+    suspend fun deleteHolidaysBetween(from: LocalDate, to: LocalDate)
 
     @Query("DELETE FROM market_holidays")
     suspend fun deleteAllHolidays()

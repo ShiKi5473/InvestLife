@@ -23,6 +23,7 @@ import tw.com.investlife.data.ai.LocalModelStorageManager
 import tw.com.investlife.data.ai.OnDeviceLlmBenchmarkService
 import tw.com.investlife.data.backup.BackupManager
 import tw.com.investlife.data.backup.ValidatedBackup
+import tw.com.investlife.data.remote.BundleSyncFailure
 import tw.com.investlife.data.remote.StaticBundleSyncService
 import tw.com.investlife.domain.ai.LlmBenchmarkProgress
 import tw.com.investlife.domain.ai.LlmBenchmarkReport
@@ -255,7 +256,15 @@ class SettingsViewModel @Inject constructor(
                 } else {
                     context.getString(
                         R.string.settings_static_bundle_sync_failed_format,
-                        result.errorMessage ?: "未知錯誤",
+                        context.getString(
+                            when (result.failure) {
+                                BundleSyncFailure.NOT_CONFIGURED -> R.string.settings_static_bundle_failure_not_configured
+                                BundleSyncFailure.NETWORK -> R.string.settings_static_bundle_failure_network
+                                BundleSyncFailure.APP_OUTDATED -> R.string.settings_static_bundle_failure_app_outdated
+                                BundleSyncFailure.SOURCE_NOT_READY, null ->
+                                    R.string.settings_static_bundle_failure_source_not_ready
+                            },
+                        ),
                     )
                 }
             } finally {

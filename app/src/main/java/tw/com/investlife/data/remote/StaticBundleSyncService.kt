@@ -18,11 +18,16 @@ import tw.com.investlife.domain.model.EtfTopHolding
 import tw.com.investlife.domain.model.HistoricalClose
 import tw.com.investlife.domain.model.MarketHoliday
 import tw.com.investlife.domain.model.MarketMetadata
+import tw.com.investlife.domain.model.RecurringExecutionMode
+import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.model.TradingCalendar
 import tw.com.investlife.domain.model.WeekendOnlyTradingCalendar
+import tw.com.investlife.domain.repository.DailySnapshotRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
+import tw.com.investlife.domain.repository.InventoryLotRepository
 import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.PledgeRepository
+import tw.com.investlife.domain.repository.RecurringScheduleRepository
 import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.SnapshotRebuildScheduler
 import tw.com.investlife.domain.repository.StockPriceHistoryRepository
@@ -31,6 +36,7 @@ import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.util.runSuspendCatching
 import tw.com.investlife.worker.WorkScheduler
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.math.BigDecimal
 import java.security.MessageDigest
 import java.time.LocalDate
@@ -107,15 +113,24 @@ data class BundleSyncResult(
     val upsertedClosesCount: Int = 0,
     val latestEodDate: LocalDate? = null,
     val earliestDirtyDate: LocalDate? = null,
-    val errorMessage: String? = null,
+    val failure: BundleSyncFailure? = null,
 )
+
+enum class BundleSyncFailure {
+    NOT_CONFIGURED,
+    NETWORK,
+
+    /** 檔案不存在、不完整或與 manifest 不符；多半是發佈端正在更新 */
+    SOURCE_NOT_READY,
+    APP_OUTDATED,
+}
 
 /**
  * 外部靜態市場資料包同步服務（P8-5f-1）：
  * - 下載 `manifest.json` 並比對 `bundle_file_state` 的 sha256，只抓取有變動的檔案
  * - 每個檔案先完成 byte 長度與 SHA-256 驗證再解壓／解析，失敗即整檔放棄不寫入
- * - `eod` CSV 在手機端過濾，僅寫入帳本出現過的代號（交易＋質押擔保品）、其 `proxySymbol` 及 `IR0001`
- * - 若有缺漏日期或收盤價變動，標記 `markDirty(earliestDate)` 並排程重建推估快照
+ * - `eod` CSV 在手機端過濾，僅寫入帳本用得到的代號（交易、質押擔保品、自動定期定額）、其 `proxySymbol` 及 `IR0001`
+ * - 持有期間的收盤價有補齊或變動時，標記 `markDirty(earliestDate)` 並排程重建推估快照
  */
 @Singleton
 class StaticBundleSyncService private constructor(
@@ -123,6 +138,9 @@ class StaticBundleSyncService private constructor(
     private val marketBundleRepository: MarketBundleRepository,
     private val stockPriceHistoryRepository: StockPriceHistoryRepository,
     private val transactionRepository: TransactionRepository,
+    private val inventoryLotRepository: InventoryLotRepository,
+    private val dailySnapshotRepository: DailySnapshotRepository,
+    private val recurringScheduleRepository: RecurringScheduleRepository,
     private val pledgeRepository: PledgeRepository,
     private val userPreferencesRepository: UserPreferencesRepository,
     private val transactionRunner: DatabaseTransactionRunner,
@@ -136,6 +154,9 @@ class StaticBundleSyncService private constructor(
         marketBundleRepository: MarketBundleRepository,
         stockPriceHistoryRepository: StockPriceHistoryRepository,
         transactionRepository: TransactionRepository,
+        inventoryLotRepository: InventoryLotRepository,
+        dailySnapshotRepository: DailySnapshotRepository,
+        recurringScheduleRepository: RecurringScheduleRepository,
         pledgeRepository: PledgeRepository,
         userPreferencesRepository: UserPreferencesRepository,
         transactionRunner: DatabaseTransactionRunner,
@@ -146,6 +167,9 @@ class StaticBundleSyncService private constructor(
         marketBundleRepository = marketBundleRepository,
         stockPriceHistoryRepository = stockPriceHistoryRepository,
         transactionRepository = transactionRepository,
+        inventoryLotRepository = inventoryLotRepository,
+        dailySnapshotRepository = dailySnapshotRepository,
+        recurringScheduleRepository = recurringScheduleRepository,
         pledgeRepository = pledgeRepository,
         userPreferencesRepository = userPreferencesRepository,
         transactionRunner = transactionRunner,
@@ -159,6 +183,9 @@ class StaticBundleSyncService private constructor(
         marketBundleRepository: MarketBundleRepository,
         stockPriceHistoryRepository: StockPriceHistoryRepository,
         transactionRepository: TransactionRepository,
+        inventoryLotRepository: InventoryLotRepository,
+        dailySnapshotRepository: DailySnapshotRepository,
+        recurringScheduleRepository: RecurringScheduleRepository,
         pledgeRepository: PledgeRepository,
         userPreferencesRepository: UserPreferencesRepository,
         transactionRunner: DatabaseTransactionRunner,
@@ -170,6 +197,9 @@ class StaticBundleSyncService private constructor(
         marketBundleRepository = marketBundleRepository,
         stockPriceHistoryRepository = stockPriceHistoryRepository,
         transactionRepository = transactionRepository,
+        inventoryLotRepository = inventoryLotRepository,
+        dailySnapshotRepository = dailySnapshotRepository,
+        recurringScheduleRepository = recurringScheduleRepository,
         pledgeRepository = pledgeRepository,
         userPreferencesRepository = userPreferencesRepository,
         transactionRunner = transactionRunner,
@@ -192,7 +222,7 @@ class StaticBundleSyncService private constructor(
         if (baseUrl.isEmpty()) {
             return@withLock BundleSyncResult(
                 success = false,
-                errorMessage = "這個版本沒有設定市場資料來源",
+                failure = BundleSyncFailure.NOT_CONFIGURED,
             )
         }
 
@@ -205,13 +235,17 @@ class StaticBundleSyncService private constructor(
         val manifest = manifestResult.getOrElse { exc ->
             return@withLock BundleSyncResult(
                 success = false,
-                errorMessage = "下載或解析 manifest 失敗：${exc.message}",
+                failure = failureOf(exc),
             )
         }
         if (manifest.schemaVersion != SUPPORTED_SCHEMA_VERSION) {
             return@withLock BundleSyncResult(
                 success = false,
-                errorMessage = "不支援的市場資料版本 (schemaVersion=${manifest.schemaVersion})",
+                failure = if (manifest.schemaVersion > SUPPORTED_SCHEMA_VERSION) {
+                    BundleSyncFailure.APP_OUTDATED
+                } else {
+                    BundleSyncFailure.SOURCE_NOT_READY
+                },
             )
         }
 
@@ -220,27 +254,14 @@ class StaticBundleSyncService private constructor(
             ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
 
         val existingStates = marketBundleRepository.getAllFileStates()
-        val orderedFiles = manifest.files
-            .filter { entry -> existingStates[entry.path]?.sha256?.equals(entry.sha256, ignoreCase = true) != true }
-            .sortedBy { kindOrder(it.kind) }
-
-        if (orderedFiles.isEmpty()) {
-            userPreferencesRepository.setBundleSyncStatus(now.toInstant().toEpochMilli(), manifestLatestEod)
-            return@withLock BundleSyncResult(
-                success = true,
-                updatedFiles = 0,
-                upsertedClosesCount = 0,
-                latestEodDate = manifestLatestEod,
-            )
-        }
-
         val nowMillis = now.toInstant().toEpochMilli()
         var updatedCount = 0
         var totalCloses = 0
         var earliestDirtyDate: LocalDate? = null
-        val errors = mutableListOf<String>()
+        val failures = mutableListOf<BundleSyncFailure>()
 
-        for (entry in orderedFiles) {
+        for (entry in manifest.files.sortedBy { kindOrder(it.kind) }) {
+            if (isAlreadyApplied(entry, existingStates[entry.path])) continue
             val fileOutcome = processEntry(
                 baseUrl = baseUrl,
                 entry = entry,
@@ -254,7 +275,7 @@ class StaticBundleSyncService private constructor(
                     earliestDirtyDate = if (earliestDirtyDate == null) dirty else minOf(earliestDirtyDate!!, dirty)
                 }
             }.onFailure { exc ->
-                errors.add("${entry.path}: ${exc.message}")
+                failures.add(failureOf(exc))
             }
         }
 
@@ -263,7 +284,7 @@ class StaticBundleSyncService private constructor(
             snapshotRebuildScheduler.scheduleImmediate(keepExisting = false)
         }
 
-        return@withLock if (errors.isEmpty()) {
+        return@withLock if (failures.isEmpty()) {
             userPreferencesRepository.setBundleSyncStatus(nowMillis, manifestLatestEod)
             BundleSyncResult(
                 success = true,
@@ -279,7 +300,7 @@ class StaticBundleSyncService private constructor(
                 upsertedClosesCount = totalCloses,
                 latestEodDate = manifestLatestEod,
                 earliestDirtyDate = earliestDirtyDate,
-                errorMessage = errors.first(),
+                failure = failures.first(),
             )
         }
     }
@@ -288,6 +309,15 @@ class StaticBundleSyncService private constructor(
         val closesWritten: Int = 0,
         val earliestDirtyDate: LocalDate? = null,
     )
+
+    /** `eod` 檔要在 metadata 套用後才判斷，代理標的可能剛更新 */
+    private suspend fun isAlreadyApplied(entry: BundleFileEntryDto, state: BundleFileState?): Boolean {
+        if (state == null) return false
+        if (!state.sha256.substringBefore(APPLIED_SYMBOLS_SEPARATOR).equals(entry.sha256, ignoreCase = true)) return false
+        if (!entry.kind.equals(KIND_EOD, ignoreCase = true)) return true
+        val appliedSymbols = state.sha256.substringAfter(APPLIED_SYMBOLS_SEPARATOR, "").split(',').toSet()
+        return appliedSymbols.containsAll(collectAllowedEodSymbols())
+    }
 
     private suspend fun processEntry(
         baseUrl: String,
@@ -318,7 +348,7 @@ class StaticBundleSyncService private constructor(
                 val payload = json.decodeFromString<BundleCalendarPayloadDto>(rawBytes.decodeToString())
                 val holidays = mapHolidays(payload)
                 transactionRunner {
-                    marketBundleRepository.upsertHolidays(holidays)
+                    marketBundleRepository.replaceHolidays(payload.year, holidays)
                     marketBundleRepository.upsertFileState(BundleFileState(entry.path, entry.sha256, nowMillis))
                 }
                 EntryStats()
@@ -327,12 +357,13 @@ class StaticBundleSyncService private constructor(
                 val allowedSymbols = collectAllowedEodSymbols()
                 val csvText = gunzipToUtf8(rawBytes)
                 val closes = parseEodCsv(csvText, allowedSymbols)
-                val dirtyFrom = findEarliestDirtyDate(closes, allowedSymbols)
+                val dirtyFrom = findEarliestDirtyDate(closes)
+                val appliedState = entry.sha256 + APPLIED_SYMBOLS_SEPARATOR + allowedSymbols.sorted().joinToString(",")
                 transactionRunner {
                     if (closes.isNotEmpty()) {
                         stockPriceHistoryRepository.upsertCloses(closes)
                     }
-                    marketBundleRepository.upsertFileState(BundleFileState(entry.path, entry.sha256, nowMillis))
+                    marketBundleRepository.upsertFileState(BundleFileState(entry.path, appliedState, nowMillis))
                 }
                 EntryStats(closesWritten = closes.size, earliestDirtyDate = dirtyFrom)
             }
@@ -366,7 +397,14 @@ class StaticBundleSyncService private constructor(
             .map { HistoricalSnapshotBuilder.normalize(it.stockSymbol) }
         val collateralSymbols = pledgeRepository.observeAllCollaterals().first()
             .map { HistoricalSnapshotBuilder.normalize(it.stockSymbol) }
-        val ledgerSymbols = (txSymbols + collateralSymbols).filter { it.isNotEmpty() }.toSet()
+        // 不只取今天到期的：清單若逐日變動，內容沒變的舊檔會一再重新下載
+        val autoDcaSymbols = recurringScheduleRepository.getEnabledSchedules()
+            .filter {
+                it.scheduleType == RecurringScheduleType.STOCK_DCA &&
+                    it.executionMode == RecurringExecutionMode.AUTO_EXECUTE
+            }
+            .mapNotNull { it.stockSymbol?.let(HistoricalSnapshotBuilder::normalize) }
+        val ledgerSymbols = (txSymbols + collateralSymbols + autoDcaSymbols).filter { it.isNotEmpty() }.toSet()
 
         val metaBySymbol = marketBundleRepository.getAllMetadata()
             .associateBy { HistoricalSnapshotBuilder.normalize(it.symbol) }
@@ -381,27 +419,39 @@ class StaticBundleSyncService private constructor(
         return ledgerSymbols + proxySymbols + INDEX_RETURN_SYMBOL
     }
 
-    private suspend fun findEarliestDirtyDate(
-        incoming: List<HistoricalClose>,
-        allowedSymbols: Set<String>,
-    ): LocalDate? {
-        if (incoming.isEmpty()) return null
-        val minDate = incoming.minOf { it.date }
-        val maxDate = incoming.maxOf { it.date }
-        val existingByKey = stockPriceHistoryRepository.getCloses(allowedSymbols, minDate, maxDate)
+    /**
+     * 只有持有期間的收盤價會影響市值快照；指數、代理標的與已出清的股票不必重建。
+     * 缺收盤價的日子若已有收盤同步寫入的實際快照，市值本來就正確，也不重建（重建會把它改成推估值）。
+     */
+    private suspend fun findEarliestDirtyDate(incoming: List<HistoricalClose>): LocalDate? {
+        val heldPeriods = loadHeldPeriods()
+        val held = incoming.filter { close -> heldPeriods[close.symbol]?.contains(close.date) == true }
+        if (held.isEmpty()) return null
+        val existingByKey = stockPriceHistoryRepository
+            .getCloses(heldPeriods.keys, held.minOf { it.date }, held.maxOf { it.date })
             .associate { (HistoricalSnapshotBuilder.normalize(it.symbol) to it.date) to it.close }
+        val datesWithActualSnapshot = dailySnapshotRepository.getAll()
+            .groupBy { it.date }
+            .filterValues { snapshots -> snapshots.none { it.isEstimated } }
+            .keys
 
-        var earliest: LocalDate? = null
-        for (close in incoming) {
-            val key = HistoricalSnapshotBuilder.normalize(close.symbol) to close.date
-            val existing = existingByKey[key]
-            if (existing == null || existing.compareTo(close.close) != 0) {
-                if (earliest == null || close.date.isBefore(earliest)) {
-                    earliest = close.date
-                }
+        return held.filter { close ->
+            val existing = existingByKey[close.symbol to close.date]
+            if (existing == null) close.date !in datesWithActualSnapshot else existing.compareTo(close.close) != 0
+        }.minOfOrNull { it.date }
+    }
+
+    /** 各代號從第一筆交易到最後一筆交易的期間；仍有庫存者不設結束日 */
+    private suspend fun loadHeldPeriods(): Map<String, ClosedRange<LocalDate>> {
+        val heldNow = inventoryLotRepository.getAllLots()
+            .filter { it.remainingShares.signum() > 0 }
+            .map { HistoricalSnapshotBuilder.normalize(it.stockSymbol) }
+            .toSet()
+        return transactionRepository.observeAll().first()
+            .groupBy { HistoricalSnapshotBuilder.normalize(it.stockSymbol) }
+            .mapValues { (symbol, txs) ->
+                txs.minOf { it.date }..(if (symbol in heldNow) LocalDate.MAX else txs.maxOf { it.date })
             }
-        }
-        return earliest
     }
 
     private fun mapMetadata(
@@ -470,6 +520,9 @@ class StaticBundleSyncService private constructor(
         private const val MAX_STALE_TRADING_DAYS = 2
         private val EOD_EXPECTED_READY_TIME = LocalTime.of(15, 0)
 
+        /** `eod` 檔的套用狀態記為「sha256|代號,代號…」，用來判斷是否有當時還沒收錄的代號 */
+        private const val APPLIED_SYMBOLS_SEPARATOR = '|'
+
         private const val KIND_METADATA = "metadata"
         private const val KIND_CALENDAR = "calendar"
         private const val KIND_EOD = "eod"
@@ -480,6 +533,9 @@ class StaticBundleSyncService private constructor(
             KIND_EOD -> 2
             else -> 3
         }
+
+        private fun failureOf(exc: Throwable): BundleSyncFailure =
+            if (exc is IOException) BundleSyncFailure.NETWORK else BundleSyncFailure.SOURCE_NOT_READY
 
         internal fun sha256Hex(bytes: ByteArray): String =
             MessageDigest.getInstance("SHA-256")

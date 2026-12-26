@@ -31,7 +31,9 @@ interface MarketBundleRepository {
 
     suspend fun getAllHolidays(): List<MarketHoliday>
     fun observeAllHolidays(): Flow<List<MarketHoliday>>
-    suspend fun upsertHolidays(holidays: List<MarketHoliday>)
+
+    /** 以 [holidays] 取代 [year] 全年的休市日（原本公布的休市日可能取消）；清單是空的則不變動 */
+    suspend fun replaceHolidays(year: Int, holidays: List<MarketHoliday>)
 
     suspend fun getAllFileStates(): Map<String, BundleFileState>
     suspend fun upsertFileState(state: BundleFileState)

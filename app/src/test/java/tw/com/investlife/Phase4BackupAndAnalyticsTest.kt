@@ -1026,6 +1026,10 @@ private class FakeMarketBundleDao : MarketBundleDao {
     override suspend fun deleteAllUserOverrides() { overrides.clear() }
     override suspend fun getAllHolidays(): List<MarketHolidayEntity> = holidays.values.toList()
     override fun observeAllHolidays(): Flow<List<MarketHolidayEntity>> = MutableStateFlow(holidays.values.toList())
+    override suspend fun deleteHolidaysBetween(from: LocalDate, to: LocalDate) {
+        holidays.keys.removeAll { it in from..to }
+    }
+
     override suspend fun upsertHolidays(items: List<MarketHolidayEntity>) {
         items.forEach { holidays[it.date] = it }
     }

@@ -639,7 +639,7 @@ class RecurringScheduleTest {
             holidayDates.map { MarketHoliday(date = it, name = "Holiday") }
         override fun observeAllHolidays(): Flow<List<MarketHoliday>> =
             MutableStateFlow(holidayDates.map { MarketHoliday(date = it, name = "Holiday") })
-        override suspend fun upsertHolidays(holidays: List<MarketHoliday>) = Unit
+        override suspend fun replaceHolidays(year: Int, holidays: List<MarketHoliday>) = Unit
         override suspend fun getAllFileStates(): Map<String, BundleFileState> = emptyMap()
         override suspend fun upsertFileState(state: BundleFileState) = Unit
         override suspend fun loadTradingCalendar(): TradingCalendar =

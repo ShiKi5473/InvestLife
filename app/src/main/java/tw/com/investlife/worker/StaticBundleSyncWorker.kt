@@ -33,7 +33,7 @@ class StaticBundleSyncWorker @AssistedInject constructor(
         val prefs = userPreferencesRepository.getSnapshot()
         val calendar = marketBundleRepository.loadTradingCalendar()
 
-        val result = if (!prefs.staticBundleEnabled && !isImmediate) {
+        val result = if (!prefs.staticBundleEnabled) {
             Result.success()
         } else {
             val outcome = staticBundleSyncService.sync()
