@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import tw.com.investlife.data.ai.LocalModelStorageManager
 import tw.com.investlife.data.ocr.BrokerStatementOcrExtractor
@@ -1146,6 +1147,7 @@ class AccountDetailViewModel private constructor(
         amount: BigDecimal,
         date: LocalDate,
         note: String,
+        onSuccess: () -> Unit = {},
     ) {
         launchCatching("資金紀錄寫入失敗") {
             recordCashFlowUseCase(
@@ -1156,6 +1158,7 @@ class AccountDetailViewModel private constructor(
                 note = note,
                 currentWithdrawableProfit = uiState.value.fundsTab.withdrawableProfit,
             )
+            onSuccess()
         }
     }
 
@@ -1351,9 +1354,10 @@ class AccountDetailViewModel private constructor(
         overrideNhiFee = overrideNhiFee,
     )
 
-    fun saveDividend(dividend: Dividend) {
+    fun saveDividend(dividend: Dividend, onSuccess: () -> Unit = {}) {
         launchCatching("儲存股利紀錄失敗") {
             recordStockDividendUseCase.save(dividend.copy(accountId = accountId))
+            onSuccess()
         }
     }
 
@@ -1640,7 +1644,7 @@ class AccountDetailViewModel private constructor(
                 dividendRepository.observeByAccount(accountId).first()
             }
             val catalog = uiState.value.stockDirectory.map {
-                StockLookupEntry(symbol = it.symbol, name = it.name)
+                StockLookupEntry(symbol = it.symbol, name = it.name, lastPrice = it.lastPrice)
             }
             val outcome = parser.parse(
                 rawOcrText = ocrText,
@@ -1659,13 +1663,12 @@ class AccountDetailViewModel private constructor(
     }
 
     fun toggleStatementCandidate(candidateId: String) {
-        val currentOutcome = _statementImportState.value.outcome ?: return
-        val updated = currentOutcome.candidates.map { item ->
-            if (item.id == candidateId) item.copy(selected = !item.selected) else item
-        }
-        _statementImportState.value = _statementImportState.value.copy(
-            outcome = currentOutcome.copy(candidates = updated),
-        )
+        _statementImportState.update { it.withCandidateToggled(candidateId) }
+    }
+
+    /** 清單中的一筆已改用單筆表單存檔：取消勾選並標示，避免批次匯入再記一次。 */
+    fun markStatementCandidateRecorded(candidateId: String) {
+        _statementImportState.update { it.withCandidateRecorded(candidateId) }
     }
 
     fun confirmBatchStatementImport(onSuccess: (Int) -> Unit) {
@@ -1685,6 +1688,15 @@ class AccountDetailViewModel private constructor(
                 )
             },
         ) {
+            val existingTransactions = transactionRepository.observeByAccount(accountId).first()
+            val existingDividends = dividendRepository.observeByAccount(accountId).first()
+            val recheckNeeded = _statementImportState.value.withNewDuplicatesUnselected { draft ->
+                statementImportParserUseCase?.findDuplicateHint(draft, existingTransactions, existingDividends)
+            }
+            if (recheckNeeded != null) {
+                _statementImportState.value = recheckNeeded.copy(isImporting = false)
+                return@launchCatching
+            }
             val count = batchUseCase(
                 accountId = accountId,
                 candidates = outcome.candidates,

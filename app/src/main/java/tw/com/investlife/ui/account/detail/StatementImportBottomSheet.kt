@@ -55,7 +55,45 @@ data class StatementImportUiState(
     val hasOnDeviceModel: Boolean = false,
     val outcome: StatementImportParseOutcome? = null,
     val errorMessage: String? = null,
-)
+    /** 已用單筆表單存檔的候選，不再列入批次匯入 */
+    val recordedCandidateIds: Set<String> = emptySet(),
+) {
+    fun withCandidateToggled(candidateId: String): StatementImportUiState =
+        if (candidateId in recordedCandidateIds) {
+            this
+        } else {
+            mapCandidates { if (it.id == candidateId) it.copy(selected = !it.selected) else it }
+        }
+
+    fun withCandidateRecorded(candidateId: String): StatementImportUiState =
+        mapCandidates { if (it.id == candidateId) it.copy(selected = false) else it }
+            .copy(recordedCandidateIds = recordedCandidateIds + candidateId)
+
+    /**
+     * 匯入前再查一次重複：辨識之後才記進帳本的項目取消勾選並標示，讓使用者重新確認。
+     * 辨識當下就標過重複、使用者仍勾選的項目不再攔。沒有新的重複時回傳 null。
+     */
+    fun withNewDuplicatesUnselected(duplicateHintOf: (LedgerDraft) -> String?): StatementImportUiState? {
+        val newHints = outcome?.candidates.orEmpty()
+            .filter { it.selected && !it.isSuspectedDuplicate }
+            .mapNotNull { candidate -> duplicateHintOf(candidate.draft)?.let { candidate.id to it } }
+            .toMap()
+        if (newHints.isEmpty()) return null
+        return mapCandidates { candidate ->
+            newHints[candidate.id]?.let { hint ->
+                candidate.copy(isSuspectedDuplicate = true, duplicateHint = hint, selected = false)
+            } ?: candidate
+        }.copy(
+            errorMessage = "有 ${newHints.size} 筆在辨識之後已經記進帳本，已取消勾選。請確認清單後再匯入一次",
+        )
+    }
+
+    private fun mapCandidates(
+        transform: (StatementImportCandidate) -> StatementImportCandidate,
+    ): StatementImportUiState = copy(
+        outcome = outcome?.let { it.copy(candidates = it.candidates.map(transform)) },
+    )
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,7 +104,7 @@ fun StatementImportBottomSheet(
     onPickImageUri: (android.net.Uri, Boolean) -> Unit,
     onToggleCandidate: (String) -> Unit,
     onConfirmBatchImport: () -> Unit,
-    onEditCandidateInSingleSheet: (QuickEntryTarget) -> Unit,
+    onEditCandidateInSingleSheet: (String, QuickEntryTarget) -> Unit,
 ) {
     val colors = InvestLifeTheme.colors
     val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
@@ -157,12 +195,9 @@ fun StatementImportBottomSheet(
             )
         }
 
-        state.errorMessage?.let { err ->
-            Text(
-                text = err,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.danger,
-            )
+        // 有清單時錯誤改顯示在匯入按鈕旁，否則清單一長就看不到
+        if (state.outcome == null) {
+            state.errorMessage?.let { ImportErrorText(it) }
         }
 
         state.outcome?.let { outcome ->
@@ -277,14 +312,16 @@ fun StatementImportBottomSheet(
                         candidate = candidate,
                         dateFormatter = dateFormatter,
                         enabled = !isBusy,
+                        isRecorded = candidate.id in state.recordedCandidateIds,
                         onToggle = { onToggleCandidate(candidate.id) },
                         onEditInSingleSheet = {
                             val target = toQuickEntryTarget(candidate, sellableHoldings)
-                            onEditCandidateInSingleSheet(target)
+                            onEditCandidateInSingleSheet(candidate.id, target)
                         },
                     )
                 }
 
+                state.errorMessage?.let { ImportErrorText(it) }
                 val selectedCount = outcome.candidates.count { it.selected }
                 Button(
                     onClick = onConfirmBatchImport,
@@ -300,10 +337,20 @@ fun StatementImportBottomSheet(
 }
 
 @Composable
+private fun ImportErrorText(message: String) {
+    Text(
+        text = message,
+        style = MaterialTheme.typography.bodySmall,
+        color = InvestLifeTheme.colors.danger,
+    )
+}
+
+@Composable
 private fun StatementCandidateCard(
     candidate: StatementImportCandidate,
     dateFormatter: DateTimeFormatter,
     enabled: Boolean,
+    isRecorded: Boolean,
     onToggle: () -> Unit,
     onEditInSingleSheet: () -> Unit,
 ) {
@@ -325,7 +372,7 @@ private fun StatementCandidateCard(
             Checkbox(
                 checked = candidate.selected,
                 onCheckedChange = { onToggle() },
-                enabled = enabled,
+                enabled = enabled && !isRecorded,
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -383,39 +430,46 @@ private fun StatementCandidateCard(
                     }
                 }
 
-                if (candidate.isSuspectedDuplicate) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        ProfitLossBadge(
-                            text = stringResource(R.string.statement_import_duplicate_badge),
-                            tone = BadgeTone.WARNING,
-                        )
-                        candidate.duplicateHint?.let { hint ->
-                            Text(
-                                text = stringResource(R.string.statement_import_duplicate_hint_format, hint),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.warning,
+                if (isRecorded) {
+                    ProfitLossBadge(
+                        text = stringResource(R.string.statement_import_recorded_badge),
+                        tone = BadgeTone.BRAND,
+                    )
+                } else {
+                    if (candidate.isSuspectedDuplicate) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ProfitLossBadge(
+                                text = stringResource(R.string.statement_import_duplicate_badge),
+                                tone = BadgeTone.WARNING,
                             )
+                            candidate.duplicateHint?.let { hint ->
+                                Text(
+                                    text = stringResource(R.string.statement_import_duplicate_hint_format, hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.warning,
+                                )
+                            }
                         }
                     }
-                }
 
-                candidate.numericWarnings.forEach { warn ->
-                    Text(
-                        text = warn,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.warning,
-                    )
-                }
+                    candidate.numericWarnings.forEach { warn ->
+                        Text(
+                            text = warn,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.warning,
+                        )
+                    }
 
-                HorizontalDivider(color = colors.cardBorder)
-                TextButton(
-                    onClick = onEditInSingleSheet,
-                    enabled = enabled,
-                ) {
-                    Text(stringResource(R.string.statement_import_edit_single_button))
+                    HorizontalDivider(color = colors.cardBorder)
+                    TextButton(
+                        onClick = onEditInSingleSheet,
+                        enabled = enabled,
+                    ) {
+                        Text(stringResource(R.string.statement_import_edit_single_button))
+                    }
                 }
             }
         }

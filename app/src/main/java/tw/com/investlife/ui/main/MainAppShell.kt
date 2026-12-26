@@ -210,6 +210,7 @@ fun MainAppShell(
                 onToggleStatementCandidate = viewModel::toggleStatementCandidate,
                 onConfirmBatchStatementImport = viewModel::confirmBatchStatementImport,
                 onResetStatementImport = viewModel::resetStatementImport,
+                onStatementCandidateRecorded = viewModel::markStatementCandidateRecorded,
             )
         }
 

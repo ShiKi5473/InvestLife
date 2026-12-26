@@ -51,9 +51,11 @@ class LedgerIntentParserTest {
         val sunday = LedgerIntentParser.parse("上週日 2330 現買 1張 1050", today = refToday)
         assertEquals(LocalDate.of(2026, 11, 29), (sunday.draft as LedgerDraft.TradeDraft).date)
 
-        // 無效日曆日期 2/30 不可崩潰，應退回預設今天
+        // 無效日曆日期 2/30 不可崩潰，也不可默默當成今天，留空並提醒使用者
         val invalidDate = LedgerIntentParser.parse("2/30 2330 現買 1張 1050", today = refToday)
-        assertEquals(refToday, (invalidDate.draft as LedgerDraft.TradeDraft).date)
+        assertNull((invalidDate.draft as LedgerDraft.TradeDraft).date)
+        assertTrue(DraftField.DATE in invalidDate.missingFields)
+        assertTrue(invalidDate.warnings.any { it.contains("2/30") })
     }
 
     @Test
@@ -61,7 +63,7 @@ class LedgerIntentParserTest {
         val result = LedgerIntentParser.parse("今天 資券當沖 2330 一張 1050", today = refToday)
         assertNull(result.draft)
         assertNotNull(result.rejectionMessage)
-        assertTrue(result.rejectionMessage!!.contains("DAY_TRADE_SHORT_SELL"))
+        assertTrue(result.rejectionMessage!!.contains("資券當沖"))
         assertTrue(result.isFailureForLogging)
     }
 

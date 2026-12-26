@@ -108,7 +108,7 @@ object LedgerIntentParser {
                 return ParseResult(
                     rawInput = input,
                     draft = null,
-                    rejectionMessage = "目前尚未支援資券當沖（DAY_TRADE_SHORT_SELL 尚未實作償還融資），請改以一般交易或現沖輸入。",
+                    rejectionMessage = "目前還不能記資券當沖，請改用一般買賣或現股當沖輸入",
                 )
             }
         }
@@ -120,7 +120,7 @@ object LedgerIntentParser {
 
         // 3. 日期解析（未指定時預設今天；看不懂時留空）
         val warnings = mutableListOf<String>()
-        val parsedDate = extractDate(working, today, warnings)
+        val spokenDate = extractDate(working, today, warnings)
         blankOutMatches(working, CLOCK_TIME_REGEX)
 
         // 4. 固定動作詞對照（最長優先，不推測俚語）
@@ -131,10 +131,10 @@ object LedgerIntentParser {
                 missingFields = listOf(DraftField.INTENT),
             )
 
-        // 除息日可以是已公告的未來日期，成交與出入金一定已經發生
-        val recordDate = parsedDate?.takeIf { intent is DetectedIntent.Dividend || !it.isAfter(today) }
-        if (parsedDate != null && recordDate == null) {
-            warnings += "日期 $parsedDate 在今天之後，請在表單重新選擇"
+        val recordDate = if (intent is DetectedIntent.Dividend) {
+            resolveExDate(spokenDate, today, warnings)
+        } else {
+            resolvePastDate(spokenDate, today, warnings)
         }
 
         val dedupCatalog = deduplicateCatalog(catalog)
@@ -190,7 +190,9 @@ object LedgerIntentParser {
             type == null || type == CashFlowType.WITHDRAW_PROFIT || type == CashFlowType.WITHDRAW_CAPITAL
     }
 
-    private data class TradeActionRule(val keyword: String, val tradeType: TradeType)
+    private class TradeActionRule(pattern: String, val tradeType: TradeType) {
+        val regex = Regex(pattern)
+    }
 
     private fun detectIntent(working: StringBuilder): DetectedIntent? {
         val text = working.toString()
@@ -208,15 +210,13 @@ object LedgerIntentParser {
         // 再檢查交易關鍵字（需優先於「配股」等詞之前不會衝突；惟注意不要被股票名稱誤觸）
         val afterCashCheck = working.toString()
         for (rule in TRADE_ACTIONS) {
-            val idx = afterCashCheck.indexOf(rule.keyword)
-            if (idx >= 0) {
-                blankOutSpan(working, idx, idx + rule.keyword.length)
-                val oppositeSide = if (rule.tradeType.isBuySide) "賣" else "買"
-                if (working.contains(oppositeSide)) {
-                    return DetectedIntent.Rejected("句子裡同時有買和賣，一次只能記一筆，請分開輸入")
-                }
-                return DetectedIntent.Trade(applyCreditWord(working, rule.tradeType))
+            val match = rule.regex.find(afterCashCheck) ?: continue
+            blankOutSpan(working, match.range.first, match.range.last + 1)
+            val oppositeSide = if (rule.tradeType.isBuySide) "賣" else "買"
+            if (working.contains(oppositeSide)) {
+                return DetectedIntent.Rejected("句子裡同時有買和賣，一次只能記一筆，請分開輸入")
             }
+            return DetectedIntent.Trade(applyCreditWord(working, rule.tradeType))
         }
 
         // 檢查股利關鍵字（保留字串供後續擷取「配息 0.5」「配股 0.2」等數值）
@@ -254,8 +254,8 @@ object LedgerIntentParser {
         action: DetectedIntent.CashFlow,
         warnings: MutableList<String>,
     ): ParseResult {
-        blankOutMatches(working, ACCOUNT_NUMBER_REGEX)
         blankOutMatches(working, COST_REGEX)
+        blankOutAccountNumbers(working)
         val amount = extractCashFlowAmount(working, warnings)
         warnAboutUnusedNumbers(working, warnings)
         val missing = buildList {
@@ -276,6 +276,19 @@ object LedgerIntentParser {
             missingFields = missing,
             warnings = warnings,
         )
+    }
+
+    /**
+     * 帳號不是金額。「存入帳戶50000」裡的數字卻是金額，因此只寫「帳戶」時要另外還有數字才當成帳號。
+     */
+    private fun blankOutAccountNumbers(working: StringBuilder) {
+        blankOutMatches(working, ACCOUNT_NUMBER_REGEX)
+        val match = LOOSE_ACCOUNT_NUMBER_REGEX.find(working.toString()) ?: return
+        val withoutAccount = StringBuilder(working)
+        blankOutSpan(withoutAccount, match.range.first, match.range.last + 1)
+        if (remainingNumbers(withoutAccount).isNotEmpty()) {
+            blankOutSpan(working, match.range.first, match.range.last + 1)
+        }
     }
 
     private fun parseDividend(
@@ -305,7 +318,7 @@ object LedgerIntentParser {
         // 再擷取沒說「每股」的「配息／配股 <數值>」（排除 4 碼股票代號），數字太大時其實是領到的總額
         if (cashPerShare == null) {
             cashPerShare = extractDividendPerShare(working, EXPLICIT_CASH_DIV_PATTERNS)
-                ?.takeUnless { isDividendTotal(it, MAX_CASH_PER_SHARE, isReceivedTotal, warnings) }
+                ?.takeUnless { isDividendTotal(it, maxCashPerShare(stockResolution, catalog), isReceivedTotal, warnings) }
         }
         if (stockPerShare == null) {
             stockPerShare = extractDividendPerShare(working, EXPLICIT_STOCK_DIV_PATTERNS)
@@ -330,7 +343,7 @@ object LedgerIntentParser {
             stockResolution = resolveByPartialName(working, catalog) ?: resolveByBareCode(working, catalog)
         }
         if (cashPerShare == null && stockPerShare == null && warnings.none { it == DIVIDEND_TOTAL_WARNING }) {
-            val limit = if (stockDividendOnly) MAX_STOCK_PER_SHARE else MAX_CASH_PER_SHARE
+            val limit = if (stockDividendOnly) MAX_STOCK_PER_SHARE else maxCashPerShare(stockResolution, catalog)
             val perShare = (dollarAmount ?: extractOnlyRemainingNumber(working, "每股金額", warnings))
                 ?.takeUnless { isDividendTotal(it, limit, isReceivedTotal, warnings) }
             if (stockDividendOnly) stockPerShare = perShare else cashPerShare = perShare
@@ -361,6 +374,18 @@ object LedgerIntentParser {
             ambiguities = resolvedStock.ambiguities,
             warnings = warnings,
         )
+    }
+
+    /**
+     * 每股現金股利的合理上限。高價股一股可以配上百元，低價股配不到股價那麼多，所以有股價時以股價為準。
+     */
+    private fun maxCashPerShare(stock: StockResolution?, catalog: List<StockLookupEntry>): BigDecimal {
+        val lastPrice = stock?.symbol
+            ?.let { symbol -> catalog.firstOrNull { it.symbol == symbol } }
+            ?.lastPrice
+            ?.takeIf { it.signum() > 0 }
+            ?: return MAX_CASH_PER_SHARE
+        return MAX_CASH_PER_SHARE.min(lastPrice).max(lastPrice.multiply(HIGH_PRICED_STOCK_MAX_YIELD))
     }
 
     /**
@@ -498,8 +523,8 @@ object LedgerIntentParser {
         return noteText.takeIf { it.isNotEmpty() }
     }
 
-    private fun extractDate(working: StringBuilder, today: LocalDate, warnings: MutableList<String>): LocalDate? {
-        val spoken = LedgerDateParser.find(working.toString(), today) ?: return today
+    private fun extractDate(working: StringBuilder, today: LocalDate, warnings: MutableList<String>): SpokenDate? {
+        val spoken = LedgerDateParser.find(working.toString(), today) ?: return null
         blankOutSpan(working, spoken.range.first, spoken.range.last + 1)
         if (spoken.date == null) {
             warnings += "看不懂日期「${spoken.rawText}」是哪一天，請在表單選擇"
@@ -511,11 +536,39 @@ object LedgerIntentParser {
                 warnings += "還提到另一個日期「${extra.rawText}」，沒有用到"
             }
         }
-        return spoken.date
+        return spoken
+    }
+
+    /**
+     * 成交與出入金一定已經發生，不接受未來的日期；沒提到日期就是今天。
+     */
+    private fun resolvePastDate(spoken: SpokenDate?, today: LocalDate, warnings: MutableList<String>): LocalDate? {
+        if (spoken == null) return today
+        val date = spoken.date ?: return null
+        if (date.isAfter(today)) {
+            warnings += "日期 $date 在今天之後，請在表單重新選擇"
+            return null
+        }
+        // 只差幾天卻被當成去年，多半是打錯日期
+        if (spoken.upcoming != null && date.isBefore(today.minusMonths(LONG_AGO_MONTHS))) {
+            warnings += "「${spoken.rawText}」今年還沒到，先當作 $date，請確認日期"
+        }
+        return date
+    }
+
+    /**
+     * 除息日可以是已公告、還沒到的日子，沒寫年份時取最近的那一天。
+     */
+    private fun resolveExDate(spoken: SpokenDate?, today: LocalDate, warnings: MutableList<String>): LocalDate? {
+        if (spoken == null) return today
+        val upcoming = spoken.upcoming ?: return spoken.date
+        warnings += "「${spoken.rawText}」先當作還沒到的 $upcoming，請確認日期"
+        return upcoming
     }
 
     private fun extractCashFlowAmount(working: StringBuilder, warnings: MutableList<String>): BigDecimal? {
-        NEGATIVE_NUMBER_REGEX.find(working)?.let { match ->
+        // 比對的是字串副本，把數字塗掉之後訊息裡才還讀得到原文
+        NEGATIVE_NUMBER_REGEX.find(working.toString())?.let { match ->
             blankOutSpan(working, match.range.first, match.range.last + 1)
             warnings += "金額不能是負數「${match.value.trim()}」，請確認是存入還是提領"
             return null
@@ -822,10 +875,10 @@ object LedgerIntentParser {
     }
 
     /**
-     * 逗號只有在合法的千分位位置才算數字的一部分（1,050），其餘是斷句（「2317，2張，205」）。
+     * 逗號只有在合法的千分位位置才算數字的一部分（1,050），其餘是斷句（「2317，2張，205」），換成空白。
      */
-    private fun separatePunctuationCommas(raw: String): String =
-        COMMA_NUMBER_RUN_REGEX.replace(raw) { match ->
+    private fun separatePunctuationCommas(raw: String): String {
+        val thousandsOnly = COMMA_NUMBER_RUN_REGEX.replace(raw) { match ->
             val run = match.value
             if (THOUSANDS_NUMBER_REGEX.matches(run)) return@replace run.replace('，', ',')
             val sb = StringBuilder()
@@ -838,6 +891,8 @@ object LedgerIntentParser {
             }
             sb.toString()
         }
+        return PUNCTUATION_COMMA_REGEX.replace(thousandsOnly, " ")
+    }
 
     private fun normalizeInput(raw: String): String {
         val sb = StringBuilder(raw.length)
@@ -847,7 +902,6 @@ object LedgerIntentParser {
                 in 'ａ'..'ｚ' -> ('a'.code + (ch.code - 'ａ'.code)).toChar()
                 '＠' -> '@'
                 '／' -> '/'
-                '，' -> ','
                 '：' -> ':'
                 '－' -> '-'
                 '\u3000' -> ' '
@@ -855,7 +909,14 @@ object LedgerIntentParser {
             }
             sb.append(mapped)
         }
-        return sb.toString().replace(MULTI_SPACE_REGEX, " ").trim()
+        return expandLetterUnits(sb.toString()).replace(MULTI_SPACE_REGEX, " ").trim()
+    }
+
+    /**
+     * 「50k」「5w」是五萬；「00636K」這種帶字母的股票代號不變。
+     */
+    private fun expandLetterUnits(text: String): String = LETTER_UNIT_REGEX.replace(text) { match ->
+        match.groupValues[1] + if (match.groupValues[2].equals("k", ignoreCase = true)) "千" else "萬"
     }
 
     private fun toHalfWidthDigits(raw: String): String = raw
@@ -899,9 +960,11 @@ object LedgerIntentParser {
     private val HALF = BigDecimal("0.5")
     private val TOTAL_TOLERANCE = BigDecimal("0.02")
     private const val MAX_AMBIGUITY_CANDIDATES = 8
+    private const val LONG_AGO_MONTHS = 6L
 
-    // 台股歷來每股配息配股都遠低於這個數，超過就是領到的總額
+    // 除了少數高價股，每股配息配股都遠低於這個數，超過就是領到的總額
     private val MAX_CASH_PER_SHARE = BigDecimal(100)
+    private val HIGH_PRICED_STOCK_MAX_YIELD = BigDecimal("0.1")
     private val MAX_STOCK_PER_SHARE = BigDecimal(10)
     private const val DIVIDEND_TOTAL_WARNING = "金額看起來是領到的總額，不是每股配息，請填每股金額"
 
@@ -920,8 +983,8 @@ object LedgerIntentParser {
 
     // 元之後緊接的零頭：半／X毛X／X角／一到兩位數字
     private const val DOLLAR_TAIL =
-        """(?:(半)|([\d$CHINESE_DIGITS])[角毛](?:([\d$CHINESE_DIGITS])分?)?|([\d$CHINESE_DIGITS]{1,2}))""" +
-            """(?![\d.,$CHINESE_NUM_CHARS])"""
+        """(?:(?:(半)|([\d$CHINESE_DIGITS])[角毛](?:([\d$CHINESE_DIGITS])分?)?|([\d$CHINESE_DIGITS]{1,2}))""" +
+            """(?![\d.,$CHINESE_NUM_CHARS]))"""
     private const val AMOUNT = """($NUM)\s*(?:$DOLLAR$DOLLAR_TAIL?錢?)?"""
 
     private val REJECTED_DAY_TRADE_KEYWORDS = listOf(
@@ -950,18 +1013,22 @@ object LedgerIntentParser {
     )
     private val WITHDRAWAL_WORD_REGEX = Regex("提領|提款|領出")
 
+    // 由上往下比對，長的寫法在前。「投資買」「工資買」不是融資，「證券賣出」不是融券
     private val TRADE_ACTIONS = listOf(
         TradeActionRule("融資買進", TradeType.BUY_MARGIN),
         TradeActionRule("融資買入", TradeType.BUY_MARGIN),
         TradeActionRule("融資買", TradeType.BUY_MARGIN),
         TradeActionRule("融資賣出", TradeType.SELL_MARGIN),
         TradeActionRule("融資賣", TradeType.SELL_MARGIN),
+        TradeActionRule("(?<![投薪工外增集宏])資買[進入]?", TradeType.BUY_MARGIN),
+        TradeActionRule("(?<![投薪工外增集宏])資賣出?", TradeType.SELL_MARGIN),
         TradeActionRule("融券賣出", TradeType.SELL_SHORT),
         TradeActionRule("融券放空", TradeType.SELL_SHORT),
         TradeActionRule("融券賣", TradeType.SELL_SHORT),
+        TradeActionRule("(?<![證債票])券賣出?", TradeType.SELL_SHORT),
         TradeActionRule("放空", TradeType.SELL_SHORT),
         TradeActionRule("融券回補", TradeType.BUY_SHORT),
-        TradeActionRule("券補", TradeType.BUY_SHORT),
+        TradeActionRule("(?<![證債票])券(?:買[進回]?|補)", TradeType.BUY_SHORT),
         TradeActionRule("回補", TradeType.BUY_SHORT),
         TradeActionRule("現股買進", TradeType.BUY_CASH),
         TradeActionRule("現股買", TradeType.BUY_CASH),
@@ -1004,7 +1071,7 @@ object LedgerIntentParser {
     )
 
     // 股名後面可以直接接的字：量詞、連接詞與價格用語
-    private const val WORDS_AFTER_NAME = "張股的了在用以共約均每價成單總花和跟又各零現融當券資"
+    private const val WORDS_AFTER_NAME = "張股的了在用以共約均每價成單總花和跟又各零現融當券資配除領"
 
     private val MULTI_SPACE_REGEX = Regex("""\s+""")
     private val EXPLICIT_NOTE_REGEX = Regex("""備註\s*[:：]\s*(.+)$""")
@@ -1012,21 +1079,29 @@ object LedgerIntentParser {
     private val COMMA_NUMBER_RUN_REGEX = Regex("""\d+(?:[,，]\d+)+""")
     private val COMMA_PART_REGEX = Regex("""([,，]?)(\d+)""")
     private val THOUSANDS_NUMBER_REGEX = Regex("""\d{1,3}(?:[,，]\d{3})+""")
+    private val PUNCTUATION_COMMA_REGEX = Regex("""，|(?<!\d),|,(?!\d)""")
+    private val LETTER_UNIT_REGEX = Regex(
+        """(?<![A-Za-z0-9.,])((?:0|[1-9]\d{0,2})(?:\.\d+)?)([kw])(?![A-Za-z0-9])""",
+        RegexOption.IGNORE_CASE,
+    )
 
     private val CLOCK_TIME_REGEX = Regex(
         """(?<![\d:])\d{1,2}:\d{2}(?::\d{2})?(?![\d:])""" +
             """|(?:上午|下午|早上|晚上|中午|凌晨|傍晚)(?:\s*(?:\d{1,2}|[$CHINESE_NUM_CHARS]{1,2})\s*點(?:半|(?:\d{1,2}|[$CHINESE_NUM_CHARS]{1,3})分)?)?""",
     )
 
-    // 手續費與稅不是成交價，也不需要記（由 App 計算）
+    // 手續費與稅不是成交價，也不需要記（由 App 計算）。
+    // 「1050元手續費20元」的 1050 是成交價：標籤後面有自己的數字或「免、另計」時，前面的數字不是費用
+    private const val COST_VALUE = """\s*[:：]?\s*(?:[打是為共約扣收付]了?)?\s*$NUM"""
     private val COST_REGEX = Regex(
-        """(?:手續費|證交稅|交易稅|稅金|稅|匯費|利息|健保費)\s*[:：]?\s*(?:打|是|為|共)?\s*$NUM\s*(?:折|${DOLLAR}錢?)?""" +
-            """|$NUM\s*(?:${DOLLAR}錢?)?\s*的?(?:手續費|證交稅|交易稅|匯費)""",
+        """(?:手續費|證交稅|交易稅|稅金|稅|匯費|利息|健保費)$COST_VALUE\s*(?:折|${DOLLAR}錢?)?""" +
+            """|$NUM\s*(?:${DOLLAR}錢?)?\s*的?(?:手續費|證交稅|交易稅|匯費)(?!$COST_VALUE|\s*(?:[全都]?免|另|內含|外加|已含|不計|打折))""",
     )
     private val TOTAL_AMOUNT_REGEX = Regex(
         """(?:一共|總共|共計|合計|總計|總價|總額|總金額|成交金額|買入金額|金額|花了|花費|花|共)\s*[:：]?\s*(?:花了|是|為)?\s*($NUM)\s*(?:${DOLLAR}錢?)?""",
     )
-    private val ACCOUNT_NUMBER_REGEX = Regex("""(?:帳戶|帳號|卡號|尾號|末[四五]碼)\s*[:：]?\s*\d+""")
+    private val ACCOUNT_NUMBER_REGEX = Regex("""(?:帳號|卡號|尾號|[末後][四五]碼)\s*[:：]?\s*\d+""")
+    private val LOOSE_ACCOUNT_NUMBER_REGEX = Regex("""帳戶\s*[:：]?\s*\d+(?![\d,.]|\s*[元塊萬千])""")
     private val NEGATIVE_NUMBER_REGEX = Regex("""(?<![\d\w])-\s*\d[\d,.]*""")
     private val RECEIVED_TOTAL_REGEX = Regex("入帳|收到|領到|領了|入袋|共|總")
 
@@ -1046,7 +1121,7 @@ object LedgerIntentParser {
     )
 
     private val EXPLICIT_CASH_DIV_PATTERNS = listOf(
-        Regex("""(?:現金股利|配息|除息|(?<!股票)股利)\s*[:：]?\s*$AMOUNT(?!\s*[張股])"""),
+        Regex("""(?:現金股利|配息|除息|(?<!股票)股利)\s*[:：]?\s*$AMOUNT(?![\d.])(?!\s*(?:張|股(?![票利])))"""),
     )
 
     private val EXPLICIT_STOCK_DIV_PATTERNS = listOf(
@@ -1066,7 +1141,8 @@ object LedgerIntentParser {
     private val HALF_LOT_EXTENSION_REGEX = Regex("""($NUM)\s*張半""")
     private val HALF_LOT_REGEX = Regex("""半張""")
     private val LOTS_ONLY_REGEX = Regex("""($NUM)\s*張""")
-    private val SHARES_ONLY_REGEX = Regex("""($NUM)\s*股(?![利票息])""")
+    // 「零股 50股」的「零」不是數字
+    private val SHARES_ONLY_REGEX = Regex("""(?!零\s*股)($NUM)\s*股(?![利票息])""")
     private val ODD_LOT_SHARES_REGEX = Regex("""零股\s*($NUM)(?![\d.,$CHINESE_NUM_CHARS]|\s*[元塊])""")
 
     private val STOCK_CODE_REGEX = Regex("""00\d{2,4}[A-Za-z]?|[1-9]\d{3}[A-Za-z]?""")
@@ -1078,5 +1154,6 @@ object LedgerIntentParser {
     )
 
     private val ISOLATED_NUMBER_REGEX = Regex("""(?<!\S)$NUM(?!\S)""")
-    private val BARE_NUMBER_REGEX = Regex("""(?<![A-Za-z])$NUM""")
+    // 緊接英文字母的數字（「50萬k」「3x」）看不懂，不當成金額
+    private val BARE_NUMBER_REGEX = Regex("""(?<![A-Za-z])$NUM(?![\d.,]*(?!NT|TW)[A-Za-z])""")
 }

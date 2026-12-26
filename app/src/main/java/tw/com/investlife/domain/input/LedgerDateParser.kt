@@ -2,16 +2,21 @@ package tw.com.investlife.domain.input
 
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.Period
 import java.time.YearMonth
 import java.time.temporal.TemporalAdjusters
 
 /**
  * 記帳語句中的一段日期描述。[date] 為 null 代表看得出在講日期，但無法確定是哪一天。
+ *
+ * @property upcoming 沒寫年份（或月份）而且最近就會到的那一天。今天 12/26 說「12/28」時，
+ * [date] 是去年 12/28、[upcoming] 是今年 12/28，兩種都說得通，由呼叫端依記錄種類決定並提醒使用者。
  */
 data class SpokenDate(
     val date: LocalDate?,
     val rawText: String,
     val range: IntRange,
+    val upcoming: LocalDate? = null,
 )
 
 /**
@@ -27,7 +32,12 @@ object LedgerDateParser {
             for (match in pattern.regex.findAll(text)) {
                 val resolved = pattern.resolve(match, today)
                 if (resolved == null && pattern.skipWhenInvalid) continue
-                return SpokenDate(date = resolved, rawText = match.value.trim(), range = match.range)
+                return SpokenDate(
+                    date = resolved,
+                    rawText = match.value.trim(),
+                    range = match.range,
+                    upcoming = resolved?.let { upcomingOccurrence(it, pattern.repeatsEvery, today) },
+                )
             }
         }
         return null
@@ -42,6 +52,17 @@ object LedgerDateParser {
             .firstOrNull { !it.isAfter(today) }
 
     /**
+     * 沒寫年份的日期若再過不久就到，也可能是在講還沒到的那一次。
+     */
+    fun upcomingMonthDay(latest: LocalDate, today: LocalDate): LocalDate? =
+        upcomingOccurrence(latest, Period.ofYears(1), today)
+
+    private fun upcomingOccurrence(latest: LocalDate, repeatsEvery: Period?, today: LocalDate): LocalDate? {
+        val next = latest.plus(repeatsEvery ?: return null)
+        return next.takeIf { it.isAfter(today) && !it.isAfter(today.plusDays(UPCOMING_DAYS)) }
+    }
+
+    /**
      * 民國年（1–250）換算為西元年，其餘原樣回傳。
      */
     fun toGregorianYear(year: Int): Int = if (year in 1..250) year + 1911 else year
@@ -53,6 +74,8 @@ object LedgerDateParser {
         val regex: Regex,
         // 數字組合不像日期時當作沒看到，留給後面的規則或金額解析
         val skipWhenInvalid: Boolean = false,
+        // 沒寫年份或月份的日期每隔多久會再出現一次
+        val repeatsEvery: Period? = null,
         val resolve: (MatchResult, LocalDate) -> LocalDate?,
     )
 
@@ -96,10 +119,15 @@ object LedgerDateParser {
         return when (prefix) {
             "上上" -> thisWeek.minusWeeks(2)
             "上" -> thisWeek.minusWeeks(1)
+            "下" -> thisWeek.plusWeeks(1)
+            "下下" -> thisWeek.plusWeeks(2)
             "這", "本" -> thisWeek.takeIf { !it.isAfter(today) }
             else -> today.with(TemporalAdjusters.previousOrSame(weekday))
         }
     }
+
+    // 差不到一個月就到的日期，才算「可能在講還沒到的那一次」
+    private const val UPCOMING_DAYS = 31L
 
     private const val CN = "一二三四五六七八九十"
     private const val WEEK = "(?:週|周|星期|禮拜)"
@@ -141,6 +169,7 @@ object LedgerDateParser {
         },
         DatePattern(
             Regex("""(?<![\d$CN])(\d{1,2}|[$CN]{1,2})\s*月\s*(\d{1,2}|[$CN]{1,3})\s*[日號]"""),
+            repeatsEvery = Period.ofYears(1),
         ) { m, today ->
             val month = number(m.groupValues[1])
             val day = number(m.groupValues[2])
@@ -148,23 +177,26 @@ object LedgerDateParser {
         },
         DatePattern(
             Regex("""(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})(?!\d|\s*[張股元塊萬])"""),
+            repeatsEvery = Period.ofYears(1),
         ) { m, today ->
             latestMonthDay(m.groupValues[1].toInt(), m.groupValues[2].toInt(), today)
         },
         DatePattern(
             // 「1/2張」是半張，不是一月二日
             Regex("""(?<![\d/.])(\d{1,2})/(\d{1,2})(?![\d/]|\s*[張股])"""),
+            repeatsEvery = Period.ofYears(1),
         ) { m, today ->
             latestMonthDay(m.groupValues[1].toInt(), m.groupValues[2].toInt(), today)
         },
         DatePattern(
             Regex("""(?<!\S)(\d{1,2})-(\d{1,2})(?![\d-]|\s*[張股元塊萬年])"""),
             skipWhenInvalid = true,
+            repeatsEvery = Period.ofYears(1),
         ) { m, today ->
             latestMonthDay(m.groupValues[1].toInt(), m.groupValues[2].toInt(), today)
         },
         DatePattern(
-            Regex("""(上上|上|這|本)?個?$WEEK([一二三四五六日天]|[1-7](?!\d|\s*[張股元塊]))"""),
+            Regex("""(上上|上|這|本|下下|下)?個?$WEEK([一二三四五六日天]|[1-7](?!\d|\s*[張股元塊]))"""),
         ) { m, today ->
             weekdayOf(m.groupValues[2])?.let { resolveWeekday(m.groupValues[1], it, today) }
         },
@@ -180,13 +212,17 @@ object LedgerDateParser {
         DatePattern(Regex("前[天日]")) { _, today -> today.minusDays(2) },
         DatePattern(Regex("昨[天日晚早夜]")) { _, today -> today.minusDays(1) },
         DatePattern(Regex("今[天日晚早晨]|剛剛|剛才")) { _, today -> today },
+        DatePattern(Regex("大後[天日]")) { _, today -> today.plusDays(3) },
+        DatePattern(Regex("後[天日]")) { _, today -> today.plusDays(2) },
+        DatePattern(Regex("明[天日]")) { _, today -> today.plusDays(1) },
         DatePattern(
             Regex("""(?<![\d.,/月$CN-])(\d{1,2}|[$CN]{1,3})\s*(?:號|日(?!月光))"""),
+            repeatsEvery = Period.ofMonths(1),
         ) { m, today ->
             number(m.groupValues[1])?.let { latestDayOfMonth(it, today) }
         },
         DatePattern(
-            Regex("""(?:上上|上|這|本)個?${WEEK}末?|[週周]末|(?:上個?|這個?|本)月[初底]?|(?:\d{1,2}|[$CN]{1,2})月份?|[月年][初底]|今年|去年|前年|前陣子|明[天日]|後[天日]|下個?(?:$WEEK|月)"""),
+            Regex("""(?:上上|上|這|本)個?${WEEK}末?|[週周]末|(?:上個?|這個?|本)月[初底]?|(?:\d{1,2}|[$CN]{1,2})月份?|[月年][初底]|今年|去年|前年|前陣子|下個?(?:$WEEK|月)"""),
         ) { _, _ -> null },
     )
 }

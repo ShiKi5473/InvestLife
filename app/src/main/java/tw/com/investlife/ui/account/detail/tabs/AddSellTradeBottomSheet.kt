@@ -9,15 +9,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +40,7 @@ import tw.com.investlife.domain.usecase.LotAllocation
 import tw.com.investlife.domain.usecase.TradeCostBreakdown
 import tw.com.investlife.ui.account.detail.SellableHoldingOption
 import tw.com.investlife.ui.components.AppBottomSheet
+import tw.com.investlife.ui.components.DateFieldButton
 import tw.com.investlife.ui.components.FinancialText
 import tw.com.investlife.ui.components.LocalDatePickerDialog
 import tw.com.investlife.ui.components.MetricCard
@@ -130,7 +127,11 @@ fun AddSellTradeBottomSheet(
             }
         }
     }
-    var date by remember { mutableStateOf(initialDraft?.date ?: LocalDate.now()) }
+    // 草稿沒有的欄位一律留空讓使用者補，不拿今天、最新價或全部庫存代替
+    var pickedDate by remember {
+        mutableStateOf(if (initialDraft != null) initialDraft.date else LocalDate.now())
+    }
+    val date = pickedDate ?: LocalDate.now()
     var showDatePicker by remember { mutableStateOf(false) }
 
     val splitAdjuster = remember { ApplyStockSplitUseCase() }
@@ -175,16 +176,16 @@ fun AddSellTradeBottomSheet(
     }
 
     // M10：以股票代號（而非會隨報價異動的 holding 物件）作為 remember key，避免即時報價更新時清空使用者輸入
-    val matchesDraftTarget = initialDraft != null &&
-        (resolvedInitialSymbol == null || selectedSymbol.equals(resolvedInitialSymbol, ignoreCase = true)) &&
-        selectedType == resolvedInitialType
+    val matchingDraft = initialDraft?.takeIf {
+        resolvedInitialSymbol == null || selectedSymbol.equals(resolvedInitialSymbol, ignoreCase = true)
+    }
     var sharesInput by remember(selectedSymbol, selectedType) {
-        val draftShares = if (matchesDraftTarget) initialDraft?.shares else null
-        mutableStateOf((draftShares ?: effectiveAvailableShares).stripTrailingZeros().toPlainString())
+        val initialShares = if (initialDraft != null) matchingDraft?.shares else effectiveAvailableShares
+        mutableStateOf(initialShares?.stripTrailingZeros()?.toPlainString().orEmpty())
     }
     var priceInput by remember(selectedSymbol, selectedType) {
-        val draftPrice = if (matchesDraftTarget) initialDraft?.price else null
-        mutableStateOf((draftPrice ?: holding?.latestPrice)?.stripTrailingZeros()?.toPlainString().orEmpty())
+        val initialPrice = if (initialDraft != null) matchingDraft?.price else holding?.latestPrice
+        mutableStateOf(initialPrice?.stripTrailingZeros()?.toPlainString().orEmpty())
     }
     var noteInput by remember { mutableStateOf(initialDraft?.note.orEmpty()) }
     var isSubmitting by remember { mutableStateOf(false) }
@@ -488,14 +489,12 @@ fun AddSellTradeBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                OutlinedButton(
+                DateFieldButton(
+                    text = pickedDate?.let { " ${it.format(dateFormatter)}" },
+                    missingText = stringResource(R.string.common_date_missing),
                     onClick = { showDatePicker = true },
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Icon(Icons.Rounded.CalendarMonth, contentDescription = null)
-                    Text(" ${date.format(dateFormatter)}")
-                }
+                )
                 OutlinedTextField(
                     value = noteInput,
                     onValueChange = { noteInput = it },
@@ -596,6 +595,7 @@ fun AddSellTradeBottomSheet(
                 },
                 enabled = !isSubmitting &&
                     holding != null &&
+                    pickedDate != null &&
                     sharesValid &&
                     parsedPrice != null && parsedPrice > BigDecimal.ZERO,
                 modifier = Modifier.fillMaxWidth(),
@@ -611,7 +611,7 @@ fun AddSellTradeBottomSheet(
             initialDate = date,
             onDismiss = { showDatePicker = false },
             onConfirm = { picked ->
-                date = picked
+                pickedDate = picked
                 showDatePicker = false
             },
         )

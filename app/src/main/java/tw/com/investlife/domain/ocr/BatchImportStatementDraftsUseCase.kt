@@ -42,25 +42,25 @@ class BatchImportStatementDraftsUseCase @Inject constructor(
     suspend operator fun invoke(
         accountId: Long,
         candidates: List<StatementImportCandidate>,
-        defaultDate: LocalDate = LocalDate.now(),
     ): Result<Int> = runSuspendCatching {
         val selected = candidates.filter { it.selected }
         require(selected.isNotEmpty()) { "請至少勾選一筆紀錄再進行匯入" }
+        requireDates(selected.map { it.draft })
 
         val earliestDate = selected.mapNotNull { candidate ->
             when (val d = candidate.draft) {
                 is LedgerDraft.TradeDraft -> d.date
-                is LedgerDraft.DividendDraft -> d.payDate ?: d.exDate
+                is LedgerDraft.DividendDraft -> listOfNotNull(d.exDate, d.payDate).minOrNull()
                 is LedgerDraft.CashFlowDraft -> d.date
             }
-        }.minOrNull() ?: defaultDate
+        }.min()
 
         snapshotInvalidator.markDirty(earliestDate)
 
         // 依日期升冪排序；同日買進/開倉優先於賣出/平倉，確保先買後賣當沖或平倉能正常配對
         val ordered = selected.sortedWith(
             compareBy<StatementImportCandidate>(
-                { effectiveDate(it.draft, defaultDate) },
+                { effectiveDate(it.draft) },
                 { sortPriorityWithinDay(it.draft) },
             ),
         )
@@ -91,7 +91,7 @@ class BatchImportStatementDraftsUseCase @Inject constructor(
                         val price = requireNotNull(resolved.price?.takeIf { it.signum() > 0 }) {
                             "$symbol 成交價必須大於 0"
                         }
-                        val date = resolved.date ?: defaultDate
+                        val date = requireNotNull(resolved.date) { "$symbol 缺少成交日" }
                         val stockName = resolved.stockName?.trim()?.ifBlank { symbol } ?: symbol
 
                         executeTradeUseCase(
@@ -126,7 +126,7 @@ class BatchImportStatementDraftsUseCase @Inject constructor(
                         require(cashPerShare.signum() > 0 || stockPerShare.signum() > 0) {
                             "$symbol 每股現金與配股不可同時為 0"
                         }
-                        val exDate = rawDraft.exDate ?: defaultDate
+                        val exDate = requireNotNull(rawDraft.exDate) { "$symbol 股利缺少除息日" }
                         val payDate = rawDraft.payDate ?: exDate
                         val stockName = rawDraft.stockName?.trim()?.ifBlank { symbol } ?: symbol
                         val remittanceFee = rawDraft.remittanceFee ?: BigDecimal.ZERO
@@ -172,7 +172,7 @@ class BatchImportStatementDraftsUseCase @Inject constructor(
                             accountId = accountId,
                             mode = mode,
                             amount = amount,
-                            date = rawDraft.date ?: defaultDate,
+                            date = requireNotNull(rawDraft.date) { "資金紀錄缺少日期" },
                             note = rawDraft.note.orEmpty(),
                         )
                         writtenCount++
@@ -180,6 +180,20 @@ class BatchImportStatementDraftsUseCase @Inject constructor(
                 }
             }
             writtenCount
+        }
+    }
+
+    /** 截圖上沒讀到日期的項目不能用今天代替：會影響當沖判斷、除息持股與每日資產。 */
+    private fun requireDates(drafts: List<LedgerDraft>) {
+        val undated = drafts.mapNotNull { draft ->
+            when (draft) {
+                is LedgerDraft.TradeDraft -> "${draft.stockSymbol.orEmpty()} 的成交日".takeIf { draft.date == null }
+                is LedgerDraft.DividendDraft -> "${draft.stockSymbol.orEmpty()} 的除息日".takeIf { draft.exDate == null }
+                is LedgerDraft.CashFlowDraft -> "資金紀錄的日期".takeIf { draft.date == null }
+            }
+        }
+        require(undated.isEmpty()) {
+            "截圖上沒有讀到${undated.distinct().joinToString("、")}，請按「改用單筆表單調整」補上日期，或先取消勾選"
         }
     }
 
@@ -203,10 +217,10 @@ class BatchImportStatementDraftsUseCase @Inject constructor(
         }
     }
 
-    private fun effectiveDate(draft: LedgerDraft, fallback: LocalDate): LocalDate = when (draft) {
-        is LedgerDraft.TradeDraft -> draft.date ?: fallback
-        is LedgerDraft.DividendDraft -> draft.exDate ?: draft.payDate ?: fallback
-        is LedgerDraft.CashFlowDraft -> draft.date ?: fallback
+    private fun effectiveDate(draft: LedgerDraft): LocalDate? = when (draft) {
+        is LedgerDraft.TradeDraft -> draft.date
+        is LedgerDraft.DividendDraft -> draft.exDate
+        is LedgerDraft.CashFlowDraft -> draft.date
     }
 
     private fun sortPriorityWithinDay(draft: LedgerDraft): Int = when (draft) {
