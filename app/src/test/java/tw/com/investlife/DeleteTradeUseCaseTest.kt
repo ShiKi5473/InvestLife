@@ -112,13 +112,13 @@ class DeleteTradeUseCaseTest {
         val remainingByLot: Map<Long, BigDecimal>,
         val matches: Set<TradeLotMatch>,
     ) {
-        fun assertSameAs(other: LedgerState, label: String) {
+        fun assertSameAs(other: LedgerState, label: String, sharesTolerance: String = "0.000001") {
             assertEquals(label, other.transactions, transactions)
             assertEquals(label, other.matches, matches)
             assertEquals(label, other.remainingByLot.keys, remainingByLot.keys)
             other.remainingByLot.forEach { (lotId, expected) ->
                 val actual = remainingByLot.getValue(lotId)
-                assertTrue("$label 批次 $lotId：$actual，應為 $expected", actual.subtract(expected).abs() < BigDecimal("0.000001"))
+                assertTrue("$label 批次 $lotId：$actual，應為 $expected", actual.subtract(expected).abs() < BigDecimal(sharesTolerance))
             }
         }
     }
@@ -196,14 +196,16 @@ class DeleteTradeUseCaseTest {
     }
 
     @Test
-    fun splitRecordedAfterSale_isRejectedInsteadOfRestoringWrongShares() = runTest {
+    fun splitRecordedAfterSale_restoresSharesConvertedAtThatTime() = runTest {
         val ledger = Ledger().open()
         ledger.trade(TradeType.BUY_CASH, 1000, day = 0)
         ledger.trade(TradeType.SELL_CASH, 100, day = 5)
         val sale = ledger.trade(TradeType.SELL_CASH, 100, day = 6)
         ledger.split("4", "1", day = 3)
 
-        assertRejected(ledger, sale.id)
+        ledger.delete(sale.id)
+
+        assertEquals(decimals("900"), ledger.remainingShares())
     }
 
     @Test
@@ -310,6 +312,45 @@ class DeleteTradeUseCaseTest {
                 assertEquals(label, after.remainingByLot.values.sumOf { it }.toDouble(), ledger.state().remainingByLot.values.sumOf { it }.toDouble(), 1e-6)
             }
         }
+    }
+
+    /** 分割後才補登更早的買進，換算倍率會改變；刪除最後一筆賣出仍要回到記錄前 */
+    @Test
+    fun randomLedgerWithBackdatedBuys_deletingTheLastSaleRestoresPreviousState() = runTest {
+        val ratios = listOf("4" to "1", "1" to "2", "7" to "10", "95" to "100")
+        var deletedSales = 0
+        repeat(80) { seed ->
+            val random = Random(seed)
+            val ledger = Ledger().open()
+            var day = 0L
+            repeat(25) { step ->
+                day += random.nextLong(0, 4)
+                if (step > 2 && random.nextInt(6) == 0) {
+                    val (numerator, denominator) = ratios.random(random)
+                    ledger.split(numerator, denominator, day = ++day)
+                }
+                val shares = random.nextLong(1, 1500)
+                if (random.nextBoolean()) {
+                    val isBackdated = random.nextInt(3) == 0
+                    ledger.trade(TradeType.BUY_CASH, shares, if (isBackdated) random.nextLong(0, day + 1) else day)
+                    return@repeat
+                }
+                val before = ledger.state()
+                val sale = runCatching { ledger.trade(TradeType.SELL_CASH, shares, day) }.getOrNull() ?: return@repeat
+                // 刪除前又補登更早的買進，也不影響這筆賣出當時的換算
+                val laterBuy = if (random.nextInt(3) == 0) {
+                    ledger.trade(TradeType.BUY_CASH, shares, random.nextLong(0, day + 1))
+                } else {
+                    null
+                }
+                ledger.delete(sale.id)
+                laterBuy?.let { ledger.delete(it.id) }
+                ledger.state().assertSameAs(before, "seed=$seed step=$step 賣出 $shares 股", sharesTolerance = "0.1")
+                deletedSales++
+                ledger.trade(TradeType.SELL_CASH, shares, day)
+            }
+        }
+        assertTrue("只測到 $deletedSales 筆", deletedSales > 300)
     }
 
     private suspend fun assertRejected(ledger: Ledger, transactionId: Long) {

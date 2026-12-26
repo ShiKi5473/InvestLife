@@ -151,18 +151,26 @@ class DeleteTradeUseCase @Inject constructor(
         if (matches.isEmpty() || matches.any { it.lotId !in lotById }) {
             throw TradeNotDeletableException("找不到這筆交易對應的庫存，無法刪除")
         }
+        val rescale = splitRescaleAt(closing, records)
         return matches.groupBy { it.lotId }.map { (lotId, lotMatches) ->
             val lot = lotById.getValue(lotId)
             val isOnlyClosing = records.matches.none { it.lotId == lotId && it.closeTxId != closing.id }
             val restored = if (isOnlyClosing) {
                 lot.originalShares
             } else {
-                snapToWhole(lot.remainingShares.add(consumedShares(closing, lot, lotMatches, records)))
+                val consumed = consumedShares(closing, lot, lotMatches, records, rescale)
+                val total = snapToWhole(lot.remainingShares.add(consumed.shares), consumed.tolerance)
+                if (total > lot.originalShares.add(consumed.tolerance)) {
+                    throw TradeNotDeletableException("這筆交易與庫存紀錄對不起來，無法刪除")
+                }
+                total.min(lot.originalShares)
             }
-            if (restored > lot.originalShares) throw inconsistentSplit()
             lot.copy(remainingShares = restored)
         }
     }
+
+    /** @property tolerance 換算誤差的上限 */
+    private class ConsumedShares(val shares: BigDecimal, val tolerance: BigDecimal)
 
     /** 平倉時的股數換算回買進日單位 */
     private fun consumedShares(
@@ -170,27 +178,75 @@ class DeleteTradeUseCase @Inject constructor(
         lot: InventoryLot,
         matches: List<TradeLotMatch>,
         records: PositionRecords,
-    ): BigDecimal {
-        val factor = applyStockSplitUseCase.computeSettledFactor(
-            lot = lot,
-            splitsForSymbol = records.splits,
-            transactions = records.transactions.filter { !it.date.isAfter(closing.date) },
-            asOfDate = closing.date,
-        )
-        // 平倉後才補登的分割不在當時的換算內，兩者的單位成本會不同
-        val expectedUnitCost = lot.unitCost.divide(factor, FinancialConstants.DIVISION_CONTEXT)
-        if (matches.any { it.openUnitCost.subtract(expectedUnitCost).abs() > UNIT_COST_TOLERANCE }) {
-            throw inconsistentSplit()
+        rescale: BigDecimal,
+    ): ConsumedShares {
+        val recordedThen = records.transactions.filter { it.id <= closing.id }
+        val hasSplit = records.splits.any {
+            it.effectiveDate.isAfter(lot.buyDate) && !it.effectiveDate.isAfter(closing.date)
         }
-        return matches.sumOf { it.matchedShares }.divide(factor, FinancialConstants.DIVISION_CONTEXT)
+        val factor = if (hasSplit) {
+            applyStockSplitUseCase.computeSettledFactor(lot, records.splits, recordedThen, closing.date)
+                .multiply(rescale, FinancialConstants.DIVISION_CONTEXT)
+        } else {
+            BigDecimal.ONE
+        }
+        val isReproduced = factor.signum() > 0 && matches.all {
+            val expectedUnitCost = lot.unitCost.divide(factor, FinancialConstants.DIVISION_CONTEXT)
+            it.openUnitCost.subtract(expectedUnitCost).abs() <= UNIT_COST_PRECISION
+        }
+        if (isReproduced || lot.unitCost.signum() <= 0) {
+            val divisor = factor.takeIf { it.signum() > 0 } ?: BigDecimal.ONE
+            return ConsumedShares(
+                shares = matches.sumOf { it.matchedShares }.divide(divisor, FinancialConstants.DIVISION_CONTEXT),
+                tolerance = SHARES_TOLERANCE,
+            )
+        }
+        // 平倉後才補登或修改過分割，或由換算方式不同的舊版本記錄：依當時記下的單位成本換算
+        return ConsumedShares(
+            shares = matches.sumOf { it.matchedShares.multiply(it.openUnitCost) }
+                .divide(lot.unitCost, FinancialConstants.DIVISION_CONTEXT),
+            tolerance = matches.sumOf { it.matchedShares }
+                .multiply(UNIT_COST_PRECISION)
+                .divide(lot.unitCost, FinancialConstants.DIVISION_CONTEXT)
+                .max(SHARES_TOLERANCE),
+        )
     }
 
-    private fun inconsistentSplit() =
-        TradeNotDeletableException("這筆交易記錄後，股票分割的資料有變動，無法刪除")
+    /**
+     * 記錄 [closing] 當時，為了讓部位合計等於實際持股，對經過分割的批次再套用的倍率
+     * （見 [ApplyStockSplitUseCase.adjustLots]）。平倉前後的倍率相同，因此可由目前剩餘的批次算出；
+     * 經過分割的批次都已賣完時無法得知，視為 1。
+     */
+    private suspend fun splitRescaleAt(closing: Transaction, records: PositionRecords): BigDecimal {
+        val splits = records.splits.filter { !it.effectiveDate.isAfter(closing.date) }
+        if (splits.isEmpty()) return BigDecimal.ONE
+        val recordedThen = records.transactions.filter { it.id <= closing.id }
+        val txById = recordedThen.associateBy { it.id }
+        val largest = applyStockSplitUseCase.adjustLots(
+            lots = inventoryLotRepository.getOpenLotsForSymbol(closing.accountId, closing.stockSymbol)
+                .filter { !it.buyDate.isAfter(closing.date) && txById[it.buyTxId]?.positionKey == closing.positionKey },
+            splitsForSymbol = splits,
+            transactions = recordedThen,
+            asOfDate = closing.date,
+        )
+            .filter { item -> splits.any { it.effectiveDate.isAfter(item.lot.buyDate) } }
+            .maxByOrNull { it.adjustedRemainingShares }
+            ?.takeIf { it.adjustedRemainingShares.signum() > 0 }
+            ?: return BigDecimal.ONE
+        val unscaled = largest.lot.remainingShares.multiply(
+            applyStockSplitUseCase.computeSettledFactor(largest.lot, splits, recordedThen, closing.date),
+            FinancialConstants.DIVISION_CONTEXT,
+        )
+        return if (unscaled.signum() > 0) {
+            largest.adjustedRemainingShares.divide(unscaled, FinancialConstants.DIVISION_CONTEXT)
+        } else {
+            BigDecimal.ONE
+        }
+    }
 
-    private fun snapToWhole(shares: BigDecimal): BigDecimal {
+    private fun snapToWhole(shares: BigDecimal, tolerance: BigDecimal): BigDecimal {
         val whole = shares.setScale(0, RoundingMode.HALF_UP)
-        return if (shares.subtract(whole).abs() <= SHARES_TOLERANCE) whole else shares
+        return if (shares.subtract(whole).abs() <= tolerance) whole else shares
     }
 
     private fun closingLabel(closing: Transaction?): String =
@@ -206,6 +262,8 @@ class DeleteTradeUseCase @Inject constructor(
     private companion object {
         val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy/MM/dd")
         val SHARES_TOLERANCE = BigDecimal("0.000001")
-        val UNIT_COST_TOLERANCE = BigDecimal("0.01")
+
+        /** 配對的單位成本只記到小數 4 位 */
+        val UNIT_COST_PRECISION = BigDecimal("0.0001")
     }
 }
