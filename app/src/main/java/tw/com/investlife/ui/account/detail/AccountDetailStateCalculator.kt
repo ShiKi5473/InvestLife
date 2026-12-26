@@ -24,6 +24,7 @@ import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.model.TwStockCatalog
+import tw.com.investlife.domain.model.toReferencePrices
 import tw.com.investlife.domain.usecase.AllocateDividendUseCase
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
@@ -287,9 +288,7 @@ internal class AccountDetailStateCalculator(
             transactions = ledger.transactions,
         )
 
-        val referencePrices = quoteMap.values
-            .filter { it.lastPrice.signum() > 0 }
-            .associate { it.symbol.trim().uppercase() to ((it.quoteDate ?: today) to it.lastPrice) }
+        val referencePrices = quoteMap.values.toReferencePrices()
 
         val adjustedSummaries = applyStockSplitUseCase.adjustHoldings(
             lots = openLongLots,
@@ -456,7 +455,7 @@ internal class AccountDetailStateCalculator(
                         .orEmpty()
                         .associate { lot -> lot.id to lotOriginTypeById.getValue(lot.id) },
                     pledgedShares = pledgedSharesBySymbol[first.stockSymbol.trim().uppercase()] ?: BigDecimal.ZERO,
-                    latestQuoteDate = quote?.let { it.quoteDate ?: today },
+                    latestQuoteDate = quote?.priceDate,
                     latestQuotePrice = quote?.lastPrice,
                 )
             }

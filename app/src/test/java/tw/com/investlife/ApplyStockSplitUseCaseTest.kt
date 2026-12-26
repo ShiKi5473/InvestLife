@@ -4,12 +4,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import tw.com.investlife.domain.model.AdjustedInventoryLot
 import tw.com.investlife.domain.model.InventoryLot
+import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
+import tw.com.investlife.domain.model.toReferencePrices
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import java.math.BigDecimal
 import java.time.LocalDate
+import java.time.ZoneId
 
 /** 建立批次的現股買進交易 */
 internal fun openingTransaction(lot: InventoryLot): Transaction = Transaction(
@@ -206,8 +209,61 @@ class ApplyStockSplitUseCaseTest {
         assertEquals(emptySet<Long>(), flagged(split("1", "7"), trade(1L, splitDate.minusMonths(6), "70"), trade(2L, after, "70")))
         // 11 個月內漲 3.5 倍後 1 拆 4
         assertEquals(emptySet<Long>(), flagged(split("4", "1"), trade(1L, splitDate.minusMonths(11), "100"), trade(2L, after, "87.5")))
+        // 正向兩倍 ETF 從 2015 年低點漲 43 倍、從 2020 年低點漲 50 倍後 1 拆 22
+        val leveraged = split("22", "1")
+        assertEquals(
+            emptySet<Long>(),
+            flagged(leveraged, trade(1L, splitDate.minusYears(11), "14"), trade(2L, splitDate.minusYears(6), "12"), trade(3L, after, "27.3")),
+        )
         // 2.5 年漲 6 倍後 1 拆 10
         assertEquals(emptySet<Long>(), flagged(split("10", "1"), trade(1L, splitDate.minusDays(912), "100"), trade(2L, after, "60")))
+    }
+
+    /** 1 拆 4 前後兩個月內跌兩成多，仍認得出以分割後股數記錄的買進；漲兩倍半的正確買進不受影響 */
+    @Test
+    fun findUnitDates_withinThreeMonths_toleratesPriceDrop() {
+        val split = split("4", "1")
+        val before = split.effectiveDate.minusDays(40)
+        fun trade(id: Long, date: LocalDate, price: String) =
+            openingTransaction(smallLot(id = id, shares = "1000")).copy(date = date, price = BigDecimal(price))
+        val trades = listOf(
+            trade(1L, before, "57"),
+            trade(2L, before, "228"),
+            trade(3L, before, "68"),
+            trade(4L, split.effectiveDate.plusDays(2), "43"),
+        )
+        assertEquals(setOf(1L), ApplyStockSplitUseCase.findUnitDates(listOf(split), trades).keys)
+    }
+
+    /** 分割前手動輸入的報價沒有行情日期，不可當成今天的價格，否則正確的買進會被當成分割後單位 */
+    @Test
+    fun referencePrices_useTheDateManualQuoteWasEntered() {
+        val split = split("24", "1")
+        fun quote(updatedOn: LocalDate?, quoteDate: LocalDate? = null) = StockQuote(
+            symbol = "2002",
+            name = "中鋼",
+            market = "TWSE",
+            lastPrice = BigDecimal("240"),
+            previousClose = BigDecimal("240"),
+            changeAmount = BigDecimal.ZERO,
+            changePercent = BigDecimal.ZERO,
+            updatedAtEpochMillis = updatedOn?.atTime(12, 0)?.atZone(ZoneId.of("Asia/Taipei"))?.toInstant()?.toEpochMilli() ?: 0L,
+            quoteDate = quoteDate,
+        )
+        val enteredOn = split.effectiveDate.minusDays(3)
+        assertEquals(enteredOn, listOf(quote(enteredOn)).toReferencePrices().getValue("2002").first)
+        assertEquals(emptyMap<String, Any>(), listOf(quote(updatedOn = null)).toReferencePrices())
+        assertEquals(enteredOn, quote(split.effectiveDate, quoteDate = enteredOn).priceDate)
+
+        val lot = smallLot(id = 1L, shares = "100").copy(buyDate = split.effectiveDate.minusDays(20))
+        val holding = useCase.adjustHoldings(
+            lots = listOf(lot),
+            allSplits = listOf(split),
+            transactions = listOf(openingTransaction(lot).copy(date = lot.buyDate, price = BigDecimal("238"))),
+            asOfDate = split.effectiveDate,
+            referencePrices = listOf(quote(enteredOn)).toReferencePrices(),
+        ).single()
+        assertEquals(0, holding.totalShares.compareTo(BigDecimal("2400")))
     }
 
     @Test

@@ -101,9 +101,14 @@ class DeleteTradeUseCaseTest {
         )
         var accountId = 0L
 
-        suspend fun open() = apply {
+        suspend fun open(hasFees: Boolean = true) = apply {
+            val account = Account(name = "測試", initialCapital = BigDecimal("10000000"), initialDate = start)
             accountId = accountRepo.upsertAccount(
-                Account(name = "測試", initialCapital = BigDecimal("10000000"), initialDate = start),
+                if (hasFees) {
+                    account
+                } else {
+                    account.copy(feeDiscount = BigDecimal.ZERO, minFeeRegular = BigDecimal.ZERO, minFeeOddLot = BigDecimal.ZERO)
+                },
             )
         }
 
@@ -552,8 +557,9 @@ class DeleteTradeUseCaseTest {
             val ratio = listOf(4L, 10L, 22L, 24L).random(random)
             val isSplitLate = random.nextInt(3) == 0
             val splitDay = 40L
-            val expected = Ledger().open()
-            val actual = Ledger().open()
+            // 最低手續費依整股、零股而不同，兩種單位本來就會差幾元；不計手續費才能比對損益
+            val expected = Ledger().open(hasFees = false)
+            val actual = Ledger().open(hasFees = false)
             suspend fun registerSplit() = listOf(expected, actual).forEach { it.split("$ratio", "1", splitDay) }
             var converted = 0
             var day = 0L
@@ -593,13 +599,102 @@ class DeleteTradeUseCaseTest {
             if (!hasTradeAfterSplit) return@ledgers
             assertEquals("seed=$seed", expected.sharesByLot().values.sum(), actual.sharesByLot().values.sum(), 0.01)
             if (!isSplitLate) {
-                // 分割前零股（<1000 股）改以分割後整股（≥1000 股）記帳時，最低手續費（整股 vs 零股）與單價捨入可能差幾元
                 val profits = listOf(expected, actual).map { ledger -> ledger.store.transactions.values.map { it.realizedPnl?.toDouble() ?: 0.0 } }
-                profits[0].zip(profits[1]).forEach { (e, a) -> assertEquals("seed=$seed", e, a, 25.0) }
+                profits[0].zip(profits[1]).forEach { (e, a) -> assertEquals("seed=$seed", e, a, 2.0) }
             }
             if (converted > 0) mixedLedgers++
         }
         assertTrue("$mixedLedgers", mixedLedgers > 120)
+    }
+
+    /** 相隔一年多的 1 拆 4，無法確定舊的買進用了哪種單位時，不可把差額算到之後買進的股票上 */
+    @Test
+    fun soldOutBuyInUncertainUnits_doesNotInflateLaterBuy() = runTest {
+        val ledger = Ledger().open()
+        ledger.trade(TradeType.BUY_CASH, 1_000, day = 0, price = "45")
+        ledger.trade(TradeType.SELL_CASH, 1_000, day = 420, price = "60")
+        ledger.split("4", "1", day = 400)
+        ledger.trade(TradeType.BUY_CASH, 1_000, day = 430, price = "61")
+        val adjusted = ledger.applySplit.adjustLots(
+            lots = ledger.store.lots.values.filter { it.remainingShares.signum() > 0 },
+            splitsForSymbol = ledger.store.splits.values.toList(),
+            transactions = ledger.store.transactions.values.toList(),
+            asOfDate = start.plusDays(440),
+        )
+        assertEquals(BigDecimal("1000"), adjusted.single().adjustedRemainingShares)
+    }
+
+    /**
+     * 分割前的買賣各自隨機使用分割前或分割後單位，再補登與刪除：持股與損益都要和全部用分割前單位的帳本相同。
+     */
+    @Test
+    fun randomMixedUnitTrades_matchLedgerInOriginalUnits() = runTest {
+        var convertedSales = 0
+        var compared = 0
+        repeat(200) ledgers@{ seed ->
+            val random = Random(seed)
+            val ratio = listOf(4L, 10L, 24L).random(random)
+            val splitDay = 40L
+            val expected = Ledger().open(hasFees = false)
+            val actual = Ledger().open(hasFees = false)
+            listOf(expected, actual).forEach { ledger ->
+                ledger.split("$ratio", "1", splitDay)
+                // 先有一筆分割後的交易，才能比較價格
+                ledger.trade(TradeType.BUY_CASH, 10, splitDay + 1, BigDecimal(240).divide(BigDecimal(ratio)).toPlainString())
+            }
+            val types = listOf(
+                TradeType.BUY_CASH, TradeType.BUY_CASH, TradeType.SELL_CASH,
+                TradeType.BUY_MARGIN, TradeType.SELL_MARGIN, TradeType.SELL_SHORT, TradeType.BUY_SHORT,
+            )
+            val ids = mutableListOf<Pair<Long, Long>>()
+            repeat(16) { step ->
+                val label = "seed=$seed 1拆$ratio step=$step"
+                val day = random.nextLong(0, 70).let { if (it == splitDay + 1) it + 1 else it }
+                val isBeforeSplit = day < splitDay
+                val type = types.random(random)
+                val shares = random.nextLong(1, 40) * 10
+                // 價格能被每種比例整除，兩種單位的金額才會完全相同
+                val price = BigDecimal(random.nextInt(15, 20) * 12)
+                val postSplitPrice = price.divide(BigDecimal(ratio))
+                val isConverted = isBeforeSplit && random.nextBoolean()
+                val outcomes = listOf(
+                    runCatching { expected.enter(type, shares, day, (if (isBeforeSplit) price else postSplitPrice).toPlainString()) },
+                    runCatching {
+                        actual.enter(
+                            type,
+                            if (isConverted) shares * ratio else shares,
+                            day,
+                            (if (isBeforeSplit && !isConverted) price else postSplitPrice).toPlainString(),
+                        )
+                    },
+                )
+                assertEquals("$label $type ${outcomes.map { it.exceptionOrNull()?.message }}", outcomes[0].isSuccess, outcomes[1].isSuccess)
+                if (outcomes[0].isSuccess) {
+                    ids += outcomes[0].getOrThrow().id to outcomes[1].getOrThrow().id
+                    if (isConverted && outcomes[1].getOrThrow().isClosing) convertedSales++
+                }
+                if (ids.isNotEmpty() && random.nextInt(5) == 0) {
+                    val target = ids.random(random)
+                    val deletions = listOf(
+                        runCatching { expected.delete(target.first) },
+                        runCatching { actual.delete(target.second) },
+                    )
+                    assertEquals("$label 刪除 ${deletions.map { it.exceptionOrNull()?.message }}", deletions[0].isSuccess, deletions[1].isSuccess)
+                    if (deletions[0].isSuccess) ids -= target
+                }
+                assertEquals(label, expected.sharesByLot().toSortedMap(), actual.sharesByLot().toSortedMap())
+                ids.forEach { (expectedId, actualId) ->
+                    assertEquals(
+                        "$label 損益",
+                        expected.store.transactions.getValue(expectedId).realizedPnl?.toDouble() ?: 0.0,
+                        actual.store.transactions.getValue(actualId).realizedPnl?.toDouble() ?: 0.0,
+                        2.0,
+                    )
+                }
+                compared++
+            }
+        }
+        assertTrue("$convertedSales $compared", convertedSales > 40 && compared > 3_000)
     }
 
     /** 股數單位正確、只是賣完第一批後才補登分割：以交易重算的持股為準，重算後批次也要修正（沿用原本配對的批次） */

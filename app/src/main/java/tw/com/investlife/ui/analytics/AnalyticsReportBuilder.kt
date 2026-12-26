@@ -47,6 +47,7 @@ import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.model.Transaction
+import tw.com.investlife.domain.model.toReferencePrices
 import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.StockPriceHistoryRepository
 import tw.com.investlife.domain.usecase.AccountLedgerData
@@ -333,9 +334,7 @@ class AnalyticsReportBuilder @Inject constructor(
             ApplyStockSplitUseCase.partitionLongShort(openLots, transactions.associateBy { it.id })
         }
         private val referencePrices by lazy {
-            quoteBySymbol.values
-                .filter { it.lastPrice.signum() > 0 }
-                .associate { it.symbol.trim().uppercase() to ((it.quoteDate ?: today) to it.lastPrice) }
+            quoteBySymbol.values.toReferencePrices()
         }
         private val longHoldings by lazy {
             applyStockSplitUseCase.adjustHoldings(

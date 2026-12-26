@@ -129,7 +129,9 @@ class ApplyStockSplitUseCase @Inject constructor() {
                 val activeOtherPos = otherIndices.indices.filter { !lots[otherIndices[it]].buyDate.isAfter(asOfDate) }
                 val hasClosingUpToDate = txsByPosition[key].orEmpty().any { it.isClosing && !it.date.isAfter(asOfDate) }
                 val heldShares = settled.heldShares?.takeIf {
-                    splits.isNotEmpty() && hasClosingUpToDate && allHaveOpening && activeOtherPos.isNotEmpty() && it > otherShares
+                    splits.isNotEmpty() && hasClosingUpToDate && allHaveOpening && activeOtherPos.isNotEmpty() && it > otherShares &&
+                        // 分割前的那幾批都賣完了；單位有疑慮時，多出的股數可能只是多乘一次比例，不能算到其他批次
+                        !mayContainPostSplitUnits(txsByPosition[key].orEmpty(), splits, asOfDate, unitDates)
                 }
                 if (heldShares != null) {
                     otherIndices.forEachIndexed { pos, index ->
@@ -452,6 +454,7 @@ class ApplyStockSplitUseCase @Inject constructor() {
         private fun isRecordedAfterSplit(change: BigDecimal, factor: BigDecimal, days: Long): Boolean {
             val moveIfAfterSplit = timesApart(change)
             val moveIfBeforeSplit = timesApart(change.multiply(factor, FinancialConstants.DIVISION_CONTEXT))
+            val minConfidence = if (days <= SHORT_TERM_DAYS) MIN_UNIT_CONFIDENCE_SHORT_TERM else MIN_UNIT_CONFIDENCE
             val basePlausible = PLAUSIBLE_PRICE_MOVES.firstOrNull { (maxDays, _) -> days <= maxDays }?.second
                 ?: PLAUSIBLE_LONG_TERM_PRICE_MOVE
             val plausibleMove = if (factor < BigDecimal.ONE) {
@@ -460,7 +463,29 @@ class ApplyStockSplitUseCase @Inject constructor() {
                 basePlausible
             }
             return moveIfBeforeSplit > plausibleMove &&
-                moveIfBeforeSplit >= moveIfAfterSplit.multiply(MIN_UNIT_CONFIDENCE)
+                moveIfBeforeSplit >= moveIfAfterSplit.multiply(minConfidence)
+        }
+
+        /**
+         * 是否有分割前的開倉不在 [unitDates]，但視為分割後單位時漲跌較小：不足以認定用了分割後的股數，也無法排除。
+         */
+        private fun mayContainPostSplitUnits(
+            positionTransactions: List<Transaction>,
+            splits: List<StockSplit>,
+            asOfDate: LocalDate,
+            unitDates: Map<Long, LocalDate>,
+        ): Boolean {
+            val priced = positionTransactions.filter { it.price.signum() > 0 && !it.date.isAfter(asOfDate) }.sortedBy { it.date }
+            return priced.any { opening ->
+                if (opening.isClosing || opening.id in unitDates) return@any false
+                var factor = BigDecimal.ONE
+                splits.filter { it.effectiveDate.isAfter(opening.date) }.any { split ->
+                    factor = factor.multiply(split.ratio, FinancialConstants.DIVISION_CONTEXT)
+                    val reference = priced.firstOrNull { !it.date.isBefore(split.effectiveDate) } ?: return@any false
+                    val change = reference.price.divide(opening.price, FinancialConstants.DIVISION_CONTEXT)
+                    timesApart(change) < timesApart(change.multiply(factor, FinancialConstants.DIVISION_CONTEXT))
+                }
+            }
         }
 
         /** 漲跌都以大於 1 的倍數表示：漲到 3 倍與跌到 1/3 都是 3 */
@@ -499,20 +524,27 @@ class ApplyStockSplitUseCase @Inject constructor() {
 
         private const val LOT_SHARES_SCALE = 8
 
+        private const val SHORT_TERM_DAYS = 90L
+
         /** 相隔天數以內，股價漲跌仍屬合理的最大倍數 */
         private val PLAUSIBLE_PRICE_MOVES = listOf(
-            90L to BigDecimal("2.5"),
+            SHORT_TERM_DAYS to BigDecimal("2.5"),
             365L to BigDecimal("3.5"),
             1_095L to BigDecimal("8"),
+            1_825L to BigDecimal("40"),
+            2_920L to BigDecimal("80"),
         )
 
-        /** 正向兩倍 ETF 十年可以漲二十幾倍 */
-        private val PLAUSIBLE_LONG_TERM_PRICE_MOVE = BigDecimal("40")
+        /** 正向兩倍 ETF 從 2015 年的低點起算，十年可以漲四十幾倍，少數個股超過百倍 */
+        private val PLAUSIBLE_LONG_TERM_PRICE_MOVE = BigDecimal("200")
 
         /** 減資或反分割多發生於大跌後，門檻須更保守 */
         private val REVERSE_SPLIT_MIN_PLAUSIBLE_MOVE = BigDecimal("8")
 
         /** 兩種單位的漲跌倍數至少要差這麼多才能確定 */
         private val MIN_UNIT_CONFIDENCE = BigDecimal("2.5")
+
+        /** 三個月內漲跌有限，可以放寬；否則 1 拆 4 後跌兩成多就認不出來 */
+        private val MIN_UNIT_CONFIDENCE_SHORT_TERM = BigDecimal("2")
     }
 }
