@@ -85,7 +85,6 @@ data class FundsAnalyticsReport(
     val withdrawnProfitRatioPercent: BigDecimal,
     val newCapitalRatioPercent: BigDecimal,
     val healthStatus: WithdrawalHealthStatus,
-    val healthAdvice: String,
     val activityLevel: CapitalActivityLevel,
     val activityDescription: String,
     val totalNetAssetValue: BigDecimal = BigDecimal.ZERO,
@@ -125,7 +124,6 @@ data class HoldingsAnalyticsReport(
     val top1RatioPercent: BigDecimal,
     val top3RatioPercent: BigDecimal,
     val top5RatioPercent: BigDecimal,
-    val concentrationRiskText: String,
     val industryDistribution: List<CategoryBreakdownItem>,
     val topMarketValue: List<RankedHoldingItem>,
     val topUnrealizedPnl: List<RankedHoldingItem>,
@@ -252,16 +250,10 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
             BigDecimal.ZERO
         }
 
-        val (healthStatus, healthAdvice) = when {
-            withdrawCap > BigDecimal.ZERO || pendingReplenish > BigDecimal.ZERO ->
-                WithdrawalHealthStatus.WARNING to
-                    "已動用原始投資本金 NT$ ${pendingReplenish.toPlainString()}，建議優先回補本金以維持複利基礎。"
-            netWithdrawnProfit > BigDecimal.ZERO && totalWithdrawable.signum() == 0 ->
-                WithdrawalHealthStatus.CAUTION to
-                    "已領盈餘已達可提領上限，後續提領將會侵蝕投資本金。"
-            else ->
-                WithdrawalHealthStatus.HEALTHY to
-                    "資金結構健全，僅提領已實現盈餘或持續投入本金。"
+        val healthStatus = when {
+            withdrawCap > BigDecimal.ZERO || pendingReplenish > BigDecimal.ZERO -> WithdrawalHealthStatus.WARNING
+            netWithdrawnProfit > BigDecimal.ZERO && totalWithdrawable.signum() == 0 -> WithdrawalHealthStatus.CAUTION
+            else -> WithdrawalHealthStatus.HEALTHY
         }
 
         val recent90DaysCount = cashFlows.count { !it.date.isBefore(today.minusDays(90)) }
@@ -332,7 +324,6 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
             withdrawnProfitRatioPercent = withdrawnProfitRatio,
             newCapitalRatioPercent = newCapitalRatio,
             healthStatus = healthStatus,
-            healthAdvice = healthAdvice,
             activityLevel = activityLevel,
             activityDescription = activityDesc,
             totalNetAssetValue = totalNetAssetValue,
@@ -430,12 +421,6 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
         val top1Pct = safeRatioPercent(top1Mv, totalMarketValue)
         val top3Pct = safeRatioPercent(top3Mv, totalMarketValue)
         val top5Pct = safeRatioPercent(top5Mv, totalMarketValue)
-        val concentrationRiskText = when {
-            evals.isEmpty() -> "尚無持倉資料"
-            top1Pct >= BigDecimal("40") -> "單一標的占比已達 ${top1Pct.toPlainString()}%，集中度偏高，建議留意單一公司波動風險。"
-            top3Pct >= BigDecimal("75") -> "前 3 大持股集中度達 ${top3Pct.toPlainString()}%，建議適當分散產業或 ETF 配置。"
-            else -> "前 3 大持股占比 ${top3Pct.toPlainString()}%，持股分散度屬穩健區間。"
-        }
 
         // 3. 產業分布（自動排除 ETF 與債券）
         val stockOnlyEvals = evals.filter { it.industry != null }
@@ -530,7 +515,6 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
             top1RatioPercent = top1Pct,
             top3RatioPercent = top3Pct,
             top5RatioPercent = top5Pct,
-            concentrationRiskText = concentrationRiskText,
             industryDistribution = industryDistribution,
             topMarketValue = topMarketValue,
             topUnrealizedPnl = topUnrealizedPnl,

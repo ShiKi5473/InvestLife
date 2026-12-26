@@ -2,7 +2,6 @@ package tw.com.investlife.ui.account.detail
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -25,7 +24,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DocumentScanner
@@ -40,8 +38,6 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -108,6 +104,8 @@ import tw.com.investlife.ui.account.detail.tabs.PledgeLoanEditorBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.UpdateQuotePriceBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.toBadgeTone
 import tw.com.investlife.ui.components.AppBottomSheet
+import tw.com.investlife.ui.components.DropdownChip
+import tw.com.investlife.ui.components.DropdownOption
 import tw.com.investlife.ui.components.LoadingStateCard
 import tw.com.investlife.ui.components.OverflowMenu
 import tw.com.investlife.ui.components.OverflowMenuItem
@@ -845,42 +843,14 @@ private fun SharedFilterToolbar(
 
 @Composable
 private fun DateRangeChip(selected: DateRangeFilter, onSelect: (DateRangeFilter) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        FilterChip(
-            selected = selected != DateRangeFilter.ALL,
-            onClick = { expanded = true },
-            label = {
-                Text(
-                    stringResource(
-                        if (selected == DateRangeFilter.ALL) R.string.detail_all_dates else selected.labelRes,
-                    ),
-                )
-            },
-            trailingIcon = {
-                Icon(
-                    imageVector = Icons.Rounded.ArrowDropDown,
-                    contentDescription = stringResource(R.string.detail_date_range_desc),
-                )
-            },
-        )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DateRangeFilter.entries.forEach { range ->
-                DropdownMenuItem(
-                    text = { Text(stringResource(range.labelRes)) },
-                    trailingIcon = if (range == selected) {
-                        { Icon(Icons.Rounded.Check, contentDescription = stringResource(R.string.common_selected)) }
-                    } else {
-                        null
-                    },
-                    onClick = {
-                        expanded = false
-                        onSelect(range)
-                    },
-                )
-            }
-        }
-    }
+    DropdownChip(
+        label = stringResource(if (selected == DateRangeFilter.ALL) R.string.detail_all_dates else selected.labelRes),
+        options = DateRangeFilter.entries.map { DropdownOption(it, stringResource(it.labelRes)) },
+        selected = selected,
+        onSelect = onSelect,
+        contentDescription = stringResource(R.string.detail_date_range_desc),
+        isHighlighted = selected != DateRangeFilter.ALL,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

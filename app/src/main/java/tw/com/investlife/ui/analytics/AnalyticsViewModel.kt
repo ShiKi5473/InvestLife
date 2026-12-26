@@ -417,6 +417,8 @@ class AnalyticsViewModel @Inject constructor(
                         profileResolver = profileResolver,
                         unassignedCreditLoanOutstanding = unassignedCreditOutstanding,
                         targetMaintenanceRatioPercent = ctrl.stressTargetMaintenanceRatioPercent,
+                        // 0% 即目前狀況，與各跌幅並列比較
+                        marketDropPercents = listOf(BigDecimal.ZERO) + UnifiedStressTestUseCase.DEFAULT_MARKET_DROP_PERCENTS,
                     )
                     facts to stressReport
                 } else {

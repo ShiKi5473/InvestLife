@@ -178,7 +178,7 @@ fun HoldingsDonutChart(
                                     }
                                     acc += sweep
                                 }
-                                selectedSymbol = if (hitSymbol == activeSelectedSymbol) null else hitSymbol
+                                selectedSymbol = if (hitSymbol == selectedSymbol) null else hitSymbol
                             } else {
                                 selectedSymbol = null
                             }
@@ -266,7 +266,6 @@ fun HoldingsDonutChart(
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             displaySlices.forEach { slice ->
                 val dotColor = palette[slice.colorIndex % palette.size]
@@ -279,7 +278,7 @@ fun HoldingsDonutChart(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 40.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(
                             if (isSelected) colors.brandAccentContainer else Color.Transparent,
