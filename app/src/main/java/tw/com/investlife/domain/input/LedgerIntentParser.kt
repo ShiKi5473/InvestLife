@@ -5,14 +5,39 @@ import tw.com.investlife.domain.model.LedgerDraft
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.TwStockCatalog
 import java.math.BigDecimal
-import java.time.DayOfWeek
+import java.math.RoundingMode
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
 import java.time.LocalDate
-import java.time.temporal.TemporalAdjusters
+import java.util.Locale
 
+/**
+ * @property lastPrice 最近一次已知股價，只用來發現「數字抓錯欄位」這類離譜的成交價，不會寫進帳本。
+ */
 data class StockLookupEntry(
     val symbol: String,
     val name: String,
-)
+    val lastPrice: BigDecimal? = null,
+) {
+    /**
+     * 成交價與最近股價是否差到不合理。半年以前的交易可能真的差很多，不做判斷。
+     */
+    fun isPriceFarFromLast(price: BigDecimal, tradeDate: LocalDate?, today: LocalDate): Boolean {
+        val reference = lastPrice?.takeIf { it.signum() > 0 } ?: return false
+        if (tradeDate != null && tradeDate.isBefore(today.minusMonths(RECENT_MONTHS))) return false
+        val ratio = price.divide(reference, 4, RoundingMode.HALF_UP)
+        return ratio > MAX_PRICE_RATIO || ratio < MIN_PRICE_RATIO
+    }
+
+    companion object {
+        /** 台股沒有股價到這個水準；超過時必定是把金額當成了股價 */
+        val MAX_PLAUSIBLE_PRICE: BigDecimal = BigDecimal(30_000)
+
+        private const val RECENT_MONTHS = 6L
+        private val MAX_PRICE_RATIO = BigDecimal(2)
+        private val MIN_PRICE_RATIO = BigDecimal("0.5")
+    }
+}
 
 enum class DraftField {
     INTENT,
@@ -39,11 +64,14 @@ data class ParseResult(
     val ambiguities: List<FieldAmbiguity> = emptyList(),
     val rejectionMessage: String? = null,
     val needsLotCheck: Boolean = false,
+    /** 欄位都有值但不確定對不對的原因，或留空的原因 */
+    val warnings: List<String> = emptyList(),
 ) {
     val isComplete: Boolean
         get() = draft != null &&
             missingFields.isEmpty() &&
             ambiguities.isEmpty() &&
+            warnings.isEmpty() &&
             rejectionMessage == null
 
     val isFailureForLogging: Boolean
@@ -52,6 +80,8 @@ data class ParseResult(
 
 /**
  * 規則式繁體中文自然語言記帳解析器（純 Kotlin、無副作用、不寫入任何資料）。
+ *
+ * 看不懂或有兩種解讀時，欄位留空並在 [ParseResult.warnings] 說明，不替使用者猜。
  */
 object LedgerIntentParser {
 
@@ -88,8 +118,10 @@ object LedgerIntentParser {
         // 2. 明確備註擷取（僅辨識「備註：...」）
         val note = extractExplicitNote(working)
 
-        // 3. 日期解析（未指定時預設今天）
-        val parsedDate = extractDate(working, today) ?: today
+        // 3. 日期解析（未指定時預設今天；看不懂時留空）
+        val warnings = mutableListOf<String>()
+        val parsedDate = extractDate(working, today, warnings)
+        blankOutMatches(working, CLOCK_TIME_REGEX)
 
         // 4. 固定動作詞對照（最長優先，不推測俚語）
         val intent = detectIntent(working)
@@ -99,56 +131,78 @@ object LedgerIntentParser {
                 missingFields = listOf(DraftField.INTENT),
             )
 
+        // 除息日可以是已公告的未來日期，成交與出入金一定已經發生
+        val recordDate = parsedDate?.takeIf { intent is DetectedIntent.Dividend || !it.isAfter(today) }
+        if (parsedDate != null && recordDate == null) {
+            warnings += "日期 $parsedDate 在今天之後，請在表單重新選擇"
+        }
+
         val dedupCatalog = deduplicateCatalog(catalog)
 
         return when (intent) {
+            is DetectedIntent.Rejected -> ParseResult(
+                rawInput = input,
+                draft = null,
+                rejectionMessage = intent.message,
+            )
+
             is DetectedIntent.CashFlow -> parseCashFlow(
                 rawInput = input,
                 working = working,
-                date = parsedDate,
+                date = recordDate,
                 note = note,
-                cashFlowType = intent.type,
+                action = intent,
+                warnings = warnings,
             )
 
             is DetectedIntent.Dividend -> parseDividend(
                 rawInput = input,
                 working = working,
-                date = parsedDate,
+                date = recordDate,
                 stockDividendOnly = intent.stockDividendOnly,
                 catalog = dedupCatalog,
+                warnings = warnings,
             )
 
             is DetectedIntent.Trade -> parseTrade(
                 rawInput = input,
                 working = working,
-                date = parsedDate,
+                date = recordDate,
+                today = today,
                 note = note,
                 tradeType = intent.tradeType,
-                needsLotCheck = intent.needsLotCheck,
                 catalog = dedupCatalog,
+                warnings = warnings,
             )
         }
     }
 
     private sealed interface DetectedIntent {
-        data class CashFlow(val type: CashFlowType?) : DetectedIntent
+        data class CashFlow(val type: CashFlowType?, val isWithdrawal: Boolean) : DetectedIntent
         data class Dividend(val stockDividendOnly: Boolean) : DetectedIntent
-        data class Trade(val tradeType: TradeType, val needsLotCheck: Boolean) : DetectedIntent
+        data class Trade(val tradeType: TradeType) : DetectedIntent
+        data class Rejected(val message: String) : DetectedIntent
     }
 
-    private data class CashFlowActionRule(val keyword: String, val type: CashFlowType?)
-    private data class TradeActionRule(val keyword: String, val tradeType: TradeType, val needsLotCheck: Boolean)
+    private class CashFlowActionRule(pattern: String, val type: CashFlowType?) {
+        val regex = Regex(pattern)
+        val isWithdrawal: Boolean =
+            type == null || type == CashFlowType.WITHDRAW_PROFIT || type == CashFlowType.WITHDRAW_CAPITAL
+    }
+
+    private data class TradeActionRule(val keyword: String, val tradeType: TradeType)
 
     private fun detectIntent(working: StringBuilder): DetectedIntent? {
         val text = working.toString()
 
         // 先檢查資金異動（確保「回補提領」優先於交易的「回補」）
         for (rule in CASH_FLOW_ACTIONS) {
-            val idx = text.indexOf(rule.keyword)
-            if (idx >= 0) {
-                blankOutSpan(working, idx, idx + rule.keyword.length)
-                return DetectedIntent.CashFlow(rule.type)
+            val match = rule.regex.find(text) ?: continue
+            if (!rule.isWithdrawal && WITHDRAWAL_WORD_REGEX.containsMatchIn(text.removeRange(match.range))) {
+                return DetectedIntent.Rejected("同時提到存入和提領，看不出是哪一種，請分開輸入")
             }
+            blankOutSpan(working, match.range.first, match.range.last + 1)
+            return DetectedIntent.CashFlow(type = rule.type, isWithdrawal = rule.isWithdrawal)
         }
 
         // 再檢查交易關鍵字（需優先於「配股」等詞之前不會衝突；惟注意不要被股票名稱誤觸）
@@ -157,7 +211,11 @@ object LedgerIntentParser {
             val idx = afterCashCheck.indexOf(rule.keyword)
             if (idx >= 0) {
                 blankOutSpan(working, idx, idx + rule.keyword.length)
-                return DetectedIntent.Trade(rule.tradeType, rule.needsLotCheck)
+                val oppositeSide = if (rule.tradeType.isBuySide) "賣" else "買"
+                if (working.contains(oppositeSide)) {
+                    return DetectedIntent.Rejected("句子裡同時有買和賣，一次只能記一筆，請分開輸入")
+                }
+                return DetectedIntent.Trade(applyCreditWord(working, rule.tradeType))
             }
         }
 
@@ -171,49 +229,70 @@ object LedgerIntentParser {
         return null
     }
 
+    /**
+     * 「融資」「當沖」等字沒有緊接在買賣前面時（例如「2603 當沖 兩張 210 買」），仍要反映在交易類型上。
+     */
+    private fun applyCreditWord(working: StringBuilder, tradeType: TradeType): TradeType {
+        val isBuy = when (tradeType) {
+            TradeType.BUY_CASH -> true
+            TradeType.SELL_CASH -> false
+            else -> return tradeType
+        }
+        for ((word, types) in CREDIT_WORDS) {
+            val match = word.find(working) ?: continue
+            blankOutSpan(working, match.range.first, match.range.last + 1)
+            return if (isBuy) types.first else types.second
+        }
+        return tradeType
+    }
+
     private fun parseCashFlow(
         rawInput: String,
         working: StringBuilder,
-        date: LocalDate,
+        date: LocalDate?,
         note: String?,
-        cashFlowType: CashFlowType?,
+        action: DetectedIntent.CashFlow,
+        warnings: MutableList<String>,
     ): ParseResult {
-        val amount = extractCashFlowAmount(working)
+        blankOutMatches(working, ACCOUNT_NUMBER_REGEX)
+        blankOutMatches(working, COST_REGEX)
+        val amount = extractCashFlowAmount(working, warnings)
+        warnAboutUnusedNumbers(working, warnings)
         val missing = buildList {
-            if (cashFlowType == null) add(DraftField.CASH_FLOW_TYPE)
-            if (amount == null || amount.signum() <= 0) add(DraftField.AMOUNT)
+            if (action.type == null) add(DraftField.CASH_FLOW_TYPE)
+            if (amount == null) add(DraftField.AMOUNT)
+            if (date == null) add(DraftField.DATE)
         }
         val draft = LedgerDraft.CashFlowDraft(
-            type = cashFlowType,
-            amount = amount?.takeIf { it.signum() > 0 },
+            type = action.type,
+            amount = amount,
             date = date,
             note = note,
+            isWithdrawal = action.isWithdrawal,
         )
         return ParseResult(
             rawInput = rawInput,
             draft = draft,
             missingFields = missing,
+            warnings = warnings,
         )
     }
 
     private fun parseDividend(
         rawInput: String,
         working: StringBuilder,
-        date: LocalDate,
+        date: LocalDate?,
         stockDividendOnly: Boolean,
         catalog: List<StockLookupEntry>,
+        warnings: MutableList<String>,
     ): ParseResult {
+        val isReceivedTotal = RECEIVED_TOTAL_REGEX.containsMatchIn(working)
+        blankOutMatches(working, COST_REGEX)
+        var stockResolution = resolveCertainStock(working, catalog)
+
         // 先擷取明確「每股」配息／配股金額（最無歧義）
         var cashPerShare = extractDividendPerShare(working, EXPLICIT_PER_SHARE_CASH_PATTERNS, allowStockCodeLike = true)
         var stockPerShare = extractDividendPerShare(working, EXPLICIT_PER_SHARE_STOCK_PATTERNS, allowStockCodeLike = true)
-
-        // 再擷取「配息／配股 <數值>」（排除 4-6 碼股票代號）
-        if (cashPerShare == null) {
-            cashPerShare = extractDividendPerShare(working, EXPLICIT_CASH_DIV_PATTERNS)
-        }
-        if (stockPerShare == null) {
-            stockPerShare = extractDividendPerShare(working, EXPLICIT_STOCK_DIV_PATTERNS)
-        }
 
         // 若還沒抓到，嘗試通用「每股 <數字>」
         if (cashPerShare == null && stockPerShare == null) {
@@ -223,105 +302,130 @@ object LedgerIntentParser {
             }
         }
 
+        // 再擷取沒說「每股」的「配息／配股 <數值>」（排除 4 碼股票代號），數字太大時其實是領到的總額
+        if (cashPerShare == null) {
+            cashPerShare = extractDividendPerShare(working, EXPLICIT_CASH_DIV_PATTERNS)
+                ?.takeUnless { isDividendTotal(it, MAX_CASH_PER_SHARE, isReceivedTotal, warnings) }
+        }
+        if (stockPerShare == null) {
+            stockPerShare = extractDividendPerShare(working, EXPLICIT_STOCK_DIV_PATTERNS)
+                ?.takeUnless { isDividendTotal(it, MAX_STOCK_PER_SHARE, isReceivedTotal, warnings) }
+        }
+
         // 移除剩餘股利關鍵字與輔助詞，方便後續解析代號與尾數金額
         for (kw in ALL_DIVIDEND_CLEANUP_KEYWORDS) {
             stripAllOccurrences(working, kw)
         }
 
-        // 嘗試擷取「X元」／「X塊」（若尚未擷取到每股金額）
-        if (cashPerShare == null && stockPerShare == null) {
-            for (dollarMatch in EXPLICIT_DOLLAR_REGEX.findAll(working.toString())) {
-                val rawToken = dollarMatch.groupValues[1].trim()
-                if (isLeadingZeroIntegerToken(rawToken)) continue
-                val parsed = ChineseNumberParser.parse(rawToken)
-                if (parsed != null && parsed.signum() > 0) {
-                    if (stockDividendOnly) stockPerShare = parsed else cashPerShare = parsed
-                    blankOutSpan(working, dollarMatch.range.first, dollarMatch.range.last + 1)
-                    break
-                }
-            }
-        }
-
         // 可選持有股數（僅帶「張」或「股」單位時擷取）
         val heldShares = extractShares(working)
 
-        // 解析標的代號／名稱（於裸數字前執行，避免股票名稱中數字或「萬」「一」干擾）
-        val stockResolution = resolveStock(working, catalog)
-
-        // 若仍未取得每股金額，從剩餘裸數字擷取
-        if (cashPerShare == null && stockPerShare == null) {
-            val bareNum = extractRemainingNumber(working)
-            if (bareNum != null && bareNum.signum() > 0) {
-                if (stockDividendOnly) stockPerShare = bareNum else cashPerShare = bareNum
-            }
+        // 若仍未取得每股金額，依序嘗試「X元」／「X塊」與剩餘裸數字
+        val dollarAmount = if (cashPerShare == null && stockPerShare == null && warnings.none { it == DIVIDEND_TOTAL_WARNING }) {
+            extractDollarAmount(working)
+        } else {
+            null
         }
+        if (stockResolution == null) {
+            stockResolution = resolveByPartialName(working, catalog) ?: resolveByBareCode(working, catalog)
+        }
+        if (cashPerShare == null && stockPerShare == null && warnings.none { it == DIVIDEND_TOTAL_WARNING }) {
+            val limit = if (stockDividendOnly) MAX_STOCK_PER_SHARE else MAX_CASH_PER_SHARE
+            val perShare = (dollarAmount ?: extractOnlyRemainingNumber(working, "每股金額", warnings))
+                ?.takeUnless { isDividendTotal(it, limit, isReceivedTotal, warnings) }
+            if (stockDividendOnly) stockPerShare = perShare else cashPerShare = perShare
+        }
+        warnAboutUnusedNumbers(working, warnings)
 
-        val hasPositiveDividend = (cashPerShare != null && cashPerShare.signum() > 0) ||
-            (stockPerShare != null && stockPerShare.signum() > 0)
-
+        val resolvedStock = stockResolution ?: resolveUncertainName(working, catalog)
         val missing = buildList {
-            if (stockResolution.symbol == null) add(DraftField.STOCK_SYMBOL)
-            if (!hasPositiveDividend) add(DraftField.CASH_PER_SHARE)
+            if (resolvedStock.symbol == null) add(DraftField.STOCK_SYMBOL)
+            if (cashPerShare == null && stockPerShare == null) add(DraftField.CASH_PER_SHARE)
+            if (date == null) add(DraftField.DATE)
         }
 
         val draft = LedgerDraft.DividendDraft(
-            stockSymbol = stockResolution.symbol,
-            stockName = stockResolution.name,
+            stockSymbol = resolvedStock.symbol,
+            stockName = resolvedStock.name,
             exDate = date,
             payDate = null,
-            cashPerShare = cashPerShare?.takeIf { it.signum() > 0 },
-            stockPerShare = stockPerShare?.takeIf { it.signum() > 0 },
-            heldShares = heldShares?.takeIf { it.signum() > 0 },
+            cashPerShare = cashPerShare,
+            stockPerShare = stockPerShare,
+            heldShares = heldShares,
         )
 
         return ParseResult(
             rawInput = rawInput,
             draft = draft,
             missingFields = missing,
-            ambiguities = stockResolution.ambiguities,
+            ambiguities = resolvedStock.ambiguities,
+            warnings = warnings,
         )
+    }
+
+    /**
+     * 「股利入帳 4990 元」講的是領到的總額；當成每股金額會讓股利放大上千倍。
+     */
+    private fun isDividendTotal(
+        value: BigDecimal,
+        maxPerShare: BigDecimal,
+        isReceivedTotal: Boolean,
+        warnings: MutableList<String>,
+    ): Boolean {
+        val isTotal = value > maxPerShare || (isReceivedTotal && value >= BigDecimal.TEN)
+        if (isTotal) warnings += DIVIDEND_TOTAL_WARNING
+        return isTotal
     }
 
     private fun parseTrade(
         rawInput: String,
         working: StringBuilder,
-        date: LocalDate,
+        date: LocalDate?,
+        today: LocalDate,
         note: String?,
         tradeType: TradeType,
-        needsLotCheck: Boolean,
         catalog: List<StockLookupEntry>,
+        warnings: MutableList<String>,
     ): ParseResult {
-        // 1. 先擷取明確價格標記（@1050、成交價 1050、每股 1050、1050元）
+        // 1. 先移除手續費、稅與總金額，避免被當成成交價
+        blankOutMatches(working, COST_REGEX)
+        val totalAmount = extractTotalAmount(working)
+
+        // 2. 先認股票名稱與一看就知道的代號；「統一10張」「台灣50」這類名稱含數字，要在讀數字之前處理
+        val certainStock = resolveCertainStock(working, catalog)
+
+        // 3. 帶單位的數量（張／股／半張／組合如 1張500股）與價格（@1050、成交價 1050、1050元）
+        val shares = extractShares(working)
         var price = extractExplicitTradePrice(working)
 
-        // 2. 再擷取數量（張／股／半張／組合如 1張500股）
-        val shares = extractShares(working)
-
-        // 3. 接著解析標的代號與中文股名（在剩餘裸數字之前，以免「統一」「萬海」等字被數字解析干擾，也避免股票代號被當作價格）
-        val stockResolution = resolveStock(working, catalog)
-
-        // 4. 若價格尚未取得，擷取剩餘的裸數字（支援阿拉伯數字與中文數字）
+        // 4. 剩下的裸數字：有股名時一定是價格，沒有股名時才可能是代號
+        val stockResolution = certainStock
+            ?: resolveByPartialName(working, catalog)
+            ?: resolveByBareCode(working, catalog)
+            ?: resolveUncertainName(working, catalog)
         if (price == null) {
-            price = extractRemainingNumber(working)
+            price = extractOnlyRemainingNumber(working, "成交價", warnings)
         }
 
-        val validShares = shares?.takeIf { it.signum() > 0 && it.stripTrailingZeros().scale() <= 0 }
-            ?.let { ChineseNumberParser.normalizeScale(it) }
-        val validPrice = price?.takeIf { it.signum() > 0 }
-            ?.let { ChineseNumberParser.normalizeScale(it) }
+        val checked = checkTradePrice(price, totalAmount, shares, working, warnings)
+        val entry = stockResolution.symbol?.let { symbol -> catalog.firstOrNull { it.symbol == symbol } }
+        if (checked != null && entry != null && entry.isPriceFarFromLast(checked, date, today)) {
+            warnings += "成交價 ${formatNumber(checked)} 和${entry.name}最近股價 ${formatNumber(entry.lastPrice!!)} 差很多，請確認"
+        }
 
         val missing = buildList {
             if (stockResolution.symbol == null) add(DraftField.STOCK_SYMBOL)
-            if (validShares == null) add(DraftField.SHARES)
-            if (validPrice == null) add(DraftField.PRICE)
+            if (shares == null) add(DraftField.SHARES)
+            if (checked == null) add(DraftField.PRICE)
+            if (date == null) add(DraftField.DATE)
         }
 
         val draft = LedgerDraft.TradeDraft(
             stockSymbol = stockResolution.symbol,
             stockName = stockResolution.name,
             tradeType = tradeType,
-            shares = validShares,
-            price = validPrice,
+            shares = shares,
+            price = checked,
             date = date,
             note = note,
         )
@@ -331,8 +435,60 @@ object LedgerIntentParser {
             draft = draft,
             missingFields = missing,
             ambiguities = stockResolution.ambiguities,
-            needsLotCheck = needsLotCheck,
+            needsLotCheck = tradeType == TradeType.SELL_CASH,
+            warnings = warnings,
         )
+    }
+
+    /**
+     * 用總金額核對成交價；只有總金額時換算成單價並提醒確認。
+     */
+    private fun checkTradePrice(
+        price: BigDecimal?,
+        statedTotal: BigDecimal?,
+        shares: BigDecimal?,
+        working: StringBuilder,
+        warnings: MutableList<String>,
+    ): BigDecimal? {
+        val isPriceActuallyTotal = price != null && price >= StockLookupEntry.MAX_PLAUSIBLE_PRICE
+        val total = statedTotal ?: price?.takeIf { isPriceActuallyTotal }
+        if (price != null && !isPriceActuallyTotal) {
+            val expectedTotal = shares?.multiply(price)
+            warnAboutUnusedNumbers(working, warnings, explainedTotal = expectedTotal)
+            if (total != null && expectedTotal != null && !isCloseTo(total, expectedTotal)) {
+                warnings += "總金額 ${formatNumber(total)} 和股數 × 成交價 ${formatNumber(expectedTotal)} 對不起來，請確認"
+            }
+            return price
+        }
+        warnAboutUnusedNumbers(working, warnings)
+        if (total == null) return null
+        val derived = shares?.let { total.divide(it, 6, RoundingMode.HALF_UP) }
+            ?.takeIf { it.stripTrailingZeros().scale() <= 2 && it.signum() > 0 }
+            ?.let(ChineseNumberParser::normalizeScale)
+        warnings += if (derived != null) {
+            "成交價是用總金額 ${formatNumber(total)} ÷ ${formatNumber(shares)} 股算出來的，請確認"
+        } else {
+            "只有總金額 ${formatNumber(total)}，請填成交價"
+        }
+        return derived
+    }
+
+    private fun isCloseTo(actual: BigDecimal, expected: BigDecimal): Boolean =
+        actual.subtract(expected).abs() <= expected.multiply(TOTAL_TOLERANCE)
+
+    private fun warnAboutUnusedNumbers(
+        working: StringBuilder,
+        warnings: MutableList<String>,
+        explainedTotal: BigDecimal? = null,
+    ) {
+        val unused = remainingNumbers(working)
+            .filterNot { (_, value) -> explainedTotal != null && isCloseTo(value, explainedTotal) }
+        for ((match, _) in unused) {
+            blankOutSpan(working, match.range.first, match.range.last + 1)
+        }
+        if (unused.isNotEmpty()) {
+            warnings += "「${unused.joinToString("、") { (match, _) -> match.value.trim() }}」沒有用到，請確認有沒有漏記"
+        }
     }
 
     private fun extractExplicitNote(working: StringBuilder): String? {
@@ -342,110 +498,37 @@ object LedgerIntentParser {
         return noteText.takeIf { it.isNotEmpty() }
     }
 
-    private fun extractDate(working: StringBuilder, today: LocalDate): LocalDate? {
-        val text = working.toString()
-
-        // 1. yyyy/M/d or yyyy-M-d
-        ISO_SLASH_DATE_REGEX.find(text)?.let { match ->
-            val y = match.groupValues[1].toIntOrNull()
-            val m = match.groupValues[2].toIntOrNull()
-            val d = match.groupValues[3].toIntOrNull()
-            if (y != null && m != null && d != null) {
-                val parsed = runCatching { LocalDate.of(y, m, d) }.getOrNull()
-                if (parsed != null) {
-                    blankOutSpan(working, match.range.first, match.range.last + 1)
-                    return parsed
-                }
+    private fun extractDate(working: StringBuilder, today: LocalDate, warnings: MutableList<String>): LocalDate? {
+        val spoken = LedgerDateParser.find(working.toString(), today) ?: return today
+        blankOutSpan(working, spoken.range.first, spoken.range.last + 1)
+        if (spoken.date == null) {
+            warnings += "看不懂日期「${spoken.rawText}」是哪一天，請在表單選擇"
+        }
+        while (true) {
+            val extra = LedgerDateParser.find(working.toString(), today) ?: break
+            blankOutSpan(working, extra.range.first, extra.range.last + 1)
+            if (extra.date != spoken.date) {
+                warnings += "還提到另一個日期「${extra.rawText}」，沒有用到"
             }
         }
-
-        // 2. yyyy年M月d日
-        CJK_FULL_DATE_REGEX.find(text)?.let { match ->
-            val y = match.groupValues[1].toIntOrNull()
-            val m = match.groupValues[2].toIntOrNull()
-            val d = match.groupValues[3].toIntOrNull()
-            if (y != null && m != null && d != null) {
-                val parsed = runCatching { LocalDate.of(y, m, d) }.getOrNull()
-                if (parsed != null) {
-                    blankOutSpan(working, match.range.first, match.range.last + 1)
-                    return parsed
-                }
-            }
-        }
-
-        // 3. M月d日
-        CJK_MONTH_DAY_REGEX.find(text)?.let { match ->
-            val m = match.groupValues[1].toIntOrNull()
-            val d = match.groupValues[2].toIntOrNull()
-            if (m != null && d != null) {
-                val parsed = runCatching { LocalDate.of(today.year, m, d) }.getOrNull()
-                if (parsed != null) {
-                    blankOutSpan(working, match.range.first, match.range.last + 1)
-                    return parsed
-                }
-            }
-        }
-
-        // 4. M/d
-        SLASH_MONTH_DAY_REGEX.find(text)?.let { match ->
-            val m = match.groupValues[1].toIntOrNull()
-            val d = match.groupValues[2].toIntOrNull()
-            if (m != null && d != null) {
-                val parsed = runCatching { LocalDate.of(today.year, m, d) }.getOrNull()
-                if (parsed != null) {
-                    blankOutSpan(working, match.range.first, match.range.last + 1)
-                    return parsed
-                }
-            }
-        }
-
-        // 5. 上週X / 上周X / 上星期X
-        LAST_WEEKDAY_REGEX.find(text)?.let { match ->
-            val ch = match.groupValues[1].first()
-            val offset = weekdayOffsetFromMonday(ch)
-            if (offset != null) {
-                blankOutSpan(working, match.range.first, match.range.last + 1)
-                return today
-                    .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-                    .minusWeeks(1)
-                    .plusDays(offset.toLong())
-            }
-        }
-
-        // 6. 相對日期（先檢查「大前天」再「前天」「昨天」「今天」）
-        for ((keyword, delta) in RELATIVE_DATES) {
-            val idx = text.indexOf(keyword)
-            if (idx >= 0) {
-                blankOutSpan(working, idx, idx + keyword.length)
-                return today.minusDays(delta)
-            }
-        }
-
-        return null
+        return spoken.date
     }
 
-    private fun weekdayOffsetFromMonday(ch: Char): Int? = when (ch) {
-        '一' -> 0
-        '二' -> 1
-        '三' -> 2
-        '四' -> 3
-        '五' -> 4
-        '六' -> 5
-        '日', '天' -> 6
-        else -> null
-    }
-
-    private fun extractCashFlowAmount(working: StringBuilder): BigDecimal? {
-        val text = working.toString()
+    private fun extractCashFlowAmount(working: StringBuilder, warnings: MutableList<String>): BigDecimal? {
+        NEGATIVE_NUMBER_REGEX.find(working)?.let { match ->
+            blankOutSpan(working, match.range.first, match.range.last + 1)
+            warnings += "金額不能是負數「${match.value.trim()}」，請確認是存入還是提領"
+            return null
+        }
         // 優先抓帶貨幣單位「元／塊／台幣／NTD」的數字
-        EXPLICIT_CURRENCY_AMOUNT_REGEX.find(text)?.let { match ->
+        for (match in EXPLICIT_CURRENCY_AMOUNT_REGEX.findAll(working.toString())) {
             val parsed = ChineseNumberParser.parse(match.groupValues[1])
             if (parsed != null && parsed.signum() > 0) {
                 blankOutSpan(working, match.range.first, match.range.last + 1)
-                return ChineseNumberParser.normalizeScale(parsed)
+                return parsed
             }
         }
-        return extractRemainingNumber(working)?.let { ChineseNumberParser.normalizeScale(it) }
+        return extractOnlyRemainingNumber(working, "金額", warnings)
     }
 
     private fun extractDividendPerShare(
@@ -457,12 +540,10 @@ object LedgerIntentParser {
         for (regex in patterns) {
             for (match in regex.findAll(text)) {
                 val rawToken = match.groupValues[1].trim()
-                if (!allowStockCodeLike && isLikelyStockCodeToken(rawToken)) continue
-                val parsed = ChineseNumberParser.parse(rawToken)
-                if (parsed != null && parsed.signum() > 0) {
-                    blankOutSpan(working, match.range.first, match.range.last + 1)
-                    return ChineseNumberParser.normalizeScale(parsed)
-                }
+                if (!allowStockCodeLike && STOCK_CODE_REGEX.matches(rawToken)) continue
+                val parsed = parseDollarAmount(match) ?: continue
+                blankOutSpan(working, match.range.first, match.range.last + 1)
+                return parsed
             }
         }
         return null
@@ -470,84 +551,87 @@ object LedgerIntentParser {
 
     private fun extractExplicitTradePrice(working: StringBuilder): BigDecimal? {
         val text = working.toString()
-        for (regex in EXPLICIT_PRICE_PATTERNS) {
-            for (match in regex.findAll(text)) {
-                val rawToken = match.groupValues[1].trim()
-                if (isLeadingZeroIntegerToken(rawToken)) continue
-                val parsed = ChineseNumberParser.parse(rawToken)
-                if (parsed != null && parsed.signum() > 0) {
-                    blankOutSpan(working, match.range.first, match.range.last + 1)
-                    return ChineseNumberParser.normalizeScale(parsed)
-                }
-            }
+        for (match in LABELED_PRICE_REGEX.findAll(text)) {
+            val parsed = parseDollarAmount(match) ?: continue
+            blankOutSpan(working, match.range.first, match.range.last + 1)
+            return parsed
+        }
+        return extractDollarAmount(working)
+    }
+
+    private fun extractDollarAmount(working: StringBuilder): BigDecimal? {
+        for (match in DOLLAR_REGEX.findAll(working.toString())) {
+            val parsed = parseDollarAmount(match) ?: continue
+            blankOutSpan(working, match.range.first, match.range.last + 1)
+            return parsed
         }
         return null
     }
 
-    private fun isLeadingZeroIntegerToken(rawToken: String): Boolean {
-        val norm = ChineseNumberParser.normalizeNumberText(rawToken)
-        return norm.startsWith("00") && !norm.contains('.') && !norm.contains('點')
+    /**
+     * 解析「52塊3」「89元5角」「二十二塊三毛五」「185塊半」；群組 1 為整數部分，2–5 為元之後的零頭。
+     */
+    private fun parseDollarAmount(match: MatchResult): BigDecimal? {
+        val base = ChineseNumberParser.parse(match.groupValues[1])?.takeIf { it.signum() > 0 } ?: return null
+        val (half, dimes, cents, digits) = match.destructured.toList().drop(1).take(4)
+        val fraction = when {
+            half.isNotEmpty() -> "5"
+            dimes.isNotEmpty() -> toArabicDigits(dimes) + toArabicDigits(cents)
+            digits.isNotEmpty() -> toArabicDigits(digits)
+            else -> return base
+        }
+        // 已經有小數又帶零頭（205.5元3）時不知道是什麼意思
+        if (base.scale() > 0) return null
+        return ChineseNumberParser.normalizeScale(base.add(BigDecimal("0.$fraction")))
     }
 
-    private fun isLikelyStockCodeToken(rawToken: String): Boolean {
-        val norm = ChineseNumberParser.normalizeNumberText(rawToken)
-        return STOCK_CODE_REGEX.matches(norm)
+    private fun toArabicDigits(raw: String): String =
+        raw.map { ch -> if (ch in '0'..'9') ch else (ChineseNumberParser.parse(ch.toString()) ?: BigDecimal.ZERO).toPlainString() }
+            .joinToString("")
+
+    private fun extractTotalAmount(working: StringBuilder): BigDecimal? {
+        val match = TOTAL_AMOUNT_REGEX.find(working) ?: return null
+        val parsed = ChineseNumberParser.parse(match.groupValues[1])?.takeIf { it.signum() > 0 } ?: return null
+        blankOutSpan(working, match.range.first, match.range.last + 1)
+        return parsed
     }
 
+    /**
+     * 擷取帶單位的股數；換算後不是整數股時視為沒有股數。
+     */
     private fun extractShares(working: StringBuilder): BigDecimal? {
-        // 1. 組合：「X張Y股」或「X張半」
-        COMBINED_LOTS_AND_SHARES_REGEX.find(working.toString())?.let { match ->
+        val (match, shares) = findShares(working.toString()) ?: return null
+        if (shares.signum() <= 0 || shares.stripTrailingZeros().scale() > 0) return null
+        blankOutSpan(working, match.range.first, match.range.last + 1)
+        return ChineseNumberParser.normalizeScale(shares)
+    }
+
+    private fun findShares(text: String): Pair<MatchResult, BigDecimal>? {
+        // 1張500股、1張又500股
+        COMBINED_LOTS_AND_SHARES_REGEX.find(text)?.let { match ->
             val lots = ChineseNumberParser.parse(match.groupValues[1])
             val extraShares = ChineseNumberParser.parse(match.groupValues[2])
-            if (lots != null && extraShares != null && lots.signum() >= 0 && extraShares.signum() >= 0) {
-                val total = lots.multiply(SHARES_PER_LOT).add(extraShares)
-                if (total.signum() > 0 && total.stripTrailingZeros().scale() <= 0) {
-                    blankOutSpan(working, match.range.first, match.range.last + 1)
-                    return ChineseNumberParser.normalizeScale(total)
-                }
+            if (lots != null && extraShares != null) {
+                return match to lots.multiply(SHARES_PER_LOT).add(extraShares)
             }
         }
-
-        HALF_LOT_EXTENSION_REGEX.find(working.toString())?.let { match ->
+        // 兩張半
+        HALF_LOT_EXTENSION_REGEX.find(text)?.let { match ->
             val lots = ChineseNumberParser.parse(match.groupValues[1])
-            if (lots != null && lots.signum() >= 0) {
-                val total = lots.add(BigDecimal("0.5")).multiply(SHARES_PER_LOT)
-                if (total.signum() > 0 && total.stripTrailingZeros().scale() <= 0) {
-                    blankOutSpan(working, match.range.first, match.range.last + 1)
-                    return ChineseNumberParser.normalizeScale(total)
-                }
-            }
+            if (lots != null) return match to lots.add(HALF).multiply(SHARES_PER_LOT)
         }
-
-        // 2. 半張 -> 500
-        val halfLotIdx = working.indexOf("半張")
-        if (halfLotIdx >= 0) {
-            blankOutSpan(working, halfLotIdx, halfLotIdx + 2)
-            return BigDecimal(500)
-        }
-
-        // 3. X張 (支援小數張如 1.5張 -> 1500，中文如 兩張 -> 2000)
-        LOTS_ONLY_REGEX.find(working.toString())?.let { match ->
+        HALF_LOT_REGEX.find(text)?.let { return it to HALF.multiply(SHARES_PER_LOT) }
+        // 1.5張、兩張
+        LOTS_ONLY_REGEX.find(text)?.let { match ->
             val lots = ChineseNumberParser.parse(match.groupValues[1])
-            if (lots != null && lots.signum() > 0) {
-                val total = lots.multiply(SHARES_PER_LOT)
-                if (total.stripTrailingZeros().scale() <= 0) {
-                    blankOutSpan(working, match.range.first, match.range.last + 1)
-                    return ChineseNumberParser.normalizeScale(total)
-                }
-            }
+            if (lots != null) return match to lots.multiply(SHARES_PER_LOT)
         }
-
-        // 4. 零股500 / 零股500股 / 500股 / 一千零五十股 / 三百股
-        SHARES_ONLY_REGEX.find(working.toString())?.let { match ->
-            val rawNum = match.groupValues[1].ifEmpty { match.groupValues[2] }
-            val shares = ChineseNumberParser.parse(rawNum)
-            if (shares != null && shares.signum() > 0 && shares.stripTrailingZeros().scale() <= 0) {
-                blankOutSpan(working, match.range.first, match.range.last + 1)
-                return ChineseNumberParser.normalizeScale(shares)
-            }
+        // 500股、一千零五十股、零股 500
+        for (regex in listOf(SHARES_ONLY_REGEX, ODD_LOT_SHARES_REGEX)) {
+            val match = regex.find(text) ?: continue
+            val shares = ChineseNumberParser.parse(match.groupValues[1]) ?: continue
+            return match to shares
         }
-
         return null
     }
 
@@ -557,167 +641,170 @@ object LedgerIntentParser {
         val ambiguities: List<FieldAmbiguity> = emptyList(),
     )
 
-    private fun resolveStock(
+    /**
+     * 認出一定是股票的部分：00 開頭或帶英文字母的代號，以及目錄裡的完整名稱。
+     * 一般 4 碼數字可能是股價，不在這裡處理。
+     */
+    private fun resolveCertainStock(
         working: StringBuilder,
         catalog: List<StockLookupEntry>,
-    ): StockResolution {
-        val bySymbol = catalog.associateBy { it.symbol.uppercase() }
-        val text = working.toString()
-
-        // A. 4–6 碼英數字代號（例如 2330、00878、00631L、00679B、006208、6789）
-        val symbolMatches = STOCK_CODE_REGEX.findAll(text).toList()
-        if (symbolMatches.isNotEmpty()) {
-            val chosen = chooseBestStockCodeMatch(symbolMatches, bySymbol)
-            val symbol = chosen.value.uppercase()
-            blankOutSpan(working, chosen.range.first, chosen.range.last + 1)
-            val entry = bySymbol[symbol]
-            return StockResolution(
-                symbol = symbol,
-                name = entry?.name,
-            )
+    ): StockResolution? {
+        val codeMatch = CERTAIN_STOCK_CODE_REGEX.find(working)
+        if (codeMatch != null) {
+            val symbol = codeMatch.value.uppercase()
+            blankOutSpan(working, codeMatch.range.first, codeMatch.range.last + 1)
+            val entry = catalog.firstOrNull { it.symbol == symbol }
+            entry?.let { blankOutName(working, it.name) }
+            return StockResolution(symbol = symbol, name = entry?.name)
         }
 
-        // B. 中文名稱比對
-        val cleanedQuery = isolateStockNameQuery(working.toString())
-        if (cleanedQuery.isNotEmpty()) {
-            val normalizedQuery = normalizeTaiwanVariant(cleanedQuery)
-
-            // 1. 精確名稱完全符合（避免「統一」撞「統一FANG+」、「長榮」撞「長榮航」）
-            val exactMatches = catalog.filter {
-                normalizeTaiwanVariant(it.name).equals(normalizedQuery, ignoreCase = true)
-            }
-            if (exactMatches.size == 1) {
-                val hit = exactMatches.first()
-                removeMatchedNameFromWorking(working, cleanedQuery)
-                return StockResolution(symbol = hit.symbol, name = hit.name)
-            }
-
-            // 2. 包含比對（唯一命中才採用，多筆放進 ambiguities）
-            val containsMatches = catalog.filter {
-                normalizeTaiwanVariant(it.name).contains(normalizedQuery, ignoreCase = true)
-            }
-            if (containsMatches.size == 1) {
-                val hit = containsMatches.first()
-                removeMatchedNameFromWorking(working, cleanedQuery)
-                return StockResolution(symbol = hit.symbol, name = hit.name)
-            }
-            if (containsMatches.size > 1) {
-                removeMatchedNameFromWorking(working, cleanedQuery)
-                return StockResolution(
-                    symbol = null,
-                    name = null,
-                    ambiguities = listOf(
-                        FieldAmbiguity(
-                            field = DraftField.STOCK_SYMBOL,
-                            rawText = cleanedQuery,
-                            candidates = containsMatches.take(MAX_AMBIGUITY_CANDIDATES),
-                        ),
-                    ),
-                )
-            }
+        val text = normalizeTaiwanVariant(working.toString())
+        val hits = longestEmbeddedNames(text, catalog)
+            .filter { entry -> isWholeName(text, normalizeTaiwanVariant(entry.name)) }
+        if (hits.isEmpty()) return null
+        hits.forEach { blankOutName(working, it.name) }
+        val hit = hits.singleOrNull() ?: return ambiguousStock(hits.joinToString("、") { it.name }, hits)
+        // 「鴻海 2317」同時寫了名稱與代號
+        Regex("""(?<![\d.,])${Regex.escape(hit.symbol)}(?![\d.,])""").find(working)?.let { match ->
+            blankOutSpan(working, match.range.first, match.range.last + 1)
         }
+        return StockResolution(symbol = hit.symbol, name = hit.name)
+    }
 
-        // 3. 回退：檢查剩餘文字中是否內嵌已知目錄名稱（由長到短比對，避免前後綴干擾詞影響）
-        val embeddedSource = working.toString()
-        val normalizedEmbedded = normalizeTaiwanVariant(embeddedSource)
-        val embeddedHits = catalog
-            .filter { it.name.length >= 2 && normalizedEmbedded.contains(normalizeTaiwanVariant(it.name), ignoreCase = true) }
-            .sortedByDescending { it.name.length }
+    private fun longestEmbeddedNames(normalizedText: String, catalog: List<StockLookupEntry>): List<StockLookupEntry> {
+        val hits = catalog.filter { entry ->
+            entry.name.length >= 2 && normalizedText.contains(normalizeTaiwanVariant(entry.name), ignoreCase = true)
+        }
+        val longest = hits.maxOfOrNull { it.name.length } ?: return emptyList()
+        return hits.filter { it.name.length == longest }
+    }
 
-        if (embeddedHits.isNotEmpty()) {
-            val longestLen = embeddedHits.first().name.length
-            val topHits = embeddedHits.filter { it.name.length == longestLen }
-            if (topHits.size == 1) {
-                val hit = topHits.first()
-                val rawNormTarget = normalizeTaiwanVariant(hit.name)
-                val idx = normalizedEmbedded.indexOf(rawNormTarget, ignoreCase = true)
-                if (idx >= 0) {
-                    blankOutSpan(working, idx, idx + rawNormTarget.length)
+    /**
+     * 名稱後面緊接其他字時可能是另一檔股票（三商 ↔ 三商壽），不直接採用。
+     */
+    private fun isWholeName(text: String, name: String): Boolean {
+        val end = text.indexOf(name, ignoreCase = true) + name.length
+        val next = text.getOrNull(end) ?: return true
+        return !next.isLetter() || next in CHINESE_NUM_CHARS || next in WORDS_AFTER_NAME
+    }
+
+    /**
+     * 只有數字的代號。與股價長得一樣，因此只在句子裡沒有股名時採用。
+     */
+    private fun resolveByBareCode(
+        working: StringBuilder,
+        catalog: List<StockLookupEntry>,
+    ): StockResolution? {
+        val matches = BARE_STOCK_CODE_REGEX.findAll(working.toString()).toList()
+        if (matches.isEmpty()) return null
+        val listed = matches.mapNotNull { match -> catalog.firstOrNull { it.symbol == match.value }?.let { match to it } }
+        val (chosen, entry) = when {
+            listed.size == 1 -> listed.single()
+            // 兩個數字都是上市代號時，另一個就是股價：挑股價對得上的那一檔
+            listed.size > 1 -> listed.singleOrNull { (match, entry) ->
+                entry.lastPrice != null && listed.any { (other, _) ->
+                    other !== match && !entry.isPriceFarFromLast(BigDecimal(other.value), tradeDate = null, LocalDate.MIN.plusYears(1))
                 }
-                return StockResolution(symbol = hit.symbol, name = hit.name)
-            } else {
-                return StockResolution(
-                    symbol = null,
-                    name = null,
-                    ambiguities = listOf(
-                        FieldAmbiguity(
-                            field = DraftField.STOCK_SYMBOL,
-                            rawText = cleanedQuery.ifEmpty { embeddedSource.trim() },
-                            candidates = topHits.take(MAX_AMBIGUITY_CANDIDATES),
-                        ),
+            } ?: listed.first()
+            // 不在目錄裡又沒有別的數字可當成交價時，它比較可能就是成交價
+            remainingNumbers(working).size == 1 -> return null
+            else -> matches.first() to null
+        }
+        blankOutSpan(working, chosen.range.first, chosen.range.last + 1)
+        return StockResolution(symbol = chosen.value, name = entry?.name)
+    }
+
+    /**
+     * 只說了名稱的一部分（例如「富邦」「正2」）：唯一符合才採用，多檔時交給使用者選。
+     */
+    private fun resolveByPartialName(
+        working: StringBuilder,
+        catalog: List<StockLookupEntry>,
+    ): StockResolution? {
+        for (query in partialNameQueries(working.toString())) {
+            val normalizedQuery = normalizeTaiwanVariant(query)
+            val matches = catalog
+                .filter { normalizeTaiwanVariant(it.name).contains(normalizedQuery, ignoreCase = true) }
+                .sortedWith(
+                    compareBy(
+                        { !normalizeTaiwanVariant(it.name).startsWith(normalizedQuery, ignoreCase = true) },
+                        { it.name.length },
+                        { it.symbol },
                     ),
                 )
-            }
-        }
-
-        return StockResolution(symbol = null, name = null)
-    }
-
-    private fun chooseBestStockCodeMatch(
-        matches: List<MatchResult>,
-        bySymbol: Map<String, StockLookupEntry>,
-    ): MatchResult {
-        if (matches.size == 1) return matches.first()
-
-        // 00 開頭或含有英文字母（如 00878、00631L、00679B）必然是股票代號而非價格
-        matches.firstOrNull { m ->
-            val v = m.value.uppercase()
-            v.startsWith("00") || v.any { it.isLetter() }
-        }?.let { return it }
-
-        // 若只有部份候選存在於目錄中（例如 2330 在目錄、1050 不在），優先取目錄內的候選
-        val inCatalog = matches.filter { bySymbol.containsKey(it.value.uppercase()) }
-        if (inCatalog.isNotEmpty()) return inCatalog.first()
-
-        // 否則取句中最早出現的候選代碼，保留後方數字作為價格
-        return matches.first()
-    }
-
-    private fun isolateStockNameQuery(remaining: String): String {
-        var s = remaining
-        // 移除剩餘數字（不改動 working buffer）
-        s = ARABIC_OR_CHINESE_NUMBER_CLEANUP_REGEX.replace(s, " ")
-        for (filler in FILLER_WORDS) {
-            s = s.replace(filler, " ")
-        }
-        return s.trim().replace(MULTI_SPACE_REGEX, "")
-    }
-
-    private fun removeMatchedNameFromWorking(working: StringBuilder, cleanedQuery: String) {
-        val current = working.toString()
-        val idx = current.indexOf(cleanedQuery, ignoreCase = true)
-        if (idx >= 0) {
-            blankOutSpan(working, idx, idx + cleanedQuery.length)
-            return
-        }
-        val normCurrent = normalizeTaiwanVariant(current)
-        val normQuery = normalizeTaiwanVariant(cleanedQuery)
-        val normIdx = normCurrent.indexOf(normQuery, ignoreCase = true)
-        if (normIdx >= 0) {
-            blankOutSpan(working, normIdx, normIdx + normQuery.length)
-        }
-    }
-
-    private fun extractRemainingNumber(working: StringBuilder): BigDecimal? {
-        val text = working.toString()
-        // 先找阿拉伯數字或混合單位數字（如 1050、22.5、5萬）
-        for (match in BARE_ARABIC_OR_MIXED_NUMBER_REGEX.findAll(text)) {
-            val parsed = ChineseNumberParser.parse(match.value)
-            if (parsed != null && parsed.signum() > 0) {
-                blankOutSpan(working, match.range.first, match.range.last + 1)
-                return ChineseNumberParser.normalizeScale(parsed)
-            }
-        }
-        // 再找中文數字（如 一千零五十、五萬、三百五）
-        for (match in BARE_CHINESE_NUMBER_REGEX.findAll(text)) {
-            val candidate = match.value
-            val parsed = ChineseNumberParser.parse(candidate)
-            if (parsed != null && parsed.signum() > 0) {
-                blankOutSpan(working, match.range.first, match.range.last + 1)
-                return ChineseNumberParser.normalizeScale(parsed)
-            }
+            if (matches.isEmpty()) continue
+            blankOutName(working, query)
+            val hit = matches.singleOrNull() ?: return ambiguousStock(query, matches)
+            return StockResolution(symbol = hit.symbol, name = hit.name)
         }
         return null
+    }
+
+    private fun partialNameQueries(remaining: String): List<String> {
+        var text = ISOLATED_NUMBER_REGEX.replace(remaining, " ")
+        for (filler in FILLER_WORDS) {
+            text = text.replace(filler, " ")
+        }
+        val words = text.trim().split(MULTI_SPACE_REGEX)
+        // 名稱中間可能被空白隔開（元大 高股息），先整串比對，再逐詞比對
+        return (listOf(words.joinToString("")) + words.sortedByDescending { it.length })
+            .filter { it.length >= 2 }
+            .distinct()
+    }
+
+    /**
+     * 句子裡有目錄名稱但後面還接著別的字，列出來讓使用者自己選。
+     */
+    private fun resolveUncertainName(working: StringBuilder, catalog: List<StockLookupEntry>): StockResolution {
+        val hits = longestEmbeddedNames(normalizeTaiwanVariant(working.toString()), catalog)
+        if (hits.isEmpty()) return StockResolution(symbol = null, name = null)
+        return ambiguousStock(partialNameQueries(working.toString()).firstOrNull() ?: hits.first().name, hits)
+    }
+
+    private fun ambiguousStock(rawText: String, candidates: List<StockLookupEntry>) = StockResolution(
+        symbol = null,
+        name = null,
+        ambiguities = listOf(
+            FieldAmbiguity(
+                field = DraftField.STOCK_SYMBOL,
+                rawText = rawText,
+                candidates = candidates.take(MAX_AMBIGUITY_CANDIDATES),
+            ),
+        ),
+    )
+
+    private fun blankOutName(working: StringBuilder, name: String) {
+        val idx = normalizeTaiwanVariant(working.toString()).indexOf(normalizeTaiwanVariant(name), ignoreCase = true)
+        if (idx >= 0) blankOutSpan(working, idx, idx + name.length)
+    }
+
+    private fun remainingNumbers(working: StringBuilder): List<Pair<MatchResult, BigDecimal>> {
+        val numbers = BARE_NUMBER_REGEX.findAll(working.toString())
+            .mapNotNull { match ->
+                ChineseNumberParser.parse(match.value)?.takeIf { it.signum() > 0 }?.let { match to it }
+            }
+            .toList()
+        // 阿拉伯數字優先；單獨的「一」「三」多半是詞的一部分（第一、三商）
+        return numbers.filter { (match, _) -> match.value.any { it in '0'..'9' } }
+            .ifEmpty { numbers.filter { (match, _) -> match.value.length >= 2 }.ifEmpty { numbers } }
+    }
+
+    /**
+     * 剩下唯一一個數字時才採用；有好幾個就留空，由使用者判斷。
+     */
+    private fun extractOnlyRemainingNumber(
+        working: StringBuilder,
+        fieldLabel: String,
+        warnings: MutableList<String>,
+    ): BigDecimal? {
+        val numbers = remainingNumbers(working)
+        for ((match, _) in numbers) {
+            blankOutSpan(working, match.range.first, match.range.last + 1)
+        }
+        if (numbers.size > 1) {
+            warnings += "「${numbers.joinToString("、") { (match, _) -> match.value.trim() }}」分不出哪個是$fieldLabel，請在表單填寫"
+        }
+        return numbers.singleOrNull()?.second
     }
 
     private fun deduplicateCatalog(catalog: List<StockLookupEntry>): List<StockLookupEntry> {
@@ -728,21 +815,37 @@ object LedgerIntentParser {
             if (sym.isEmpty()) continue
             val existing = map[sym]
             if (existing == null || (existing.name.isBlank() && name.isNotBlank())) {
-                map[sym] = StockLookupEntry(sym, name.ifBlank { sym })
+                map[sym] = item.copy(symbol = sym, name = name.ifBlank { sym })
             }
         }
         return map.values.toList()
     }
 
+    /**
+     * 逗號只有在合法的千分位位置才算數字的一部分（1,050），其餘是斷句（「2317，2張，205」）。
+     */
+    private fun separatePunctuationCommas(raw: String): String =
+        COMMA_NUMBER_RUN_REGEX.replace(raw) { match ->
+            val run = match.value
+            if (THOUSANDS_NUMBER_REGEX.matches(run)) return@replace run.replace('，', ',')
+            val sb = StringBuilder()
+            var joinable = false
+            for (part in COMMA_PART_REGEX.findAll(run)) {
+                val (separator, digits) = part.destructured
+                val joins = separator == "," && joinable && digits.length == 3
+                sb.append(if (separator.isEmpty() || joins) separator else " ").append(digits)
+                joinable = joins || digits.length <= 3
+            }
+            sb.toString()
+        }
+
     private fun normalizeInput(raw: String): String {
         val sb = StringBuilder(raw.length)
-        for (ch in raw.trim()) {
+        for (ch in separatePunctuationCommas(toHalfWidthDigits(raw.trim()))) {
             val mapped = when (ch) {
-                in '０'..'９' -> ('0'.code + (ch.code - '０'.code)).toChar()
                 in 'Ａ'..'Ｚ' -> ('A'.code + (ch.code - 'Ａ'.code)).toChar()
                 in 'ａ'..'ｚ' -> ('a'.code + (ch.code - 'ａ'.code)).toChar()
                 '＠' -> '@'
-                '．' -> '.'
                 '／' -> '/'
                 '，' -> ','
                 '：' -> ':'
@@ -755,6 +858,19 @@ object LedgerIntentParser {
         return sb.toString().replace(MULTI_SPACE_REGEX, " ").trim()
     }
 
+    private fun toHalfWidthDigits(raw: String): String = raw
+        .map { ch ->
+            when (ch) {
+                in '０'..'９' -> '0' + (ch - '０')
+                '．' -> '.'
+                else -> ch
+            }
+        }
+        .joinToString("")
+
+    private fun formatNumber(value: BigDecimal): String =
+        DecimalFormat("#,##0.####", DecimalFormatSymbols(Locale.US)).format(value)
+
     private fun normalizeTaiwanVariant(text: String): String = text.replace('臺', '台')
 
     private fun blankOutSpan(sb: StringBuilder, startInclusive: Int, endExclusive: Int) {
@@ -762,6 +878,12 @@ object LedgerIntentParser {
         val e = endExclusive.coerceAtMost(sb.length)
         for (i in s until e) {
             sb.setCharAt(i, ' ')
+        }
+    }
+
+    private fun blankOutMatches(sb: StringBuilder, regex: Regex) {
+        for (match in regex.findAll(sb.toString())) {
+            blankOutSpan(sb, match.range.first, match.range.last + 1)
         }
     }
 
@@ -774,11 +896,33 @@ object LedgerIntentParser {
     }
 
     private val SHARES_PER_LOT = BigDecimal(1000)
+    private val HALF = BigDecimal("0.5")
+    private val TOTAL_TOLERANCE = BigDecimal("0.02")
     private const val MAX_AMBIGUITY_CANDIDATES = 8
 
-    // 允許阿拉伯數字（含千分位與小數）、中文數字或混合單位
-    private const val NUM_CHARS = """0-9.,，．點零〇一壹二兩貳三參四肆五伍六陸七柒八捌九玖十拾百佰千仟萬億"""
-    private const val CHINESE_NUM_CHARS = """零〇一壹二兩貳三參四肆五伍六陸七柒八捌九玖十拾百佰千仟萬億點"""
+    // 台股歷來每股配息配股都遠低於這個數，超過就是領到的總額
+    private val MAX_CASH_PER_SHARE = BigDecimal(100)
+    private val MAX_STOCK_PER_SHARE = BigDecimal(10)
+    private const val DIVIDEND_TOTAL_WARNING = "金額看起來是領到的總額，不是每股配息，請填每股金額"
+
+    private const val CHINESE_DIGITS = "零〇一壹二兩貳三參四肆五伍六陸七柒八捌九玖"
+    private const val CHINESE_UNITS = "十拾百佰千仟萬億"
+    private const val CHINESE_NUM_CHARS = CHINESE_DIGITS + CHINESE_UNITS
+
+    // 一個完整的數字：1,050.5、3萬5000、1百50萬、0點5、二十二點三五。
+    // 阿拉伯與中文數字相鄰但中間沒有單位時是兩個數字（「205兩張」「統一10張」）
+    private const val NUM =
+        """(?:(?<![\d.,/])\d+(?:點[\d$CHINESE_DIGITS]+|(?:,\d{3})*(?:\.\d+)?(?:\s?[$CHINESE_UNITS]+(?:零?\d+(?:\.\d+)?)?)*)""" +
+            """|(?<![$CHINESE_NUM_CHARS])[$CHINESE_NUM_CHARS]+(?:點[$CHINESE_DIGITS]+)?)"""
+
+    // 避免「元大」「元富」等股名開頭的「元」被當成貨幣單位
+    private const val DOLLAR = """[元塊](?![大富太晶禎山])"""
+
+    // 元之後緊接的零頭：半／X毛X／X角／一到兩位數字
+    private const val DOLLAR_TAIL =
+        """(?:(半)|([\d$CHINESE_DIGITS])[角毛](?:([\d$CHINESE_DIGITS])分?)?|([\d$CHINESE_DIGITS]{1,2}))""" +
+            """(?![\d.,$CHINESE_NUM_CHARS])"""
+    private const val AMOUNT = """($NUM)\s*(?:$DOLLAR$DOLLAR_TAIL?錢?)?"""
 
     private val REJECTED_DAY_TRADE_KEYWORDS = listOf(
         "融資券當沖",
@@ -798,42 +942,45 @@ object LedgerIntentParser {
         CashFlowActionRule("領盈餘", CashFlowType.WITHDRAW_PROFIT),
         CashFlowActionRule("新增本金", CashFlowType.ADD_CAPITAL),
         CashFlowActionRule("存入本金", CashFlowType.ADD_CAPITAL),
-        CashFlowActionRule("入金", CashFlowType.ADD_CAPITAL),
+        // 「買入金像電」「轉入金寶」是股票
+        CashFlowActionRule("(?<![買轉])入金", CashFlowType.ADD_CAPITAL),
         CashFlowActionRule("存入", CashFlowType.ADD_CAPITAL),
         // 僅說「提領」不推測本金／盈餘，交由使用者或 UI 補填
-        CashFlowActionRule("提領", null),
+        CashFlowActionRule("提領|提款|(?<![賣轉匯])出金", null),
     )
+    private val WITHDRAWAL_WORD_REGEX = Regex("提領|提款|領出")
 
     private val TRADE_ACTIONS = listOf(
-        TradeActionRule("融資買進", TradeType.BUY_MARGIN, needsLotCheck = false),
-        TradeActionRule("融資買入", TradeType.BUY_MARGIN, needsLotCheck = false),
-        TradeActionRule("融資買", TradeType.BUY_MARGIN, needsLotCheck = false),
-        TradeActionRule("融資賣出", TradeType.SELL_MARGIN, needsLotCheck = false),
-        TradeActionRule("融資賣", TradeType.SELL_MARGIN, needsLotCheck = false),
-        TradeActionRule("融券賣出", TradeType.SELL_SHORT, needsLotCheck = false),
-        TradeActionRule("融券放空", TradeType.SELL_SHORT, needsLotCheck = false),
-        TradeActionRule("融券賣", TradeType.SELL_SHORT, needsLotCheck = false),
-        TradeActionRule("放空", TradeType.SELL_SHORT, needsLotCheck = false),
-        TradeActionRule("融券回補", TradeType.BUY_SHORT, needsLotCheck = false),
-        TradeActionRule("券補", TradeType.BUY_SHORT, needsLotCheck = false),
-        TradeActionRule("回補", TradeType.BUY_SHORT, needsLotCheck = false),
-        TradeActionRule("現股當沖買", TradeType.DAY_TRADE_BUY_FIRST, needsLotCheck = false),
-        TradeActionRule("現沖買進", TradeType.DAY_TRADE_BUY_FIRST, needsLotCheck = false),
-        TradeActionRule("現沖買", TradeType.DAY_TRADE_BUY_FIRST, needsLotCheck = false),
-        TradeActionRule("現股當沖賣", TradeType.DAY_TRADE_SELL_FIRST, needsLotCheck = false),
-        TradeActionRule("現沖賣出", TradeType.DAY_TRADE_SELL_FIRST, needsLotCheck = false),
-        TradeActionRule("現沖賣", TradeType.DAY_TRADE_SELL_FIRST, needsLotCheck = false),
-        TradeActionRule("現股買進", TradeType.BUY_CASH, needsLotCheck = false),
-        TradeActionRule("現股買", TradeType.BUY_CASH, needsLotCheck = false),
-        TradeActionRule("現買", TradeType.BUY_CASH, needsLotCheck = false),
-        TradeActionRule("買進", TradeType.BUY_CASH, needsLotCheck = false),
-        TradeActionRule("買入", TradeType.BUY_CASH, needsLotCheck = false),
-        TradeActionRule("買", TradeType.BUY_CASH, needsLotCheck = false),
-        TradeActionRule("現股賣出", TradeType.SELL_CASH, needsLotCheck = true),
-        TradeActionRule("現股賣", TradeType.SELL_CASH, needsLotCheck = true),
-        TradeActionRule("現賣", TradeType.SELL_CASH, needsLotCheck = true),
-        TradeActionRule("賣出", TradeType.SELL_CASH, needsLotCheck = true),
-        TradeActionRule("賣", TradeType.SELL_CASH, needsLotCheck = true),
+        TradeActionRule("融資買進", TradeType.BUY_MARGIN),
+        TradeActionRule("融資買入", TradeType.BUY_MARGIN),
+        TradeActionRule("融資買", TradeType.BUY_MARGIN),
+        TradeActionRule("融資賣出", TradeType.SELL_MARGIN),
+        TradeActionRule("融資賣", TradeType.SELL_MARGIN),
+        TradeActionRule("融券賣出", TradeType.SELL_SHORT),
+        TradeActionRule("融券放空", TradeType.SELL_SHORT),
+        TradeActionRule("融券賣", TradeType.SELL_SHORT),
+        TradeActionRule("放空", TradeType.SELL_SHORT),
+        TradeActionRule("融券回補", TradeType.BUY_SHORT),
+        TradeActionRule("券補", TradeType.BUY_SHORT),
+        TradeActionRule("回補", TradeType.BUY_SHORT),
+        TradeActionRule("現股買進", TradeType.BUY_CASH),
+        TradeActionRule("現股買", TradeType.BUY_CASH),
+        TradeActionRule("現買", TradeType.BUY_CASH),
+        TradeActionRule("買進", TradeType.BUY_CASH),
+        TradeActionRule("買入", TradeType.BUY_CASH),
+        TradeActionRule("買", TradeType.BUY_CASH),
+        TradeActionRule("現股賣出", TradeType.SELL_CASH),
+        TradeActionRule("現股賣", TradeType.SELL_CASH),
+        TradeActionRule("現賣", TradeType.SELL_CASH),
+        TradeActionRule("賣出", TradeType.SELL_CASH),
+        TradeActionRule("賣", TradeType.SELL_CASH),
+    )
+
+    // 搭配單純的買／賣決定交易類型：（買, 賣）
+    private val CREDIT_WORDS = listOf(
+        Regex("現股當沖|當沖|現沖") to (TradeType.DAY_TRADE_BUY_FIRST to TradeType.DAY_TRADE_SELL_FIRST),
+        Regex("融資(?!金額|利息)") to (TradeType.BUY_MARGIN to TradeType.SELL_MARGIN),
+        Regex("融券") to (TradeType.BUY_SHORT to TradeType.SELL_SHORT),
     )
 
     private val CASH_DIVIDEND_KEYWORDS = listOf("現金股利", "配息", "除息", "股利")
@@ -850,92 +997,86 @@ object LedgerIntentParser {
         "庫存",
     )
 
-    private val RELATIVE_DATES = listOf(
-        "大前天" to 3L,
-        "前天" to 2L,
-        "前日" to 2L,
-        "昨天" to 1L,
-        "昨日" to 1L,
-        "今天" to 0L,
-        "今日" to 0L,
+    private val FILLER_WORDS = listOf(
+        "請幫我", "幫我", "記一筆", "記帳", "記錄", "新台幣", "台幣",
+        "成交價", "成交單價", "單價", "價格", "價位", "每股", "成交",
+        "合計", "總共", "金額", "股票", "零股", "現股", "盤中", "盤後",
     )
 
-    private val FILLER_WORDS = listOf(
-        "請幫我", "幫我", "記一筆", "記帳", "記錄", "台幣", "新台幣",
-        "成交價", "成交單價", "單價", "價格", "價位", "每股",
-        "合計", "總共", "金額",
-    )
+    // 股名後面可以直接接的字：量詞、連接詞與價格用語
+    private const val WORDS_AFTER_NAME = "張股的了在用以共約均每價成單總花和跟又各零現融當券資"
 
     private val MULTI_SPACE_REGEX = Regex("""\s+""")
     private val EXPLICIT_NOTE_REGEX = Regex("""備註\s*[:：]\s*(.+)$""")
 
-    private val ISO_SLASH_DATE_REGEX = Regex("""(?<!\d)(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?!\d)""")
-    private val CJK_FULL_DATE_REGEX = Regex("""(?<!\d)(\d{4})年(\d{1,2})月(\d{1,2})[日號]?""")
-    private val CJK_MONTH_DAY_REGEX = Regex("""(?<!\d)(\d{1,2})月(\d{1,2})[日號]?""")
-    private val SLASH_MONTH_DAY_REGEX = Regex("""(?<!\d)(\d{1,2})/(\d{1,2})(?!\d)""")
-    private val LAST_WEEKDAY_REGEX = Regex("""(?:上週|上周|上星期)([一二三四五六日天])""")
+    private val COMMA_NUMBER_RUN_REGEX = Regex("""\d+(?:[,，]\d+)+""")
+    private val COMMA_PART_REGEX = Regex("""([,，]?)(\d+)""")
+    private val THOUSANDS_NUMBER_REGEX = Regex("""\d{1,3}(?:[,，]\d{3})+""")
+
+    private val CLOCK_TIME_REGEX = Regex(
+        """(?<![\d:])\d{1,2}:\d{2}(?::\d{2})?(?![\d:])""" +
+            """|(?:上午|下午|早上|晚上|中午|凌晨|傍晚)(?:\s*(?:\d{1,2}|[$CHINESE_NUM_CHARS]{1,2})\s*點(?:半|(?:\d{1,2}|[$CHINESE_NUM_CHARS]{1,3})分)?)?""",
+    )
+
+    // 手續費與稅不是成交價，也不需要記（由 App 計算）
+    private val COST_REGEX = Regex(
+        """(?:手續費|證交稅|交易稅|稅金|稅|匯費|利息|健保費)\s*[:：]?\s*(?:打|是|為|共)?\s*$NUM\s*(?:折|${DOLLAR}錢?)?""" +
+            """|$NUM\s*(?:${DOLLAR}錢?)?\s*的?(?:手續費|證交稅|交易稅|匯費)""",
+    )
+    private val TOTAL_AMOUNT_REGEX = Regex(
+        """(?:一共|總共|共計|合計|總計|總價|總額|總金額|成交金額|買入金額|金額|花了|花費|花|共)\s*[:：]?\s*(?:花了|是|為)?\s*($NUM)\s*(?:${DOLLAR}錢?)?""",
+    )
+    private val ACCOUNT_NUMBER_REGEX = Regex("""(?:帳戶|帳號|卡號|尾號|末[四五]碼)\s*[:：]?\s*\d+""")
+    private val NEGATIVE_NUMBER_REGEX = Regex("""(?<![\d\w])-\s*\d[\d,.]*""")
+    private val RECEIVED_TOTAL_REGEX = Regex("入帳|收到|領到|領了|入袋|共|總")
 
     private val EXPLICIT_CURRENCY_AMOUNT_REGEX = Regex(
-        """([$NUM_CHARS]+)\s*(?:元(?![大富太晶禎山])|塊錢|塊|台幣|NTD)""",
+        """($NUM)\s*(?:元(?![大富太晶禎山])|塊錢|塊|台幣|NTD)""",
         RegexOption.IGNORE_CASE,
     )
 
     private val EXPLICIT_PER_SHARE_CASH_PATTERNS = listOf(
-        Regex("""(?:現金股利|配息|除息)\s*每股\s*[:：]?\s*([$NUM_CHARS]+)\s*(?:[元塊](?![大富太晶禎山]))?"""),
-        Regex("""每股\s*(?:現金股利|配息|現金)\s*[:：]?\s*([$NUM_CHARS]+)\s*(?:[元塊](?![大富太晶禎山]))?"""),
+        Regex("""(?:現金股利|配息|除息|股利)\s*每股\s*[:：]?\s*$AMOUNT"""),
+        Regex("""每股\s*(?:現金股利|配息|現金)\s*[:：]?\s*$AMOUNT"""),
     )
 
     private val EXPLICIT_PER_SHARE_STOCK_PATTERNS = listOf(
-        Regex("""(?:股票股利|配股)\s*每股\s*[:：]?\s*([$NUM_CHARS]+)\s*(?:[元塊股](?![大富太晶禎山]))?"""),
-        Regex("""每股\s*(?:股票股利|配股|股票)\s*[:：]?\s*([$NUM_CHARS]+)\s*(?:[元塊股](?![大富太晶禎山]))?"""),
+        Regex("""(?:股票股利|配股)\s*每股\s*[:：]?\s*${AMOUNT}股?"""),
+        Regex("""每股\s*(?:股票股利|配股|股票)\s*[:：]?\s*${AMOUNT}股?"""),
     )
 
     private val EXPLICIT_CASH_DIV_PATTERNS = listOf(
-        Regex("""(?:現金股利|配息|除息)\s*[:：]?\s*([$NUM_CHARS]+)\s*(?:[元塊](?![大富太晶禎山]))?"""),
+        Regex("""(?:現金股利|配息|除息|(?<!股票)股利)\s*[:：]?\s*$AMOUNT(?!\s*[張股])"""),
     )
 
     private val EXPLICIT_STOCK_DIV_PATTERNS = listOf(
-        Regex("""(?:股票股利|配股)\s*[:：]?\s*([$NUM_CHARS]+)\s*(?:[元塊股](?![大富太晶禎山]))?"""),
+        Regex("""(?:股票股利|配股)\s*[:：]?\s*${AMOUNT}股?(?!\s*張)"""),
     )
 
     private val GENERIC_PER_SHARE_PATTERNS = listOf(
-        Regex("""每股\s*[:：]?\s*([$NUM_CHARS]+)\s*(?:[元塊](?![大富太晶禎山]))?"""),
+        Regex("""每股\s*[:：]?\s*$AMOUNT"""),
     )
 
-    private val EXPLICIT_DOLLAR_REGEX = Regex("""([$NUM_CHARS]+)\s*[元塊](?![大富太晶禎山])""")
-
-    private val EXPLICIT_PRICE_PATTERNS = listOf(
-        Regex("""@\s*([$NUM_CHARS]+)"""),
-        Regex("""(?:成交價|成交單價|單價|均價|價格|價位|價|每股)\s*[:：]?\s*([$NUM_CHARS]+)\s*(?:[元塊](?![大富太晶禎山]))?"""),
-        Regex("""([$NUM_CHARS]+)\s*[元塊](?![大富太晶禎山])"""),
+    private val DOLLAR_REGEX = Regex("""($NUM)\s*$DOLLAR$DOLLAR_TAIL?""")
+    private val LABELED_PRICE_REGEX = Regex(
+        """(?:@|(?:成交價|成交單價|單價|均價|價格|價位|價|每股)\s*[:：]?)\s*(?:在|是|為)?\s*$AMOUNT""",
     )
 
-    private val COMBINED_LOTS_AND_SHARES_REGEX = Regex(
-        """([$NUM_CHARS]+)\s*張\s*([$NUM_CHARS]+)\s*股""",
+    private val COMBINED_LOTS_AND_SHARES_REGEX = Regex("""($NUM)\s*張\s*[又零加和]?\s*($NUM)\s*股""")
+    private val HALF_LOT_EXTENSION_REGEX = Regex("""($NUM)\s*張半""")
+    private val HALF_LOT_REGEX = Regex("""半張""")
+    private val LOTS_ONLY_REGEX = Regex("""($NUM)\s*張""")
+    private val SHARES_ONLY_REGEX = Regex("""($NUM)\s*股(?![利票息])""")
+    private val ODD_LOT_SHARES_REGEX = Regex("""零股\s*($NUM)(?![\d.,$CHINESE_NUM_CHARS]|\s*[元塊])""")
+
+    private val STOCK_CODE_REGEX = Regex("""00\d{2,4}[A-Za-z]?|[1-9]\d{3}[A-Za-z]?""")
+    private val CERTAIN_STOCK_CODE_REGEX = Regex(
+        """(?<![A-Za-z0-9.,/])(?:00\d{2,4}[A-Za-z]?|[1-9]\d{3}[A-Za-z])(?![A-Za-z0-9.,])""",
     )
-    private val HALF_LOT_EXTENSION_REGEX = Regex(
-        """([$NUM_CHARS]+)\s*張半""",
-    )
-    private val LOTS_ONLY_REGEX = Regex(
-        """([$NUM_CHARS]+)\s*張""",
-    )
-    private val SHARES_ONLY_REGEX = Regex(
-        """零股\s*([$NUM_CHARS]+)\s*股?|([$NUM_CHARS]+)\s*股""",
+    private val BARE_STOCK_CODE_REGEX = Regex(
+        """(?<![A-Za-z0-9.,/])[1-9]\d{3}(?![A-Za-z0-9.,]|\s*[張元塊$CHINESE_UNITS]|\s*股(?!票))""",
     )
 
-    private val STOCK_CODE_REGEX = Regex(
-        """(?<![A-Za-z0-9.])(00\d{2,4}[A-Za-z]?|[1-9]\d{3}[A-Za-z]?)(?![A-Za-z0-9.])""",
-    )
-
-    private val ARABIC_OR_CHINESE_NUMBER_CLEANUP_REGEX = Regex(
-        """(?:^|\s)\d+(?:,\d{3})*(?:\.\d+)?(?:\s*[十拾百佰千仟萬億])?(?=\s|$)""",
-    )
-
-    private val BARE_ARABIC_OR_MIXED_NUMBER_REGEX = Regex(
-        """(?<![A-Za-z0-9.])\d+(?:,\d{3})*(?:\.\d+)?(?:\s*[十拾百佰千仟萬億]\d?)?(?![A-Za-z0-9.])""",
-    )
-
-    private val BARE_CHINESE_NUMBER_REGEX = Regex(
-        """[$CHINESE_NUM_CHARS]+""",
-    )
+    private val ISOLATED_NUMBER_REGEX = Regex("""(?<!\S)$NUM(?!\S)""")
+    private val BARE_NUMBER_REGEX = Regex("""(?<![A-Za-z])$NUM""")
 }

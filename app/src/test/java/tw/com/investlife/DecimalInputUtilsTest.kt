@@ -20,6 +20,12 @@ class DecimalInputUtilsTest {
         assertEquals(0, " 1,234,567.89 ".toDecimalInputOrNull()!!.compareTo(BigDecimal("1234567.89")))
         assertEquals(0, "1，000，500".toDecimalInputOrNull()!!.compareTo(BigDecimal("1000500")))
         assertEquals(0, "-2500.5".toDecimalInputOrNull()!!.compareTo(BigDecimal("-2500.5")))
+        // 錯誤的逗號位置不可被當成千分位移除（例如 52,3 不可變成 523）
+        assertNull("52,3".toDecimalInputOrNull())
+        assertNull("52，3".toDecimalInputOrNull())
+        assertNull("1,23".toDecimalInputOrNull())
+        assertNull("1,,000".toDecimalInputOrNull())
+        assertNull(",100".toDecimalInputOrNull())
     }
 
     @Test

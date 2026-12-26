@@ -69,8 +69,17 @@ fun resolveTradeDraftForAccount(
     needsLotCheck: Boolean,
     sellableHoldings: List<SellableHoldingOption>,
 ): LedgerDraft.TradeDraft {
-    if (!needsLotCheck || draft.tradeType != TradeType.SELL_CASH) return draft
     val symbol = draft.stockSymbol?.trim()?.takeIf { it.isNotEmpty() } ?: return draft
+    // 先買後賣當沖：若帳戶目前沒有「先賣後買」待回補部位，改以現股買進開倉（同日賣出自動適用當沖稅率）
+    if (draft.tradeType == TradeType.DAY_TRADE_BUY_FIRST) {
+        val hasSellFirstLot = sellableHoldings
+            .firstOrNull { it.stockSymbol.equals(symbol, ignoreCase = true) }
+            ?.lotOriginTypeById
+            ?.values
+            ?.any { it == TradeType.DAY_TRADE_SELL_FIRST } == true
+        return if (hasSellFirstLot) draft else draft.copy(tradeType = TradeType.BUY_CASH)
+    }
+    if (!needsLotCheck || draft.tradeType != TradeType.SELL_CASH) return draft
     val sellable = sellableHoldings.firstOrNull { it.stockSymbol.equals(symbol, ignoreCase = true) }
         ?: return draft
     val resolvedType = resolveInitialCloseTradeType(sellable, isShortPosition = false)

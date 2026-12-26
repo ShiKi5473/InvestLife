@@ -7,8 +7,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DocumentScanner
@@ -133,6 +135,7 @@ fun StatementImportBottomSheet(
             shape = RoundedCornerShape(12.dp),
         ) {
             Icon(Icons.Rounded.DocumentScanner, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
             Text(stringResource(R.string.statement_import_pick_image_button))
         }
 
@@ -179,14 +182,20 @@ fun StatementImportBottomSheet(
             if (outcome.rawOcrText.isNotBlank()) {
                 Text(
                     text = stringResource(
-                        if (outcome.source == StatementParseSource.ON_DEVICE_LLM) {
-                            R.string.statement_import_source_llm
-                        } else {
-                            R.string.statement_import_source_rule
+                        when {
+                            outcome.source == StatementParseSource.ON_DEVICE_LLM && outcome.isVerified ->
+                                R.string.statement_import_source_llm
+                            outcome.source == StatementParseSource.ON_DEVICE_LLM ->
+                                R.string.statement_import_source_llm_unverified
+                            else -> R.string.statement_import_source_rule
                         },
                     ),
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
-                    color = colors.brandAccent,
+                    color = if (outcome.source == StatementParseSource.ON_DEVICE_LLM && !outcome.isVerified) {
+                        colors.warning
+                    } else {
+                        colors.brandAccent
+                    },
                 )
                 TextButton(
                     onClick = { showRawOcrText = !showRawOcrText },
@@ -225,6 +234,35 @@ fun StatementImportBottomSheet(
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.warning,
                 )
+            }
+
+            if (outcome.unrecognizedLines.isNotEmpty()) {
+                var showUnrecognized by remember(outcome.unrecognizedLines) { mutableStateOf(false) }
+                TextButton(onClick = { showUnrecognized = !showUnrecognized }) {
+                    Text(
+                        stringResource(
+                            R.string.statement_import_unrecognized_header_format,
+                            outcome.unrecognizedLines.size,
+                        ),
+                        color = colors.warning,
+                    )
+                }
+                if (showUnrecognized) {
+                    val spacing = InvestLifeTheme.spacing
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(spacing.cardCornerRadius),
+                        color = colors.cardBackground,
+                        border = BorderStroke(1.dp, colors.cardBorder),
+                    ) {
+                        Text(
+                            text = outcome.unrecognizedLines.joinToString("\n"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                            modifier = Modifier.padding(spacing.cardPadding),
+                        )
+                    }
+                }
             }
 
             if (outcome.candidates.isEmpty() && outcome.rejectedReason == null) {
