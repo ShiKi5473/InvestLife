@@ -465,7 +465,9 @@ class StaticBundleSyncAndCalendarTest {
         assertTrue(first.success)
         assertEquals(3, first.updatedFiles)
         assertEquals(LocalDate.of(2026, 12, 1), first.latestEodDate)
-        assertEquals(LocalDate.of(2026, 12, 1), invalidator.dirtyFrom)
+        // 原本沒有收盤價，只補空缺，不改寫之後已記錄的市值
+        assertEquals(LocalDate.of(2026, 12, 1), invalidator.missingFrom)
+        assertNull(invalidator.dirtyFrom)
         assertEquals(1, rebuildScheduler.scheduledCount)
 
         // 2317 不在帳本與 proxy 中，不可寫入；00631L、0050（proxy）、2330（質押）、IR0001 須保留
