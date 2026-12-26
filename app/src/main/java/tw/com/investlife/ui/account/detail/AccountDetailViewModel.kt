@@ -391,14 +391,12 @@ class AccountDetailViewModel private constructor(
         userPreferencesRepository.preferencesFlow
             .map { it.copy(privacyMaskEnabled = false) }
             .distinctUntilChanged(),
-        twseClosingSyncService?.refreshState ?: MutableStateFlow(QuoteRefreshState()),
-    ) { dividends, splits, quotes, prefs, quoteRefresh ->
+    ) { dividends, splits, quotes, prefs ->
         MarketAndConfigBundle(
             dividends = dividends,
             splits = splits,
             quotes = quotes,
             prefs = prefs,
-            quoteRefresh = quoteRefresh,
         )
     }
 
@@ -438,19 +436,28 @@ class AccountDetailViewModel private constructor(
         )
     }
 
-    private val controlBundleFlow: Flow<Triple<DetailControlState, String?, Boolean>> = combine(
+    private val lightStateFlow: Flow<DetailLightState> = combine(
         controlState,
         errorState,
         isUserRefreshingState,
-    ) { ctrl, err, userRefreshing -> Triple(ctrl, err, userRefreshing) }
+        twseClosingSyncService?.refreshState ?: MutableStateFlow(QuoteRefreshState()),
+        autoOpenPendingDcaTarget,
+    ) { ctrl, err, userRefreshing, quoteRefresh, autoOpenTarget ->
+        DetailLightState(
+            ctrl = ctrl,
+            err = err,
+            isUserRefreshing = userRefreshing,
+            quoteRefresh = quoteRefresh,
+            autoOpenTarget = autoOpenTarget,
+        )
+    }
 
     private val recurringBundleFlow: Flow<AccountRecurringBundle> =
         combine(
             recurringScheduleRepository.observeAllSchedules(),
             recurringScheduleRepository.observePendingOccurrences(),
-            autoOpenPendingDcaTarget,
-        ) { schedules, pendingOccurrences, autoOpenTarget ->
-            AccountRecurringBundle(schedules, pendingOccurrences, autoOpenTarget)
+        ) { schedules, pendingOccurrences ->
+            AccountRecurringBundle(schedules, pendingOccurrences)
         }
 
     // 第一階段（重運算）：只在帳本、報價、配息、分割、質押、排程或非隱私偏好改變時重算
@@ -470,16 +477,18 @@ class AccountDetailViewModel private constructor(
         )
     }.flowOn(Dispatchers.Default)
 
-    // 第二階段（輕投影）：切換分頁、排序、篩選、錯誤狀態或下拉整理時僅重組 UI，不觸發重計算與資料庫讀取
+    // 第二階段（輕投影）：切換分頁、排序、篩選、錯誤狀態、刷新狀態或消費自動開啟定期定額時僅重組 UI
     val uiState: StateFlow<AccountDetailUiState> = combine(
         heavySnapshotFlow,
-        controlBundleFlow,
-    ) { snapshot, (ctrl, err, isUserRefreshing) ->
+        lightStateFlow,
+    ) { snapshot, light ->
         stateCalculator.projectUiState(
             snapshot = snapshot,
-            ctrl = ctrl,
-            err = err,
-            isUserRefreshing = isUserRefreshing,
+            ctrl = light.ctrl,
+            err = light.err,
+            isUserRefreshing = light.isUserRefreshing,
+            quoteRefresh = light.quoteRefresh,
+            autoOpenTarget = light.autoOpenTarget,
         )
     }.flowOn(Dispatchers.Default)
         .catch { e ->
@@ -582,8 +591,9 @@ class AccountDetailViewModel private constructor(
 
     fun deleteCashFlow(id: Long) {
         launchCatching("刪除資金紀錄失敗") {
-            cashFlowRepository.getEarliestDateInGroupOf(id)?.let { snapshotInvalidator.markDirty(it) }
+            val earliest = cashFlowRepository.getEarliestDateInGroupOf(id)
             cashFlowRepository.deleteGroupOf(id)
+            earliest?.let { snapshotInvalidator.markDirty(it) }
         }
     }
 

@@ -200,6 +200,7 @@ fun QuickLedgerEntryBottomSheet(
     }
 
     fun logFailureIfNeeded(result: ParseResult) {
+        if (result.rawInput != inputText) return
         val trimmed = result.rawInput.trim()
         if (trimmed.length <= 1) return
         if (result.isFailureForLogging && trimmed != lastLoggedInput) {
@@ -519,7 +520,9 @@ fun QuickLedgerEntryBottomSheet(
             }
         }
 
-        val canApply = effectiveDraft != null && parseResult.rejectionMessage == null
+        val canApply = effectiveDraft != null &&
+            parseResult.rejectionMessage == null &&
+            parseResult.rawInput == inputText
         Button(
             onClick = {
                 val targetDraft = effectiveDraft ?: return@Button

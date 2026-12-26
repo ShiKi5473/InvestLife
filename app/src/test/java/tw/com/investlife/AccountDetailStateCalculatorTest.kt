@@ -278,7 +278,6 @@ class AccountDetailStateCalculatorTest {
             splits = env.store.splits.values.toList(),
             quotes = env.quoteRepo.observeAllQuotes().first(),
             prefs = AppPreferences(adjustCostWithDividendRealized = true, adjustCostWithDividendInventory = true),
-            quoteRefresh = QuoteRefreshState(),
         )
         val pledge = AccountPledgeBundle(
             loans = env.store.pledgeLoans.values.toList(),
@@ -289,7 +288,7 @@ class AccountDetailStateCalculatorTest {
             ledger = ledger,
             market = market,
             pledgeBundle = pledge,
-            recurringBundle = AccountRecurringBundle(emptyList(), emptyList(), null),
+            recurringBundle = AccountRecurringBundle(emptyList(), emptyList()),
             baseDirectory = AccountDetailStateCalculator.buildStockDirectory(
                 quotes = market.quotes,
                 ledgerNames = emptyMap(),

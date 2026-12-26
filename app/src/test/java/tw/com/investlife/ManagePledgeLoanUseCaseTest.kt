@@ -148,6 +148,42 @@ class ManagePledgeLoanUseCaseTest {
                 warningRatio = BigDecimal("140"), callRatio = BigDecimal("130"),
                 startDate = baseDate.plusDays(1), maturityDate = null, note = "",
                 initialCollateral = PledgeCollateral(
+                    loanId = 0L, stockSymbol = "   ", stockName = "",
+                    shares = BigDecimal("100"), source = PledgeCollateralSource.EXTERNAL,
+                    pledgedDate = baseDate.plusDays(1),
+                ),
+                initialDrawAmount = null, initialDrawAffectsCash = false,
+            )
+            fail("初始擔保品空白代號應拒絕")
+        } catch (_: IllegalArgumentException) {
+            // expected
+        }
+        try {
+            h.useCase.saveLoan(
+                accountId = h.accountId, existingLoanId = null, lender = "元大",
+                loanType = PledgeLoanType.BROKER_UNRESTRICTED, annualRatePercent = BigDecimal("2.5"),
+                warningRatio = BigDecimal("140"), callRatio = BigDecimal("130"),
+                startDate = baseDate.plusDays(1), maturityDate = null, note = "",
+                initialCollateral = PledgeCollateral(
+                    loanId = 0L, stockSymbol = "2330", stockName = "台積電",
+                    shares = BigDecimal.ZERO, source = PledgeCollateralSource.EXTERNAL,
+                    pledgedDate = baseDate.plusDays(1),
+                ),
+                initialDrawAmount = null, initialDrawAffectsCash = false,
+            )
+            fail("初始擔保品 0 股應拒絕")
+        } catch (_: IllegalArgumentException) {
+            // expected
+        }
+        assertTrue("初始擔保品驗證失敗不應標記快照失效", h.dirtyDates.isEmpty())
+
+        try {
+            h.useCase.saveLoan(
+                accountId = h.accountId, existingLoanId = null, lender = "元大",
+                loanType = PledgeLoanType.BROKER_UNRESTRICTED, annualRatePercent = BigDecimal("2.5"),
+                warningRatio = BigDecimal("140"), callRatio = BigDecimal("130"),
+                startDate = baseDate.plusDays(1), maturityDate = null, note = "",
+                initialCollateral = PledgeCollateral(
                     loanId = 0L, stockSymbol = "2330", stockName = "台積電",
                     shares = BigDecimal("1200"), source = PledgeCollateralSource.ACCOUNT_INVENTORY,
                     pledgedDate = baseDate.plusDays(1),

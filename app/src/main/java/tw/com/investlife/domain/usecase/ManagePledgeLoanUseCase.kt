@@ -61,6 +61,10 @@ class ManagePledgeLoanUseCase @Inject constructor(
         if (initialDrawAmount != null) {
             require(initialDrawAmount > BigDecimal.ZERO) { "初始撥款金額須大於 0" }
         }
+        if (existingLoanId == null && initialCollateral != null) {
+            require(initialCollateral.stockSymbol.trim().isNotEmpty()) { "請輸入股票代號" }
+            require(initialCollateral.shares > BigDecimal.ZERO) { "設質股數必須大於 0" }
+        }
 
         val annualRateDecimal = annualRatePercent.divide(FinancialConstants.HUNDRED, 6, RoundingMode.HALF_UP)
         val shouldMarkDirty = existingLoanId == null && initialDrawAmount != null && initialDrawAmount.signum() > 0

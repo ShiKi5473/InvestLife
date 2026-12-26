@@ -65,7 +65,6 @@ internal data class MarketAndConfigBundle(
     val splits: List<StockSplit>,
     val quotes: List<StockQuote>,
     val prefs: AppPreferences,
-    val quoteRefresh: QuoteRefreshState,
 )
 
 internal data class AccountPledgeBundle(
@@ -77,6 +76,13 @@ internal data class AccountPledgeBundle(
 internal data class AccountRecurringBundle(
     val schedules: List<RecurringSchedule>,
     val pendingOccurrences: List<RecurringOccurrence>,
+)
+
+internal data class DetailLightState(
+    val ctrl: DetailControlState,
+    val err: String?,
+    val isUserRefreshing: Boolean,
+    val quoteRefresh: QuoteRefreshState,
     val autoOpenTarget: Pair<Long, LocalDate>?,
 )
 
@@ -105,6 +111,7 @@ internal data class AccountDetailSnapshot(
     val matches: List<TradeLotMatch> = emptyList(),
     val closeTxTypeById: Map<Long, TradeType> = emptyMap(),
     val paidDividends: List<Dividend> = emptyList(),
+    val soldPortionByDividendId: Map<Long, BigDecimal> = emptyMap(),
     val openLongLots: List<InventoryLot> = emptyList(),
     val splits: List<StockSplit> = emptyList(),
     val transactions: List<Transaction> = emptyList(),
@@ -113,16 +120,12 @@ internal data class AccountDetailSnapshot(
     val pledgeTab: PledgeTabState = PledgeTabState(),
     val pledgeableHoldings: List<PledgeableHoldingOption> = emptyList(),
     val pendingDcaItems: List<PendingDcaItem> = emptyList(),
-    val autoOpenPendingDca: PendingDcaItem? = null,
     val pinInventorySummaryBar: Boolean = true,
     val manualLotSelectionEnabled: Boolean = false,
     val feeRoundingMode: FeeRoundingMode = FeeRoundingMode.FLOOR,
     val adjustCostWithDividendInventory: Boolean = false,
     val adjustCostWithDividendRealized: Boolean = false,
-    val isRefreshingQuotes: Boolean = false,
-    val lastQuoteUpdatedMillis: Long? = null,
-    val isIntradayQuote: Boolean = false,
-    val quoteDate: LocalDate? = null,
+    val fallbackQuoteUpdatedMillis: Long? = null,
 )
 
 /**
@@ -174,12 +177,20 @@ internal class AccountDetailStateCalculator(
             market.quotes.forEach { if (it.name.isNotBlank()) putIfAbsent(it.symbol, it.name) }
         }
         val accountSymbolNames = buildMap<String, String> {
-            ledger.transactions.forEach {
-                put(it.stockSymbol, it.stockName.ifBlank { quoteMap[it.stockSymbol]?.name.orEmpty() })
+            ledger.transactions.forEach { tx ->
+                val sym = tx.stockSymbol.trim().uppercase()
+                if (sym.isEmpty()) return@forEach
+                val candidate = tx.stockName.trim().ifBlank { quotesByNormalizedSymbol[sym]?.name.orEmpty() }
+                if (sym !in this || candidate.isNotBlank()) {
+                    put(sym, candidate)
+                }
             }
-            market.dividends.forEach {
-                if (it.stockSymbol !in this) {
-                    put(it.stockSymbol, it.stockName.ifBlank { quoteMap[it.stockSymbol]?.name.orEmpty() })
+            market.dividends.forEach { div ->
+                val sym = div.stockSymbol.trim().uppercase()
+                if (sym.isEmpty()) return@forEach
+                val candidate = div.stockName.trim().ifBlank { quotesByNormalizedSymbol[sym]?.name.orEmpty() }
+                if (sym !in this || (this[sym].isNullOrBlank() && candidate.isNotBlank())) {
+                    put(sym, candidate)
                 }
             }
         }
@@ -410,9 +421,6 @@ internal class AccountDetailStateCalculator(
             feeRoundingMode = prefs.feeRoundingMode,
             today = today,
         )
-        val autoOpenPendingDca = recurringBundle.autoOpenTarget?.let { (schedId, dueDate) ->
-            accountPendingDcaItems.firstOrNull { it.scheduleId == schedId && it.dueDate == dueDate }
-        }
 
         val closeTxTypeById = ledger.transactions.associate { it.id to it.tradeType }
         val transactionsBySymbol = ledger.transactions.groupBy { it.stockSymbol }
@@ -581,6 +589,7 @@ internal class AccountDetailStateCalculator(
             matches = ledger.matches,
             closeTxTypeById = closeTxTypeById,
             paidDividends = paidDividends,
+            soldPortionByDividendId = divAllocation.soldPortionByDividendId,
             openLongLots = openLongLots,
             splits = market.splits,
             transactions = ledger.transactions,
@@ -589,29 +598,26 @@ internal class AccountDetailStateCalculator(
             pledgeTab = pledgeTab,
             pledgeableHoldings = pledgeableHoldings,
             pendingDcaItems = accountPendingDcaItems,
-            autoOpenPendingDca = autoOpenPendingDca,
             pinInventorySummaryBar = prefs.pinInventorySummaryBar,
             manualLotSelectionEnabled = prefs.manualLotSelectionEnabled,
             feeRoundingMode = prefs.feeRoundingMode,
             adjustCostWithDividendInventory = prefs.adjustCostWithDividendInventory,
             adjustCostWithDividendRealized = prefs.adjustCostWithDividendRealized,
-            isRefreshingQuotes = market.quoteRefresh.isRefreshing,
-            lastQuoteUpdatedMillis = market.quoteRefresh.lastUpdatedEpochMillis
-                ?: market.quotes.maxOfOrNull { it.updatedAtEpochMillis }?.takeIf { it > 0L },
-            isIntradayQuote = market.quoteRefresh.isIntradaySource,
-            quoteDate = market.quoteRefresh.quoteDate,
+            fallbackQuoteUpdatedMillis = market.quotes.maxOfOrNull { it.updatedAtEpochMillis }?.takeIf { it > 0L },
         )
     }
 
     /**
      * 第二階段（輕投影）：只對 [snapshot] 做記憶體內篩選、排序與狀態組裝，
-     * 切換分頁、排序、篩選或顯示錯誤時不觸發重算與資料庫讀取。
+     * 切換分頁、排序、篩選、刷新狀態、自動開啟定期定額或顯示錯誤時不觸發重算與資料庫讀取。
      */
     fun projectUiState(
         snapshot: AccountDetailSnapshot,
         ctrl: DetailControlState,
         err: String?,
         isUserRefreshing: Boolean,
+        quoteRefresh: QuoteRefreshState = QuoteRefreshState(),
+        autoOpenTarget: Pair<Long, LocalDate>? = null,
     ): AccountDetailUiState {
         val account = snapshot.account ?: return AccountDetailUiState(
             isLoading = false,
@@ -706,11 +712,11 @@ internal class AccountDetailStateCalculator(
             totalCost = invCostTotal,
             holdings = filteredHoldings,
             shortHoldings = filteredShortHoldings,
-            isRefreshingQuotes = snapshot.isRefreshingQuotes,
+            isRefreshingQuotes = quoteRefresh.isRefreshing,
             isUserRefreshing = isUserRefreshing,
-            lastQuoteUpdatedMillis = snapshot.lastQuoteUpdatedMillis,
-            isIntradayQuote = snapshot.isIntradayQuote,
-            quoteDate = snapshot.quoteDate,
+            lastQuoteUpdatedMillis = quoteRefresh.lastUpdatedEpochMillis ?: snapshot.fallbackQuoteUpdatedMillis,
+            isIntradayQuote = quoteRefresh.isIntradaySource,
+            quoteDate = quoteRefresh.quoteDate,
             pendingDcaItems = snapshot.pendingDcaItems,
         )
 
@@ -720,12 +726,13 @@ internal class AccountDetailStateCalculator(
         }
         val realizedDivAddBySymbol = when {
             !snapshot.adjustCostWithDividendRealized -> emptyMap()
-            snapshot.adjustCostWithDividendInventory -> allocateDividendUseCase(
-                dividends = filteredPaidDividends,
-                longOpenLots = snapshot.openLongLots,
-                allSplits = snapshot.splits,
-                transactions = snapshot.transactions,
-            ).soldPortionBySymbol
+            snapshot.adjustCostWithDividendInventory -> filteredPaidDividends
+                .groupBy { it.stockSymbol }
+                .mapValues { (_, items) ->
+                    items.fold(BigDecimal.ZERO) { acc, d ->
+                        acc.add(snapshot.soldPortionByDividendId[d.id] ?: BigDecimal.ZERO)
+                    }
+                }
             else -> filteredPaidDividends
                 .groupBy { it.stockSymbol }
                 .mapValues { (_, items) -> items.fold(BigDecimal.ZERO) { acc, d -> acc.add(d.netCash) } }
@@ -878,8 +885,10 @@ internal class AccountDetailStateCalculator(
             marginMaintenance = snapshot.marginMaintenance,
             unfilteredLongHoldings = snapshot.rawHoldings,
             pledgeableHoldings = snapshot.pledgeableHoldings,
-            autoOpenPendingDca = snapshot.autoOpenPendingDca,
-            isRefreshingQuotes = snapshot.isRefreshingQuotes,
+            autoOpenPendingDca = autoOpenTarget?.let { (schedId, dueDate) ->
+                snapshot.pendingDcaItems.firstOrNull { it.scheduleId == schedId && it.dueDate == dueDate }
+            },
+            isRefreshingQuotes = quoteRefresh.isRefreshing,
             errorMessage = err,
         )
     }
