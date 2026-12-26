@@ -7,6 +7,7 @@ import tw.com.investlife.R
 import tw.com.investlife.domain.model.AccountMetrics
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.PledgeRiskLevel
+import tw.com.investlife.domain.model.toReferencePrices
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
 import tw.com.investlife.domain.repository.PledgeRepository
@@ -62,6 +63,7 @@ class PledgeRiskNotifier @Inject constructor(
             val quotesBySymbol = stockQuoteRepository.getBySymbols(allSymbols)
                 .associateBy { it.symbol.trim().uppercase() }
             val priceMap = quotesBySymbol.mapValues { it.value.lastPrice }
+            val referencePrices = quotesBySymbol.values.toReferencePrices()
             val splits = stockSplitRepository.observeAllSplits().first()
 
             for (loan in activeLoans) {
@@ -125,6 +127,7 @@ class PledgeRiskNotifier @Inject constructor(
                         accountId = account.id,
                         currentPrices = priceMap,
                         valuationDate = asOfDate,
+                        referencePrices = referencePrices,
                     )
                     val alert = evaluateMarginAlert(
                         accountId = account.id,

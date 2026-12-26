@@ -33,6 +33,7 @@ import tw.com.investlife.domain.model.RecurringOccurrence
 import tw.com.investlife.domain.model.RecurringSchedule
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.Transaction
+import tw.com.investlife.domain.model.toReferencePrices
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.CashFlowRepository
 import tw.com.investlife.domain.repository.CreditLoanRepository
@@ -233,6 +234,7 @@ class HomeViewModel private constructor(
         val today = LocalDate.now(WorkScheduler.TAIPEI_ZONE)
         val quoteMap = quotes.associateBy { it.symbol.trim().uppercase() }
         val currentPriceMap = quotes.associate { it.symbol.trim().uppercase() to it.lastPrice }
+        val referencePrices = quotes.toReferencePrices()
 
         val cashFlowsByAccount = bundle.allCashFlows.groupBy { it.accountId }
         val txsByAccount = bundle.allTransactions.groupBy { it.accountId }
@@ -275,6 +277,7 @@ class HomeViewModel private constructor(
                 valuationDate = today,
                 prefs = prefs,
                 computeXirr = true,
+                referencePrices = referencePrices,
             )
             AccountCardUiModel(
                 account = account,
