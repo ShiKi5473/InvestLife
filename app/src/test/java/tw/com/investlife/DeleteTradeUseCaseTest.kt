@@ -25,14 +25,17 @@ import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
 import tw.com.investlife.domain.usecase.DeleteTradeUseCase
+import tw.com.investlife.domain.usecase.EditTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
+import tw.com.investlife.domain.usecase.InsufficientInventoryException
 import tw.com.investlife.domain.usecase.LotAllocation
 import tw.com.investlife.domain.usecase.ReplayPositionTradesUseCase
 import tw.com.investlife.domain.usecase.TradeNotDeletableException
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import kotlin.random.Random
 
 class DeleteTradeUseCaseTest {
@@ -50,7 +53,7 @@ class DeleteTradeUseCaseTest {
         private val runner = FakeDatabaseTransactionRunner(store)
         private val prefsRepo = FakeUserPreferencesRepository()
         private val accountRepo = FakeAccountRepository(store)
-        private val applySplit = ApplyStockSplitUseCase()
+        val applySplit = ApplyStockSplitUseCase()
         private val execute = ExecuteTradeUseCase(
             transactionRunner = runner,
             accountRepository = accountRepo,
@@ -137,6 +140,17 @@ class DeleteTradeUseCaseTest {
         /** 補登較早的交易，後面的平倉整段重算 */
         suspend fun backdatedTrade(type: TradeType, shares: Long, day: Long, price: String = "100"): Transaction =
             replay.commitBackdatedTrade(request(type, shares, day, price))
+
+        suspend fun edit(trade: Transaction, shares: Long, price: String): Transaction = replay.commitEditTrade(
+            EditTradeRequest(
+                transactionId = trade.id,
+                tradeType = trade.tradeType,
+                shares = BigDecimal(shares),
+                price = BigDecimal(price),
+                date = trade.date,
+                note = trade.note,
+            ),
+        )
 
         /** 與畫面相同：補登會影響後面的平倉時整段重算，否則直接記錄 */
         suspend fun enter(type: TradeType, shares: Long, day: Long, price: String): Transaction {
@@ -406,6 +420,82 @@ class DeleteTradeUseCaseTest {
         ledger.delete(checkNotNull(first).id)
 
         assertEquals(ledgerWith(firstSale = false).first.contents(), ledger.contents())
+    }
+
+    /**
+     * 分割前的日期、但以分割後股數記錄的買進（例如事後照對帳單補登），賣完後才登錄分割。
+     * 依交易重算會把那筆再乘一次比例，不能拿來當持股。
+     */
+    private suspend fun ledgerWithBuyInPostSplitUnits() = Ledger().open().apply {
+        trade(TradeType.BUY_CASH, 10_000, day = 0, price = "10")
+        trade(TradeType.BUY_CASH, 30, day = 10, price = "264")
+        trade(TradeType.BUY_CASH, 20, day = 12, price = "240")
+        trade(TradeType.SELL_CASH, 10_000, day = 40, price = "11")
+        split("24", "1", day = 30)
+        trade(TradeType.BUY_CASH, 500, day = 45, price = "10")
+    }
+
+    private fun Ledger.sharesByBuyDay(): Map<Long, String> = applySplit.adjustLots(
+        lots = store.lots.values.filter { it.remainingShares.signum() > 0 },
+        splitsForSymbol = store.splits.values.toList(),
+        transactions = store.transactions.values.toList(),
+        asOfDate = start.plusDays(60),
+    ).associate { ChronoUnit.DAYS.between(start, it.lot.buyDate) to it.adjustedRemainingShares.stripTrailingZeros().toPlainString() }
+
+    @Test
+    fun buyInPostSplitUnits_doesNotInflateOtherLots() = runTest {
+        val ledger = ledgerWithBuyInPostSplitUnits()
+        assertEquals(mapOf(10L to "720", 12L to "480", 45L to "500"), ledger.sharesByBuyDay())
+
+        val sale = ledger.trade(TradeType.SELL_CASH, 100, day = 50, price = "11")
+        assertEquals("賣出 100 股的成本", 0, checkNotNull(sale.matchedCostBasis).compareTo(BigDecimal("1100")))
+        assertEquals(mapOf(10L to "620", 12L to "480", 45L to "500"), ledger.sharesByBuyDay())
+    }
+
+    /** 整段重算會憑空多出股數，補登與修改都要擋下；刪除改為直接刪除 */
+    @Test
+    fun buyInPostSplitUnits_blocksReplayInsteadOfCreatingShares() = runTest {
+        val ledger = ledgerWithBuyInPostSplitUnits()
+        val before = ledger.state()
+
+        val error = runCatching { ledger.backdatedTrade(TradeType.BUY_CASH, 10, day = 11, price = "250") }.exceptionOrNull()
+        assertTrue("$error", error is InsufficientInventoryException && "2025/01/06 的 10000 股在股票分割之前" in error.message.orEmpty())
+        val smallBuy = ledger.store.transactions.values.single { it.price.compareTo(BigDecimal("264")) == 0 }
+        assertTrue(runCatching { ledger.edit(smallBuy, shares = 31, price = "264") }.isFailure)
+        assertEquals(before, ledger.state())
+    }
+
+    @Test
+    fun correctingBuyInPostSplitUnits_restoresTheLedger() = runTest {
+        val ledger = Ledger().open()
+        val first = ledger.trade(TradeType.BUY_CASH, 7_200, day = 0, price = "10")
+        val second = ledger.trade(TradeType.BUY_CASH, 4_800, day = 1, price = "11")
+        ledger.trade(TradeType.BUY_CASH, 30, day = 10, price = "264")
+        ledger.trade(TradeType.SELL_CASH, 12_000, day = 40, price = "11")
+        ledger.split("24", "1", day = 30)
+        assertEquals(mapOf(10L to "720"), ledger.sharesByBuyDay())
+
+        ledger.edit(first, shares = 300, price = "240")
+        ledger.edit(second, shares = 200, price = "264")
+
+        assertEquals(mapOf(10L to "720"), ledger.sharesByBuyDay())
+        assertEquals(decimals("0", "0", "30"), ledger.remainingShares())
+        ledger.backdatedTrade(TradeType.BUY_CASH, 10, day = 11, price = "250")
+        assertEquals(mapOf(10L to "720", 11L to "240"), ledger.sharesByBuyDay())
+    }
+
+    /** 股數單位正確、只是賣完第一批後才補登分割：以交易重算的持股為準，重算後批次也要修正（沿用原本配對的批次） */
+    @Test
+    fun splitRecordedAfterSellingWholeLot_keepsSharesFromTrades() = runTest {
+        val ledger = Ledger().open()
+        ledger.trade(TradeType.BUY_CASH, 100, day = 0, price = "400")
+        ledger.trade(TradeType.BUY_CASH, 100, day = 1, price = "410")
+        ledger.trade(TradeType.SELL_CASH, 150, day = 40, price = "101")
+        ledger.split("4", "1", day = 30)
+        assertEquals(BigDecimal("650"), ledger.sharesByBuyDay().values.sumOf(::BigDecimal))
+
+        ledger.backdatedTrade(TradeType.BUY_CASH, 10, day = 11, price = "405")
+        assertEquals(mapOf(0L to "300", 1L to "350", 11L to "40"), ledger.sharesByBuyDay())
     }
 
     @Test

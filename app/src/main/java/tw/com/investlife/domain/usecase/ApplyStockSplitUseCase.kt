@@ -60,6 +60,8 @@ class ApplyStockSplitUseCase @Inject constructor() {
      *
      * 部位合計以交易重算的持股為準：各批的剩餘股數是平倉當時換算的，之後若補登更早的買進、補登分割，
      * 或由換算方式不同的舊版本記錄，逐批換算的合計會與實際持股不同。
+     * 但重算的持股超過這些批次買進時的股數，又不是補登分割造成的，表示交易與批次對不起來
+     * （例如分割前的交易以分割後的股數記錄，重算會多乘一次比例），此時以批次為準，不把多出來的股數分給其他批次。
      *
      * @param lots [asOfDate] 當天各部位的全部未沖銷批次；只需要其中幾批時，換算後再篩選
      * @param transactions 這檔股票的全部交易（包含 [asOfDate] 之後的），用來還原每次分割當時的整體持股；
@@ -91,9 +93,16 @@ class ApplyStockSplitUseCase @Inject constructor() {
             }
             // 分割後才買進的批次也可能剩下小數（先賣完前一批的小數股再賣這一批），只有整個部位的合計是整數
             val otherShares = otherIndices.filter { !lots[it].buyDate.isAfter(asOfDate) }.sumOf { lots[it].remainingShares }
+            val maxSplitShares = splitIndices.sumOf { index ->
+                lots[index].originalShares.multiply(settled.factorFor(lots[index]), FinancialConstants.DIVISION_CONTEXT)
+            }.add(roundingAllowance(splits))
             // 找不到開倉交易的批次，交易重算的持股不會包含它
             val heldShares = settled.heldShares
                 ?.takeIf { indices.all { index -> lots[index].buyTxId in txById } && it >= otherShares }
+                ?.takeIf {
+                    it.subtract(otherShares) <= maxSplitShares ||
+                        isSplitRecordedAfterClosing(splits, txsByPosition[key].orEmpty())
+                }
                 ?: floorToWholeShares(exactShares.fold(otherShares, BigDecimal::add))
             val total = heldShares.subtract(otherShares).max(BigDecimal.ZERO)
             allocateShares(exactShares, total).forEachIndexed { position, shares ->
@@ -208,6 +217,23 @@ class ApplyStockSplitUseCase @Inject constructor() {
         return SettledPosition(settledSplits, held.takeUnless { isClosedLater })
     }
 
+    /** 分割後有平倉，而且分割前的開倉價格都是分割前的價位：平倉後才補登分割，批次少扣了比例 */
+    private fun isSplitRecordedAfterClosing(splits: List<StockSplit>, positionTransactions: List<Transaction>): Boolean {
+        val firstSplitDate = splits.minOf { it.effectiveDate }
+        val closings = positionTransactions.filter { it.isClosing && !it.date.isBefore(firstSplitDate) }
+        return closings.isNotEmpty() && positionTransactions.none { opening ->
+            !opening.isClosing && closings.any { closing ->
+                hasPostSplitPrice(opening, closing, computeSplitFactor(splits, opening.date, closing.date))
+            }
+        }
+    }
+
+    /** 每次分割捨去不足 1 股的差異，經過之後各次分割放大後的上限 */
+    private fun roundingAllowance(splits: List<StockSplit>): BigDecimal =
+        splits.fold(BigDecimal.ZERO) { allowance, split ->
+            allowance.multiply(split.ratio, FinancialConstants.DIVISION_CONTEXT).add(BigDecimal.ONE)
+        }
+
     /** 將各批股數依比例縮放，使合計等於 [total]；換算誤差併入股數最多的一批 */
     private fun allocateShares(exactShares: List<BigDecimal>, total: BigDecimal): List<BigDecimal> {
         val exactTotal = exactShares.fold(BigDecimal.ZERO, BigDecimal::add)
@@ -261,6 +287,21 @@ class ApplyStockSplitUseCase @Inject constructor() {
         ): Pair<List<InventoryLot>, List<InventoryLot>> =
             openLots.partition { lot -> !isShortOriginType(txById[lot.buyTxId]?.tradeType) }
 
+        /**
+         * 分割前開倉的成交價是否已是分割後的價位：平倉價 ÷ 開倉價較接近 1，而不是較接近 1 ÷ [factor]。
+         * 比例接近 1 的分割與減資分不出是單位不同還是漲跌，一律視為否。
+         */
+        fun hasPostSplitPrice(opening: Transaction, closing: Transaction, factor: BigDecimal): Boolean {
+            if (opening.price.signum() <= 0 || closing.price.signum() <= 0) return false
+            val priceRatio = closing.price.divide(opening.price, FinancialConstants.DIVISION_CONTEXT)
+            val versusSplit = priceRatio.multiply(priceRatio).multiply(factor)
+            return when {
+                factor >= MIN_DISTINCT_SPLIT_FACTOR -> versusSplit > BigDecimal.ONE
+                factor <= MAX_DISTINCT_REVERSE_FACTOR -> versusSplit < BigDecimal.ONE
+                else -> false
+            }
+        }
+
         /** 部位在 [split] 生效當天的股數，不足 1 股的部分捨去 */
         fun sharesAfterSplit(shares: BigDecimal, split: StockSplit): BigDecimal =
             floorToWholeShares(
@@ -285,6 +326,9 @@ class ApplyStockSplitUseCase @Inject constructor() {
         )
 
         private val SNAP_EPSILON = BigDecimal("0.000001")
+
+        private val MIN_DISTINCT_SPLIT_FACTOR = BigDecimal("2")
+        private val MAX_DISTINCT_REVERSE_FACTOR = BigDecimal("0.5")
 
         private const val LOT_SHARES_SCALE = 8
     }
