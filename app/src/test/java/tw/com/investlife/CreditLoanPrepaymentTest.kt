@@ -265,6 +265,90 @@ class CreditLoanPrepaymentTest {
     }
 
     @Test
+    fun prepaymentBetweenDueDateAndPostponedDebit_doesNotChangeThatPeriod() {
+        val afterDue = prepayment(LocalDate.of(2026, 2, 6))
+        for (mode in CreditLoanPrepaymentMode.entries) {
+            val payable = calculator.nextPayablePeriod(
+                loan = loan.copy(prepaymentMode = mode),
+                schedule = schedule,
+                payments = listOf(afterDue),
+                paymentDate = LocalDate.of(2026, 2, 9),
+            )!!
+            assertAmounts(principal = "18562", interest = "3000", payable)
+            assertMoney("581438", payable.endingBalance)
+        }
+        // 還本時已一併繳清利息的部分不再計息
+        val withInterest = calculator.nextPayablePeriod(
+            loan = loan,
+            schedule = schedule,
+            payments = listOf(afterDue.copy(interest = BigDecimal("1550"))),
+            paymentDate = LocalDate.of(2026, 2, 9),
+        )!!
+        assertAmounts(principal = "20062", interest = "1500", withInterest)
+    }
+
+    @Test
+    fun remainingSchedule_repaysExactlyWhatIsOutstandingWhenAnInstallmentWasPaidLate() {
+        val late = payment(schedule[0]).copy(paidDate = LocalDate.of(2026, 3, 10), principal = BigDecimal("20062"))
+        val remaining = remaining(prepayment(LocalDate.of(2026, 1, 5)), late)
+        assertMoney("579938", remaining.sumOf { it.scheduledPrincipal })
+        assertEquals(LocalDate.of(2028, 6, 5), remaining.last().dueDate)
+    }
+
+    @Test
+    fun simulation_withOverduePeriods_usesPeriodsAfterThePrepayment() {
+        val reduce = loan.copy(prepaymentMode = CreditLoanPrepaymentMode.REDUCE_PAYMENT)
+        val threeOverdue = simulate("600000", LocalDate.of(2026, 4, 20), reduce)!!
+        assertMoney("21562", threeOverdue.before.regularPayment)
+        assertMoney("10255", threeOverdue.after!!.regularPayment)
+
+        // 一期逾期後才還本：還本當期仍依天數計算還本前的利息
+        val oneOverdue = simulate("600000", LocalDate.of(2026, 3, 4), loan)!!
+        val perDay = BigDecimal("600000") * BigDecimal("0.03") / BigDecimal("12")
+        val wholePeriodSaved = simulate("600000", LocalDate.of(2026, 2, 5), loan)!!.savedInterest
+        assertTrue(oneOverdue.savedInterest < wholePeriodSaved - perDay * BigDecimal("0.9"))
+        assertEquals(LocalDate.of(2028, 7, 5), oneOverdue.after!!.payoffDate)
+
+        // 只剩逾期期別時，還清日不會早於還本日
+        val today = LocalDate.of(2026, 2, 20)
+        assertEquals(today, simulate("1190000", today, loan)!!.after!!.payoffDate)
+    }
+
+    @Test
+    fun simulation_fullRepayment_stillOwesInterestAccruedSoFar() {
+        val today = LocalDate.of(2026, 12, 26)
+        val paid = schedule.take(11).map(::payment).toTypedArray()
+        val outstanding = schedule[10].endingBalance
+        val full = simulate(outstanding.toPlainString(), today, loan, *paid)!!
+        val almostFull = simulate((outstanding - BigDecimal.ONE).toPlainString(), today, loan, *paid)!!
+        assertEquals(null, full.after)
+        assertTrue((full.savedInterest - almostFull.savedInterest).abs() <= BigDecimal.ONE)
+
+        // 尚未登錄的已到期各期，利息也不算省下
+        val unregistered = simulate("1200000", today, loan)!!
+        assertTrue((unregistered.savedInterest - full.savedInterest).abs() <= BigDecimal.ONE)
+    }
+
+    @Test
+    fun simulation_regularPayment_ignoresFinalAndGracePeriods() {
+        val paid = schedule.take(11).map(::payment).toTypedArray()
+        val today = LocalDate.of(2026, 12, 26)
+        val leaves44000 = (schedule[10].endingBalance - BigDecimal("44000")).toPlainString()
+        val threeLeft = simulate(leaves44000, today, loan, *paid)!!.after!!
+        assertEquals(3, threeLeft.periodCount)
+        assertMoney("21562", threeLeft.regularPayment)
+
+        val grace = loan.copy(gracePeriodMonths = 6)
+        val shorten = simulate("600000", loan.startDate, grace)!!
+        assertMoney("23784", shorten.before.regularPayment)
+        assertMoney("23784", shorten.after!!.regularPayment)
+        val reduced = simulate(
+            "600000", loan.startDate, grace.copy(prepaymentMode = CreditLoanPrepaymentMode.REDUCE_PAYMENT),
+        )!!
+        assertMoney("11892", reduced.after!!.regularPayment)
+    }
+
+    @Test
     fun diagnostics_monthlyOutflowFollowsOutstandingPrincipalAndSkipsPaidPeriod() {
         val asOf = LocalDate.of(2026, 1, 25)
         val prepaid = prepayment(LocalDate.of(2026, 1, 20))
