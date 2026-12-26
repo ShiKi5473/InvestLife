@@ -29,6 +29,7 @@ import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.domain.usecase.CalculatePledgeStatusUseCase
 import tw.com.investlife.domain.usecase.PledgeLoanStatusSummary
 import tw.com.investlife.util.runSuspendCatching
+import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -98,7 +99,7 @@ class PledgeOverviewViewModel @Inject constructor(
             marketDataFlow,
         ) { data, market ->
             runSuspendCatching {
-                val today = LocalDate.now()
+                val today = LocalDate.now(WorkScheduler.TAIPEI_ZONE)
                 val quotesBySymbol = market.quotes.associateBy { it.symbol.trim().uppercase() }
                 val colsByLoan = data.collaterals.groupBy { it.loanId }
                 val eventsByLoan = data.events.groupBy { it.loanId }

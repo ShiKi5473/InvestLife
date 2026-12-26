@@ -39,6 +39,7 @@ import tw.com.investlife.domain.usecase.ExecuteTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
 import tw.com.investlife.domain.usecase.RecordCashFlowUseCase
 import tw.com.investlife.ui.home.HomeViewModel
+import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.time.LocalDate
 
@@ -116,7 +117,7 @@ class HomeViewModelPerformanceTest {
             snapshotInvalidator = NoOpSnapshotInvalidator,
         )
 
-        val today = LocalDate.now()
+        val today = LocalDate.now(WorkScheduler.TAIPEI_ZONE)
         val dInit = today.minusDays(180)
         val acc1 = accountRepo.upsertAccount(
             Account(name = "現股主力戶", initialCapital = BigDecimal("1000000"), initialDate = dInit),

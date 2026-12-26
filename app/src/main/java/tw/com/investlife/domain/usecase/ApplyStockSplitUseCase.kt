@@ -9,6 +9,7 @@ import tw.com.investlife.domain.model.PositionKind
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
+import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -111,7 +112,7 @@ class ApplyStockSplitUseCase @Inject constructor() {
         lots: List<InventoryLot>,
         allSplits: List<StockSplit>,
         transactions: List<Transaction>,
-        asOfDate: LocalDate = LocalDate.now(),
+        asOfDate: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
         receivedDividendsBySymbol: Map<String, BigDecimal> = emptyMap(),
         adjustCostWithDividendInventory: Boolean = false,
     ): List<AdjustedHoldingSummary> {

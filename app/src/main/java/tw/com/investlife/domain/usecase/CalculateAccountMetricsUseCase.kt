@@ -28,6 +28,7 @@ import tw.com.investlife.domain.repository.PledgeRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
+import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -72,7 +73,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
     suspend operator fun invoke(
         accountId: Long,
         currentPrices: Map<String, BigDecimal>,
-        valuationDate: LocalDate = LocalDate.now(),
+        valuationDate: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
     ): AccountMetrics {
         val account = accountRepository.getAccountById(accountId)
             ?: throw IllegalArgumentException("找不到帳戶 ID=$accountId")
@@ -86,7 +87,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
     suspend fun invokeOrNull(
         accountId: Long,
         currentPrices: Map<String, BigDecimal>,
-        valuationDate: LocalDate = LocalDate.now(),
+        valuationDate: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
     ): AccountMetrics? {
         val account = accountRepository.getAccountById(accountId) ?: return null
         return calculateForAccount(
@@ -131,7 +132,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
         account: Account,
         data: AccountLedgerData,
         currentPrices: Map<String, BigDecimal>,
-        valuationDate: LocalDate = LocalDate.now(),
+        valuationDate: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
         prefs: AppPreferences = AppPreferences(),
         computeXirr: Boolean = false,
         allowZeroQuoteInMaintenance: Boolean = false,

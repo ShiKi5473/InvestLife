@@ -56,6 +56,7 @@ import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.domain.usecase.CalculatePledgeStatusUseCase
 import tw.com.investlife.domain.usecase.LiabilityMath
 import tw.com.investlife.util.runSuspendCatching
+import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -126,7 +127,7 @@ class AnalyticsReportBuilder @Inject constructor(
         inputs: Flow<AnalyticsInputs>,
         controls: StateFlow<AnalyticsControls>,
         retries: Flow<Int>,
-        todayProvider: () -> LocalDate = { LocalDate.now() },
+        todayProvider: () -> LocalDate = { LocalDate.now(WorkScheduler.TAIPEI_ZONE) },
     ): Flow<AnalyticsUiState> = flow {
         var hasFailed = false
         emitAll(
@@ -158,7 +159,7 @@ class AnalyticsReportBuilder @Inject constructor(
     fun states(
         inputs: Flow<AnalyticsInputs>,
         controls: Flow<AnalyticsControls>,
-        todayProvider: () -> LocalDate = { LocalDate.now() },
+        todayProvider: () -> LocalDate = { LocalDate.now(WorkScheduler.TAIPEI_ZONE) },
     ): Flow<AnalyticsUiState> {
         val computed = flow {
             var state = AnalyticsUiState()

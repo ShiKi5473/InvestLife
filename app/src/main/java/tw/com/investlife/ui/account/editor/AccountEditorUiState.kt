@@ -1,6 +1,7 @@
 package tw.com.investlife.ui.account.editor
 
 import androidx.compose.runtime.Immutable
+import tw.com.investlife.worker.WorkScheduler
 import java.time.LocalDate
 
 @Immutable
@@ -13,7 +14,7 @@ data class AccountEditorUiState(
     val note: String = "",
     val initialCapitalInput: String = "0",
     val initialCapitalError: String? = null,
-    val initialDate: LocalDate = LocalDate.now(),
+    val initialDate: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
     val includeInSummary: Boolean = true,
     val feeDiscountInput: String = "0.28",
     val feeDiscountError: String? = null,

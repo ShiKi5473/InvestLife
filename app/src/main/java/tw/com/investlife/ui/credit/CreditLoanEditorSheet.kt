@@ -48,6 +48,7 @@ import tw.com.investlife.ui.components.LocalDatePickerDialog
 import tw.com.investlife.ui.components.SettingSwitchRow
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.toDecimalInputOrNull
+import tw.com.investlife.worker.WorkScheduler
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -86,7 +87,7 @@ internal fun CreditLoanEditorSheet(
         mutableStateOf(initialLoan?.feeDeductedFromProceeds ?: true)
     }
     var startDate by rememberSaveable(initialLoan) {
-        mutableStateOf(initialLoan?.startDate ?: LocalDate.now())
+        mutableStateOf(initialLoan?.startDate ?: LocalDate.now(WorkScheduler.TAIPEI_ZONE))
     }
     var lockInEndDate by rememberSaveable(initialLoan) {
         mutableStateOf(initialLoan?.lockInEndDate)

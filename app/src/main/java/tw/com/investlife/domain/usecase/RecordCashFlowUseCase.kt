@@ -8,6 +8,7 @@ import tw.com.investlife.domain.repository.CashFlowRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
 import tw.com.investlife.domain.repository.SnapshotInvalidator
+import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.time.LocalDate
 import javax.inject.Inject
@@ -182,7 +183,7 @@ class RecordCashFlowUseCase private constructor(
 
                 CashFlowInputMode.WITHDRAW_PROFIT_FIRST -> {
                     val recomputedProfit = lookupWithdrawableProfit?.let { lookup ->
-                        val asOf = if (date.isAfter(LocalDate.now())) date else LocalDate.now()
+                        val asOf = if (date.isAfter(LocalDate.now(WorkScheduler.TAIPEI_ZONE))) date else LocalDate.now(WorkScheduler.TAIPEI_ZONE)
                         lookup(accountId, asOf)
                     }
                     val availableProfit = (recomputedProfit ?: currentWithdrawableProfit).max(BigDecimal.ZERO)

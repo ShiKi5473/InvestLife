@@ -42,6 +42,7 @@ import tw.com.investlife.ui.components.SHORT_PRIVACY_MASK
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.ThousandsSeparatorVisualTransformation
 import tw.com.investlife.util.toDecimalInputOrNull
+import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -92,7 +93,7 @@ fun AddCashFlowBottomSheet(
         mutableStateOf(clipped)
     }
     var pickedDate by remember {
-        mutableStateOf(if (initialDraft != null) initialDraft.date else LocalDate.now())
+        mutableStateOf(if (initialDraft != null) initialDraft.date else LocalDate.now(WorkScheduler.TAIPEI_ZONE))
     }
     var showDatePicker by remember { mutableStateOf(false) }
     var isSubmitting by remember { mutableStateOf(false) }
@@ -300,7 +301,7 @@ fun AddCashFlowBottomSheet(
 
     if (showDatePicker) {
         LocalDatePickerDialog(
-            initialDate = pickedDate ?: LocalDate.now(),
+            initialDate = pickedDate ?: LocalDate.now(WorkScheduler.TAIPEI_ZONE),
             onDismiss = { showDatePicker = false },
             onConfirm = { picked ->
                 pickedDate = picked

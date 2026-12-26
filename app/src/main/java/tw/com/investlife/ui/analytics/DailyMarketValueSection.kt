@@ -36,6 +36,7 @@ import tw.com.investlife.ui.components.OverflowMenuItem
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.RecordRow
 import tw.com.investlife.ui.theme.InvestLifeTheme
+import tw.com.investlife.worker.WorkScheduler
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -103,7 +104,7 @@ internal fun LazyListScope.dailyMarketValueItems(
     firstTransactionDate: LocalDate?,
     backfillState: HistoryBackfillUiState,
     onStartBackfill: () -> Unit,
-    today: LocalDate = LocalDate.now(),
+    today: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
 ) {
     val rangePoints = state.range.days
         ?.let { days -> points.filter { it.date.isAfter(today.minusDays(days)) } }

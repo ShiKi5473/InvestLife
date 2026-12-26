@@ -35,6 +35,7 @@ import tw.com.investlife.ui.components.SHORT_PRIVACY_MASK
 import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.toDecimalInputOrNull
+import tw.com.investlife.worker.WorkScheduler
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -54,7 +55,7 @@ internal fun CreditLoanPaymentSheet(
     val canUseAccountCash = loan.depositAccountId != null
 
     var paidDate by rememberSaveable(editingPayment, card.loan.id) {
-        mutableStateOf(editingPayment?.paidDate ?: nextPeriod?.dueDate ?: LocalDate.now())
+        mutableStateOf(editingPayment?.paidDate ?: nextPeriod?.dueDate ?: LocalDate.now(WorkScheduler.TAIPEI_ZONE))
     }
     var periodNoText by rememberSaveable(editingPayment, card.loan.id) {
         mutableStateOf((editingPayment?.periodNo ?: nextPeriod?.periodNo)?.toString().orEmpty())

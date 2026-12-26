@@ -43,6 +43,7 @@ import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.toDecimalInputOrNull
+import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -98,7 +99,7 @@ fun DividendEditorBottomSheet(
             when {
                 initialDividend != null -> initialDividend.exDate
                 initialDraft != null -> initialDraft.exDate
-                else -> LocalDate.now()
+                else -> LocalDate.now(WorkScheduler.TAIPEI_ZONE)
             },
         )
     }
@@ -462,7 +463,7 @@ fun DividendEditorBottomSheet(
     datePickerTarget?.let { target ->
         val initialDate = if (target == "EX") exDate else payDate
         LocalDatePickerDialog(
-            initialDate = initialDate ?: LocalDate.now(),
+            initialDate = initialDate ?: LocalDate.now(WorkScheduler.TAIPEI_ZONE),
             onDismiss = { datePickerTarget = null },
             onConfirm = { picked ->
                 if (target == "EX") exDate = picked else pickedPayDate = picked

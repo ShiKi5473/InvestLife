@@ -57,6 +57,7 @@ import tw.com.investlife.domain.usecase.LiabilityMath
 import tw.com.investlife.domain.usecase.PendingDcaItem
 import tw.com.investlife.domain.usecase.RecurringScheduleCalculator
 import tw.com.investlife.util.launchCatching
+import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -229,7 +230,7 @@ class HomeViewModel private constructor(
             .map { it.copy(privacyMaskEnabled = false) }
             .distinctUntilChanged(),
     ) { bundle, quotes, prefs ->
-        val today = LocalDate.now()
+        val today = LocalDate.now(WorkScheduler.TAIPEI_ZONE)
         val quoteMap = quotes.associateBy { it.symbol.trim().uppercase() }
         val currentPriceMap = quotes.associate { it.symbol.trim().uppercase() to it.lastPrice }
 

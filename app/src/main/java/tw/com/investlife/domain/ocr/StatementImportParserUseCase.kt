@@ -21,6 +21,7 @@ import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.LedgerDraft
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
+import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -92,7 +93,7 @@ class StatementImportParserUseCase private constructor(
         catalog: List<StockLookupEntry> = LedgerIntentParser.defaultCatalog(),
         existingTransactions: List<Transaction> = emptyList(),
         existingDividends: List<Dividend> = emptyList(),
-        referenceToday: LocalDate = LocalDate.now(),
+        referenceToday: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
         useOnDeviceLlm: Boolean = false,
         preferredModel: OnDeviceModelInfo? = null,
         preferLlmOverRules: Boolean = false,
@@ -408,7 +409,7 @@ class StatementImportParserUseCase private constructor(
     fun parseByRules(
         rawOcrText: String,
         catalog: List<StockLookupEntry> = LedgerIntentParser.defaultCatalog(),
-        referenceToday: LocalDate = LocalDate.now(),
+        referenceToday: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
     ): List<MappedLedgerDraftItem> =
         parseByRulesDetailed(rawOcrText, catalog, referenceToday).items.map { it.mapped }
 

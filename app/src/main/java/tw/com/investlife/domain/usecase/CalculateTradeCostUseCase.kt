@@ -5,6 +5,7 @@ import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -87,7 +88,7 @@ class CalculateTradeCostUseCase @Inject constructor() {
         price: BigDecimal,
         feeRoundingMode: FeeRoundingMode = FeeRoundingMode.FLOOR,
         isEtf: Boolean? = null,
-        tradeDate: LocalDate = LocalDate.now(),
+        tradeDate: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
         dayTradeEligibleShares: BigDecimal? = null,
     ): TradeCostBreakdown = invoke(
         shares = shares,
@@ -116,7 +117,7 @@ class CalculateTradeCostUseCase @Inject constructor() {
         feeRoundingMode: FeeRoundingMode = FeeRoundingMode.FLOOR,
         stockSymbol: String = "",
         isEtf: Boolean? = null,
-        tradeDate: LocalDate = LocalDate.now(),
+        tradeDate: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
         dayTradeEligibleShares: BigDecimal? = null,
         marginLoanRatio: BigDecimal = BigDecimal("0.6"),
         shortDepositRatio: BigDecimal = BigDecimal("0.9"),
