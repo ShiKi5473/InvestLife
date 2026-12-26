@@ -88,14 +88,13 @@ class ApplyStockSplitUseCase @Inject constructor() {
             val exactShares = splitIndices.map { index ->
                 lots[index].remainingShares.multiply(settled.factorFor(lots[index]), FinancialConstants.DIVISION_CONTEXT)
             }
+            // 分割後才買進的批次也可能剩下小數（先賣完前一批的小數股再賣這一批），只有整個部位的合計是整數
+            val otherShares = otherIndices.filter { !lots[it].buyDate.isAfter(asOfDate) }.sumOf { lots[it].remainingShares }
             // 找不到開倉交易的批次，交易重算的持股不會包含它
             val heldShares = settled.heldShares
-                ?.takeIf { indices.all { index -> lots[index].buyTxId in txById } }
-                ?.subtract(
-                    otherIndices.filter { !lots[it].buyDate.isAfter(asOfDate) }.sumOf { lots[it].remainingShares },
-                )
-                ?.takeIf { it.signum() >= 0 }
-            val total = floorToWholeShares(heldShares ?: exactShares.fold(BigDecimal.ZERO, BigDecimal::add))
+                ?.takeIf { indices.all { index -> lots[index].buyTxId in txById } && it >= otherShares }
+                ?: floorToWholeShares(exactShares.fold(otherShares, BigDecimal::add))
+            val total = heldShares.subtract(otherShares).max(BigDecimal.ZERO)
             allocateShares(exactShares, total).forEachIndexed { position, shares ->
                 adjusted[splitIndices[position]] = lots[splitIndices[position]].withAdjustedShares(shares)
             }

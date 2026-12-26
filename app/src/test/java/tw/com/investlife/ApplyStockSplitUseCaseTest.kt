@@ -392,7 +392,19 @@ class ApplyStockSplitUseCaseTest {
             denominator = BigDecimal("1"),
         )
 
-        val adj = adjustSingle(partiallyClosedPreSplitLot, listOf(split24x), LocalDate.of(2026, 8, 1))
+        val opening = openingTransaction(partiallyClosedPreSplitLot)
+        val sale = opening.copy(
+            id = 2L,
+            tradeType = TradeType.SELL_CASH,
+            shares = BigDecimal("1000"),
+            date = LocalDate.of(2026, 7, 20),
+        )
+        val adj = useCase.adjustLots(
+            lots = listOf(partiallyClosedPreSplitLot),
+            splitsForSymbol = listOf(split24x),
+            transactions = listOf(opening, sale),
+            asOfDate = LocalDate.of(2026, 8, 1),
+        ).single()
         assertEquals(0, adj.adjustedRemainingShares.compareTo(BigDecimal("5240")))
     }
 

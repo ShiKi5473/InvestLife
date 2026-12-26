@@ -5,6 +5,7 @@ import org.junit.Test
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.usecase.AllocateDividendUseCase
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import java.math.BigDecimal
@@ -91,11 +92,19 @@ class AllocateDividendUseCaseTest {
             denominator = BigDecimal("1"),
         )
 
+        val opening = openingTransaction(lot)
+        val laterSale = opening.copy(
+            id = 3L,
+            tradeType = TradeType.SELL_CASH,
+            shares = BigDecimal("1000"),
+            date = LocalDate.of(2025, 8, 1),
+        )
+
         val result = useCase(
             dividends = listOf(dividend),
             longOpenLots = listOf(lot),
             allSplits = listOf(splitBeforeEx),
-            transactions = listOf(openingTransaction(lot)),
+            transactions = listOf(opening, laterSale),
         )
 
         assertEquals(BigDecimal("10000"), result.inventoryPortionBySymbol["0050"])
