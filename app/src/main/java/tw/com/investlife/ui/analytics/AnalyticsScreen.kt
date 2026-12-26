@@ -72,6 +72,7 @@ fun AnalyticsScreen(
 ) {
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
+    val isPrivacyMode = InvestLifeTheme.isPrivacyMode
     var showThresholdsSheet by rememberSaveable { mutableStateOf(false) }
 
     if (showThresholdsSheet) {
@@ -195,7 +196,7 @@ fun AnalyticsScreen(
                                 report = report,
                                 period = uiState.fundsPeriod,
                                 selectionKey = uiState.selectedAccountId to uiState.fundsPeriod,
-                                isPrivacyMode = uiState.isPrivacyMode,
+                                isPrivacyMode = isPrivacyMode,
                                 onSelectPeriod = onSelectFundsPeriod,
                                 itemModifier = sectionGap,
                             )
@@ -206,7 +207,7 @@ fun AnalyticsScreen(
                             healthCheckItems(
                                 facts = facts,
                                 stressReport = uiState.unifiedStressTest,
-                                isPrivacyMode = uiState.isPrivacyMode,
+                                isPrivacyMode = isPrivacyMode,
                                 onEditThresholds = { showThresholdsSheet = true },
                                 onSelectStressTargetRatio = onSelectStressTargetRatio,
                                 itemModifier = sectionGap,
@@ -227,7 +228,7 @@ fun AnalyticsScreen(
                             dailyMarketValueItems(
                                 state = dailyState,
                                 points = uiState.dailyValues,
-                                isPrivacyMode = uiState.isPrivacyMode,
+                                isPrivacyMode = isPrivacyMode,
                                 firstTransactionDate = uiState.firstTransactionDate,
                                 backfillState = backfillState,
                                 onStartBackfill = onStartHistoryBackfill,

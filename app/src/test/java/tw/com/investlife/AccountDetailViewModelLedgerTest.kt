@@ -11,6 +11,7 @@ import org.junit.Rule
 import org.junit.Test
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.Dividend
+import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.usecase.AllocateDividendUseCase
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
@@ -290,6 +291,108 @@ class AccountDetailViewModelLedgerTest {
             assertEquals(1, bySymbol.getValue("2317").customSortOrder)
         } finally {
             collector.cancel()
+        }
+    }
+
+    @Test
+    fun availableStocks_excludesUntradedQuotes_andTotalDepositedIncludesInitialCapital_andTabPersistsInSavedState() = runTest {
+        val env = TestEnv()
+        val accountId = env.createAccount() // initialCapital = 1,000,000
+        env.executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = TradeType.BUY_CASH,
+                shares = BigDecimal("1000"),
+                price = BigDecimal("500"),
+                date = LocalDate.of(2026, 2, 1),
+            ),
+        )
+        // 快取中有一檔本帳戶從未交易或領股利的股票 9999
+        env.quoteRepo.upsertQuotes(
+            listOf(
+                StockQuote(
+                    symbol = "9999",
+                    name = "未持有股",
+                    market = "TSE",
+                    lastPrice = BigDecimal("50"),
+                    previousClose = BigDecimal("50"),
+                    changeAmount = BigDecimal.ZERO,
+                    changePercent = BigDecimal.ZERO,
+                ),
+            ),
+        )
+        val savedState = androidx.lifecycle.SavedStateHandle()
+        val vm1 = AccountDetailViewModel(
+            accountIdForTest = accountId,
+            accountRepository = env.accountRepo,
+            cashFlowRepository = env.cashFlowRepo,
+            transactionRepository = env.txRepo,
+            inventoryLotRepository = env.lotRepo,
+            tradeLotMatchRepository = env.matchRepo,
+            dividendRepository = env.dividendRepo,
+            stockSplitRepository = env.splitRepo,
+            stockQuoteRepository = env.quoteRepo,
+            userPreferencesRepository = env.prefsRepo,
+            pledgeRepository = env.pledgeRepo,
+            transactionRunner = env.txRunner,
+            calculateAccountMetricsUseCase = env.metricsUseCase,
+            calculateTradeCostUseCase = env.costUseCase,
+            applyStockSplitUseCase = env.splitUseCase,
+            allocateDividendUseCase = env.allocateDividend,
+            executeTradeUseCase = env.executeTrade,
+            recordCashFlowUseCase = env.recordCashFlow,
+            recordStockDividendUseCase = env.recordDividend,
+            calculateDividendNhiUseCase = env.nhiUseCase,
+            calculatePledgeStatusUseCase = env.pledgeStatus,
+            savedStateHandleForTest = savedState,
+        ).also(mainDispatcherRule::track)
+        val collector1 = launch { vm1.uiState.collect {} }
+        try {
+            advanceUntilIdle()
+            val state = vm1.uiState.first { !it.isLoading }
+            assertEquals(listOf("2330"), state.availableStocks.map { it.symbol })
+            assertEquals(0, BigDecimal("1000000").compareTo(state.fundsTab.totalDeposited))
+            assertEquals(0, state.fundsTab.investedCapital.compareTo(state.fundsTab.totalDeposited))
+            vm1.selectTab(tw.com.investlife.ui.account.detail.AccountDetailTab.PLEDGE)
+            advanceUntilIdle()
+        } finally {
+            collector1.cancel()
+        }
+
+        // 重建 ViewModel（模擬行程被系統回收後回來），分頁應還原為 PLEDGE
+        val vm2 = AccountDetailViewModel(
+            accountIdForTest = accountId,
+            accountRepository = env.accountRepo,
+            cashFlowRepository = env.cashFlowRepo,
+            transactionRepository = env.txRepo,
+            inventoryLotRepository = env.lotRepo,
+            tradeLotMatchRepository = env.matchRepo,
+            dividendRepository = env.dividendRepo,
+            stockSplitRepository = env.splitRepo,
+            stockQuoteRepository = env.quoteRepo,
+            userPreferencesRepository = env.prefsRepo,
+            pledgeRepository = env.pledgeRepo,
+            transactionRunner = env.txRunner,
+            calculateAccountMetricsUseCase = env.metricsUseCase,
+            calculateTradeCostUseCase = env.costUseCase,
+            applyStockSplitUseCase = env.splitUseCase,
+            allocateDividendUseCase = env.allocateDividend,
+            executeTradeUseCase = env.executeTrade,
+            recordCashFlowUseCase = env.recordCashFlow,
+            recordStockDividendUseCase = env.recordDividend,
+            calculateDividendNhiUseCase = env.nhiUseCase,
+            calculatePledgeStatusUseCase = env.pledgeStatus,
+            savedStateHandleForTest = savedState,
+        ).also(mainDispatcherRule::track)
+        val collector2 = launch { vm2.uiState.collect {} }
+        try {
+            advanceUntilIdle()
+            val state2 = vm2.uiState.first { !it.isLoading }
+            assertEquals(tw.com.investlife.ui.account.detail.AccountDetailTab.PLEDGE, state2.selectedTab)
+        } finally {
+            collector2.cancel()
         }
     }
 }

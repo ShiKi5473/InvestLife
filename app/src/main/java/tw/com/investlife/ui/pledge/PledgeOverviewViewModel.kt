@@ -88,9 +88,8 @@ class PledgeOverviewViewModel @Inject constructor(
     private val marketDataFlow = combine(
         stockQuoteRepository.observeAllQuotes(),
         stockSplitRepository.observeAllSplits(),
-        userPreferencesRepository.preferencesFlow,
-    ) { quotes, splits, prefs ->
-        MarketDataBundle(quotes, splits, prefs.privacyMaskEnabled)
+    ) { quotes, splits ->
+        MarketDataBundle(quotes, splits, privacyMaskEnabled = false)
     }
 
     val uiState: StateFlow<PledgeOverviewUiState> = retryTrigger.flatMapLatest {

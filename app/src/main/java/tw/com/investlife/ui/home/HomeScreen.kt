@@ -123,6 +123,7 @@ fun HomeScreen(
 
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
+    val isPrivacyMode = InvestLifeTheme.isPrivacyMode
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -201,13 +202,13 @@ fun HomeScreen(
                         }
                         IconButton(onClick = onTogglePrivacy) {
                             Icon(
-                                imageVector = if (uiState.isPrivacyMode) {
+                                imageVector = if (isPrivacyMode) {
                                     Icons.Rounded.VisibilityOff
                                 } else {
                                     Icons.Rounded.Visibility
                                 },
                                 contentDescription = stringResource(
-                                    if (uiState.isPrivacyMode) R.string.common_show_amount else R.string.common_hide_amount,
+                                    if (isPrivacyMode) R.string.common_show_amount else R.string.common_hide_amount,
                                 ),
                                 tint = colors.textSecondary,
                             )
@@ -290,7 +291,7 @@ fun HomeScreen(
                                 PendingDcaSectionCard(
                                     items = uiState.pendingDcaItems,
                                     showAccountName = true,
-                                    isPrivacyMode = uiState.isPrivacyMode,
+                                    isPrivacyMode = isPrivacyMode,
                                     onConfirm = onConfirmPendingDca,
                                     onSkip = onSkipPendingDca,
                                 )
@@ -359,7 +360,7 @@ fun HomeScreen(
                             ) { card ->
                                 BrokerAccountSummaryCard(
                                     model = card,
-                                    isPrivacyMode = uiState.isPrivacyMode,
+                                    isPrivacyMode = isPrivacyMode,
                                     onClick = { onOpenAccountDetail(card.account.id) },
                                     onToggleIncludeInSummary = { onToggleIncludeInSummary(card.account) },
                                     onEdit = { onEditAccount(card.account.id) },

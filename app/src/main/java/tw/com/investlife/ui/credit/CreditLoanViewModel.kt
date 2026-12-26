@@ -88,9 +88,8 @@ class CreditLoanViewModel @Inject constructor(
         creditLoanRepository.observeAllRateTiers(),
         creditLoanRepository.observeAllPayments(),
         accountRepository.observeAccounts(),
-        userPreferencesRepository.preferencesFlow,
-    ) { loans, tiers, payments, accounts, prefs ->
-        DataSnapshot(loans, tiers, payments, accounts, prefs.privacyMaskEnabled)
+    ) { loans, tiers, payments, accounts ->
+        DataSnapshot(loans, tiers, payments, accounts, isPrivacyMode = false)
     }
 
     val uiState: StateFlow<CreditLoanUiState> = combine(

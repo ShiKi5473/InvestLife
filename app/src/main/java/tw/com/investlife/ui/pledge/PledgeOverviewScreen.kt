@@ -52,6 +52,7 @@ fun PledgeOverviewScreen(
 ) {
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
+    val isPrivacyMode = InvestLifeTheme.isPrivacyMode
     val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
 
     Scaffold(
@@ -136,7 +137,7 @@ fun PledgeOverviewScreen(
                                     PrivacyMaskableText(
                                         amount = uiState.totalOutstandingPrincipal,
                                         style = InvestLifeTheme.financialTypography.primaryAsset,
-                                        isMasked = uiState.isPrivacyMode,
+                                        isMasked = isPrivacyMode,
                                         prefix = "NT$ ",
                                     )
                                 }
@@ -152,7 +153,7 @@ fun PledgeOverviewScreen(
                                     PrivacyMaskableText(
                                         amount = uiState.totalCollateralMarketValue,
                                         style = InvestLifeTheme.financialTypography.cardMetric,
-                                        isMasked = uiState.isPrivacyMode,
+                                        isMasked = isPrivacyMode,
                                         prefix = "NT$ ",
                                     )
                                 }
@@ -302,13 +303,13 @@ fun PledgeOverviewScreen(
                                 PrivacyMaskableText(
                                     amount = grp.totalOutstandingPrincipal,
                                     style = InvestLifeTheme.financialTypography.cardMetric,
-                                    isMasked = uiState.isPrivacyMode,
+                                    isMasked = isPrivacyMode,
                                     prefix = stringResource(R.string.pledge_overview_outstanding_prefix),
                                 )
                                 PrivacyMaskableText(
                                     amount = grp.totalCollateralMarketValue,
                                     style = InvestLifeTheme.financialTypography.listValue,
-                                    isMasked = uiState.isPrivacyMode,
+                                    isMasked = isPrivacyMode,
                                     prefix = stringResource(R.string.pledge_overview_collateral_prefix),
                                 )
                             }
@@ -334,7 +335,7 @@ fun PledgeOverviewScreen(
                                     PrivacyMaskableText(
                                         amount = summary.outstandingPrincipal,
                                         style = InvestLifeTheme.financialTypography.secondaryLabel,
-                                        isMasked = uiState.isPrivacyMode,
+                                        isMasked = isPrivacyMode,
                                         prefix = "NT$ ",
                                     )
                                 }

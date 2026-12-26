@@ -84,7 +84,7 @@ internal fun LazyListScope.holdingsAnalyticsItems(
                 slices = report.donutSlices,
                 totalAmount = report.donutTotal,
                 dimensionLabel = uiState.donutDimension.label,
-                isPrivacyMode = uiState.isPrivacyMode,
+                isPrivacyMode = InvestLifeTheme.isPrivacyMode,
                 selectionKey = uiState.selectedAccountId,
             )
         }
@@ -94,7 +94,7 @@ internal fun LazyListScope.holdingsAnalyticsItems(
     }
     if (report.topUnrealizedPnl.isNotEmpty()) {
         item(key = "holdings_ranking", contentType = "HoldingsRanking") {
-            PnlRankingCard(report, uiState.isPrivacyMode, itemModifier)
+            PnlRankingCard(report, InvestLifeTheme.isPrivacyMode, itemModifier)
         }
     }
 }
@@ -146,7 +146,7 @@ private fun HoldingsTrendCard(
             points = report.trendSeries,
             primaryTitle = stringResource(R.string.analytics_trend_metric_mv),
             secondaryTitle = stringResource(R.string.analytics_trend_metric_pnl),
-            isPrivacyMode = uiState.isPrivacyMode,
+            isPrivacyMode = InvestLifeTheme.isPrivacyMode,
             selectionKey = listOf(uiState.selectedAccountId, uiState.trendPeriod, selected),
             // 期數拉長到涵蓋最早資料後，超過 12 期改為整段縮放到圖寬
             fitToWidth = report.trendSeries.size > 12,

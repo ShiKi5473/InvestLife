@@ -43,6 +43,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import tw.com.investlife.R
 import tw.com.investlife.domain.input.DraftField
 import tw.com.investlife.domain.input.LedgerIntentParser
@@ -148,12 +151,20 @@ fun QuickLedgerEntryBottomSheet(
         }
     }
 
-    val parseResult = remember(inputText, catalog) {
-        LedgerIntentParser.parse(input = inputText, catalog = catalog)
+    var parseResult by remember {
+        mutableStateOf(LedgerIntentParser.parse(input = "", catalog = emptyList()))
     }
 
-    LaunchedEffect(inputText) {
+    LaunchedEffect(inputText, catalog) {
         selectedAmbiguityChoice = null
+        if (inputText.isBlank()) {
+            parseResult = LedgerIntentParser.parse(input = "", catalog = catalog)
+            return@LaunchedEffect
+        }
+        delay(120L)
+        parseResult = withContext(Dispatchers.Default) {
+            LedgerIntentParser.parse(input = inputText, catalog = catalog)
+        }
     }
 
     val effectiveDraft = remember(parseResult, selectedAmbiguityChoice, sellableHoldings) {
@@ -362,9 +373,10 @@ fun QuickLedgerEntryBottomSheet(
                     ProfitLossBadge(text = stringResource(badgeLabel), tone = badgeTone)
                 },
             ) {
-                if (parseResult.rejectionMessage != null) {
+                val rejectionMessage = parseResult.rejectionMessage
+                if (rejectionMessage != null) {
                     Text(
-                        text = parseResult.rejectionMessage,
+                        text = rejectionMessage,
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.danger,
                     )

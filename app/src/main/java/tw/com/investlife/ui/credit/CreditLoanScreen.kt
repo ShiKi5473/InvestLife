@@ -69,6 +69,7 @@ fun CreditLoanScreen(
 ) {
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
+    val isPrivacyMode = InvestLifeTheme.isPrivacyMode
 
     // 表單欄位會跨行程重建保留，開啟中的目標也要一起保留，否則下次開別筆時會帶入上一筆的內容
     var editorLoanId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -123,7 +124,7 @@ fun CreditLoanScreen(
     uiState.loans.firstOrNull { it.loan.id == paymentLoanId }?.let { card ->
         CreditLoanPaymentSheet(
             card = card,
-            isPrivacyMode = uiState.isPrivacyMode,
+            isPrivacyMode = isPrivacyMode,
             editingPayment = card.payments.firstOrNull { it.id == editingPaymentId },
             onDismiss = { paymentLoanId = null },
             onSave = { payment ->
@@ -143,7 +144,7 @@ fun CreditLoanScreen(
                     stringResource(
                         R.string.credit_loan_delete_payment_confirm,
                         payment.paidDate.format(dateFormatter),
-                        if (uiState.isPrivacyMode) SHORT_PRIVACY_MASK else payment.totalCashOutflow.formatFinancial(),
+                        if (isPrivacyMode) SHORT_PRIVACY_MASK else payment.totalCashOutflow.formatFinancial(),
                     ),
                 )
             },
@@ -168,7 +169,7 @@ fun CreditLoanScreen(
     uiState.loans.firstOrNull { it.loan.id == planLoanId }?.let { card ->
         CreditLoanPlanSheet(
             card = card,
-            isPrivacyMode = uiState.isPrivacyMode,
+            isPrivacyMode = isPrivacyMode,
             onDismiss = { planLoanId = null },
         )
     }
@@ -176,7 +177,7 @@ fun CreditLoanScreen(
     uiState.loans.firstOrNull { it.loan.id == simulationLoanId }?.let { card ->
         PrepaymentSimulationSheet(
             card = card,
-            isPrivacyMode = uiState.isPrivacyMode,
+            isPrivacyMode = isPrivacyMode,
             onSimulate = { amount -> onSimulatePrepayment(card, amount) },
             onDismiss = { simulationLoanId = null },
         )
@@ -246,7 +247,7 @@ fun CreditLoanScreen(
                             PrivacyMaskableText(
                                 amount = uiState.totalOutstanding,
                                 style = InvestLifeTheme.financialTypography.primaryAsset,
-                                isMasked = uiState.isPrivacyMode,
+                                isMasked = isPrivacyMode,
                                 prefix = "NT$ ",
                             )
                         }
@@ -257,7 +258,7 @@ fun CreditLoanScreen(
                     item(key = "loan_$loanId", contentType = "LoanCard") {
                         CreditLoanCard(
                             card = card,
-                            isPrivacyMode = uiState.isPrivacyMode,
+                            isPrivacyMode = isPrivacyMode,
                             onEditLoan = { editorLoanId = loanId },
                             onDeleteLoan = { deleteConfirmLoan = card.loan },
                             onViewPlan = { planLoanId = loanId },
@@ -282,7 +283,7 @@ fun CreditLoanScreen(
                             index = index,
                             count = visiblePayments.size,
                             isExpanded = isExpanded,
-                            isPrivacyMode = uiState.isPrivacyMode,
+                            isPrivacyMode = isPrivacyMode,
                             dateText = payment.paidDate.format(dateFormatter),
                             onClick = { expandedPaymentId = if (isExpanded) null else payment.id },
                             onEdit = {

@@ -51,7 +51,14 @@ import java.time.format.DateTimeFormatter
 fun AddCashFlowBottomSheet(
     onDismissRequest: () -> Unit,
     onPreview: (CashFlowInputMode, BigDecimal) -> CashFlowPreview,
-    onSubmit: (CashFlowInputMode, BigDecimal, LocalDate, String) -> Unit,
+    onSubmit: (
+        CashFlowInputMode,
+        BigDecimal,
+        LocalDate,
+        String,
+        onSuccess: () -> Unit,
+        onComplete: () -> Unit,
+    ) -> Unit,
     initialDraft: LedgerDraft.CashFlowDraft? = null,
 ) {
     val (resolvedDeposit, resolvedMode) = remember(initialDraft) {
@@ -88,6 +95,7 @@ fun AddCashFlowBottomSheet(
         mutableStateOf(if (initialDraft != null) initialDraft.date else LocalDate.now())
     }
     var showDatePicker by remember { mutableStateOf(false) }
+    var isSubmitting by remember { mutableStateOf(false) }
 
     val parsedAmount = amountInput.toDecimalInputOrNull()
     val noteCodePoints = noteInput.codePointCount(0, noteInput.length)
@@ -268,13 +276,21 @@ fun AddCashFlowBottomSheet(
 
         Button(
             onClick = {
+                if (isSubmitting) return@Button
                 val valid = parsedAmount ?: return@Button
                 val date = pickedDate ?: return@Button
-                onSubmit(selectedMode, valid, date, noteInput)
-                onDismissRequest()
+                isSubmitting = true
+                onSubmit(
+                    selectedMode,
+                    valid,
+                    date,
+                    noteInput,
+                    { onDismissRequest() },
+                    { isSubmitting = false },
+                )
             },
-            enabled = parsedAmount != null && parsedAmount > BigDecimal.ZERO && noteError == null &&
-                isModeChosen && pickedDate != null,
+            enabled = !isSubmitting && parsedAmount != null && parsedAmount > BigDecimal.ZERO &&
+                noteError == null && isModeChosen && pickedDate != null,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
         ) {

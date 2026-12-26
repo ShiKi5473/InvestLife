@@ -62,7 +62,7 @@ fun DividendEditorBottomSheet(
         remittanceFee: BigDecimal,
         overrideNhiFee: BigDecimal?,
     ) -> DividendCalculationResult,
-    onSave: (Dividend) -> Unit,
+    onSave: (Dividend, onSuccess: () -> Unit, onComplete: () -> Unit) -> Unit,
     initialSymbol: String = "",
     initialName: String = "",
     initialHeldShares: BigDecimal? = null,
@@ -128,6 +128,7 @@ fun DividendEditorBottomSheet(
     }
 
     var datePickerTarget by remember { mutableStateOf<String?>(null) }
+    var isSubmitting by remember { mutableStateOf(false) }
 
     val heldTrimmed = heldSharesInput.trim()
     val parsedHeldShares = heldSharesInput.toDecimalInputOrNull()
@@ -419,8 +420,10 @@ fun DividendEditorBottomSheet(
 
         Button(
             onClick = {
+                if (isSubmitting) return@Button
                 val savedExDate = exDate ?: return@Button
                 val savedPayDate = payDate ?: return@Button
+                isSubmitting = true
                 onSave(
                     Dividend(
                         id = initialDividend?.id ?: 0L,
@@ -436,10 +439,12 @@ fun DividendEditorBottomSheet(
                         remittanceFee = remittance,
                         netCash = calc.netCash,
                     ),
+                    { onDismissRequest() },
+                    { isSubmitting = false },
                 )
-                onDismissRequest()
             },
-            enabled = symbolInput.isNotBlank() &&
+            enabled = !isSubmitting &&
+                symbolInput.isNotBlank() &&
                 exDate != null &&
                 heldSharesError == null &&
                 cashError == null &&

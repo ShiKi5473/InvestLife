@@ -11,7 +11,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import tw.com.investlife.data.remote.QuoteRefreshState
 import tw.com.investlife.data.remote.TwseClosingSyncService
@@ -219,11 +221,13 @@ class HomeViewModel private constructor(
         )
     }
 
-    // 第一階段：只依賴帳本、報價與偏好設定，不隨 refreshState.isRefreshing 切換重複計算
+    // 第一階段：只依賴帳本、報價與偏好設定（不含 privacyMaskEnabled，避免隱藏金額時重算整個首頁）
     private val portfolioStateFlow: Flow<HomePortfolioSnapshot> = combine(
         baseDataFlow,
         stockQuoteRepository.observeAllQuotes(),
-        userPreferencesRepository.preferencesFlow,
+        userPreferencesRepository.preferencesFlow
+            .map { it.copy(privacyMaskEnabled = false) }
+            .distinctUntilChanged(),
     ) { bundle, quotes, prefs ->
         val today = LocalDate.now()
         val quoteMap = quotes.associateBy { it.symbol.trim().uppercase() }

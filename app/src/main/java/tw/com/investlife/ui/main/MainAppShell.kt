@@ -369,6 +369,7 @@ fun MainAppShell(
                 onAddSplit = viewModel::addSplit,
                 onDeleteSplit = viewModel::deleteSplit,
                 onDismissMessage = viewModel::clearStatusMessage,
+                onClearError = viewModel::clearError,
                 onNavigateBack = dropUnlessResumed { navController.popBackStack() },
             )
         }

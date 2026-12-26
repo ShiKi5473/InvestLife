@@ -139,7 +139,7 @@ fun AccountDetailScreen(
     onTogglePrivacy: () -> Unit,
     onPersistManualOrder: (List<String>) -> Unit,
     onPreviewCashFlow: (CashFlowInputMode, BigDecimal) -> CashFlowPreview,
-    onRecordCashFlow: (CashFlowInputMode, BigDecimal, LocalDate, String, onSuccess: () -> Unit) -> Unit,
+    onRecordCashFlow: (CashFlowInputMode, BigDecimal, LocalDate, String, onSuccess: () -> Unit, onComplete: () -> Unit) -> Unit,
     onDeleteCashFlow: (Long) -> Unit,
     tradeDetail: TradeDetailUiModel?,
     pendingTradeReplay: PendingTradeReplayUiModel? = null,
@@ -175,7 +175,7 @@ fun AccountDetailScreen(
     ) -> Unit,
     onUpdateQuotePrice: (String, String, BigDecimal, BigDecimal, BigDecimal) -> Unit,
     onCalculateDividendPreview: (BigDecimal, BigDecimal, BigDecimal, BigDecimal, BigDecimal?) -> DividendCalculationResult,
-    onSaveDividend: (Dividend, onSuccess: () -> Unit) -> Unit,
+    onSaveDividend: (Dividend, onSuccess: () -> Unit, onComplete: () -> Unit) -> Unit,
     onDeleteDividend: (Long) -> Unit,
     onRefreshQuotes: () -> Unit = {},
     onPullToRefreshQuotes: () -> Unit = onRefreshQuotes,
@@ -260,7 +260,7 @@ fun AccountDetailScreen(
     pendingTradeReplay?.let { pending ->
         TradeReplayConfirmDialog(
             preview = pending.preview,
-            isPrivacyMode = uiState.isPrivacyMode,
+            isPrivacyMode = InvestLifeTheme.isPrivacyMode,
             isSubmitting = pending.isSubmitting,
             onConfirm = onConfirmTradeReplay,
             onDismiss = onDismissTradeReplay,
@@ -269,7 +269,7 @@ fun AccountDetailScreen(
     tradeDetail?.let { detail ->
         TradeDetailDialog(
             detail = detail,
-            isPrivacyMode = uiState.isPrivacyMode,
+            isPrivacyMode = InvestLifeTheme.isPrivacyMode,
             onEdit = {
                 onOpenEditTrade(detail.transaction)
                 onCloseTradeDetail()
@@ -281,7 +281,7 @@ fun AccountDetailScreen(
     editingTrade?.let { target ->
         EditTradeBottomSheet(
             transaction = target,
-            isPrivacyMode = uiState.isPrivacyMode,
+            isPrivacyMode = InvestLifeTheme.isPrivacyMode,
             onDismissRequest = onCloseEditTrade,
             onPreviewCost = onPreviewTradeCost,
             onSubmitEdit = onEditTrade,
@@ -316,6 +316,7 @@ fun AccountDetailScreen(
 
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
+    val isPrivacyMode = InvestLifeTheme.isPrivacyMode
 
     Scaffold(
         modifier = modifier
@@ -366,13 +367,13 @@ fun AccountDetailScreen(
                     }
                     IconButton(onClick = onTogglePrivacy) {
                         Icon(
-                            imageVector = if (uiState.isPrivacyMode) {
+                            imageVector = if (isPrivacyMode) {
                                 Icons.Rounded.VisibilityOff
                             } else {
                                 Icons.Rounded.Visibility
                             },
                             contentDescription = stringResource(
-                                if (uiState.isPrivacyMode) R.string.common_show_amount else R.string.common_hide_amount,
+                                if (isPrivacyMode) R.string.common_show_amount else R.string.common_hide_amount,
                             ),
                             tint = colors.textSecondary,
                         )
@@ -535,7 +536,7 @@ fun AccountDetailScreen(
                 when (uiState.selectedTab) {
                     AccountDetailTab.FUNDS -> AccountFundsTab(
                         state = uiState.fundsTab,
-                        isPrivacyMode = uiState.isPrivacyMode,
+                        isPrivacyMode = isPrivacyMode,
                         onDeleteCashFlow = onDeleteCashFlow,
                         onOpenPledgeTab = { onSelectTab(AccountDetailTab.PLEDGE) },
                         modifier = Modifier.weight(1f),
@@ -543,7 +544,7 @@ fun AccountDetailScreen(
 
                     AccountDetailTab.INVENTORY -> AccountInventoryTab(
                         state = uiState.inventoryTab,
-                        isPrivacyMode = uiState.isPrivacyMode,
+                        isPrivacyMode = isPrivacyMode,
                         onPersistManualOrder = onPersistManualOrder,
                         onEditStockQuote = { editingQuoteTarget = it },
                         isManualSort = uiState.holdingSortField == HoldingSortField.MANUAL,
@@ -562,14 +563,14 @@ fun AccountDetailScreen(
 
                     AccountDetailTab.REALIZED -> AccountRealizedTab(
                         state = uiState.realizedTab,
-                        isPrivacyMode = uiState.isPrivacyMode,
+                        isPrivacyMode = isPrivacyMode,
                         onOpenTradeDetail = onOpenTradeDetail,
                         modifier = Modifier.weight(1f),
                     )
 
                     AccountDetailTab.DIVIDEND -> AccountDividendTab(
                         state = uiState.dividendTab,
-                        isPrivacyMode = uiState.isPrivacyMode,
+                        isPrivacyMode = isPrivacyMode,
                         onEditDividend = { editingDividendTarget = it },
                         onDeleteDividend = onDeleteDividend,
                         modifier = Modifier.weight(1f),
@@ -579,7 +580,7 @@ fun AccountDetailScreen(
                         state = uiState.pledgeTab,
                         pledgeableHoldings = uiState.pledgeableHoldings,
                         stockDirectory = uiState.stockDirectory,
-                        isPrivacyMode = uiState.isPrivacyMode,
+                        isPrivacyMode = isPrivacyMode,
                         onSaveLoan = onSavePledgeLoan,
                         onDeleteLoan = onDeletePledgeLoan,
                         onSetLoanStatus = onSetPledgeLoanStatus,
@@ -622,7 +623,9 @@ fun AccountDetailScreen(
             AccountDetailTab.FUNDS -> AddCashFlowBottomSheet(
                 onDismissRequest = { showAddActionSheet = false },
                 onPreview = onPreviewCashFlow,
-                onSubmit = { mode, amount, date, note -> onRecordCashFlow(mode, amount, date, note) {} },
+                onSubmit = { mode, amount, date, note, onSuccess, onComplete ->
+                    onRecordCashFlow(mode, amount, date, note, onSuccess, onComplete)
+                },
             )
 
             AccountDetailTab.INVENTORY -> AddBuyTradeBottomSheet(
@@ -648,7 +651,7 @@ fun AccountDetailScreen(
                 initialDividend = null,
                 onDismissRequest = { showAddActionSheet = false },
                 onCalculatePreview = onCalculateDividendPreview,
-                onSave = { dividend -> onSaveDividend(dividend) {} },
+                onSave = { dividend, onSuccess, onComplete -> onSaveDividend(dividend, onSuccess, onComplete) },
                 holdings = uiState.unfilteredLongHoldings,
             )
 
@@ -701,7 +704,7 @@ fun AccountDetailScreen(
             initialDividend = div,
             onDismissRequest = { editingDividendTarget = null },
             onCalculatePreview = onCalculateDividendPreview,
-            onSave = { dividend -> onSaveDividend(dividend) {} },
+            onSave = { dividend, onSuccess, onComplete -> onSaveDividend(dividend, onSuccess, onComplete) },
         )
     }
 
@@ -776,7 +779,7 @@ fun AccountDetailScreen(
             initialHeldShares = target.shares,
             onDismissRequest = { quickDividendTarget = null },
             onCalculatePreview = onCalculateDividendPreview,
-            onSave = { dividend -> onSaveDividend(dividend) {} },
+            onSave = { dividend, onSuccess, onComplete -> onSaveDividend(dividend, onSuccess, onComplete) },
         )
     }
 
@@ -865,14 +868,35 @@ fun AccountDetailScreen(
                 holdings = uiState.unfilteredLongHoldings,
                 onDismissRequest = { quickEntryTarget = null },
                 onCalculatePreview = onCalculateDividendPreview,
-                onSave = { dividend -> onSaveDividend(dividend, onRecorded) },
+                onSave = { dividend, onSuccess, onComplete ->
+                    onSaveDividend(
+                        dividend,
+                        {
+                            onRecorded()
+                            onSuccess()
+                        },
+                        onComplete,
+                    )
+                },
             )
 
             is QuickEntryTarget.CashFlow -> AddCashFlowBottomSheet(
                 initialDraft = target.draft,
                 onDismissRequest = { quickEntryTarget = null },
                 onPreview = onPreviewCashFlow,
-                onSubmit = { mode, amount, date, note -> onRecordCashFlow(mode, amount, date, note, onRecorded) },
+                onSubmit = { mode, amount, date, note, onSuccess, onComplete ->
+                    onRecordCashFlow(
+                        mode,
+                        amount,
+                        date,
+                        note,
+                        {
+                            onRecorded()
+                            onSuccess()
+                        },
+                        onComplete,
+                    )
+                },
             )
         }
     }

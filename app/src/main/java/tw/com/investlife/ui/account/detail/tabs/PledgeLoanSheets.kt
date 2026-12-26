@@ -272,7 +272,7 @@ internal fun PledgeLoanDetailBottomSheet(
                                 } else {
                                     stringResource(
                                         R.string.pledge_collateral_shares_format,
-                                        displayShares.stripTrailingZeros().toPlainString(),
+                                        displayShares.formatShares(),
                                     ) +
                                         when {
                                             isReleased -> stringResource(
@@ -282,7 +282,7 @@ internal fun PledgeLoanDetailBottomSheet(
                                             valuation != null && !valuation.hasQuote -> " · ${stringResource(R.string.pledge_no_quote)}"
                                             valuation != null -> stringResource(
                                                 R.string.pledge_collateral_market_value_format,
-                                                valuation.marketValue.toPlainString(),
+                                                valuation.marketValue.formatFinancial(),
                                             )
                                             else -> ""
                                         }

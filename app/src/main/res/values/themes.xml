@@ -2,6 +2,6 @@
 <resources>
 
     <style name="Theme.InvestLife" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/amoled_window_bg</item>
+        <item name="android:windowBackground">@color/light_window_bg</item>
     </style>
 </resources>

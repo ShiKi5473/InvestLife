@@ -617,8 +617,8 @@
 
     <string name="pledge_collateral_summary_item_format">%1$s %2$s 股%3$s</string>
     <string name="pledge_collateral_shares_format">%s 股</string>
-    <string name="pledge_collateral_released_date_format"> · 解除日 %s</string>
-    <string name="pledge_collateral_market_value_format"> · 市值 NT$ %s</string>
+    <string name="pledge_collateral_released_date_format">" · 解除日 %s"</string>
+    <string name="pledge_collateral_market_value_format">" · 市值 NT$ %s"</string>
     <string name="pledge_holding_option_format">%1$s %2$s (可質押 %3$s)</string>
 
     <string name="analytics_withdrawn_profit_label">已提領獲利</string>
@@ -1008,7 +1008,7 @@
     <string name="recurring_notify_dca_budget_body">預算 NT$ %1$s，但收盤價為 NT$ %2$s，本期略過。可提高預算或改用定股。</string>
     <string name="recurring_notify_dca_done_title">定期定額已自動記帳：%1$s · %2$s</string>
     <string name="recurring_notify_dca_done_body">買進 %1$s 股 · 收盤參考價 NT$ %2$s</string>
-    <string name="home_liabilities_mixed_title">選擇檢視的負債模組</string>
+    <string name="home_liabilities_mixed_title">要看哪一種借款？</string>
     <string name="home_liabilities_mixed_pledge">股票質押總覽</string>
     <string name="home_liabilities_mixed_credit">信用貸款管理</string>
     <string name="home_liabilities_mixed_margin">融資帳戶明細</string>

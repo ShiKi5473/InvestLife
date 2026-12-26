@@ -54,11 +54,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import tw.com.investlife.R
 import tw.com.investlife.domain.model.FinancialConstants
@@ -67,6 +69,7 @@ import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
 import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TransactionRepository
+import tw.com.investlife.ui.components.ActionErrorDialog
 import tw.com.investlife.ui.components.AppBottomSheet
 import tw.com.investlife.ui.components.FinancialText
 import tw.com.investlife.ui.components.InvestLifeTopAppBar
@@ -86,6 +89,7 @@ data class StockSplitManageUiState(
     val splits: List<StockSplit> = emptyList(),
     val latestCloseDateBySymbol: Map<String, LocalDate> = emptyMap(),
     val statusMessage: String? = null,
+    val errorMessage: String? = null,
 )
 
 @HiltViewModel
@@ -95,12 +99,14 @@ class StockSplitManageViewModel @Inject constructor(
     private val snapshotInvalidator: SnapshotInvalidator = NoOpSnapshotInvalidator,
 ) : ViewModel() {
     private val statusMessage = MutableStateFlow<String?>(null)
+    private val errorMessage = MutableStateFlow<String?>(null)
 
     val uiState: StateFlow<StockSplitManageUiState> = combine(
         splitRepository.observeAllSplits(),
         transactionRepository.observeAll(),
         statusMessage,
-    ) { splits, transactions, message ->
+        errorMessage,
+    ) { splits, transactions, message, error ->
         val latestCloseMap = transactions
             .asSequence()
             .filter { it.realizedPnl != null }
@@ -111,28 +117,40 @@ class StockSplitManageViewModel @Inject constructor(
             splits = splits,
             latestCloseDateBySymbol = latestCloseMap,
             statusMessage = message,
+            errorMessage = error,
         )
-    }.catch { e ->
-        if (e is CancellationException) throw e
-        emit(StockSplitManageUiState(statusMessage = e.message ?: "載入分割資料失敗"))
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = StockSplitManageUiState(),
-    )
+    }.flowOn(Dispatchers.Default)
+        .catch { e ->
+            if (e is CancellationException) throw e
+            emit(StockSplitManageUiState(errorMessage = e.message ?: "載入分割資料失敗"))
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = StockSplitManageUiState(),
+        )
 
-    fun addSplit(symbol: String, numerator: BigDecimal, denominator: BigDecimal, date: LocalDate) {
+    fun addSplit(
+        symbol: String,
+        numerator: BigDecimal,
+        denominator: BigDecimal,
+        date: LocalDate,
+        onSuccess: () -> Unit = {},
+        onComplete: () -> Unit = {},
+    ) {
         val normSymbol = symbol.trim().uppercase()
         if (normSymbol.isBlank()) {
-            statusMessage.value = "請輸入股票代號"
+            errorMessage.value = "請輸入股票代號"
+            onComplete()
             return
         }
         if (numerator <= BigDecimal.ZERO || denominator <= BigDecimal.ZERO) {
-            statusMessage.value = "分割比例分子與分母皆須大於 0"
+            errorMessage.value = "分割比例分子與分母皆須大於 0"
+            onComplete()
             return
         }
         if (numerator.compareTo(denominator) == 0) {
-            statusMessage.value = "分割比例為 1 : 1，股數與均價不會異動，無需新增"
+            errorMessage.value = "分割比例為 1 : 1，股數與均價不會異動，無需新增"
+            onComplete()
             return
         }
         val currentState = uiState.value
@@ -140,28 +158,34 @@ class StockSplitManageViewModel @Inject constructor(
             it.stockSymbol.trim().uppercase() == normSymbol && it.effectiveDate == date
         }
         if (duplicateExists) {
-            statusMessage.value = "$normSymbol 於 $date 已存在分割／反分割紀錄，請先刪除原紀錄再新增"
+            errorMessage.value = "$normSymbol 於 $date 已存在分割／反分割紀錄，請先刪除原紀錄再新增"
+            onComplete()
             return
         }
 
         launchCatching {
-            transactionRepository.getEarliestDateForSymbol(normSymbol)?.let {
-                snapshotInvalidator.markDirty(it)
-            }
-            splitRepository.upsert(
-                StockSplit(
-                    stockSymbol = normSymbol,
-                    effectiveDate = date,
-                    numerator = numerator,
-                    denominator = denominator,
-                ),
-            )
-            val latestClose = currentState.latestCloseDateBySymbol[normSymbol]
-            val kindLabel = if (numerator > denominator) "正向分割" else "反分割／減資"
-            statusMessage.value = if (latestClose != null && !latestClose.isBefore(date)) {
-                "已儲存 $normSymbol $kindLabel。注意：$date 之後已有已結算賣出紀錄，歷史已實現損益維持原交割金額不變。"
-            } else {
-                "已新增 $normSymbol $kindLabel 事件（生效日 $date）"
+            try {
+                splitRepository.upsert(
+                    StockSplit(
+                        stockSymbol = normSymbol,
+                        effectiveDate = date,
+                        numerator = numerator,
+                        denominator = denominator,
+                    ),
+                )
+                transactionRepository.getEarliestDateForSymbol(normSymbol)?.let {
+                    snapshotInvalidator.markDirty(it)
+                }
+                val latestClose = currentState.latestCloseDateBySymbol[normSymbol]
+                val kindLabel = if (numerator > denominator) "正向分割" else "反分割／減資"
+                statusMessage.value = if (latestClose != null && !latestClose.isBefore(date)) {
+                    "已儲存 $normSymbol $kindLabel。注意：$date 之後已有已結算賣出紀錄，歷史已實現損益維持原交割金額不變。"
+                } else {
+                    "已新增 $normSymbol $kindLabel 事件（生效日 $date）"
+                }
+                onSuccess()
+            } finally {
+                onComplete()
             }
         }
     }
@@ -169,12 +193,12 @@ class StockSplitManageViewModel @Inject constructor(
     fun deleteSplit(id: Long) {
         launchCatching {
             val existing = splitRepository.getById(id)
+            splitRepository.deleteById(id)
             if (existing != null) {
                 transactionRepository.getEarliestDateForSymbol(existing.stockSymbol)?.let {
                     snapshotInvalidator.markDirty(it)
                 }
             }
-            splitRepository.deleteById(id)
             statusMessage.value = "已刪除分割／反分割紀錄"
         }
     }
@@ -183,9 +207,13 @@ class StockSplitManageViewModel @Inject constructor(
         statusMessage.value = null
     }
 
+    fun clearError() {
+        errorMessage.value = null
+    }
+
     private fun launchCatching(block: suspend () -> Unit) {
         viewModelScope.launchCatching(
-            onError = { e -> statusMessage.value = e.message ?: "操作失敗" },
+            onError = { e -> errorMessage.value = e.message ?: "操作失敗" },
         ) {
             block()
         }
@@ -196,9 +224,10 @@ class StockSplitManageViewModel @Inject constructor(
 @Composable
 fun StockSplitManageScreen(
     uiState: StockSplitManageUiState,
-    onAddSplit: (String, BigDecimal, BigDecimal, LocalDate) -> Unit,
+    onAddSplit: (String, BigDecimal, BigDecimal, LocalDate, onSuccess: () -> Unit, onComplete: () -> Unit) -> Unit,
     onDeleteSplit: (Long) -> Unit = {},
     onDismissMessage: () -> Unit = {},
+    onClearError: () -> Unit = {},
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -214,6 +243,7 @@ fun StockSplitManageScreen(
         snackbarHostState.showSnackbar(message)
         onDismissMessage()
     }
+    ActionErrorDialog(message = uiState.errorMessage, onDismiss = onClearError)
 
     Scaffold(
         modifier = modifier
@@ -352,6 +382,7 @@ fun StockSplitManageScreen(
         var denominator by remember { mutableStateOf("1") }
         var effectiveDate by remember { mutableStateOf(LocalDate.now()) }
         var showDatePicker by remember { mutableStateOf(false) }
+        var isSubmitting by remember { mutableStateOf(false) }
 
         val normSymbol = symbol.trim().uppercase()
         val parsedN = numerator.toDecimalInputOrNull()
@@ -533,12 +564,19 @@ fun StockSplitManageScreen(
                 onClick = {
                     val n = parsedN ?: return@Button
                     val d = parsedD ?: return@Button
-                    if (normSymbol.isNotBlank() && hasValidRatio && !duplicateExists) {
-                        onAddSplit(normSymbol, n, d, effectiveDate)
-                        showAddSheet = false
+                    if (!isSubmitting && normSymbol.isNotBlank() && hasValidRatio && !duplicateExists) {
+                        isSubmitting = true
+                        onAddSplit(
+                            normSymbol,
+                            n,
+                            d,
+                            effectiveDate,
+                            { showAddSheet = false },
+                            { isSubmitting = false },
+                        )
                     }
                 },
-                enabled = normSymbol.isNotBlank() && hasValidRatio && !duplicateExists,
+                enabled = !isSubmitting && normSymbol.isNotBlank() && hasValidRatio && !duplicateExists,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
             ) {
