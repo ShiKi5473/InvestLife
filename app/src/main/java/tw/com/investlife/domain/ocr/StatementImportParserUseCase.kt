@@ -2539,6 +2539,7 @@ class StatementImportParserUseCase private constructor(
             "融券責出" to "融券賣出",
             "現股責出" to "現股賣出",
             "現股員進" to "現股買進",
+            "實進" to "買進",
             "現股責" to "現股賣",
             "現責" to "現賣",
             "現貰" to "現賣",

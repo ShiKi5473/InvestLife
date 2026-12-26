@@ -57,7 +57,19 @@ class InputRegressionFixesTest {
             成交服數 2,000   成交償 38.50
         """.trimIndent()
 
-        for ((label, sample) in listOf("clean" to clean, "homoglyph" to homoglyph)) {
+        // 模擬器上 ML Kit 對同一張圖的實際輸出
+        val mlKitOutput = """
+            成交明細
+            2026/12/24
+            台積電2330 現股實進
+            成交服數1000 成交償 1,050.00
+            手纜費 598 應付金額1,050,598
+            2026/12/23
+            元大高股息 0056 現服賣出
+            成交服數2,000 成交償 38.50
+        """.trimIndent()
+
+        for ((label, sample) in listOf("clean" to clean, "homoglyph" to homoglyph, "ML Kit" to mlKitOutput)) {
             val outcome = parser.parse(
                 rawOcrText = sample,
                 catalog = catalog,
