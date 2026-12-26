@@ -7,8 +7,9 @@ import java.math.BigDecimal
  *
  * 支援格式範例：
  * - 純阿拉伯數字：`1050`、`0.5`、`1.5`、`50,000`
- * - 混合單位：`5萬`、`1.5萬`、`2.5千`、`3百`、`0點5`
+ * - 混合單位：`5萬`、`1.5萬`、`2.5千`、`3百`、`3萬5000`、`1百50萬`、`0點5`
  * - 中文數字：`一千零五十`、`兩張` 裡的 `兩`、`三百`、`十五`、`零點五`、`半`
+ * - 逐字念出的數字：`二零五` -> 205
  * - 台灣口語尾數縮寫（前無「零」時）：`一萬五` -> 15000、`兩千五` -> 2500、`三百五` -> 350、`十萬五` -> 105000
  */
 object ChineseNumberParser {
@@ -90,7 +91,7 @@ object ChineseNumberParser {
         for (ch in raw) {
             when {
                 ch in '0'..'9' -> sb.append(ch)
-                digitMap.containsKey(ch) -> sb.append(digitMap.getValue(ch))
+                ch != '兩' && digitMap.containsKey(ch) -> sb.append(digitMap.getValue(ch))
                 else -> return null
             }
         }
@@ -98,49 +99,33 @@ object ChineseNumberParser {
     }
 
     private fun parseMixedOrChinese(text: String): BigDecimal? {
-        if (text.isEmpty()) return null
-        // 混合阿拉伯數字與中文大單位，例如 "5萬"、"1.5萬"、"2.5千"、"3百"、"2萬5"
-        val mixedMatch = MIXED_ARABIC_UNIT_REGEX.matchEntire(text)
-        if (mixedMatch != null) {
-            val numStr = mixedMatch.groupValues[1]
-            val unitChar = mixedMatch.groupValues[2].first()
-            val trailingRaw = mixedMatch.groupValues[3]
-            val base = numStr.toBigDecimalOrNull() ?: return null
-            val unitFactor = smallUnitMap[unitChar] ?: bigUnitMap[unitChar] ?: return null
-            var total = base.multiply(BigDecimal.valueOf(unitFactor))
-            if (trailingRaw.isNotEmpty()) {
-                // 例如 2萬5 -> 25000；若為 2萬0500 則直接加
-                val tailVal = if (trailingRaw.length == 1 && (trailingRaw[0] in '1'..'9' || digitMap.containsKey(trailingRaw[0]))) {
-                    val d = if (trailingRaw[0] in '1'..'9') trailingRaw[0] - '0' else digitMap.getValue(trailingRaw[0])
-                    BigDecimal.valueOf(d.toLong()).multiply(BigDecimal.valueOf(unitFactor / 10L))
-                } else {
-                    parseChineseInteger(trailingRaw)?.let { BigDecimal.valueOf(it) } ?: return null
-                }
-                total = total.add(tailVal)
-            }
-            return normalizeScale(total)
+        // 小數只搭配單一單位，例如 "1.5萬"、"2.5千"
+        DECIMAL_WITH_UNIT_REGEX.matchEntire(text)?.let { match ->
+            val unit = unitFactor(match.groupValues[2].first()) ?: return null
+            return normalizeScale(BigDecimal(match.groupValues[1]).multiply(BigDecimal.valueOf(unit)))
         }
-
-        // 若含任何非中文數字字元則視為無效
-        val parsed = parseChineseInteger(text) ?: return null
-        return BigDecimal.valueOf(parsed)
+        return parseInteger(text)?.let { BigDecimal.valueOf(it) }
     }
 
-    private fun parseChineseInteger(text: String): Long? {
+    private fun unitFactor(ch: Char): Long? = smallUnitMap[ch] ?: bigUnitMap[ch]
+
+    /**
+     * 解析中文或夾雜阿拉伯數字的整數，例如「三百五十」「1百50萬」「3萬5000」；單位順序不合理時回傳 null。
+     */
+    private fun parseInteger(text: String): Long? {
         if (text.isEmpty()) return null
         if (text.all { it in '0'..'9' }) {
             return text.toLongOrNull()
         }
-        for (ch in text) {
-            if (!digitMap.containsKey(ch) && !smallUnitMap.containsKey(ch) && !bigUnitMap.containsKey(ch) && ch !in '0'..'9') {
-                return null
-            }
+        if (text.none { unitFactor(it) != null }) {
+            return parseDigitSequence(text)
         }
 
         var total = 0L
         var section = 0L
         var currentNumber: Long? = null
         var lastUnit = Long.MAX_VALUE
+        var lastBigUnit = Long.MAX_VALUE
         var sawZero = false
 
         var i = 0
@@ -148,31 +133,24 @@ object ChineseNumberParser {
             val ch = text[i]
             when {
                 ch in '0'..'9' -> {
+                    if (currentNumber != null) return null
                     val start = i
                     while (i < text.length && text[i] in '0'..'9') i++
                     val num = text.substring(start, i).toLongOrNull() ?: return null
+                    if (num >= lastUnit) return null
+                    // 「1千05」的 05 等同「零五」，不套用尾數縮寫
+                    if (ch == '0') sawZero = true
                     currentNumber = num
-                    sawZero = false
                     continue
                 }
                 digitMap.containsKey(ch) -> {
+                    if (currentNumber != null) return null
                     val d = digitMap.getValue(ch).toLong()
-                    if (d == 0L) {
-                        sawZero = true
-                        if (currentNumber != null) {
-                            section += currentNumber
-                            currentNumber = null
-                        }
-                    } else {
-                        if (currentNumber != null) {
-                            // 連續純數字如「二三」不應視為合法中文整數
-                            return null
-                        }
-                        currentNumber = d
-                    }
+                    if (d == 0L) sawZero = true else currentNumber = d
                 }
                 smallUnitMap.containsKey(ch) -> {
                     val unit = smallUnitMap.getValue(ch)
+                    if (section > 0L && unit >= lastUnit) return null
                     val factor = currentNumber ?: if (unit == 10L && !sawZero && section == 0L) 1L else return null
                     section += factor * unit
                     currentNumber = null
@@ -182,13 +160,15 @@ object ChineseNumberParser {
                 bigUnitMap.containsKey(ch) -> {
                     val unit = bigUnitMap.getValue(ch)
                     val inner = section + (currentNumber ?: 0L)
-                    if (inner == 0L && currentNumber == null && section == 0L) return null
+                    if (inner == 0L || unit >= lastBigUnit) return null
                     total += inner * unit
                     section = 0L
                     currentNumber = null
                     lastUnit = unit
+                    lastBigUnit = unit
                     sawZero = false
                 }
+                else -> return null
             }
             i++
         }
@@ -196,7 +176,7 @@ object ChineseNumberParser {
         // 處理結尾的台灣口語縮寫（前無「零」且緊接在十倍以上的單位之後）：
         // 一萬五 -> 15000；兩千五 -> 2500；三百五 -> 350；一千零五 -> 1005
         if (currentNumber != null) {
-            val trailingAddition = if (!sawZero && lastUnit >= 100L && lastUnit != Long.MAX_VALUE && currentNumber in 1L..9L) {
+            val trailingAddition = if (!sawZero && lastUnit >= 100L && currentNumber in 1L..9L) {
                 currentNumber * (lastUnit / 10L)
             } else {
                 currentNumber
@@ -204,9 +184,17 @@ object ChineseNumberParser {
             section += trailingAddition
         }
 
-        val result = total + section
-        if (result == 0L && text != "零" && text != "〇") return null
-        return result
+        return (total + section).takeIf { it > 0L }
+    }
+
+    /**
+     * 逐字念出的數字，例如「二零五」-> 205。「二三」可能是二或三，不當成 23。
+     */
+    private fun parseDigitSequence(text: String): Long? {
+        val digits = text.map { digitMap[it] ?: return null }
+        val isSpokenSequence = '兩' !in text && (digits.size >= 3 || 0 in digits)
+        if (digits.size > 1 && !isSpokenSequence) return null
+        return digits.joinToString("").toLongOrNull()
     }
 
     internal fun normalizeScale(value: BigDecimal): BigDecimal {
@@ -215,5 +203,5 @@ object ChineseNumberParser {
     }
 
     private val ARABIC_DECIMAL_REGEX = Regex("""\d+(?:\.\d+)?""")
-    private val MIXED_ARABIC_UNIT_REGEX = Regex("""(\d+(?:\.\d+)?)\s*([十拾百佰千仟萬億])(.*)""")
+    private val DECIMAL_WITH_UNIT_REGEX = Regex("""(\d+\.\d+)([十拾百佰千仟萬億])""")
 }

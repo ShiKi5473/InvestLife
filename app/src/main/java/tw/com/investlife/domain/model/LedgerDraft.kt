@@ -45,5 +45,7 @@ sealed class LedgerDraft {
         val amount: BigDecimal? = null,
         val date: LocalDate? = null,
         val note: String? = null,
+        /** 只說「提領」而沒說本金或盈餘時 [type] 為 null，但方向仍然確定 */
+        val isWithdrawal: Boolean = type == CashFlowType.WITHDRAW_PROFIT || type == CashFlowType.WITHDRAW_CAPITAL,
     ) : LedgerDraft()
 }
