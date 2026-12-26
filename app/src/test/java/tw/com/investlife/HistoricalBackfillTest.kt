@@ -2,7 +2,10 @@ package tw.com.investlife
 
 import androidx.work.WorkInfo
 import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.http.Url
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,8 +18,8 @@ import tw.com.investlife.data.history.SnapshotRebuildService
 import tw.com.investlife.data.history.SnapshotWriteLock
 import tw.com.investlife.domain.analytics.AnalyticsPeriod
 import tw.com.investlife.domain.analytics.DonutDimension
-import tw.com.investlife.domain.analytics.HoldingTrendScope
 import tw.com.investlife.domain.analytics.HistoricalSnapshotBuilder
+import tw.com.investlife.domain.analytics.HoldingTrendScope
 import tw.com.investlife.domain.analytics.PortfolioAnalyticsCalculator
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AppPreferences
@@ -26,11 +29,13 @@ import tw.com.investlife.domain.model.PledgeLoan
 import tw.com.investlife.domain.model.PledgeLoanEvent
 import tw.com.investlife.domain.model.PledgeLoanEventType
 import tw.com.investlife.domain.model.PledgeLoanType
+import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.repository.DirtyMark
+import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
 import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.usecase.AllocateDividendUseCase
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
@@ -353,7 +358,8 @@ class HistoricalBackfillTest {
     fun parseTwse_noDataIsEmpty_andHtmlBlockPageIsNull() {
         assertTrue(HistoricalPriceParser.parseTwse("""{"stat":"很抱歉，沒有符合條件的資料!","total":0}""")!!.isEmpty())
         assertNull(HistoricalPriceParser.parseTwse("<html><body>Access denied</body></html>"))
-        assertNull(HistoricalPriceParser.parseTwse("""{"stat":"查詢日期小於93年2月11日，請重新查詢!"}"""))
+        // 早於交易所提供範圍的月份不是被擋，否則回補會永遠停在這個月
+        assertTrue(HistoricalPriceParser.parseTwse("""{"stat":"查詢日期小於99年1月4日，請重新查詢!","total":0}""")!!.isEmpty())
     }
 
     @Test
@@ -703,6 +709,7 @@ class HistoricalBackfillTest {
             )
             val now = ZonedDateTime.of(2025, 1, 10, 12, 0, 0, 0, WorkScheduler.TAIPEI_ZONE)
             priceHistoryRepo.markFetched("2330", YearMonth.of(2024, 11), now.toInstant().toEpochMilli())
+            priceHistoryRepo.upsertCloses(listOf(HistoricalClose("2330", LocalDate.of(2024, 11, 4), BigDecimal("1000"))))
 
             val estimated = service.estimateProgress(now)
             assertEquals(1, estimated.completedMonths)
@@ -792,7 +799,139 @@ class HistoricalBackfillTest {
         assertEquals(listOf(SymbolBackfillProgress("2330", 7, 10)), state.symbolProgress)
     }
 
+    @Test
+    fun nextContinuation_countsOnlyConsecutiveFailures() {
+        assertEquals(1, HistoricalBackfillWorker.nextContinuation(0, blocked = true))
+        assertEquals(8, HistoricalBackfillWorker.nextContinuation(7, blocked = true))
+        assertEquals(0, HistoricalBackfillWorker.nextContinuation(7, blocked = false))
+    }
+
+    @Test
+    fun run_queriesOtherExchangeWhenFirstHasNoData_andRechecksMonthsFetchedByOlderVersions() = runTest {
+        val requests = mutableListOf<String>()
+        val env = BackfillEnv { url ->
+            val exchange = if ("tpex" in url.host) "tpex" else "twse"
+            requests += exchange
+            if (exchange == "twse") {
+                """{"stat":"很抱歉，沒有符合條件的資料!","total":0}"""
+            } else {
+                """{"tables":[{"data":[["110/06/02","1","1","1","1","1","88.00","0","1"]]}]}"""
+            }
+        }
+        // 6472 現在是上市股票，2021 年 6 月仍在上櫃；買進後同月賣出，只需要一個月份
+        env.quoteRepo.upsertQuotes(listOf(stockQuote("6472", "TSE")))
+        env.trade("6472", TradeType.BUY_CASH, LocalDate.of(2021, 6, 1))
+        env.trade("6472", TradeType.SELL_CASH, LocalDate.of(2021, 6, 30))
+        val month = YearMonth.of(2021, 6)
+        env.priceHistoryRepo.markFetched("6472", month, millisOf(LocalDate.of(2026, 12, 1)))
+        val now = ZonedDateTime.of(2026, 12, 28, 12, 0, 0, 0, WorkScheduler.TAIPEI_ZONE)
+
+        assertEquals(0, env.service.estimateProgress(now).completedMonths)
+        assertTrue(env.service.run(now).isComplete)
+        assertEquals(listOf("twse", "tpex"), requests)
+        assertDecimal("88", env.priceHistoryRepo.closes.getValue("6472" to LocalDate.of(2021, 6, 2)).close)
+
+        assertTrue(env.service.run(now).isComplete)
+        assertEquals(2, requests.size)
+    }
+
+    @Test
+    fun run_alwaysDownloadsAtLeastOneMonthPerSegment() = runTest {
+        val env = BackfillEnv { """{"tables":[{"data":[["110/06/02","1","1","1","1","1","88.00","0","1"]]}]}""" }
+        env.quoteRepo.upsertQuotes(listOf(stockQuote("6472", "OTC")))
+        env.trade("6472", TradeType.BUY_CASH, LocalDate.of(2021, 5, 1))
+        env.trade("6472", TradeType.SELL_CASH, LocalDate.of(2021, 6, 30))
+
+        val outcome = env.service.run(timeBudgetMillis = -1L)
+        assertEquals(1, outcome.pendingMonths)
+        assertFalse(outcome.wasBlocked)
+    }
+
     // ---------- helpers ----------
+
+    private inner class BackfillEnv(private val respondWith: (Url) -> String) {
+        private val store = InMemoryLedgerStore()
+        private val accountRepo = FakeAccountRepository(store)
+        private val lotRepo = FakeInventoryLotRepository(store)
+        private val cashFlowRepo = FakeCashFlowRepository(store)
+        private val dividendRepo = FakeDividendRepository(store)
+        private val pledgeRepo = FakePledgeRepository(store)
+        private val splitRepo = FakeStockSplitRepository(store)
+        private val snapshotRepo = FakeDailySnapshotRepository(store)
+        private val txRepo = FakeTransactionRepository(store)
+        val quoteRepo = FakeStockQuoteRepository()
+        val priceHistoryRepo = FakeStockPriceHistoryRepository()
+
+        val service = HistoricalMarketValueBackfillService(
+            httpClient = HttpClient(MockEngine { request -> respond(respondWith(request.url)) }),
+            accountRepository = accountRepo,
+            transactionRepository = txRepo,
+            inventoryLotRepository = lotRepo,
+            stockQuoteRepository = quoteRepo,
+            dailySnapshotRepository = snapshotRepo,
+            stockPriceHistoryRepository = priceHistoryRepo,
+            snapshotRebuildService = SnapshotRebuildService(
+                accountRepository = accountRepo,
+                transactionRepository = txRepo,
+                inventoryLotRepository = lotRepo,
+                tradeLotMatchRepository = FakeTradeLotMatchRepository(store),
+                cashFlowRepository = cashFlowRepo,
+                dividendRepository = dividendRepo,
+                pledgeRepository = pledgeRepo,
+                stockSplitRepository = splitRepo,
+                stockQuoteRepository = quoteRepo,
+                dailySnapshotRepository = snapshotRepo,
+                stockPriceHistoryRepository = priceHistoryRepo,
+                calculateAccountMetricsUseCase = CalculateAccountMetricsUseCase(
+                    accountRepository = accountRepo,
+                    cashFlowRepository = cashFlowRepo,
+                    transactionRepository = txRepo,
+                    inventoryLotRepository = lotRepo,
+                    dividendRepository = dividendRepo,
+                    stockSplitRepository = splitRepo,
+                    userPreferencesRepository = FakeUserPreferencesRepository(),
+                    applyStockSplitUseCase = ApplyStockSplitUseCase(),
+                    calculateTradeCostUseCase = CalculateTradeCostUseCase(),
+                    pledgeRepository = pledgeRepo,
+                ),
+                transactionRunner = FakeDatabaseTransactionRunner(store),
+                snapshotBuilder = HistoricalSnapshotBuilder(),
+                snapshotInvalidator = NoOpSnapshotInvalidator,
+                snapshotWriteLock = SnapshotWriteLock(),
+            ),
+        )
+
+        suspend fun trade(symbol: String, type: TradeType, date: LocalDate) {
+            if (accountRepo.getAllAccounts().isEmpty()) accountRepo.upsertAccount(account.copy(initialDate = date))
+            txRepo.insert(
+                Transaction(
+                    accountId = 1L,
+                    stockSymbol = symbol,
+                    stockName = symbol,
+                    tradeType = type,
+                    shares = BigDecimal("100"),
+                    price = BigDecimal("80"),
+                    fee = BigDecimal.ZERO,
+                    tax = BigDecimal.ZERO,
+                    netAmount = BigDecimal("8000"),
+                    date = date,
+                ),
+            )
+        }
+    }
+
+    private fun stockQuote(symbol: String, market: String) = StockQuote(
+        symbol = symbol,
+        name = symbol,
+        market = market,
+        lastPrice = BigDecimal("100"),
+        previousClose = BigDecimal("100"),
+        changeAmount = BigDecimal.ZERO,
+        changePercent = BigDecimal.ZERO,
+    )
+
+    private fun millisOf(date: LocalDate): Long =
+        date.atStartOfDay(WorkScheduler.TAIPEI_ZONE).toInstant().toEpochMilli()
 
     private fun ledger(
         transactions: List<Transaction> = listOf(buy, sell),

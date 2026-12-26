@@ -11,24 +11,30 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tw.com.investlife.data.history.SnapshotWriteLock
+import tw.com.investlife.data.remote.BundleSyncFailure
 import tw.com.investlife.data.remote.StaticBundleSyncService
 import tw.com.investlife.data.remote.TwseClosingSyncService
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.BundleFileState
+import tw.com.investlife.domain.model.DailySnapshot
 import tw.com.investlife.domain.model.EtfSectorWeight
 import tw.com.investlife.domain.model.EtfTopHolding
 import tw.com.investlife.domain.model.HistoricalClose
 import tw.com.investlife.domain.model.HolidayTradingCalendar
+import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.MarketHoliday
 import tw.com.investlife.domain.model.MarketMetadata
 import tw.com.investlife.domain.model.PledgeCollateral
 import tw.com.investlife.domain.model.PledgeCollateralSource
+import tw.com.investlife.domain.model.RecurringExecutionMode
+import tw.com.investlife.domain.model.RecurringFrequencyType
+import tw.com.investlife.domain.model.RecurringSchedule
+import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
@@ -37,12 +43,12 @@ import tw.com.investlife.domain.repository.DirtyMark
 import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.SnapshotRebuildScheduler
-import tw.com.investlife.domain.usecase.AllocateDividendUseCase
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
 import tw.com.investlife.worker.WorkScheduler
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.math.BigDecimal
 import java.security.MessageDigest
 import java.time.Duration
@@ -90,7 +96,8 @@ class StaticBundleSyncAndCalendarTest {
 
         override suspend fun getAllHolidays(): List<MarketHoliday> = holidays.values.sortedBy { it.date }
         override fun observeAllHolidays(): Flow<List<MarketHoliday>> = holidayFlow
-        override suspend fun upsertHolidays(holidays: List<MarketHoliday>) {
+        override suspend fun replaceHolidays(year: Int, holidays: List<MarketHoliday>) {
+            this.holidays.keys.removeAll { it.year == year }
             holidays.forEach { this.holidays[it.date] = it }
             holidayFlow.value = this.holidays.values.sortedBy { it.date }
         }
@@ -121,12 +128,216 @@ class StaticBundleSyncAndCalendarTest {
         }
     }
 
+    private class BundleHarness {
+        val store = InMemoryLedgerStore()
+        val txRepo = FakeTransactionRepository(store)
+        val lotRepo = FakeInventoryLotRepository(store)
+        val snapshotRepo = FakeDailySnapshotRepository(store)
+        val recurringRepo = FakeRecurringScheduleRepository()
+        val priceHistoryRepo = FakeStockPriceHistoryRepository()
+        val bundleRepo = FakeMarketBundleRepository()
+        val invalidator = RecordingInvalidator()
+        val files = linkedMapOf<String, Pair<String, ByteArray>>()
+        val requestedPaths = mutableListOf<String>()
+        var manifestStatus = HttpStatusCode.OK
+        var schemaVersion = 1
+
+        private val service = StaticBundleSyncService(
+            httpClient = HttpClient(
+                MockEngine { req ->
+                    val path = req.url.encodedPath.removePrefix("/bundle/")
+                    requestedPaths += path
+                    when {
+                        path == "manifest.json" -> respond(manifestJson(), manifestStatus)
+                        path in files -> respond(files.getValue(path).second, HttpStatusCode.OK)
+                        else -> respond("Not Found", HttpStatusCode.NotFound)
+                    }
+                },
+            ),
+            marketBundleRepository = bundleRepo,
+            stockPriceHistoryRepository = priceHistoryRepo,
+            transactionRepository = txRepo,
+            inventoryLotRepository = lotRepo,
+            dailySnapshotRepository = snapshotRepo,
+            recurringScheduleRepository = recurringRepo,
+            pledgeRepository = FakePledgeRepository(store),
+            userPreferencesRepository = FakeUserPreferencesRepository(),
+            transactionRunner = FakeDatabaseTransactionRunner(store),
+            snapshotInvalidator = invalidator,
+            snapshotRebuildScheduler = RecordingRebuildScheduler(),
+            testBaseUrl = "https://example.test/bundle",
+        )
+
+        private fun manifestJson(): String {
+            val entries = files.entries.joinToString(",") { (path, file) ->
+                """{"path": "$path", "sha256": "${sha256(file.second)}", "bytes": ${file.second.size}, "kind": "${file.first}"}"""
+            }
+            return """{"schemaVersion": $schemaVersion, "latestEodDate": "2026-12-03", "files": [$entries]}"""
+        }
+
+        fun putEod(vararg rows: String) {
+            files["eod/2026-12.csv.gz"] =
+                "eod" to gzip(("date,symbol,close\n" + rows.joinToString("\n")).toByteArray(Charsets.UTF_8))
+        }
+
+        fun putCalendar(vararg holidays: String) {
+            files["calendar/2026.json"] = "calendar" to
+                """{"year": 2026, "holidays": [${holidays.joinToString(",") { "\"$it\"" }}]}""".toByteArray(Charsets.UTF_8)
+        }
+
+        suspend fun buy(symbol: String, date: LocalDate, soldOn: LocalDate? = null) {
+            val buyTxId = txRepo.insert(trade(symbol, TradeType.BUY_CASH, date))
+            soldOn?.let { txRepo.insert(trade(symbol, TradeType.SELL_CASH, it)) }
+            lotRepo.insert(
+                InventoryLot(
+                    accountId = 1L,
+                    stockSymbol = symbol,
+                    buyTxId = buyTxId,
+                    originalShares = BigDecimal("100"),
+                    remainingShares = if (soldOn == null) BigDecimal("100") else BigDecimal.ZERO,
+                    unitCost = BigDecimal("200"),
+                    buyDate = date,
+                ),
+            )
+        }
+
+        private fun trade(symbol: String, type: TradeType, date: LocalDate) = Transaction(
+            accountId = 1L,
+            stockSymbol = symbol,
+            stockName = symbol,
+            tradeType = type,
+            shares = BigDecimal("100"),
+            price = BigDecimal("200"),
+            fee = BigDecimal.ZERO,
+            tax = BigDecimal.ZERO,
+            netAmount = BigDecimal("20000"),
+            date = date,
+        )
+
+        suspend fun putSnapshot(date: LocalDate, isEstimated: Boolean) = snapshotRepo.upsert(
+            DailySnapshot(
+                date = date,
+                accountId = 1L,
+                totalMarketValue = BigDecimal("20000"),
+                totalCost = BigDecimal("20000"),
+                cashBalance = BigDecimal.ZERO,
+                netAssetValue = BigDecimal("20000"),
+                totalLiabilities = BigDecimal.ZERO,
+                isEstimated = isEstimated,
+            ),
+        )
+
+        suspend fun sync() = service.sync(ZonedDateTime.of(2026, 12, 3, 19, 30, 0, 0, WorkScheduler.TAIPEI_ZONE))
+    }
+
+    @Test
+    fun sync_missingCloses_keepActualSnapshotsAndIgnoreSymbolsNotHeld() = runTest {
+        val env = BundleHarness()
+        env.buy("2330", LocalDate.of(2026, 11, 20))
+        env.buy("2317", LocalDate.of(2026, 11, 2), soldOn = LocalDate.of(2026, 11, 30))
+        env.putSnapshot(LocalDate.of(2026, 12, 1), isEstimated = false)
+        env.putSnapshot(LocalDate.of(2026, 12, 2), isEstimated = false)
+        env.putEod(
+            "2026-12-01,IR0001,96064.46",
+            "2026-12-01,2317,210",
+            "2026-12-01,2330,950",
+            "2026-12-02,2330,960",
+        )
+
+        assertTrue(env.sync().success)
+        assertNull(env.invalidator.dirtyFrom)
+
+        // 推估快照的日子補到收盤價、或既有收盤價改變時才需要重建
+        env.putSnapshot(LocalDate.of(2026, 12, 3), isEstimated = true)
+        env.putEod("2026-12-01,2330,950", "2026-12-02,2330,960", "2026-12-03,2330,970")
+        env.sync()
+        assertEquals(LocalDate.of(2026, 12, 3), env.invalidator.dirtyFrom)
+
+        env.putEod("2026-12-01,2330,950", "2026-12-02,2330,961", "2026-12-03,2330,970")
+        env.sync()
+        assertEquals(LocalDate.of(2026, 12, 2), env.invalidator.dirtyFrom)
+    }
+
+    @Test
+    fun sync_reappliesUnchangedEodFileOnlyWhenLedgerNeedsNewSymbols() = runTest {
+        val env = BundleHarness()
+        env.buy("2330", LocalDate.of(2026, 12, 1))
+        env.putCalendar("2026-12-25")
+        env.putEod("2026-12-01,2330,950", "2026-12-01,2317,210", "2026-12-01,0050,190", "2026-12-01,2454,1400")
+        env.sync()
+
+        env.buy("2317", LocalDate.of(2026, 12, 1))
+        env.recurringRepo.upsertSchedule(
+            RecurringSchedule(
+                scheduleType = RecurringScheduleType.STOCK_DCA,
+                targetId = 1L,
+                stockSymbol = "0050",
+                frequencyType = RecurringFrequencyType.MONTHLY_DAYS,
+                daysSpec = "6",
+                executionMode = RecurringExecutionMode.AUTO_EXECUTE,
+                startDate = LocalDate.of(2027, 1, 1),
+            ),
+        )
+        env.requestedPaths.clear()
+        env.sync()
+        assertEquals(listOf("manifest.json", "eod/2026-12.csv.gz"), env.requestedPaths)
+        assertEquals(setOf("2330", "2317", "0050"), env.priceHistoryRepo.closes.keys.map { it.first }.toSet())
+
+        env.requestedPaths.clear()
+        env.sync()
+        assertEquals(listOf("manifest.json"), env.requestedPaths)
+    }
+
+    @Test
+    fun sync_calendarReplacesCancelledHolidaysOfThatYearOnly() = runTest {
+        val env = BundleHarness()
+        env.bundleRepo.replaceHolidays(2025, listOf(MarketHoliday(LocalDate.of(2025, 12, 25), "行憲紀念日")))
+        env.putCalendar("2026-12-24", "2026-12-25")
+        env.sync()
+        env.putCalendar("2026-12-25")
+        env.sync()
+
+        assertEquals(
+            setOf(LocalDate.of(2025, 12, 25), LocalDate.of(2026, 12, 25)),
+            env.bundleRepo.holidays.keys,
+        )
+    }
+
+    @Test
+    fun sync_reportsWhyItFailed() = runTest {
+        val env = BundleHarness()
+        env.manifestStatus = HttpStatusCode.NotFound
+        assertEquals(BundleSyncFailure.SOURCE_NOT_READY, env.sync().failure)
+
+        env.manifestStatus = HttpStatusCode.OK
+        env.schemaVersion = 2
+        assertEquals(BundleSyncFailure.APP_OUTDATED, env.sync().failure)
+
+        val offline = StaticBundleSyncService(
+            httpClient = HttpClient(MockEngine { throw IOException("Unable to resolve host") }),
+            marketBundleRepository = env.bundleRepo,
+            stockPriceHistoryRepository = env.priceHistoryRepo,
+            transactionRepository = env.txRepo,
+            inventoryLotRepository = env.lotRepo,
+            dailySnapshotRepository = env.snapshotRepo,
+            recurringScheduleRepository = env.recurringRepo,
+            pledgeRepository = FakePledgeRepository(env.store),
+            userPreferencesRepository = FakeUserPreferencesRepository(),
+            transactionRunner = FakeDatabaseTransactionRunner(env.store),
+            snapshotInvalidator = env.invalidator,
+            snapshotRebuildScheduler = RecordingRebuildScheduler(),
+            testBaseUrl = "https://example.test/bundle",
+        )
+        assertEquals(BundleSyncFailure.NETWORK, offline.sync().failure)
+    }
+
     @Test
     fun sync_filtersEodToLedgerProxyAndIr0001_skipsUnchanged_andMarksDirty() = runTest {
         val store = InMemoryLedgerStore()
         val txRunner = FakeDatabaseTransactionRunner(store)
         val accountRepo = FakeAccountRepository(store)
         val txRepo = FakeTransactionRepository(store)
+        val lotRepo = FakeInventoryLotRepository(store)
         val pledgeRepo = FakePledgeRepository(store)
         val priceHistoryRepo = FakeStockPriceHistoryRepository()
         val prefsRepo = FakeUserPreferencesRepository()
@@ -149,6 +360,17 @@ class StaticBundleSyncAndCalendarTest {
                 date = LocalDate.of(2026, 11, 20),
             ),
         )
+        lotRepo.insert(
+            InventoryLot(
+                accountId = 1L,
+                stockSymbol = "00631L",
+                buyTxId = 1L,
+                originalShares = BigDecimal("100"),
+                remainingShares = BigDecimal("100"),
+                unitCost = BigDecimal("200"),
+                buyDate = LocalDate.of(2026, 11, 20),
+            ),
+        )
         pledgeRepo.upsertCollateral(
             PledgeCollateral(
                 loanId = 1L,
@@ -159,7 +381,7 @@ class StaticBundleSyncAndCalendarTest {
                 pledgedDate = LocalDate.of(2026, 11, 20),
             ),
         )
-        // 既有 2026-11-30 的 2330 價格相同，但 2026-12-01 為新日期 -> dirtyFromDate 應為 2026-12-01
+        // 持有中的 00631L 補到 2026-12-01 的收盤價 -> dirtyFromDate 應為 2026-12-01
         priceHistoryRepo.upsertCloses(listOf(HistoricalClose("2330", LocalDate.of(2026, 11, 30), BigDecimal("950"))))
 
         val metadataBytes = gzip("""
@@ -219,6 +441,9 @@ class StaticBundleSyncAndCalendarTest {
             marketBundleRepository = bundleRepo,
             stockPriceHistoryRepository = priceHistoryRepo,
             transactionRepository = txRepo,
+            inventoryLotRepository = lotRepo,
+            dailySnapshotRepository = FakeDailySnapshotRepository(store),
+            recurringScheduleRepository = FakeRecurringScheduleRepository(),
             pledgeRepository = pledgeRepo,
             userPreferencesRepository = prefsRepo,
             transactionRunner = txRunner,
@@ -284,6 +509,9 @@ class StaticBundleSyncAndCalendarTest {
             marketBundleRepository = bundleRepo,
             stockPriceHistoryRepository = priceHistoryRepo,
             transactionRepository = FakeTransactionRepository(store),
+            inventoryLotRepository = FakeInventoryLotRepository(store),
+            dailySnapshotRepository = FakeDailySnapshotRepository(store),
+            recurringScheduleRepository = FakeRecurringScheduleRepository(),
             pledgeRepository = FakePledgeRepository(store),
             userPreferencesRepository = prefsRepo,
             transactionRunner = FakeDatabaseTransactionRunner(store),
@@ -294,7 +522,7 @@ class StaticBundleSyncAndCalendarTest {
 
         val result = service.sync(ZonedDateTime.of(2026, 12, 1, 19, 30, 0, 0, WorkScheduler.TAIPEI_ZONE))
         assertFalse(result.success)
-        assertNotNull(result.errorMessage)
+        assertEquals(BundleSyncFailure.SOURCE_NOT_READY, result.failure)
         assertTrue(priceHistoryRepo.closes.isEmpty())
         assertTrue(bundleRepo.fileStates.isEmpty())
         assertNull(prefsRepo.getSnapshot().latestBundleEodDate)
@@ -396,7 +624,7 @@ class StaticBundleSyncAndCalendarTest {
         }
         val quoteRepo = FakeStockQuoteRepository(initialQuotes)
         lotRepo.insert(
-            tw.com.investlife.domain.model.InventoryLot(
+            InventoryLot(
                 accountId = 1L,
                 stockSymbol = "2330",
                 buyTxId = 1L,
@@ -445,12 +673,14 @@ class StaticBundleSyncAndCalendarTest {
         assertTrue(requestedHosts.any { it == "query1.finance.yahoo.com" })
     }
 
-    private fun gzip(bytes: ByteArray): ByteArray {
-        val baos = ByteArrayOutputStream()
-        GZIPOutputStream(baos).use { it.write(bytes) }
-        return baos.toByteArray()
-    }
+    private companion object {
+        fun gzip(bytes: ByteArray): ByteArray {
+            val baos = ByteArrayOutputStream()
+            GZIPOutputStream(baos).use { it.write(bytes) }
+            return baos.toByteArray()
+        }
 
-    private fun sha256(bytes: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        fun sha256(bytes: ByteArray): String =
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    }
 }

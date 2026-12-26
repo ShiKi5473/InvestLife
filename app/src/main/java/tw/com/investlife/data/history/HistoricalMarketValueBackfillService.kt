@@ -90,7 +90,7 @@ class HistoricalMarketValueBackfillService @Inject constructor(
         val transactions = transactionRepository.observeAll().first()
         if (transactions.isEmpty()) return EstimatedProgress(0, 0)
         val lots = inventoryLotRepository.getAllLots()
-        val fetchLog = stockPriceHistoryRepository.getFetchLog()
+        val fetchLog = loadUsableFetchLog()
         return Companion.estimateProgress(
             transactions = transactions,
             lots = lots,
@@ -138,7 +138,7 @@ class HistoricalMarketValueBackfillService @Inject constructor(
         val neededMonths = computeNeededMonths(transactions, lots, endDate)
 
         // 2. 下載尚未完整的月份
-        val fetchLog = stockPriceHistoryRepository.getFetchLog()
+        val fetchLog = loadUsableFetchLog()
         val nowMillis = now.toInstant().toEpochMilli()
         // 由舊到新下載：每補完一段期間，該期間的推估市值就能先重建出來
         val toFetch = neededMonths
@@ -166,7 +166,8 @@ class HistoricalMarketValueBackfillService @Inject constructor(
             ),
         )
         for ((index, key) in toFetch.withIndex()) {
-            if (System.currentTimeMillis() - startedAt > timeBudgetMillis) {
+            // 至少下載一個月份，否則前置重建太久時每次續傳都不會有進展
+            if (index > 0 && System.currentTimeMillis() - startedAt > timeBudgetMillis) {
                 stoppedEarly = true
                 break
             }
@@ -218,15 +219,30 @@ class HistoricalMarketValueBackfillService @Inject constructor(
     }
 
     /**
-     * 下載單一股票單月的每日收盤價；上市優先查證交所，上櫃或查無資料時改查櫃買中心。
-     * 回傳 null 代表請求失敗或被擋。
+     * 下載紀錄；較早版本只查目前所屬的交易所，轉上市前的月份會是空的卻記為已下載，這類月份視為沒下載過。
+     */
+    private suspend fun loadUsableFetchLog(): Map<Pair<String, YearMonth>, Long> {
+        val fetchLog = stockPriceHistoryRepository.getFetchLog()
+        val suspicious = fetchLog.filterValues { it < SINGLE_EXCHANGE_FETCH_UNTIL_MILLIS }.keys
+        if (suspicious.isEmpty()) return fetchLog
+        val monthsWithCloses = stockPriceHistoryRepository.getCloses(
+            symbols = suspicious.map { it.first }.toSet(),
+            from = suspicious.minOf { it.second }.atDay(1),
+            to = suspicious.maxOf { it.second }.atEndOfMonth(),
+        ).map { it.symbol to YearMonth.from(it.date) }.toSet()
+        return fetchLog - (suspicious - monthsWithCloses)
+    }
+
+    /**
+     * 下載單一股票單月的每日收盤價；先查目前所屬的交易所，查無資料時改查另一個
+     * （上櫃轉上市的股票，轉換前的資料仍在櫃買中心）。回傳 null 代表請求失敗或被擋。
      */
     private suspend fun fetchMonth(symbol: String, month: YearMonth, market: String?): List<HistoricalClose>? {
         val preferTpex = market == "OTC"
         val primary = if (preferTpex) fetchTpex(symbol, month) else fetchTwse(symbol, month)
-        val result = if (primary != null && primary.isEmpty() && market == null) {
+        val result = if (primary != null && primary.isEmpty()) {
             delay(requestIntervalWithJitter())
-            fetchTpex(symbol, month)
+            if (preferTpex) fetchTwse(symbol, month) else fetchTpex(symbol, month)
         } else {
             primary
         }
@@ -270,6 +286,10 @@ class HistoricalMarketValueBackfillService @Inject constructor(
 
         /** 當月或剛結束的月份資料可能不完整，下載後超過此時間才重抓 */
         private const val REFETCH_INCOMPLETE_AFTER_MS = 6 * 60 * 60 * 1000L
+
+        /** 在此之前下載的月份只查過單一交易所 */
+        private val SINGLE_EXCHANGE_FETCH_UNTIL_MILLIS =
+            LocalDate.of(2026, 12, 27).atStartOfDay(WorkScheduler.TAIPEI_ZONE).toInstant().toEpochMilli()
 
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"

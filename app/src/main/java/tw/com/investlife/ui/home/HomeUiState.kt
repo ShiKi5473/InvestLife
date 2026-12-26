@@ -95,5 +95,6 @@ data class HomeUiState(
     val isUserRefreshing: Boolean = false,
     val lastQuoteUpdatedMillis: Long? = null,
     val isIntradayQuote: Boolean = false,
+    val quoteDate: LocalDate? = null,
     val errorMessage: String? = null,
 )

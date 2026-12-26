@@ -29,6 +29,7 @@ import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
 import tw.com.investlife.ui.components.QuoteStatusText
 import tw.com.investlife.ui.theme.InvestLifeTheme
+import java.time.LocalDate
 
 @Composable
 internal fun HomeHeroSummaryCard(
@@ -36,6 +37,7 @@ internal fun HomeHeroSummaryCard(
     isRefreshingQuotes: Boolean,
     lastQuoteUpdatedMillis: Long?,
     isIntradayQuote: Boolean,
+    quoteDate: LocalDate?,
     onOpenLiabilities: () -> Unit,
 ) {
     val colors = InvestLifeTheme.colors
@@ -98,7 +100,7 @@ internal fun HomeHeroSummaryCard(
             )
         }
 
-        QuoteStatusText(isRefreshingQuotes, lastQuoteUpdatedMillis, isIntradayQuote)
+        QuoteStatusText(isRefreshingQuotes, lastQuoteUpdatedMillis, isIntradayQuote, quoteDate)
     }
 }
 

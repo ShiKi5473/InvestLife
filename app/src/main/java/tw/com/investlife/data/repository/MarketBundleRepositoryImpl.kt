@@ -18,6 +18,7 @@ import tw.com.investlife.domain.model.MarketMetadata
 import tw.com.investlife.domain.model.UserMetadataOverride
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.MarketBundleRepository
+import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -86,10 +87,11 @@ class MarketBundleRepositoryImpl @Inject constructor(
     override fun observeAllHolidays(): Flow<List<MarketHoliday>> =
         dao.observeAllHolidays().map { list -> list.map { MarketHoliday(it.date, it.name) } }
 
-    override suspend fun upsertHolidays(holidays: List<MarketHoliday>) {
+    override suspend fun replaceHolidays(year: Int, holidays: List<MarketHoliday>) {
         if (holidays.isEmpty()) return
-        holidays.chunked(500).forEach { chunk ->
-            dao.upsertHolidays(chunk.map { MarketHolidayEntity(it.date, it.name) })
+        transactionRunner {
+            dao.deleteHolidaysBetween(LocalDate.of(year, 1, 1), LocalDate.of(year, 12, 31))
+            dao.upsertHolidays(holidays.map { MarketHolidayEntity(it.date, it.name) })
         }
     }
 

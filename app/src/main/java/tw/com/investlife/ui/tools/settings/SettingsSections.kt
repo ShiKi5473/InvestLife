@@ -329,17 +329,22 @@ internal fun UpdateSection(
     onCheckForUpdate: () -> Unit,
 ) {
     val isChecking = updateState == AppUpdateState.Checking
+    val versionText = stringResource(R.string.settings_current_version_format, BuildConfig.VERSION_NAME)
+    val isFailed = updateState is AppUpdateState.Failed && updateState.release == null
+    val statusSubtitle = when {
+        updateState == AppUpdateState.UpToDate ->
+            "$versionText · ${stringResource(R.string.settings_update_up_to_date)}"
+        isFailed ->
+            "$versionText · ${updateFailureMessage(updateState.reason)}"
+        else -> versionText
+    }
     MetricCard(title = stringResource(R.string.settings_card_app_update)) {
         SettingActionRow(
             title = stringResource(
                 if (isChecking) R.string.settings_update_checking else R.string.settings_check_update_button,
             ),
-            subtitle = when {
-                updateState == AppUpdateState.UpToDate -> stringResource(R.string.settings_update_up_to_date)
-                updateState is AppUpdateState.Failed && updateState.release == null ->
-                    updateFailureMessage(updateState.reason)
-                else -> stringResource(R.string.settings_current_version_format, BuildConfig.VERSION_NAME)
-            },
+            subtitle = statusSubtitle,
+            subtitleColor = if (isFailed) InvestLifeTheme.colors.danger else InvestLifeTheme.colors.textSecondary,
             enabled = !isChecking,
             onClick = onCheckForUpdate,
         )

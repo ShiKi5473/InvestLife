@@ -521,6 +521,7 @@ class HomeViewModel private constructor(
             lastQuoteUpdatedMillis = quoteRefresh.lastUpdatedEpochMillis
                 ?: snapshot.quoteMaxUpdatedMillis,
             isIntradayQuote = quoteRefresh.isIntradaySource,
+            quoteDate = quoteRefresh.quoteDate,
             errorMessage = errorMsg,
         )
     }.catch { e ->

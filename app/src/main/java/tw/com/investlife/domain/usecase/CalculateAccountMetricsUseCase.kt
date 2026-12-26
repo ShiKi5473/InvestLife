@@ -290,9 +290,21 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             )
         }
 
+        val rawLongHoldings = if (prefs.adjustCostWithDividendInventory) {
+            applyStockSplitUseCase.adjustHoldings(
+                lots = longLots,
+                allSplits = splits,
+                asOfDate = valuationDate,
+                adjustCostWithDividendInventory = false,
+            )
+        } else {
+            longHoldings
+        }
+        val rawLongCostBasis = rawLongHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.totalCostBasis) }
         val longCostBasis = longHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.totalCostBasis) }
         val shortCostBasis = shortHoldings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.totalCostBasis) }
         val stockCostBasis = longCostBasis.subtract(shortCostBasis)
+        val rawStockCostBasis = rawLongCostBasis.subtract(shortCostBasis)
 
         val effectiveUnrealizedDiscount = if (prefs.includeFeeDiscountInUnrealized) {
             account.feeDiscount
@@ -469,6 +481,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             withdrawnProfit = withdrawnProfit,
             tradeRealizedPnl = pureTradeRealizedPnl,
             stockCostBasis = stockCostBasis,
+            rawStockCostBasis = rawStockCostBasis,
             marginLoanOutstanding = marginLoanOutstanding,
             shortCollateralReceivable = shortCollateralReceivable,
             pledgeLoanOutstanding = pledgeLoanOutstanding,

@@ -189,9 +189,9 @@ class SnapshotRebuildServiceTest {
         assertFalse(snapBefore.isEstimated)
         assertEquals(0, BigDecimal("1000000").compareTo(snapBefore.cashBalance))
 
-        // (b) 缺收盤價的日期（11/12）保留原快照，沒有被清空
+        // (b) 缺收盤價的日期（11/12）保留原數值但標記為推估，讓後續回補會重算
         val snapMissing = all.getValue(dNoCloseDay)
-        assertFalse(snapMissing.isEstimated)
+        assertTrue(snapMissing.isEstimated)
         assertEquals(0, BigDecimal("99999").compareTo(snapMissing.totalMarketValue))
 
         // (a) 範圍內有價日（11/15）已覆寫為推估快照且淨資產、融資負債正確

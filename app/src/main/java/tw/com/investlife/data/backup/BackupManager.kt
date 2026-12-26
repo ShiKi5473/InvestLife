@@ -2,7 +2,9 @@ package tw.com.investlife.data.backup
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import tw.com.investlife.data.history.SnapshotWriteLock
 import tw.com.investlife.data.local.dao.AccountDao
 import tw.com.investlife.data.local.dao.CashFlowDao
 import tw.com.investlife.data.local.dao.CreditLoanDao
@@ -13,6 +15,7 @@ import tw.com.investlife.data.local.dao.MarketBundleDao
 import tw.com.investlife.data.local.dao.PledgeDao
 import tw.com.investlife.data.local.dao.RecurringScheduleDao
 import tw.com.investlife.data.local.dao.StockPriceHistoryDao
+import tw.com.investlife.data.local.dao.StockQuoteCacheDao
 import tw.com.investlife.data.local.dao.StockSplitDao
 import tw.com.investlife.data.local.dao.TradeLotMatchDao
 import tw.com.investlife.data.local.dao.TransactionDao
@@ -33,6 +36,15 @@ import javax.inject.Singleton
  * - 支援 SAF 預設檔名 `twstock_backup_yyyyMMdd_HHmm.json`
  * - 還原前先驗證 Schema 版本、主鍵唯一性、數值合法性與外鍵完整性，再於單一資料庫 Transaction 中原子覆寫
  */
+@Serializable
+private data class BackupVersionHeader(
+    val schemaVersion: Int? = null,
+)
+
+data class BackupRestoreResult(
+    val preferencesError: String? = null,
+)
+
 @Singleton
 class BackupManager @Inject constructor(
     private val transactionRunner: DatabaseTransactionRunner,
@@ -50,6 +62,8 @@ class BackupManager @Inject constructor(
     private val marketBundleDao: MarketBundleDao,
     private val creditLoanDao: CreditLoanDao,
     private val recurringScheduleDao: RecurringScheduleDao,
+    private val stockQuoteCacheDao: StockQuoteCacheDao,
+    private val snapshotWriteLock: SnapshotWriteLock,
 ) {
     private val backupMutex = Mutex()
     private val backupJson = Json {
@@ -90,6 +104,7 @@ class BackupManager @Inject constructor(
                     creditLoanPayments = creditLoanDao.getAllPayments().map { it.toBackupDto() },
                     recurringSchedules = recurringScheduleDao.getAllSchedules().map { it.toBackupDto() },
                     recurringOccurrences = recurringScheduleDao.getAllOccurrences().map { it.toBackupDto() },
+                    manualQuotes = stockQuoteCacheDao.getManualQuotes().map { it.toBackupDto() },
                 )
                 backupJson.encodeToString(payload)
             }
@@ -106,11 +121,23 @@ class BackupManager @Inject constructor(
 
     fun validateBackupJson(rawJson: String): Result<ValidatedBackup> = runCatching {
         require(rawJson.isNotBlank()) { "備份檔案內容為空" }
+        // 先只讀版本號，避免較新版本的欄位或 enum 值在完整解碼時丟出原始英文序列化錯誤
+        val version = backupJson.decodeFromString<BackupVersionHeader>(rawJson).schemaVersion
+            ?: error("備份檔案缺少版本資訊")
+        require(version in 1..CURRENT_BACKUP_SCHEMA_VERSION) {
+            "此備份檔案需要較新版本的 App 才能還原（檔案版本 v$version，目前支援 v1..v$CURRENT_BACKUP_SCHEMA_VERSION）"
+        }
         val rawPayload = backupJson.decodeFromString<BackupPayload>(rawJson)
         val payload = rawPayload.repairDeletedOwnerReferences()
 
         require(payload.schemaVersion in 1..CURRENT_BACKUP_SCHEMA_VERSION) {
-            "不支援的備份 Schema 版本 (${payload.schemaVersion})，目前僅支援 v1..v$CURRENT_BACKUP_SCHEMA_VERSION"
+            "此備份檔案需要較新版本的 App 才能還原（檔案版本 v${payload.schemaVersion}，目前支援 v1..v$CURRENT_BACKUP_SCHEMA_VERSION）"
+        }
+        require(payload.manualQuotes.all { it.symbol.isNotBlank() && it.lastPrice > BigDecimal.ZERO }) {
+            "備份檔案手動報價包含無效的股票代號或價格"
+        }
+        require(payload.manualQuotes.map { it.symbol.trim().uppercase() }.distinct().size == payload.manualQuotes.size) {
+            "備份檔案手動報價包含重複的股票代號"
         }
 
         val accountIds = payload.accounts.map { it.id }.toSet()
@@ -349,92 +376,113 @@ class BackupManager @Inject constructor(
         )
     }
 
-    suspend fun restoreValidatedBackup(validated: ValidatedBackup) = backupMutex.withLock {
-        val payload = validated.payload
-        transactionRunner {
-            clearAllTablesInOrder()
+    suspend fun restoreValidatedBackup(validated: ValidatedBackup) {
+        restoreValidatedBackupWithResult(validated)
+    }
 
-            if (payload.accounts.isNotEmpty()) {
-                accountDao.insertAll(payload.accounts.map { it.toEntity() })
+    suspend fun restoreValidatedBackupWithResult(validated: ValidatedBackup): BackupRestoreResult = backupMutex.withLock {
+        snapshotWriteLock.withLock {
+            val payload = validated.payload
+            transactionRunner {
+                clearAllTablesInOrder()
+
+                if (payload.accounts.isNotEmpty()) {
+                    accountDao.insertAll(payload.accounts.map { it.toEntity() })
+                }
+                if (payload.stockSplits.isNotEmpty()) {
+                    stockSplitDao.insertAll(payload.stockSplits.map { it.toEntity() })
+                }
+                if (payload.cashFlows.isNotEmpty()) {
+                    cashFlowDao.insertAll(payload.cashFlows.map { it.toEntity() })
+                }
+                if (payload.transactions.isNotEmpty()) {
+                    transactionDao.insertAll(payload.transactions.map { it.toEntity() })
+                }
+                if (payload.inventoryLots.isNotEmpty()) {
+                    inventoryLotDao.insertAll(payload.inventoryLots.map { it.toEntity() })
+                }
+                if (payload.tradeLotMatches.isNotEmpty()) {
+                    tradeLotMatchDao.insertAll(payload.tradeLotMatches.map { it.toEntity() })
+                }
+                if (payload.dividends.isNotEmpty()) {
+                    dividendDao.insertAll(payload.dividends.map { it.toEntity() })
+                }
+                if (payload.dailySnapshots.isNotEmpty()) {
+                    dailySnapshotDao.insertAll(payload.dailySnapshots.map { it.toEntity() })
+                }
+                if (payload.pledgeLoans.isNotEmpty()) {
+                    pledgeDao.insertAllLoans(payload.pledgeLoans.map { it.toEntity() })
+                }
+                if (payload.pledgeCollaterals.isNotEmpty()) {
+                    pledgeDao.insertAllCollaterals(payload.pledgeCollaterals.map { it.toEntity() })
+                }
+                if (payload.pledgeLoanEvents.isNotEmpty()) {
+                    pledgeDao.insertAllEvents(payload.pledgeLoanEvents.map { it.toEntity() })
+                }
+                // 逐日收盤價屬於市場資料：備份內有才整批取代；取代時一律先清抓取紀錄，避免歷史回補誤認已下載
+                if (payload.stockPriceHistory.isNotEmpty()) {
+                    stockPriceHistoryDao.deleteAllCloses()
+                    stockPriceHistoryDao.deleteAllFetchLog()
+                    stockPriceHistoryDao.upsertCloses(payload.stockPriceHistory.map { it.toEntity() })
+                    if (payload.priceHistoryFetchLog.isNotEmpty()) {
+                        stockPriceHistoryDao.upsertFetchLogs(payload.priceHistoryFetchLog.map { it.toEntity() })
+                    }
+                } else if (payload.priceHistoryFetchLog.isNotEmpty()) {
+                    stockPriceHistoryDao.deleteAllFetchLog()
+                    stockPriceHistoryDao.upsertFetchLogs(payload.priceHistoryFetchLog.map { it.toEntity() })
+                }
+                // 還原後清掉資料包套用狀態，下次同步才會補齊備份時間點之後缺少的收盤價
+                marketBundleDao.deleteAllFileStates()
+                marketBundleDao.deleteAllUserOverrides()
+                if (payload.userMetadataOverrides.isNotEmpty()) {
+                    marketBundleDao.upsertUserOverrides(payload.userMetadataOverrides.map { it.toEntity() })
+                }
+                if (payload.creditLoans.isNotEmpty()) {
+                    creditLoanDao.insertAllLoans(payload.creditLoans.map { it.toEntity() })
+                }
+                if (payload.creditLoanRateTiers.isNotEmpty()) {
+                    creditLoanDao.insertAllRateTiers(payload.creditLoanRateTiers.map { it.toEntity() })
+                }
+                if (payload.creditLoanPayments.isNotEmpty()) {
+                    creditLoanDao.insertAllPayments(payload.creditLoanPayments.map { it.toEntity() })
+                }
+                if (payload.recurringSchedules.isNotEmpty()) {
+                    recurringScheduleDao.insertAllSchedules(payload.recurringSchedules.map { it.toEntity() })
+                }
+                if (payload.recurringOccurrences.isNotEmpty()) {
+                    recurringScheduleDao.insertAllOccurrences(payload.recurringOccurrences.map { it.toEntity() })
+                }
+                if (payload.manualQuotes.isNotEmpty()) {
+                    stockQuoteCacheDao.upsertQuotes(payload.manualQuotes.map { it.toEntity() })
+                }
             }
-            if (payload.stockSplits.isNotEmpty()) {
-                stockSplitDao.insertAll(payload.stockSplits.map { it.toEntity() })
+            val prefsError = payload.preferences?.let { prefs ->
+                runCatching {
+                    userPreferencesRepository.setAdjustCostWithDividendInventory(prefs.adjustCostWithDividendInventory)
+                    userPreferencesRepository.setAdjustCostWithDividendRealized(prefs.adjustCostWithDividendRealized)
+                    userPreferencesRepository.setIncludeFeeDiscountInUnrealized(prefs.includeFeeDiscountInUnrealized)
+                    userPreferencesRepository.setFeeRoundingMode(prefs.feeRoundingMode)
+                    userPreferencesRepository.setManualLotSelectionEnabled(prefs.manualLotSelectionEnabled)
+                    userPreferencesRepository.setShowHomeAnnualizedReturn(prefs.showHomeAnnualizedReturn)
+                    userPreferencesRepository.setYahooFallbackEnabled(prefs.yahooFallbackEnabled)
+                    userPreferencesRepository.setIncomeCoverageBasis(prefs.incomeCoverageBasis)
+                    // 備份內的門檻組合不合理時略過，維持目前設定
+                    prefs.diagnosticThresholds?.toDomain()
+                        ?.takeIf { it.isValid() }
+                        ?.let { userPreferencesRepository.setDiagnosticThresholds(it) }
+                }.exceptionOrNull()?.let { it.message ?: "設定寫入失敗" }
             }
-            if (payload.cashFlows.isNotEmpty()) {
-                cashFlowDao.insertAll(payload.cashFlows.map { it.toEntity() })
-            }
-            if (payload.transactions.isNotEmpty()) {
-                transactionDao.insertAll(payload.transactions.map { it.toEntity() })
-            }
-            if (payload.inventoryLots.isNotEmpty()) {
-                inventoryLotDao.insertAll(payload.inventoryLots.map { it.toEntity() })
-            }
-            if (payload.tradeLotMatches.isNotEmpty()) {
-                tradeLotMatchDao.insertAll(payload.tradeLotMatches.map { it.toEntity() })
-            }
-            if (payload.dividends.isNotEmpty()) {
-                dividendDao.insertAll(payload.dividends.map { it.toEntity() })
-            }
-            if (payload.dailySnapshots.isNotEmpty()) {
-                dailySnapshotDao.insertAll(payload.dailySnapshots.map { it.toEntity() })
-            }
-            if (payload.pledgeLoans.isNotEmpty()) {
-                pledgeDao.insertAllLoans(payload.pledgeLoans.map { it.toEntity() })
-            }
-            if (payload.pledgeCollaterals.isNotEmpty()) {
-                pledgeDao.insertAllCollaterals(payload.pledgeCollaterals.map { it.toEntity() })
-            }
-            if (payload.pledgeLoanEvents.isNotEmpty()) {
-                pledgeDao.insertAllEvents(payload.pledgeLoanEvents.map { it.toEntity() })
-            }
-            // 逐日收盤價屬於市場資料：備份內有才整批取代；舊版備份沒有時保留手機上現有的資料
-            if (payload.stockPriceHistory.isNotEmpty()) {
-                stockPriceHistoryDao.deleteAllCloses()
-                stockPriceHistoryDao.upsertCloses(payload.stockPriceHistory.map { it.toEntity() })
-            }
-            if (payload.priceHistoryFetchLog.isNotEmpty()) {
-                stockPriceHistoryDao.deleteAllFetchLog()
-                stockPriceHistoryDao.upsertFetchLogs(payload.priceHistoryFetchLog.map { it.toEntity() })
-            }
-            marketBundleDao.deleteAllUserOverrides()
-            if (payload.userMetadataOverrides.isNotEmpty()) {
-                marketBundleDao.upsertUserOverrides(payload.userMetadataOverrides.map { it.toEntity() })
-            }
-            if (payload.creditLoans.isNotEmpty()) {
-                creditLoanDao.insertAllLoans(payload.creditLoans.map { it.toEntity() })
-            }
-            if (payload.creditLoanRateTiers.isNotEmpty()) {
-                creditLoanDao.insertAllRateTiers(payload.creditLoanRateTiers.map { it.toEntity() })
-            }
-            if (payload.creditLoanPayments.isNotEmpty()) {
-                creditLoanDao.insertAllPayments(payload.creditLoanPayments.map { it.toEntity() })
-            }
-            if (payload.recurringSchedules.isNotEmpty()) {
-                recurringScheduleDao.insertAllSchedules(payload.recurringSchedules.map { it.toEntity() })
-            }
-            if (payload.recurringOccurrences.isNotEmpty()) {
-                recurringScheduleDao.insertAllOccurrences(payload.recurringOccurrences.map { it.toEntity() })
-            }
-        }
-        payload.preferences?.let { prefs ->
-            userPreferencesRepository.setAdjustCostWithDividendInventory(prefs.adjustCostWithDividendInventory)
-            userPreferencesRepository.setAdjustCostWithDividendRealized(prefs.adjustCostWithDividendRealized)
-            userPreferencesRepository.setIncludeFeeDiscountInUnrealized(prefs.includeFeeDiscountInUnrealized)
-            userPreferencesRepository.setFeeRoundingMode(prefs.feeRoundingMode)
-            userPreferencesRepository.setManualLotSelectionEnabled(prefs.manualLotSelectionEnabled)
-            userPreferencesRepository.setShowHomeAnnualizedReturn(prefs.showHomeAnnualizedReturn)
-            userPreferencesRepository.setYahooFallbackEnabled(prefs.yahooFallbackEnabled)
-            userPreferencesRepository.setIncomeCoverageBasis(prefs.incomeCoverageBasis)
-            // 備份內的門檻組合不合理時略過，維持目前設定
-            prefs.diagnosticThresholds?.toDomain()
-                ?.takeIf { it.isValid() }
-                ?.let { userPreferencesRepository.setDiagnosticThresholds(it) }
+            BackupRestoreResult(preferencesError = prefsError)
         }
     }
 
     suspend fun wipeAllAccountData() = backupMutex.withLock {
-        transactionRunner {
-            clearAllTablesInOrder()
+        snapshotWriteLock.withLock {
+            transactionRunner {
+                clearAllTablesInOrder()
+                stockPriceHistoryDao.deleteAllFetchLog()
+                marketBundleDao.deleteAllFileStates()
+            }
         }
     }
 

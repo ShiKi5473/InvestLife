@@ -11,11 +11,13 @@ import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tw.com.investlife.data.history.SnapshotWriteLock
 import tw.com.investlife.data.remote.ExRightsReferenceParser
+import tw.com.investlife.data.remote.QuoteSyncFailedException
 import tw.com.investlife.data.remote.TwseClosingSyncService
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.HistoricalClose
@@ -425,6 +427,108 @@ class QuoteSyncFreshnessTest {
         assertTrue(requestedMisChannels.any { "tse_2454.tw" in it })
         assertTrue(requestedMisChannels.none { "1101" in it })
         assertEquals(today, quoteRepo.getQuoteBySymbol("2454")?.quoteDate)
+    }
+
+    @Test
+    fun intradayQuote_withoutTradeInLatestTick_usesLastTradePriceInsteadOfBid() = runTest {
+        seedHolding("2330")
+        seedDirectory(yesterday, at1420.minusDays(1))
+        val mis = """{"msgArray":[{"c":"2330","ex":"tse","z":"-","b":"1290_","a":"1310_","y":"1250","d":"20261223","trade":{"z":"1300"}}]}"""
+        service("[]", "[]", mis).refreshQuotesSmartly(force = false, now = at1420.withHour(10))
+
+        assertEquals("1300", lastPrice("2330"))
+        assertEquals("50", quoteRepo.getQuoteBySymbol("2330")?.changeAmount?.toPlainString())
+    }
+
+    @Test
+    fun autoRefreshDisabled_onlyUpdatesOnRequestOrWhenDirectoryIsEmpty() = runTest {
+        prefs.setAutoRefreshQuotesEnabled(false)
+        seedHolding("2330")
+        val svc = service(twse("1500", "1151222"), tpex("400", "1151222"), """{"msgArray":[]}""")
+        svc.refreshQuotesSmartly(force = false, now = at1420.withHour(10))
+        assertEquals("1500", lastPrice("2330"))
+        assertTrue(requestedMisChannels.isEmpty())
+
+        seedDirectory(yesterday, at1420.minusDays(1))
+        val afterDirectory = requestCount
+        svc.refreshQuotesSmartly(force = false, now = at1420.plusHours(5))
+        assertEquals(afterDirectory, requestCount)
+        svc.refreshQuotesSmartly(force = true, now = at1420.plusHours(5))
+        assertEquals(afterDirectory + 2, requestCount)
+    }
+
+    @Test
+    fun forcedRefresh_reportsFailedMarketOnlyWhenHoldingsNeedIt() = runTest {
+        seedDirectory(yesterday, at1420.minusDays(1))
+        seedHolding("6488")
+        val twseDown = service("not json", tpex("410", "1151223"))
+        twseDown.refreshQuotesSmartly(force = true, now = at1420)
+        assertEquals("410", lastPrice("6488"))
+
+        val tpexDown = service(twse("1500", "1151223"), "not json")
+        val error = runCatching { tpexDown.refreshQuotesSmartly(force = true, now = at1420) }.exceptionOrNull()
+        assertTrue(error is QuoteSyncFailedException)
+        assertTrue(error?.message.orEmpty().contains("上櫃"))
+        // 成功的市場仍要更新
+        assertEquals("1500", lastPrice("2330"))
+        assertFalse(tpexDown.refreshState.value.isRefreshing)
+    }
+
+    @Test
+    fun refreshState_reportsTradingDateOfPrices() = runTest {
+        seedDirectory(yesterday.minusDays(1), at1420.minusDays(2))
+        val svc = service(twse("1500", "1151222"), tpex("400", "1151222"))
+        svc.refreshQuotesSmartly(force = true, now = at1420.plusHours(1))
+        assertEquals(yesterday, svc.refreshState.value.quoteDate)
+        assertFalse(svc.refreshState.value.isIntradaySource)
+    }
+
+    @Test
+    fun refreshState_afterProcessRestart_distinguishesIntradayFromClosingPrices() = runTest {
+        prefs.setAutoRefreshQuotesEnabled(false)
+        suspend fun restoredState() = service("[]", "[]")
+            .also { it.refreshQuotesSmartly(force = false, now = at1420) }
+            .refreshState.value
+
+        seedDirectory(yesterday, at1420.minusDays(1).withHour(20))
+        assertEquals(yesterday, restoredState().quoteDate)
+        assertFalse(restoredState().isIntradaySource)
+
+        quoteRepo.upsertQuotes(listOf(quote("2330", "TSE", "1550", today, at1420.withHour(10))))
+        assertEquals(today, restoredState().quoteDate)
+        assertTrue(restoredState().isIntradaySource)
+    }
+
+    @Test
+    fun otcWarrants_areNotCachedUnlessInLedger() = runTest {
+        seedHolding("734567")
+        quoteRepo.upsertQuotes(
+            listOf("712345", "734567", "00679B", "6488").map { quote(it, "OTC", "5", yesterday, at1420.minusDays(1)) },
+        )
+        val rows = listOf("700001", "734567", "00679B", "6488").joinToString(",", prefix = "[", postfix = "]") {
+            """{"SecuritiesCompanyCode":"$it","CompanyName":"$it","Close":"6","Change":"1","Date":"1151223"}"""
+        }
+        service(twse("1500", "1151223"), rows).refreshQuotesSmartly(force = true, now = at1420)
+
+        val otcSymbols = quoteRepo.getSymbolMarkets().filterValues { it == "OTC" }.keys
+        assertEquals(setOf("734567", "00679B", "6488"), otcSymbols)
+        assertEquals("6", lastPrice("734567"))
+    }
+
+    @Test
+    fun eveningCatchUp_writesMissingSnapshotOnce() = runTest {
+        seedHolding("2330")
+        val stale = service(twse("1490", "1151222"), tpex("400", "1151222"))
+        assertFalse(stale.writeMissingSnapshots(today))
+        assertTrue(snapshotRepo.getAll().isEmpty())
+
+        val svc = service(twse("1500", "1151223"), tpex("400", "1151223"))
+        assertTrue(svc.writeMissingSnapshots(today))
+        assertEquals(today, snapshotRepo.getAll().single().date)
+
+        val afterFirst = requestCount
+        assertFalse(svc.writeMissingSnapshots(today))
+        assertEquals(afterFirst, requestCount)
     }
 
     @Test

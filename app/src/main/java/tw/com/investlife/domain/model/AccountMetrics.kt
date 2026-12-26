@@ -34,6 +34,8 @@ data class AccountMetrics(
     val tradeRealizedPnl: BigDecimal = realizedPnl,
     /** 13. 淨庫存成本基礎（多單成本 − 空單成本基礎） */
     val stockCostBasis: BigDecimal = BigDecimal.ZERO,
+    /** 未扣現金股利的原始淨庫存成本基礎（供每日快照與歷史重建保持一致） */
+    val rawStockCostBasis: BigDecimal = stockCostBasis,
     /** 14. 未償融資借款金額 */
     val marginLoanOutstanding: BigDecimal = BigDecimal.ZERO,
     /** 15. 融券擔保金與擔保價款應收餘額 */

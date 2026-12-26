@@ -8,6 +8,7 @@ interface StockQuoteRepository {
     fun observeAllQuotes(): Flow<List<StockQuote>>
     suspend fun count(): Int
     suspend fun maxUpdatedAt(): Long?
+    suspend fun maxQuoteDate(): LocalDate?
 
     /**
      * 已寫入 [tradingDate]（含）之後官方收盤價的市場代碼：
@@ -22,4 +23,7 @@ interface StockQuoteRepository {
     suspend fun getSymbolMarkets(): Map<String, String>
     suspend fun getQuoteBySymbol(symbol: String): StockQuote?
     suspend fun upsertQuotes(quotes: List<StockQuote>)
+
+    /** 刪除上櫃權證的報價，保留 [keepSymbols]（大寫代號） */
+    suspend fun deleteOtcWarrantsExcept(keepSymbols: Set<String>)
 }

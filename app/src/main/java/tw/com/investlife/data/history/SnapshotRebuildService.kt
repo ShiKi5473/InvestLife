@@ -179,6 +179,14 @@ class SnapshotRebuildService @Inject constructor(
             )
         }
 
+        val existingSnapshotsByAccount = if (overwriteActual) {
+            dailySnapshotRepository.getAll()
+                .filter { !it.isEstimated }
+                .groupBy { it.accountId }
+                .mapValues { (_, list) -> list.associateBy { it.date } }
+        } else {
+            emptyMap()
+        }
         val realSnapshotDates = if (overwriteActual) {
             emptyMap()
         } else {
@@ -218,13 +226,20 @@ class SnapshotRebuildService @Inject constructor(
             }
 
             val builtDates = built.map { it.date }.toSet()
+            val skippedDates = eligibleDates.filter { it !in builtDates }
             rebuiltDateSet.addAll(builtDates)
-            eligibleDates.filterTo(skippedDateSet) { it !in builtDates }
+            skippedDateSet.addAll(skippedDates)
+            // 髒重建跳過的舊真實快照可能因缺收盤價而失真，標為推估讓後續回補會重算
+            val existingForAccount = existingSnapshotsByAccount[account.id].orEmpty()
+            val markedEstimated = skippedDates.mapNotNull { date ->
+                existingForAccount[date]?.copy(isEstimated = true)
+            }
 
             transactionRunner {
                 dailySnapshotRepository.deleteByAccountBefore(account.id, account.initialDate)
-                if (built.isNotEmpty()) {
-                    dailySnapshotRepository.upsertAll(built)
+                val toUpsert = built + markedEstimated
+                if (toUpsert.isNotEmpty()) {
+                    dailySnapshotRepository.upsertAll(toUpsert)
                 }
             }
         }

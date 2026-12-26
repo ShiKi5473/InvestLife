@@ -22,6 +22,8 @@ class StockQuoteRepositoryImpl @Inject constructor(
 
     override suspend fun maxUpdatedAt(): Long? = dao.maxUpdatedAt()
 
+    override suspend fun maxQuoteDate(): LocalDate? = dao.maxQuoteDate()
+
     override suspend fun getMarketsUpdatedForClose(
         tradingDate: LocalDate,
         releasedAtEpochMillis: Long,
@@ -47,4 +49,6 @@ class StockQuoteRepositoryImpl @Inject constructor(
             dao.upsertQuotes(quotes.map { it.toEntity() })
         }
     }
+
+    override suspend fun deleteOtcWarrantsExcept(keepSymbols: Set<String>) = dao.deleteOtcWarrantsExcept(keepSymbols)
 }
