@@ -24,9 +24,14 @@ import javax.inject.Inject
 class TradeNotDeletableException(override val message: String) : IllegalStateException(message)
 
 /**
- * 刪除一筆交易。只允許刪除後其他交易的配對與損益都不變的情況：
+ * 刪除一筆交易。
+ *
+ * 刪除後其他交易的配對與損益都不變時直接刪除：
  * - 開倉：該批庫存沒有賣出過，且剩餘庫存仍足夠質押
- * - 平倉：同一部位最後記錄的平倉，沖銷的股數加回原批次
+ * - 平倉：同一部位日期最晚的平倉，沖銷的股數加回原批次
+ *
+ * 其他情況由 [ReplayPositionTradesUseCase] 整段重算，結果與從未記錄過這筆交易相同；
+ * 重算後股數不足就不能刪除。
  */
 class DeleteTradeUseCase @Inject constructor(
     private val transactionRunner: DatabaseTransactionRunner,
@@ -38,16 +43,66 @@ class DeleteTradeUseCase @Inject constructor(
     private val recurringScheduleRepository: RecurringScheduleRepository,
     private val applyStockSplitUseCase: ApplyStockSplitUseCase,
     private val snapshotInvalidator: SnapshotInvalidator,
+    private val replayPositionTradesUseCase: ReplayPositionTradesUseCase,
 ) {
     /** 不能刪除的原因；可以刪除時回傳 null */
     suspend fun findBlocker(transactionId: Long): String? = try {
-        transactionRunner { restoredLotsAfterDeleting(getTransaction(transactionId)) }
+        findReplay(transactionId)
         null
     } catch (e: TradeNotDeletableException) {
         e.message
     }
 
+    /** 刪除後會改變其他交易的損益時，回傳要讓使用者確認的影響；沒有影響時回傳 null */
+    suspend fun previewImpact(transactionId: Long): TradeReplayPreview? =
+        findReplay(transactionId)?.takeIf { it.affectedClosings.isNotEmpty() }
+
     suspend operator fun invoke(transactionId: Long) {
+        if (findReplay(transactionId) == null) {
+            deleteDirectly(transactionId)
+        } else {
+            replayPositionTradesUseCase.commitDeleteTrade(transactionId)
+        }
+    }
+
+    /** 需要整段重算時回傳重算預覽，可以直接刪除時回傳 null，都不行時拋出 [TradeNotDeletableException] */
+    private suspend fun findReplay(transactionId: Long): TradeReplayPreview? {
+        val transaction = getTransaction(transactionId)
+        if (transaction.tradeType == TradeType.STOCK_DIVIDEND) {
+            throw TradeNotDeletableException("這是股票股利，請到「股利發放」分頁刪除")
+        }
+        val directBlocker = try {
+            transactionRunner { restoredLotsAfterDeleting(transaction) }
+            null
+        } catch (e: TradeNotDeletableException) {
+            e
+        }
+        // 質押過的股票要重算，確認每個質押日的庫存都足夠
+        if (directBlocker == null && !hasPledgeRecord(transaction)) return null
+
+        val replayError = try {
+            return replayPositionTradesUseCase.previewDeleteTrade(transactionId)
+        } catch (e: InsufficientInventoryException) {
+            e
+        } catch (e: TradeNotDeletableException) {
+            e
+        }
+        if (directBlocker != null) throw directBlocker
+        // 原本就無法重算的舊紀錄仍可直接刪除；是這次刪除造成不足時才拒絕
+        if (replayPositionTradesUseCase.canReplay(transaction.accountId, transaction.stockSymbol)) {
+            throw TradeNotDeletableException("刪除後庫存不足。${replayError.message}")
+        }
+        return null
+    }
+
+    private suspend fun hasPledgeRecord(transaction: Transaction): Boolean =
+        !transaction.isClosing &&
+            transaction.tradeType in TradeType.SPOT_CASH_ORIGIN_TYPES &&
+            pledgeRepository
+                .getActiveAccountCollateralsForSymbol(transaction.accountId, transaction.stockSymbol.trim().uppercase())
+                .isNotEmpty()
+
+    private suspend fun deleteDirectly(transactionId: Long) {
         val deletedDate = transactionRunner {
             val transaction = getTransaction(transactionId)
             val restoredLots = restoredLotsAfterDeleting(transaction)
@@ -66,9 +121,6 @@ class DeleteTradeUseCase @Inject constructor(
             ?: throw TradeNotDeletableException("這筆交易已經刪除")
 
     private suspend fun restoredLotsAfterDeleting(transaction: Transaction): List<InventoryLot> {
-        if (transaction.tradeType == TradeType.STOCK_DIVIDEND) {
-            throw TradeNotDeletableException("這是股票股利，請到「股利發放」分頁刪除")
-        }
         val position = PositionRecords(
             transactions = transactionRepository.getByAccountUpTo(transaction.accountId, LocalDate.MAX)
                 .filter { it.stockSymbol.trim().equals(transaction.stockSymbol.trim(), ignoreCase = true) },
@@ -138,8 +190,8 @@ class DeleteTradeUseCase @Inject constructor(
 
     private suspend fun restoreClosedLots(closing: Transaction, records: PositionRecords): List<InventoryLot> {
         records.transactions
-            .filter { it.isClosing && it.positionKey == closing.positionKey && it.id > closing.id }
-            .maxByOrNull { it.id }
+            .filter { it.isClosing && it.positionKey == closing.positionKey && LEDGER_ORDER.compare(it, closing) > 0 }
+            .maxWithOrNull(LEDGER_ORDER)
             ?.let { later ->
                 val label = closingLabel(later)
                 throw TradeNotDeletableException(
@@ -262,6 +314,9 @@ class DeleteTradeUseCase @Inject constructor(
 
     private companion object {
         val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy/MM/dd")
+
+        /** 與整段重算相同：依日期，同一天依記錄順序 */
+        val LEDGER_ORDER: Comparator<Transaction> = compareBy({ it.date }, { it.id })
         val SHARES_TOLERANCE = BigDecimal("0.000001")
 
         /** 配對的單位成本只記到小數 4 位 */

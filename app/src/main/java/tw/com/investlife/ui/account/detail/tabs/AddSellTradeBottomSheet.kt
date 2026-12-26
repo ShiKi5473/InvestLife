@@ -32,6 +32,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import tw.com.investlife.R
 import tw.com.investlife.domain.model.LedgerDraft
 import tw.com.investlife.domain.model.TradeType
@@ -56,6 +57,9 @@ import java.math.RoundingMode
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
+/** 輸入停頓後才重算，避免每打一個字就讀取資料庫 */
+private const val BACKDATED_PREVIEW_DEBOUNCE_MS = 150L
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddSellTradeBottomSheet(
@@ -63,6 +67,14 @@ fun AddSellTradeBottomSheet(
     manualLotSelectionEnabled: Boolean,
     onDismissRequest: () -> Unit,
     onPreviewClose: (
+        holding: SellableHoldingOption,
+        tradeType: TradeType,
+        shares: BigDecimal,
+        price: BigDecimal,
+        date: LocalDate,
+        selectedLots: List<LotAllocation>?,
+    ) -> Transaction?,
+    onPreviewBackdatedClose: suspend (
         holding: SellableHoldingOption,
         tradeType: TradeType,
         shares: BigDecimal,
@@ -275,15 +287,26 @@ fun AddSellTradeBottomSheet(
         null
     }
 
-    val previewTrade = remember(holding, selectedType, parsedShares, parsedPrice, date, selectedAllocations) {
-        if (holding == null || parsedShares == null || parsedShares <= BigDecimal.ZERO ||
-            parsedPrice == null || parsedPrice <= BigDecimal.ZERO
-        ) {
+    val canPreview = holding != null && parsedShares != null && parsedShares > BigDecimal.ZERO &&
+        parsedPrice != null && parsedPrice > BigDecimal.ZERO
+    val directPreview = remember(holding, selectedType, parsedShares, parsedPrice, date, selectedAllocations, isBackdatedClose) {
+        if (isBackdatedClose || !canPreview) {
             null
         } else {
             onPreviewClose(holding, selectedType, parsedShares, parsedPrice, date, selectedAllocations)
         }
     }
+    // 補登時目前剩餘的批次已被後面的平倉用掉一部分，要依日期順序重算才是存檔後的結果
+    var backdatedPreview by remember(selectedSymbol, selectedType) { mutableStateOf<Transaction?>(null) }
+    LaunchedEffect(selectedSymbol, holding, selectedType, parsedShares, parsedPrice, date, selectedAllocations, isBackdatedClose) {
+        if (!isBackdatedClose || !canPreview) {
+            backdatedPreview = null
+        } else {
+            delay(BACKDATED_PREVIEW_DEBOUNCE_MS)
+            backdatedPreview = onPreviewBackdatedClose(holding, selectedType, parsedShares, parsedPrice, date, selectedAllocations)
+        }
+    }
+    val previewTrade = if (isBackdatedClose) backdatedPreview else directPreview
 
     val colors = InvestLifeTheme.colors
     val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }

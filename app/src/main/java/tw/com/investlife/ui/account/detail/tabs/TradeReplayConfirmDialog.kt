@@ -31,7 +31,7 @@ import java.time.format.DateTimeFormatter
 private val REPLAY_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy/MM/dd")
 
 /**
- * 補登較早交易或修改交易前的影響確認視窗：
+ * 補登較早交易、修改或刪除交易前的影響確認視窗：
  * 列出哪些既有已實現交易的損益或利息會改變，使用者按「確認並重算」後才會寫入。
  */
 @Composable
@@ -50,7 +50,11 @@ internal fun TradeReplayConfirmDialog(
         title = {
             Text(
                 text = stringResource(
-                    if (preview.isEdit) R.string.trade_replay_edit_title else R.string.trade_replay_backdated_title,
+                    when {
+                        preview.isDelete -> R.string.trade_replay_delete_title
+                        preview.isEdit -> R.string.trade_replay_edit_title
+                        else -> R.string.trade_replay_backdated_title
+                    },
                 ),
                 style = MaterialTheme.typography.titleLarge,
             )
@@ -111,7 +115,12 @@ internal fun TradeReplayConfirmDialog(
         },
         confirmButton = {
             TextButton(onClick = onConfirm, enabled = !isSubmitting) {
-                Text(stringResource(R.string.trade_replay_confirm_action), color = colors.brandAccent)
+                Text(
+                    text = stringResource(
+                        if (preview.isDelete) R.string.trade_replay_delete_action else R.string.trade_replay_confirm_action,
+                    ),
+                    color = if (preview.isDelete) colors.danger else colors.brandAccent,
+                )
             }
         },
         dismissButton = {

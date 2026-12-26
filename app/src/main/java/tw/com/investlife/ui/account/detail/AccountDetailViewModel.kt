@@ -101,6 +101,7 @@ import tw.com.investlife.domain.usecase.StockSymbolClassifier
 import tw.com.investlife.domain.usecase.TradeCostBreakdown
 import tw.com.investlife.ui.navigation.AppDestination
 import tw.com.investlife.util.launchCatching
+import tw.com.investlife.util.runSuspendCatching
 import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -300,26 +301,6 @@ class AccountDetailViewModel private constructor(
         recurringScheduleCalculator = recurringScheduleCalculator,
     )
     internal val heavyRecomputeCountForTest = AtomicInteger(0)
-    private val deleteTradeUseCase = DeleteTradeUseCase(
-        transactionRunner = transactionRunner,
-        transactionRepository = transactionRepository,
-        inventoryLotRepository = inventoryLotRepository,
-        tradeLotMatchRepository = tradeLotMatchRepository,
-        stockSplitRepository = stockSplitRepository,
-        pledgeRepository = pledgeRepository,
-        recurringScheduleRepository = recurringScheduleRepository,
-        applyStockSplitUseCase = applyStockSplitUseCase,
-        snapshotInvalidator = snapshotInvalidator,
-    )
-    private val managePledgeLoanUseCase = ManagePledgeLoanUseCase(
-        transactionRunner = transactionRunner,
-        pledgeRepository = pledgeRepository,
-        inventoryLotRepository = inventoryLotRepository,
-        transactionRepository = transactionRepository,
-        stockSplitRepository = stockSplitRepository,
-        applyStockSplitUseCase = applyStockSplitUseCase,
-        snapshotInvalidator = snapshotInvalidator,
-    )
     private val replayPositionTradesUseCase = ReplayPositionTradesUseCase(
         transactionRunner = transactionRunner,
         accountRepository = accountRepository,
@@ -331,6 +312,28 @@ class AccountDetailViewModel private constructor(
         calculateTradeCostUseCase = calculateTradeCostUseCase,
         applyStockSplitUseCase = applyStockSplitUseCase,
         pledgeRepository = pledgeRepository,
+        snapshotInvalidator = snapshotInvalidator,
+        recurringScheduleRepository = recurringScheduleRepository,
+    )
+    private val deleteTradeUseCase = DeleteTradeUseCase(
+        transactionRunner = transactionRunner,
+        transactionRepository = transactionRepository,
+        inventoryLotRepository = inventoryLotRepository,
+        tradeLotMatchRepository = tradeLotMatchRepository,
+        stockSplitRepository = stockSplitRepository,
+        pledgeRepository = pledgeRepository,
+        recurringScheduleRepository = recurringScheduleRepository,
+        applyStockSplitUseCase = applyStockSplitUseCase,
+        snapshotInvalidator = snapshotInvalidator,
+        replayPositionTradesUseCase = replayPositionTradesUseCase,
+    )
+    private val managePledgeLoanUseCase = ManagePledgeLoanUseCase(
+        transactionRunner = transactionRunner,
+        pledgeRepository = pledgeRepository,
+        inventoryLotRepository = inventoryLotRepository,
+        transactionRepository = transactionRepository,
+        stockSplitRepository = stockSplitRepository,
+        applyStockSplitUseCase = applyStockSplitUseCase,
         snapshotInvalidator = snapshotInvalidator,
     )
     private val errorState = MutableStateFlow<String?>(null)
@@ -621,7 +624,15 @@ class AccountDetailViewModel private constructor(
 
     fun deleteTrade(transactionId: Long) {
         closeTradeDetail()
-        launchCatching("刪除交易失敗") { deleteTradeUseCase(transactionId) }
+        launchCatching("刪除交易失敗") {
+            val preview = deleteTradeUseCase.previewImpact(transactionId)
+            if (preview == null) {
+                deleteTradeUseCase(transactionId)
+            } else {
+                pendingReplayCommitAction = { deleteTradeUseCase(transactionId) }
+                _pendingTradeReplay.value = PendingTradeReplayUiModel(preview = preview)
+            }
+        }
     }
 
     fun editTrade(
@@ -656,7 +667,7 @@ class AccountDetailViewModel private constructor(
         tradeType: TradeType,
         shares: BigDecimal,
         price: BigDecimal,
-        tradeDate: LocalDate = LocalDate.now(),
+        tradeDate: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
     ): TradeCostBreakdown? {
         val account = uiState.value.account ?: return null
         if (shares <= BigDecimal.ZERO || price <= BigDecimal.ZERO) return null
@@ -699,6 +710,29 @@ class AccountDetailViewModel private constructor(
             feeRoundingMode = uiState.value.feeRoundingMode,
         )
     }
+
+    /** 補登較早的平倉時，依日期順序整段重算後的試算結果；無法完成時回傳 null，原因在儲存時說明 */
+    suspend fun previewBackdatedCloseTrade(
+        holding: SellableHoldingOption,
+        tradeType: TradeType,
+        shares: BigDecimal,
+        price: BigDecimal,
+        date: LocalDate,
+        selectedLotAllocations: List<LotAllocation>?,
+    ): Transaction? = runSuspendCatching {
+        replayPositionTradesUseCase.previewBackdatedClose(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = holding.stockSymbol,
+                stockName = holding.stockName,
+                tradeType = tradeType,
+                shares = shares,
+                price = price,
+                date = date,
+                selectedLotAllocations = selectedLotAllocations,
+            ),
+        )
+    }.getOrNull()
 
     fun confirmPendingTradeReplay() {
         val current = _pendingTradeReplay.value ?: return

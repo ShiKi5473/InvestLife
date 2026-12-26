@@ -227,6 +227,7 @@ fun MainAppShell(
                 onDeleteTrade = viewModel::deleteTrade,
                 onPreviewTradeCost = viewModel::previewTradeCost,
                 onPreviewCloseTrade = viewModel::previewCloseTrade,
+                onPreviewBackdatedCloseTrade = viewModel::previewBackdatedCloseTrade,
                 onExecuteTrade = viewModel::executeTrade,
                 onUpdateQuotePrice = viewModel::updateStockQuotePrice,
                 onCalculateDividendPreview = viewModel::calculateDividendPreview,

@@ -1188,10 +1188,12 @@
     <string name="stress_matrix_assumptions">• 以單日瞬間下跌估算，未計流動性折價與交易成本。\n• 個股與大盤同幅漲跌；槓桿與反向 ETF 依倍數計算，連續多日下跌時實際跌幅會不同。\n• 維持率為所有質押與融資帳戶中最低的一筆。</string>
     <string name="trade_replay_backdated_title">補登後將重算以下已實現損益</string>
     <string name="trade_replay_edit_title">修改後將重算以下已實現損益</string>
+    <string name="trade_replay_delete_title">刪除後將重算以下已實現損益</string>
     <string name="trade_replay_baseline_warning">注意：部分既有紀錄與目前計算規則不同，確認重算時會一併更新：</string>
     <string name="trade_replay_manual_reset_warning">此筆交易原本為手動指定批次，修改後將改依先進先出（FIFO）重新配對。</string>
     <string name="trade_replay_affected_header">受影響的交易（%d 筆）</string>
     <string name="trade_replay_confirm_action">確認並重算</string>
+    <string name="trade_replay_delete_action">刪除並重算</string>
     <string name="trade_replay_pnl_change_format">損益 %1$s → %2$s</string>
     <string name="trade_replay_interest_change_format">利息 %1$s → %2$s</string>
     <string name="trade_replay_impact_masked">損益與利息變動已隱藏</string>

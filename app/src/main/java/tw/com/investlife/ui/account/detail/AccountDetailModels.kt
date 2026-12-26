@@ -202,7 +202,7 @@ data class TradeDetailUiModel(
     val deleteBlocker: String?,
 )
 
-/** 補登較早交易或修改交易等待使用者確認重算影響 */
+/** 補登較早交易、修改或刪除交易，等待使用者確認重算影響 */
 @Immutable
 data class PendingTradeReplayUiModel(
     val preview: tw.com.investlife.domain.usecase.TradeReplayPreview,

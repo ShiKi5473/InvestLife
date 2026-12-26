@@ -161,6 +161,14 @@ fun AccountDetailScreen(
         date: LocalDate,
         selectedLotAllocations: List<LotAllocation>?,
     ) -> Transaction?,
+    onPreviewBackdatedCloseTrade: suspend (
+        holding: SellableHoldingOption,
+        tradeType: TradeType,
+        shares: BigDecimal,
+        price: BigDecimal,
+        date: LocalDate,
+        selectedLotAllocations: List<LotAllocation>?,
+    ) -> Transaction?,
     onExecuteTrade: (
         stockSymbol: String,
         stockName: String,
@@ -421,7 +429,8 @@ fun AccountDetailScreen(
                 icon = {
                     Icon(
                         imageVector = Icons.Rounded.Add,
-                        contentDescription = null,
+                        // 按鈕文字不會提供給螢幕報讀，名稱要寫在圖示上
+                        contentDescription = stringResource(fabLabelRes),
                     )
                 },
                 text = {
@@ -643,6 +652,7 @@ fun AccountDetailScreen(
                 manualLotSelectionEnabled = uiState.manualLotSelectionEnabled,
                 onDismissRequest = { showAddActionSheet = false },
                 onPreviewClose = onPreviewCloseTrade,
+                onPreviewBackdatedClose = onPreviewBackdatedCloseTrade,
                 onSubmitSell = onExecuteTrade,
             )
 
@@ -766,6 +776,7 @@ fun AccountDetailScreen(
             initialTradeType = resolveInitialCloseTradeType(sellable, target.isShortPosition),
             onDismissRequest = { quickSellTarget = null },
             onPreviewClose = onPreviewCloseTrade,
+            onPreviewBackdatedClose = onPreviewBackdatedCloseTrade,
             onSubmitSell = onExecuteTrade,
         )
     }
@@ -849,6 +860,7 @@ fun AccountDetailScreen(
                 initialDraft = target.draft,
                 onDismissRequest = { quickEntryTarget = null },
                 onPreviewClose = onPreviewCloseTrade,
+                onPreviewBackdatedClose = onPreviewBackdatedCloseTrade,
                 onSubmitSell = { symbol, name, type, shares, price, date, note, lots, onSuccess, onComplete ->
                     onExecuteTrade(
                         symbol, name, type, shares, price, date, note, lots,

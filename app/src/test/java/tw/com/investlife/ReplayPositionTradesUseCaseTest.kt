@@ -225,6 +225,33 @@ class ReplayPositionTradesUseCaseTest {
     }
 
     @Test
+    fun previewBackdatedClose_matchesWhatIsSaved() = runTest {
+        val h = Harness().open()
+        h.trade(TradeType.BUY_CASH, 1000, "100", day = 0)
+        h.trade(TradeType.BUY_CASH, 1000, "150", day = 5)
+        // 較晚的賣出已用掉第一批，補登的賣出仍應配到第一批
+        h.trade(TradeType.SELL_CASH, 1000, "200", day = 20)
+        val request = h.req(TradeType.SELL_CASH, 1000, "120", day = 10)
+
+        val preview = checkNotNull(h.replay.previewBackdatedClose(request))
+        val saved = h.replay.commitBackdatedTrade(request)
+
+        assertEquals(0, saved.realizedPnl?.compareTo(preview.realizedPnl))
+        assertEquals(0, saved.netAmount.compareTo(preview.netAmount))
+        assertTrue("第一批成本 100、賣 120 應獲利：${preview.realizedPnl}", checkNotNull(preview.realizedPnl) > BigDecimal("19000"))
+    }
+
+    @Test
+    fun previewBackdatedClose_returnsNullWhenSharesWereNotEnoughThen() = runTest {
+        val h = Harness().open()
+        h.trade(TradeType.BUY_CASH, 1000, "100", day = 0)
+        h.trade(TradeType.BUY_CASH, 1000, "150", day = 15)
+        h.trade(TradeType.SELL_CASH, 500, "200", day = 20)
+
+        assertEquals(null, h.replay.previewBackdatedClose(h.req(TradeType.SELL_CASH, 1200, "120", day = 10)))
+    }
+
+    @Test
     fun backdatedSell_reportsBaselineDiscrepancy_whenStoredPnlDiffersFromRule() = runTest {
         val h = Harness().open()
         h.trade(TradeType.BUY_CASH, 1000, "100", day = 0)

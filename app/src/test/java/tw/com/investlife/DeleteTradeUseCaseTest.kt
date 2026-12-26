@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tw.com.investlife.domain.model.Account
+import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.PledgeCollateral
 import tw.com.investlife.domain.model.PledgeCollateralSource
 import tw.com.investlife.domain.model.PledgeLoan
@@ -26,8 +27,11 @@ import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
 import tw.com.investlife.domain.usecase.DeleteTradeUseCase
 import tw.com.investlife.domain.usecase.ExecuteTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
+import tw.com.investlife.domain.usecase.LotAllocation
+import tw.com.investlife.domain.usecase.ReplayPositionTradesUseCase
 import tw.com.investlife.domain.usecase.TradeNotDeletableException
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.LocalDate
 import kotlin.random.Random
 
@@ -44,6 +48,7 @@ class DeleteTradeUseCaseTest {
         private val lotRepo = FakeInventoryLotRepository(store)
         private val matchRepo = FakeTradeLotMatchRepository(store)
         private val runner = FakeDatabaseTransactionRunner(store)
+        private val prefsRepo = FakeUserPreferencesRepository()
         private val accountRepo = FakeAccountRepository(store)
         private val applySplit = ApplyStockSplitUseCase()
         private val execute = ExecuteTradeUseCase(
@@ -53,7 +58,7 @@ class DeleteTradeUseCaseTest {
             inventoryLotRepository = lotRepo,
             tradeLotMatchRepository = matchRepo,
             stockSplitRepository = splitRepo,
-            userPreferencesRepository = FakeUserPreferencesRepository(),
+            userPreferencesRepository = prefsRepo,
             calculateTradeCostUseCase = CalculateTradeCostUseCase(),
             applyStockSplitUseCase = applySplit,
         )
@@ -66,6 +71,20 @@ class DeleteTradeUseCaseTest {
             override suspend fun peek(): DirtyMark? = null
             override suspend fun clearIfUnchanged(mark: DirtyMark) = Unit
         }
+        val replay = ReplayPositionTradesUseCase(
+            transactionRunner = runner,
+            accountRepository = accountRepo,
+            transactionRepository = txRepo,
+            inventoryLotRepository = lotRepo,
+            tradeLotMatchRepository = matchRepo,
+            stockSplitRepository = splitRepo,
+            userPreferencesRepository = prefsRepo,
+            calculateTradeCostUseCase = CalculateTradeCostUseCase(),
+            applyStockSplitUseCase = applySplit,
+            pledgeRepository = pledgeRepo,
+            snapshotInvalidator = recordingInvalidator,
+            recurringScheduleRepository = recurringRepo,
+        )
         val delete = DeleteTradeUseCase(
             transactionRunner = runner,
             transactionRepository = txRepo,
@@ -76,6 +95,7 @@ class DeleteTradeUseCaseTest {
             recurringScheduleRepository = recurringRepo,
             applyStockSplitUseCase = applySplit,
             snapshotInvalidator = recordingInvalidator,
+            replayPositionTradesUseCase = replay,
         )
         var accountId = 0L
 
@@ -85,17 +105,99 @@ class DeleteTradeUseCaseTest {
             )
         }
 
-        suspend fun trade(type: TradeType, shares: Long, day: Long, price: String = "100"): Transaction = execute(
-            ExecuteTradeRequest(
+        private fun request(
+            type: TradeType,
+            shares: Long,
+            day: Long,
+            price: String,
+            lots: List<LotAllocation>? = null,
+        ) = ExecuteTradeRequest(
+            accountId = accountId,
+            stockSymbol = "2330",
+            stockName = "台積電",
+            tradeType = type,
+            shares = BigDecimal(shares),
+            price = BigDecimal(price),
+            date = start.plusDays(day),
+            selectedLotAllocations = lots,
+        )
+
+        suspend fun trade(type: TradeType, shares: Long, day: Long, price: String = "100"): Transaction =
+            execute(request(type, shares, day, price)).transaction
+
+        /** 手動指定賣出 [opening] 買進的那一批 */
+        suspend fun sellFromLot(opening: Transaction, shares: Long, day: Long, price: String = "100"): Transaction {
+            prefsRepo.setManualLotSelectionEnabled(true)
+            val lot = store.lots.values.single { it.buyTxId == opening.id }
+            return execute(
+                request(TradeType.SELL_CASH, shares, day, price, listOf(LotAllocation(lot.id, BigDecimal(shares)))),
+            ).transaction
+        }
+
+        /** 補登較早的交易，後面的平倉整段重算 */
+        suspend fun backdatedTrade(type: TradeType, shares: Long, day: Long, price: String = "100"): Transaction =
+            replay.commitBackdatedTrade(request(type, shares, day, price))
+
+        /** 與畫面相同：補登會影響後面的平倉時整段重算，否則直接記錄 */
+        suspend fun enter(type: TradeType, shares: Long, day: Long, price: String): Transaction {
+            val request = request(type, shares, day, price)
+            return if (replay.needsReplayForNewTrade(request)) replay.commitBackdatedTrade(request) else execute(request).transaction
+        }
+
+        /** 股票股利直接新增批次，不重算後面的平倉 */
+        suspend fun stockDividend(shares: Long, day: Long) {
+            val transaction = Transaction(
                 accountId = accountId,
                 stockSymbol = "2330",
                 stockName = "台積電",
-                tradeType = type,
+                tradeType = TradeType.STOCK_DIVIDEND,
                 shares = BigDecimal(shares),
-                price = BigDecimal(price),
+                price = BigDecimal.ZERO,
+                fee = BigDecimal.ZERO,
+                tax = BigDecimal.ZERO,
+                netAmount = BigDecimal.ZERO,
                 date = start.plusDays(day),
-            ),
-        ).transaction
+            )
+            lotRepo.insert(
+                InventoryLot(
+                    accountId = accountId,
+                    stockSymbol = "2330",
+                    buyTxId = txRepo.insert(transaction),
+                    originalShares = transaction.shares,
+                    remainingShares = transaction.shares,
+                    unitCost = BigDecimal.ZERO,
+                    buyDate = transaction.date,
+                ),
+            )
+        }
+
+        suspend fun setMarginRate(rate: String) {
+            accountRepo.upsertAccount(store.accounts.getValue(accountId).copy(marginRate = BigDecimal(rate)))
+        }
+
+        suspend fun pledge(shares: String, fromDay: Long, releasedDay: Long) {
+            val loanId = pledgeRepo.upsertLoan(
+                PledgeLoan(
+                    accountId = accountId,
+                    lender = "證金",
+                    loanType = PledgeLoanType.BANK_PLEDGE,
+                    annualRate = BigDecimal("0.025"),
+                    startDate = start.plusDays(fromDay),
+                ),
+            )
+            pledgeRepo.upsertCollateral(
+                PledgeCollateral(
+                    loanId = loanId,
+                    stockSymbol = "2330",
+                    stockName = "台積電",
+                    shares = BigDecimal(shares),
+                    source = PledgeCollateralSource.ACCOUNT_INVENTORY,
+                    sourceAccountId = accountId,
+                    pledgedDate = start.plusDays(fromDay),
+                    releasedDate = start.plusDays(releasedDay),
+                ),
+            )
+        }
 
         suspend fun split(numerator: String, denominator: String, day: Long) {
             splitRepo.upsert(
@@ -108,13 +210,55 @@ class DeleteTradeUseCaseTest {
             )
         }
 
+        suspend fun addMonthlyBuySchedule(): Long = recurringRepo.upsertSchedule(
+            RecurringSchedule(
+                scheduleType = RecurringScheduleType.STOCK_DCA,
+                targetId = accountId,
+                stockSymbol = "2330",
+                amount = BigDecimal("5000"),
+                frequencyType = RecurringFrequencyType.MONTHLY_DAYS,
+                daysSpec = "6",
+                startDate = start,
+            ),
+        )
+
+        suspend fun recordOccurrence(scheduleId: Long, trade: Transaction) {
+            recurringRepo.insertOccurrenceIgnore(
+                RecurringOccurrence(
+                    scheduleId = scheduleId,
+                    dueDate = trade.date,
+                    scheduledFor = trade.date,
+                    status = RecurringOccurrenceStatus.DONE,
+                    resultRefId = trade.id,
+                ),
+            )
+        }
+
         fun remainingShares(): List<BigDecimal> = store.lots.values.map { it.remainingShares.stripTrailingZeros() }
 
         fun state() = LedgerState(
             transactions = store.transactions.values.toSet(),
             remainingByLot = store.lots.mapValues { it.value.remainingShares },
-            matches = store.matches.values.toSet(),
+            // 整段重算會重建配對，配對本身的 id 與小數尾零沒有意義
+            matches = store.matches.values.map {
+                it.copy(id = 0L, matchedShares = it.matchedShares.stripTrailingZeros())
+            }.toSet(),
         )
+
+        /** 不看 id 的帳務內容，用來和從未記錄過某筆交易的帳本比較 */
+        fun contents(): List<String> {
+            val transactions = store.transactions.values.sortedWith(compareBy({ it.date }, { it.id }))
+            val order = transactions.withIndex().associate { (index, it) -> it.id to index }
+            fun BigDecimal?.rounded() = this?.setScale(2, RoundingMode.HALF_UP)?.toPlainString()
+            return transactions.mapIndexed { index, it ->
+                "$index ${it.date} ${it.tradeType} ${it.shares.rounded()} ${it.netAmount.rounded()} " +
+                    "成本 ${it.matchedCostBasis.rounded()} 利息 ${it.interest.rounded()} 損益 ${it.realizedPnl.rounded()}"
+            } + store.lots.values.sortedBy { order.getValue(it.buyTxId) }.map {
+                "批次 ${order[it.buyTxId]} 剩 ${it.remainingShares.rounded()}"
+            } + store.matches.values.sortedWith(compareBy({ order[it.closeTxId] }, { order[it.openTxId] })).map {
+                "配對 ${order[it.closeTxId]}←${order[it.openTxId]} ${it.matchedShares.rounded()} 損益 ${it.realizedPnl.rounded()}"
+            }
+        }
     }
 
     private data class LedgerState(
@@ -165,7 +309,7 @@ class DeleteTradeUseCaseTest {
     }
 
     @Test
-    fun soldBuyAndEarlierSale_areRejectedAndNameTheRecordToDeleteFirst() = runTest {
+    fun soldBuy_isRejectedAndNamesTheRecordToDeleteFirst() = runTest {
         val ledger = Ledger().open()
         val buy = ledger.trade(TradeType.BUY_CASH, 1000, day = 0)
         val firstSale = ledger.trade(TradeType.SELL_CASH, 100, day = 1)
@@ -173,13 +317,173 @@ class DeleteTradeUseCaseTest {
         val before = ledger.state()
 
         assertTrue(ledger.delete.findBlocker(buy.id).orEmpty().contains("2025/01/08 賣出"))
-        assertTrue(ledger.delete.findBlocker(firstSale.id).orEmpty().contains("2025/01/08 的賣出"))
         assertRejected(ledger, buy.id)
-        assertRejected(ledger, firstSale.id)
         ledger.state().assertSameAs(before, "被拒絕時不可改動資料")
 
         listOf(lastSale, firstSale, buy).forEach { ledger.delete(it.id) }
         assertTrue(ledger.store.transactions.isEmpty() && ledger.store.lots.isEmpty() && ledger.store.matches.isEmpty())
+    }
+
+    @Test
+    fun deletingEarlierSale_recalculatesLaterSaleAfterShowingImpact() = runTest {
+        val ledger = Ledger().open()
+        ledger.trade(TradeType.BUY_CASH, 100, day = 0, price = "100")
+        ledger.trade(TradeType.BUY_CASH, 100, day = 1, price = "150")
+        val laterSale = ledger.trade(TradeType.SELL_CASH, 100, day = 10, price = "200")
+        val before = ledger.contents()
+        val earlierSale = ledger.backdatedTrade(TradeType.SELL_CASH, 100, day = 5, price = "120")
+        val recalculated = ledger.store.transactions.getValue(laterSale.id)
+        assertTrue(checkNotNull(recalculated.realizedPnl) < checkNotNull(laterSale.realizedPnl))
+        ledger.dirtyDates.clear()
+
+        // 兩筆都可以刪，不必先刪除另一筆
+        assertNull(ledger.delete.findBlocker(earlierSale.id))
+        assertNull(ledger.delete.findBlocker(laterSale.id))
+
+        val preview = checkNotNull(ledger.delete.previewImpact(earlierSale.id))
+        assertTrue(preview.isDelete)
+        val impact = preview.affectedClosings.single()
+        assertEquals(laterSale.id, impact.transactionId)
+        assertEquals(0, impact.beforeRealizedPnl.compareTo(recalculated.realizedPnl))
+        assertEquals(0, impact.afterRealizedPnl.compareTo(laterSale.realizedPnl))
+        assertTrue("預覽不可寫入", ledger.store.transactions.containsKey(earlierSale.id) && ledger.dirtyDates.isEmpty())
+
+        ledger.delete(earlierSale.id)
+
+        assertEquals(before, ledger.contents())
+        assertEquals(listOf(earlierSale.date), ledger.dirtyDates)
+    }
+
+    @Test
+    fun deletingLatestSaleRecordedBeforeEarlierOne_keepsEarlierSaleOnItsOwnLots() = runTest {
+        val ledger = Ledger().open()
+        ledger.trade(TradeType.BUY_CASH, 100, day = 0, price = "100")
+        ledger.trade(TradeType.BUY_CASH, 100, day = 1, price = "150")
+        val latest = ledger.trade(TradeType.SELL_CASH, 100, day = 10, price = "200")
+        val earlier = ledger.backdatedTrade(TradeType.SELL_CASH, 100, day = 5, price = "120")
+
+        assertNull(ledger.delete.previewImpact(latest.id))
+        ledger.delete(latest.id)
+
+        assertEquals(decimals("0", "100"), ledger.remainingShares())
+        assertEquals(setOf(earlier.id), ledger.store.transactions.values.filter { it.isClosing }.map { it.id }.toSet())
+    }
+
+    /** 較早的賣出因後來才補記的股票股利而不照先進先出，後面照先進先出的賣出仍要重算 */
+    @Test
+    fun deletingSaleBeforeLateStockDividend_recalculatesFollowingFifoSale() = runTest {
+        suspend fun ledgerWith(firstSale: Boolean): Triple<Ledger, Transaction?, Transaction> {
+            val ledger = Ledger().open()
+            ledger.trade(TradeType.BUY_CASH, 1000, day = 1, price = "100")
+            ledger.trade(TradeType.BUY_CASH, 1000, day = 20, price = "150")
+            val first = if (firstSale) ledger.trade(TradeType.SELL_CASH, 1500, day = 30, price = "155") else null
+            ledger.stockDividend(100, day = 15)
+            return Triple(ledger, first, ledger.trade(TradeType.SELL_CASH, 500, day = 40, price = "160"))
+        }
+        val (ledger, first, second) = ledgerWith(firstSale = true)
+
+        val impact = ledger.delete.previewImpact(checkNotNull(first).id)?.affectedClosings?.single()
+        assertEquals(second.id, impact?.transactionId)
+        ledger.delete(first.id)
+
+        assertEquals(ledgerWith(firstSale = false).first.contents(), ledger.contents())
+    }
+
+    @Test
+    fun deletingSaleBeforeManualSelection_keepsManualLotAndRecalculatesFifoSale() = runTest {
+        suspend fun ledgerWith(firstSale: Boolean): Pair<Ledger, Transaction?> {
+            val ledger = Ledger().open()
+            ledger.trade(TradeType.BUY_CASH, 100, day = 0, price = "10")
+            ledger.trade(TradeType.BUY_CASH, 100, day = 1, price = "20")
+            val third = ledger.trade(TradeType.BUY_CASH, 100, day = 2, price = "30")
+            val first = if (firstSale) ledger.trade(TradeType.SELL_CASH, 100, day = 3, price = "40") else null
+            ledger.sellFromLot(third, 100, day = 4, price = "45")
+            ledger.trade(TradeType.SELL_CASH, 100, day = 5, price = "50")
+            return ledger to first
+        }
+        val (ledger, first) = ledgerWith(firstSale = true)
+
+        ledger.delete(checkNotNull(first).id)
+
+        assertEquals(ledgerWith(firstSale = false).first.contents(), ledger.contents())
+    }
+
+    @Test
+    fun deletingEarlierSale_keepsInterestOfUnrelatedMarginSaleAfterRateChange() = runTest {
+        val ledger = Ledger().open()
+        ledger.trade(TradeType.BUY_MARGIN, 1000, day = 0, price = "100")
+        ledger.trade(TradeType.BUY_CASH, 10000, day = 0, price = "100")
+        val marginSale = ledger.trade(TradeType.SELL_MARGIN, 1000, day = 100, price = "120")
+        val earlier = ledger.trade(TradeType.SELL_CASH, 100, day = 101, price = "110")
+        ledger.trade(TradeType.SELL_CASH, 100, day = 102, price = "110")
+        assertTrue(marginSale.interest.signum() > 0)
+        ledger.setMarginRate("0.01")
+
+        assertNull(ledger.delete.previewImpact(earlier.id))
+        ledger.delete(earlier.id)
+
+        assertEquals(marginSale, ledger.store.transactions.getValue(marginSale.id))
+    }
+
+    @Test
+    fun deletingBuyNeededByReleasedPledge_isRejectedWithTheDate() = runTest {
+        val ledger = Ledger().open()
+        ledger.trade(TradeType.BUY_CASH, 1000, day = 0)
+        val second = ledger.trade(TradeType.BUY_CASH, 1000, day = 1)
+        val spare = ledger.trade(TradeType.BUY_CASH, 1000, day = 2)
+        ledger.pledge("2500", fromDay = 5, releasedDay = 10)
+        ledger.trade(TradeType.SELL_CASH, 500, day = 30)
+
+        assertTrue(ledger.delete.findBlocker(second.id).orEmpty().contains("2025/01/11 質押擔保品不足"))
+        assertRejected(ledger, spare.id)
+
+        // 紀錄原本就對不起來時，不因此擋下刪除
+        ledger.pledge("9000", fromDay = 6, releasedDay = 7)
+        assertNull(ledger.delete.findBlocker(spare.id))
+    }
+
+    @Test
+    fun deletingSoldRecurringBuyByReplay_marksPeriodAsSkipped() = runTest {
+        val ledger = Ledger().open()
+        val scheduleId = ledger.addMonthlyBuySchedule()
+        val recurringBuy = ledger.trade(TradeType.BUY_CASH, 100, day = 0, price = "100")
+        ledger.recordOccurrence(scheduleId, recurringBuy)
+        ledger.trade(TradeType.BUY_CASH, 100, day = 1, price = "150")
+        val sale = ledger.trade(TradeType.SELL_CASH, 100, day = 5, price = "200")
+
+        assertEquals(sale.id, ledger.delete.previewImpact(recurringBuy.id)?.affectedClosings?.single()?.transactionId)
+        ledger.delete(recurringBuy.id)
+
+        assertEquals(decimals("0"), ledger.remainingShares())
+        assertEquals(RecurringOccurrenceStatus.SKIPPED, ledger.recurringRepo.getOccurrence(scheduleId, start)?.status)
+    }
+
+    /** 同一天先記賣出、後記買進：刪除更早的買進後改配當天買進的股票，已記錄的手續費與稅不變 */
+    @Test
+    fun deletingOlderBuy_letsSaleUseSameDayBuyWithoutChangingItsTax() = runTest {
+        val ledger = Ledger().open()
+        val olderBuy = ledger.trade(TradeType.BUY_CASH, 200, day = 0, price = "100")
+        val sale = ledger.trade(TradeType.SELL_CASH, 200, day = 5, price = "160")
+        ledger.trade(TradeType.BUY_CASH, 200, day = 5, price = "150")
+
+        ledger.delete(olderBuy.id)
+
+        val recalculated = ledger.store.transactions.getValue(sale.id)
+        assertEquals(decimals("0"), ledger.remainingShares())
+        assertEquals(0, sale.tax.compareTo(recalculated.tax))
+        assertEquals(0, sale.fee.compareTo(recalculated.fee))
+        assertTrue(checkNotNull(recalculated.realizedPnl) < checkNotNull(sale.realizedPnl))
+    }
+
+    @Test
+    fun deletingOneLegOfDayTrade_isRejectedWhenTheOtherWouldBecomeOpen() = runTest {
+        val ledger = Ledger().open()
+        val buy = ledger.trade(TradeType.DAY_TRADE_BUY_FIRST, 1000, day = 0, price = "100")
+        ledger.trade(TradeType.DAY_TRADE_SELL_FIRST, 1000, day = 0, price = "105")
+        val before = ledger.state()
+
+        assertRejected(ledger, buy.id)
+        ledger.state().assertSameAs(before, "被拒絕時不可改動資料")
     }
 
     @Test
@@ -219,14 +523,20 @@ class DeleteTradeUseCaseTest {
     }
 
     @Test
-    fun buyBeforeSplitWithLaterSale_isRejected() = runTest {
-        val ledger = Ledger().open()
-        ledger.trade(TradeType.BUY_CASH, 1001, day = 0)
-        val untouched = ledger.trade(TradeType.BUY_CASH, 1, day = 1)
-        ledger.split("1", "2", day = 3)
-        ledger.trade(TradeType.SELL_CASH, 100, day = 4)
+    fun deletingBuyBeforeSplitWithLaterSale_matchesLedgerWithoutIt() = runTest {
+        suspend fun ledgerWith(extraBuy: Boolean): Pair<Ledger, Transaction?> {
+            val ledger = Ledger().open()
+            ledger.trade(TradeType.BUY_CASH, 1001, day = 0)
+            val untouched = if (extraBuy) ledger.trade(TradeType.BUY_CASH, 1, day = 1) else null
+            ledger.split("1", "2", day = 3)
+            ledger.trade(TradeType.SELL_CASH, 100, day = 4)
+            return ledger to untouched
+        }
+        val (ledger, untouched) = ledgerWith(extraBuy = true)
 
-        assertRejected(ledger, untouched.id)
+        ledger.delete(checkNotNull(untouched).id)
+
+        assertEquals(ledgerWith(extraBuy = false).first.contents(), ledger.contents())
     }
 
     @Test
@@ -262,27 +572,9 @@ class DeleteTradeUseCaseTest {
     @Test
     fun deletingRecurringBuy_marksPeriodAsSkipped() = runTest {
         val ledger = Ledger().open()
-        val scheduleId = ledger.recurringRepo.upsertSchedule(
-            RecurringSchedule(
-                scheduleType = RecurringScheduleType.STOCK_DCA,
-                targetId = ledger.accountId,
-                stockSymbol = "2330",
-                amount = BigDecimal("5000"),
-                frequencyType = RecurringFrequencyType.MONTHLY_DAYS,
-                daysSpec = "6",
-                startDate = start,
-            ),
-        )
+        val scheduleId = ledger.addMonthlyBuySchedule()
         val buy = ledger.trade(TradeType.BUY_CASH, 50, day = 0)
-        ledger.recurringRepo.insertOccurrenceIgnore(
-            RecurringOccurrence(
-                scheduleId = scheduleId,
-                dueDate = start,
-                scheduledFor = start,
-                status = RecurringOccurrenceStatus.DONE,
-                resultRefId = buy.id,
-            ),
-        )
+        ledger.recordOccurrence(scheduleId, buy)
 
         ledger.delete(buy.id)
 
@@ -354,11 +646,24 @@ class DeleteTradeUseCaseTest {
                     null
                 }
                 ledger.delete(sale.id)
-                val deletedLaterBuy = laterBuy != null && runCatching { ledger.delete(laterBuy.id) }.isSuccess
-                if (laterBuy == null || deletedLaterBuy) {
+                val matchesBeforeDeletingBuy = ledger.state().matches
+                val deletedLaterBuy = laterBuy != null &&
+                    runCatching { ledger.delete.previewImpact(laterBuy.id) == null }.getOrDefault(false)
+                if (deletedLaterBuy) ledger.delete(checkNotNull(laterBuy).id)
+                if (deletedLaterBuy && ledger.state().matches != matchesBeforeDeletingBuy) {
+                    // 這裡的補登沒有重算，刪除時才依日期重新配對；股數仍要回到記錄前
+                    val expectedShares = before.remainingByLot.values.sumOf { it }
+                    val actualShares = ledger.state().remainingByLot.values.sumOf { it }
+                    assertTrue("seed=$seed step=$step", actualShares.subtract(expectedShares).abs() < BigDecimal("0.1"))
+                    assertEquals(
+                        "seed=$seed step=$step 沒有列出影響就不可改變損益",
+                        before.transactions.associate { it.id to it.realizedPnl?.toDouble() },
+                        ledger.store.transactions.mapValues { it.value.realizedPnl?.toDouble() },
+                    )
+                } else if (laterBuy == null || deletedLaterBuy) {
                     ledger.state().assertSameAs(before, "seed=$seed step=$step 賣出 $shares 股", sharesTolerance = "0.1")
                 } else {
-                    // 補登的買進在分割前且分割後已有其他平倉時不允許刪除，但刪除該筆賣出仍須還原原本各批與配對
+                    // 保留補登的買進時，刪除該筆賣出仍須還原原本各批與配對
                     val afterDelete = ledger.state()
                     assertEquals("seed=$seed step=$step", before.transactions + laterBuy, afterDelete.transactions)
                     assertEquals("seed=$seed step=$step", before.matches, afterDelete.matches)
@@ -372,6 +677,129 @@ class DeleteTradeUseCaseTest {
             }
         }
         assertTrue("只測到 $deletedSales 筆", deletedSales > 300)
+    }
+
+    /**
+     * 刪除任何一筆，結果都要和從未記錄過那筆的帳本相同；沒有那筆就記不成的帳本不可刪除。
+     * [shuffled] 為 true 時打亂輸入順序並經由補登重算；否則混入手動指定批次的賣出。
+     */
+    private suspend fun checkDeletingAnyTradeMatchesLedgerWithoutIt(shuffled: Boolean): DeletionCounts {
+        class Entry(val type: TradeType, val shares: Long, val day: Long, val price: String, val fromLot: Entry? = null) {
+            override fun toString() = "$type $shares 股 第 $day 天${if (fromLot != null) "（手動指定）" else ""}"
+        }
+        val ratios = listOf("2" to "1", "4" to "1", "1" to "2")
+        val types = listOf(
+            TradeType.BUY_CASH, TradeType.BUY_CASH, TradeType.SELL_CASH, TradeType.SELL_CASH,
+            TradeType.BUY_MARGIN, TradeType.SELL_MARGIN, TradeType.SELL_SHORT, TradeType.BUY_SHORT,
+        )
+        val counts = DeletionCounts()
+        repeat(150) { seed ->
+            val random = Random(seed)
+            val ratio = ratios.random(random)
+            val splitDay = if (random.nextInt(3) == 0) 12L else null
+
+            suspend fun newLedger() = Ledger().open().also { ledger ->
+                splitDay?.let { ledger.split(ratio.first, ratio.second, it) }
+            }
+
+            suspend fun Ledger.record(entry: Entry, recorded: Map<Entry, Transaction>): Transaction =
+                if (entry.fromLot != null) {
+                    sellFromLot(recorded[entry.fromLot] ?: error("沒有指定的批次"), entry.shares, entry.day, entry.price)
+                } else {
+                    trade(entry.type, entry.shares, entry.day, entry.price)
+                }
+
+            // 先依日期產生一組可以成立的交易；每筆不同天，同一天的順序與稅率另外測
+            val chronological = newLedger()
+            val recorded = linkedMapOf<Entry, Transaction>()
+            var day = 0L
+            repeat(14) {
+                day += random.nextLong(1, 5)
+                val shares = random.nextLong(1, 6) * 200
+                val price = random.nextInt(80, 220).toString()
+                val cashLots = recorded.filter { (entry, tx) ->
+                    entry.type == TradeType.BUY_CASH && chronological.store.lots.values.any { it.buyTxId == tx.id && it.remainingShares.signum() > 0 }
+                }.keys.toList()
+                val entry = if (!shuffled && splitDay == null && cashLots.size > 1 && random.nextInt(4) == 0) {
+                    Entry(TradeType.SELL_CASH, 200, day, price, fromLot = cashLots.drop(1).random(random))
+                } else {
+                    Entry(types.random(random), shares, day, price)
+                }
+                runCatching { chronological.record(entry, recorded) }.onSuccess { recorded[entry] = it }
+            }
+
+            val ledger: Ledger
+            val ids: Map<Entry, Long>
+            if (shuffled) {
+                ledger = newLedger()
+                ids = mutableMapOf<Entry, Long>().also { entered ->
+                    // 股數還不夠的先跳過，等其他交易補登後再試
+                    var pending = recorded.keys.shuffled(random)
+                    while (pending.isNotEmpty()) {
+                        pending.forEach { entry ->
+                            runCatching { ledger.enter(entry.type, entry.shares, entry.day, entry.price).id }
+                                .onSuccess { entered[entry] = it }
+                        }
+                        val left = pending.filter { it !in entered }
+                        if (left.size == pending.size) return@repeat
+                        pending = left
+                    }
+                }
+                assertEquals("seed=$seed 補登後", chronological.contents(), ledger.contents())
+            } else {
+                ledger = chronological
+                ids = recorded.mapValues { it.value.id }
+            }
+            val removed = recorded.keys.random(random)
+            val targetId = ids.getValue(removed)
+            val label = "seed=$seed 分割=${splitDay?.let { ratio }} 刪除 $removed"
+
+            val expected = runCatching {
+                newLedger().also { other ->
+                    val others = linkedMapOf<Entry, Transaction>()
+                    recorded.keys.filter { it !== removed }.forEach { others[it] = other.record(it, others) }
+                }
+            }.getOrNull()
+            val blocker = ledger.delete.findBlocker(targetId)
+            if (expected == null) {
+                assertTrue("$label 應該拒絕", blocker != null)
+                assertRejected(ledger, targetId)
+                counts.rejected++
+                return@repeat
+            }
+            assertNull(label, blocker)
+            val impactIds = ledger.delete.previewImpact(targetId)?.affectedClosings.orEmpty().map { it.transactionId }.toSet()
+            val pnlBefore = ledger.store.transactions.mapValues { it.value.realizedPnl }
+            ledger.delete(targetId)
+
+            assertEquals(label, expected.contents().joinToString("\n"), ledger.contents().joinToString("\n"))
+            val changedIds = ledger.store.transactions.values
+                .filter { it.isClosing && it.realizedPnl?.compareTo(pnlBefore[it.id]) != 0 }.map { it.id }.toSet()
+            assertEquals("$label 確認視窗要列出每一筆變動", changedIds, impactIds)
+            counts.deleted++
+            if (impactIds.isNotEmpty()) counts.withImpact++
+            if (recorded.keys.any { it.fromLot != null }) counts.withManualLot++
+        }
+        return counts
+    }
+
+    private data class DeletionCounts(
+        var deleted: Int = 0,
+        var rejected: Int = 0,
+        var withImpact: Int = 0,
+        var withManualLot: Int = 0,
+    )
+
+    @Test
+    fun randomLedger_deletingAnyTradeMatchesLedgerWithoutIt() = runTest {
+        val counts = checkDeletingAnyTradeMatchesLedgerWithoutIt(shuffled = false)
+        assertTrue("$counts", counts.deleted > 60 && counts.rejected > 10 && counts.withImpact > 15 && counts.withManualLot > 15)
+    }
+
+    @Test
+    fun randomBackdatedLedger_deletingAnyTradeMatchesLedgerWithoutIt() = runTest {
+        val counts = checkDeletingAnyTradeMatchesLedgerWithoutIt(shuffled = true)
+        assertTrue("$counts", counts.deleted > 20 && counts.withImpact > 5)
     }
 
     @Test

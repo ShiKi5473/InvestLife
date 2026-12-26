@@ -240,6 +240,92 @@ class AccountDetailViewModelLedgerTest {
         }
     }
 
+    /** 補登的預估要等於存檔後的損益：配到當時的第一批，而不是目前剩下的批次 */
+    @Test
+    fun backdatedClosePreview_equalsSavedTrade() = runTest {
+        val env = TestEnv()
+        val accountId = env.createAccount()
+        listOf(
+            Triple(TradeType.BUY_CASH, "100", LocalDate.of(2026, 2, 2)),
+            Triple(TradeType.BUY_CASH, "150", LocalDate.of(2026, 2, 3)),
+            Triple(TradeType.SELL_CASH, "200", LocalDate.of(2026, 4, 1)),
+        ).forEach { (type, price, date) ->
+            env.executeTrade(
+                ExecuteTradeRequest(
+                    accountId = accountId,
+                    stockSymbol = "2330",
+                    stockName = "台積電",
+                    tradeType = type,
+                    shares = BigDecimal("100"),
+                    price = BigDecimal(price),
+                    date = date,
+                ),
+            )
+        }
+        val viewModel = env.viewModel(accountId).also(mainDispatcherRule::track)
+        val holding = viewModel.uiState.first { it.realizedTab.sellableHoldings.isNotEmpty() }.realizedTab.sellableHoldings.single()
+        val date = LocalDate.of(2026, 3, 2)
+
+        val preview = checkNotNull(
+            viewModel.previewBackdatedCloseTrade(holding, TradeType.SELL_CASH, BigDecimal("100"), BigDecimal("120"), date, null),
+        )
+        viewModel.executeTrade("2330", "台積電", TradeType.SELL_CASH, BigDecimal("100"), BigDecimal("120"), date)
+        advanceUntilIdle()
+        viewModel.confirmPendingTradeReplay()
+        advanceUntilIdle()
+
+        val saved = env.store.transactions.values.single { it.date == date }
+        assertEquals(0, saved.realizedPnl?.compareTo(preview.realizedPnl))
+        assertEquals(0, saved.netAmount.compareTo(preview.netAmount))
+        assertTrue("第一批成本 100、賣 120 應獲利", checkNotNull(saved.realizedPnl) > BigDecimal("1800"))
+    }
+
+    @Test
+    fun deletingEarlierSale_asksBeforeRecalculatingLaterSales() = runTest {
+        val env = TestEnv()
+        val accountId = env.createAccount()
+        suspend fun record(type: TradeType, price: String, date: LocalDate) = env.executeTrade(
+            ExecuteTradeRequest(
+                accountId = accountId,
+                stockSymbol = "2330",
+                stockName = "台積電",
+                tradeType = type,
+                shares = BigDecimal("100"),
+                price = BigDecimal(price),
+                date = date,
+            ),
+        ).transaction
+        record(TradeType.BUY_CASH, "100", LocalDate.of(2026, 2, 2))
+        record(TradeType.BUY_CASH, "150", LocalDate.of(2026, 2, 3))
+        val earlier = record(TradeType.SELL_CASH, "120", LocalDate.of(2026, 3, 2))
+        val later = record(TradeType.SELL_CASH, "200", LocalDate.of(2026, 4, 1))
+        val viewModel = env.viewModel(accountId).also(mainDispatcherRule::track)
+
+        viewModel.deleteTrade(earlier.id)
+        advanceUntilIdle()
+        val pending = checkNotNull(viewModel.pendingTradeReplay.value)
+        assertTrue(pending.preview.isDelete)
+        assertEquals(listOf(later.id), pending.preview.affectedClosings.map { it.transactionId })
+        assertTrue("確認前不可刪除", env.store.transactions.containsKey(earlier.id))
+
+        viewModel.dismissPendingTradeReplay()
+        advanceUntilIdle()
+        assertTrue("取消後不可刪除", env.store.transactions.containsKey(earlier.id))
+
+        viewModel.deleteTrade(earlier.id)
+        advanceUntilIdle()
+        viewModel.confirmPendingTradeReplay()
+        advanceUntilIdle()
+        assertTrue(!env.store.transactions.containsKey(earlier.id))
+        assertEquals(null, viewModel.pendingTradeReplay.value)
+
+        // 最後一筆沒有其他影響，不必再確認
+        viewModel.deleteTrade(later.id)
+        advanceUntilIdle()
+        assertEquals(null, viewModel.pendingTradeReplay.value)
+        assertTrue(!env.store.transactions.containsKey(later.id))
+    }
+
     @Test
     fun inventory_preservesManualSortOrderAfterAddingNewLot() = runTest {
         val env = TestEnv()

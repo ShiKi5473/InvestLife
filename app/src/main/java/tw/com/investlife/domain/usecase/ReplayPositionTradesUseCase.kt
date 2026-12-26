@@ -12,8 +12,10 @@ import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.NoOpRecurringScheduleRepository
 import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
 import tw.com.investlife.domain.repository.PledgeRepository
+import tw.com.investlife.domain.repository.RecurringScheduleRepository
 import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TradeLotMatchRepository
@@ -41,7 +43,7 @@ data class TradePnlImpact(
     val interestDelta: BigDecimal get() = afterInterest.subtract(beforeInterest)
 }
 
-/** 補登較早交易或修改交易前的預覽結果 */
+/** 補登較早交易、修改或刪除交易前的預覽結果 */
 @Immutable
 data class TradeReplayPreview(
     val stockSymbol: String,
@@ -51,6 +53,7 @@ data class TradeReplayPreview(
     val baselineDiscrepancies: List<TradePnlImpact>,
     val earliestAffectedDate: LocalDate,
     val isEdit: Boolean = false,
+    val isDelete: Boolean = false,
     val resetManualAllocationOnTarget: Boolean = false,
 )
 
@@ -67,8 +70,8 @@ data class EditTradeRequest(
 )
 
 /**
- * T6 第 2、3 步：補登較早的賣出／開倉與修改已記錄交易。
- * 兩者都走同一個「同帳戶同檔股票整段重算」流程，寫入前會回報哪些既有交易的損益會變，
+ * T6 第 2、3 步：補登較早的賣出／開倉、修改已記錄交易，以及刪除會影響其他交易的紀錄。
+ * 都走同一個「同帳戶同檔股票整段重算」流程，寫入前會回報哪些既有交易的損益會變，
  * 且只在資料庫交易成功後才標記每日快照失效。
  */
 class ReplayPositionTradesUseCase @Inject constructor(
@@ -83,6 +86,7 @@ class ReplayPositionTradesUseCase @Inject constructor(
     private val applyStockSplitUseCase: ApplyStockSplitUseCase,
     private val pledgeRepository: PledgeRepository = NoOpPledgeRepository,
     private val snapshotInvalidator: SnapshotInvalidator = NoOpSnapshotInvalidator,
+    private val recurringScheduleRepository: RecurringScheduleRepository = NoOpRecurringScheduleRepository,
 ) {
     private val replayCalculator = PositionReplayCalculator(calculateTradeCostUseCase, applyStockSplitUseCase)
 
@@ -136,6 +140,13 @@ class ReplayPositionTradesUseCase @Inject constructor(
                 isEdit = false,
             )
         }
+    }
+
+    /** 補登較早的平倉時，依日期順序試算這筆交易本身的結果；當時股數不足或會變成開倉時回傳 null */
+    suspend fun previewBackdatedClose(request: ExecuteTradeRequest): Transaction? = try {
+        previewBackdatedTrade(request).targetTransaction.takeIf { it.isClosing }
+    } catch (_: InsufficientInventoryException) {
+        null
     }
 
     suspend fun commitBackdatedTrade(request: ExecuteTradeRequest): Transaction {
@@ -291,37 +302,8 @@ class ReplayPositionTradesUseCase @Inject constructor(
                 dropManualForTxIds = setOf(existing.id),
             ).mutated
 
-            val originalById = ctx.transactions.associateBy { it.id }
-            val changedTxs = mutated.transactions.filter { tx -> originalById[tx.id] != tx }
-            transactionRepository.updateAll(changedTxs)
-
+            val changedTxs = persistReplay(ctx, mutated)
             val replayedTarget = mutated.transactions.single { it.id == existing.id }
-            val existingLots = mutableListOf<InventoryLot>()
-            val tempLotIdToRealId = mutableMapOf<Long, Long>()
-            for (lot in mutated.lots) {
-                if (lot.id > 0L) {
-                    existingLots += lot
-                } else {
-                    val insertedLotId = inventoryLotRepository.insert(lot.copy(id = 0L))
-                    tempLotIdToRealId[lot.id] = insertedLotId
-                }
-            }
-            // 若有交易由開倉轉為平倉（例如修改交易或當沖角色翻轉），移除不再對應開倉的批次
-            val mutatedLotBuyTxIds = mutated.lots.map { it.buyTxId }.toSet()
-            ctx.lotsByBuyTxId.keys
-                .filter { it !in mutatedLotBuyTxIds }
-                .forEach { inventoryLotRepository.deleteByBuyTxId(it) }
-            inventoryLotRepository.updateLots(existingLots)
-
-            val finalMatches = mutated.matches.map { match ->
-                match.copy(
-                    id = 0L,
-                    lotId = tempLotIdToRealId[match.lotId] ?: match.lotId,
-                )
-            }
-            tradeLotMatchRepository.deleteByAccountAndSymbol(ctx.account.id, ctx.symbol)
-            tradeLotMatchRepository.insertAll(finalMatches)
-
             val earliest = (listOf(existing.date, request.date) + changedTxs.map { it.date }).min()
             replayedTarget to earliest
         }
@@ -329,6 +311,130 @@ class ReplayPositionTradesUseCase @Inject constructor(
             snapshotInvalidator.markDirty(earliestDate)
         }
         return savedTx
+    }
+
+    /** 預覽刪除一筆交易後，同一檔股票其他平倉的損益變化。刪除後股數不足時拋出例外。 */
+    suspend fun previewDeleteTrade(transactionId: Long): TradeReplayPreview = transactionRunner {
+        val existing = getDeletable(transactionId)
+        val ctx = loadContext(existing.accountId, existing.stockSymbol)
+        val affected = computeAffectedClosings(
+            before = ctx.transactions,
+            after = computeAfterDeleting(ctx, existing).transactions,
+            excludedTxId = existing.id,
+        )
+        TradeReplayPreview(
+            stockSymbol = existing.stockSymbol,
+            stockName = existing.stockName,
+            targetTransaction = existing,
+            affectedClosings = affected,
+            baselineDiscrepancies = emptyList(),
+            earliestAffectedDate = (listOf(existing.date) + affected.map { it.date }).min(),
+            isDelete = true,
+        )
+    }
+
+    suspend fun commitDeleteTrade(transactionId: Long) {
+        val earliestDate = transactionRunner {
+            val existing = getDeletable(transactionId)
+            val ctx = loadContext(existing.accountId, existing.stockSymbol)
+            val mutated = computeAfterDeleting(ctx, existing)
+            // 定期定額產生的交易改記為略過，之後不會再補記同一期
+            recurringScheduleRepository.skipOccurrenceOfTrade(existing.id)
+            transactionRepository.deleteById(existing.id)
+            val changedTxs = persistReplay(ctx, mutated)
+            (listOf(existing.date) + changedTxs.map { it.date }).min()
+        }
+        snapshotInvalidator.markDirty(earliestDate)
+    }
+
+    private suspend fun getDeletable(transactionId: Long): Transaction {
+        val existing = transactionRepository.getByIds(listOf(transactionId)).firstOrNull()
+            ?: throw TradeNotDeletableException("這筆交易已經刪除")
+        if (existing.tradeType == TradeType.STOCK_DIVIDEND) {
+            throw TradeNotDeletableException("這是股票股利，請到「股利發放」分頁刪除")
+        }
+        return existing
+    }
+
+    /** 目前的紀錄能否依日期順序完整重算 */
+    suspend fun canReplay(accountId: Long, stockSymbol: String): Boolean = transactionRunner {
+        val ctx = loadContext(accountId, stockSymbol)
+        try {
+            computeBaselineAndMutated(ctx, ctx.transactions, emptySet(), emptyMap(), emptyMap())
+            true
+        } catch (_: InsufficientInventoryException) {
+            false
+        }
+    }
+
+    private fun computeAfterDeleting(ctx: ReplayContext, deleted: Transaction): PositionReplayCalculator.Output {
+        val result = computeBaselineAndMutated(
+            ctx = ctx,
+            nextTransactions = ctx.transactions.filter { it.id != deleted.id },
+            recomputeCostForTxIds = emptySet(),
+            overrideFeesByTxId = emptyMap(),
+            overrideTaxesByTxId = emptyMap(),
+            dropManualForTxIds = setOf(deleted.id),
+        )
+        val mutated = result.mutated
+        // 刪掉當沖的其中一筆，另一筆會從平倉變成開倉（或相反），等於憑空多出部位，不允許
+        val originalById = ctx.transactions.associateBy { it.id }
+        mutated.transactions.firstOrNull { it.isClosing != originalById.getValue(it.id).isClosing }?.let {
+            throw TradeNotDeletableException("刪除後 ${it.date} 的當沖交易會變成未平倉，請先刪除那筆交易")
+        }
+        // 刪除前後重算結果相同的平倉不受影響，維持原紀錄，不因帳戶利率後來改過而重算利息
+        val baseline = result.baseline ?: return mutated
+        val baselineById = baseline.transactions.associateBy { it.id }
+        val changedCloseIds = replayCalculator.detectManualAllocations(baseline.matches, mutated.matches).keys +
+            mutated.transactions.filterNot { it.hasSameAmountsAs(baselineById.getValue(it.id)) }.map { it.id }
+        return mutated.copy(
+            transactions = mutated.transactions.map {
+                if (it.isClosing && it.id !in changedCloseIds) originalById.getValue(it.id) else it
+            },
+            matches = mutated.matches.filter { it.closeTxId in changedCloseIds } +
+                ctx.existingMatches.filter { it.closeTxId != deleted.id && it.closeTxId !in changedCloseIds },
+        )
+    }
+
+    private fun Transaction.hasSameAmountsAs(other: Transaction): Boolean = listOf(
+        realizedPnl to other.realizedPnl,
+        matchedCostBasis to other.matchedCostBasis,
+        interest to other.interest,
+        leverageAmount to other.leverageAmount,
+    ).all { (mine, others) -> (mine ?: BigDecimal.ZERO).compareTo(others ?: BigDecimal.ZERO) == 0 }
+
+    /** 寫入既有交易的重算結果：更新交易與批次（保留 id），重建配對。回傳有變動的交易。 */
+    private suspend fun persistReplay(ctx: ReplayContext, mutated: PositionReplayCalculator.Output): List<Transaction> {
+        val originalById = ctx.transactions.associateBy { it.id }
+        val changedTxs = mutated.transactions.filter { tx -> originalById[tx.id] != tx }
+        transactionRepository.updateAll(changedTxs)
+
+        val existingLots = mutableListOf<InventoryLot>()
+        val tempLotIdToRealId = mutableMapOf<Long, Long>()
+        for (lot in mutated.lots) {
+            if (lot.id > 0L) {
+                existingLots += lot
+            } else {
+                val insertedLotId = inventoryLotRepository.insert(lot.copy(id = 0L))
+                tempLotIdToRealId[lot.id] = insertedLotId
+            }
+        }
+        // 若有交易由開倉轉為平倉（例如修改交易或當沖角色翻轉），移除不再對應開倉的批次
+        val mutatedLotBuyTxIds = mutated.lots.map { it.buyTxId }.toSet()
+        ctx.lotsByBuyTxId.keys
+            .filter { it !in mutatedLotBuyTxIds }
+            .forEach { inventoryLotRepository.deleteByBuyTxId(it) }
+        inventoryLotRepository.updateLots(existingLots)
+
+        val finalMatches = mutated.matches.map { match ->
+            match.copy(
+                id = 0L,
+                lotId = tempLotIdToRealId[match.lotId] ?: match.lotId,
+            )
+        }
+        tradeLotMatchRepository.deleteByAccountAndSymbol(ctx.account.id, ctx.symbol)
+        tradeLotMatchRepository.insertAll(finalMatches)
+        return changedTxs
     }
 
     private data class ReplayContext(
@@ -370,11 +476,43 @@ class ReplayPositionTradesUseCase @Inject constructor(
         )
     }
 
+    /** @property baseline 目前紀錄重算的結果；紀錄對不起來而無法重算時為 null */
     private data class BaselineAndMutated(
+        val baseline: PositionReplayCalculator.Output?,
         val baselineDiscrepancies: List<TradePnlImpact>,
         val detectedManual: Map<Long, List<LotAllocation>>,
         val mutated: PositionReplayCalculator.Output,
     )
+
+    /**
+     * 找出使用者手動指定批次的平倉。依時間逐筆比對：前面有一筆不照先進先出，後面的批次會跟著不同，
+     * 要先固定那一筆再比下一筆，否則後面照先進先出的平倉也會被當成手動指定而不再重算。
+     */
+    private fun detectManualAllocations(ctx: ReplayContext): Map<Long, List<LotAllocation>> {
+        val detected = linkedMapOf<Long, List<LotAllocation>>()
+        while (true) {
+            // 不納入質押檢查，避免既有質押限制讓基線失敗而誤清手動保護
+            val baseline = runCatching {
+                replayCalculator.replay(
+                    PositionReplayCalculator.Input(
+                        account = ctx.account,
+                        stockSymbol = ctx.symbol,
+                        transactions = ctx.transactions,
+                        existingLotsByBuyTxId = ctx.lotsByBuyTxId,
+                        manualAllocationsByCloseTxId = detected,
+                        splits = ctx.splits,
+                        pledgeCollaterals = emptyList(),
+                        feeRoundingMode = ctx.feeRoundingMode,
+                        today = ctx.today,
+                    ),
+                )
+            }.getOrNull() ?: return replayCalculator.extractStoredAllocations(ctx.existingMatches)
+
+            val differing = replayCalculator.detectManualAllocations(ctx.existingMatches, baseline.matches)
+            val first = baseline.transactions.firstOrNull { it.id in differing && it.id !in detected } ?: return detected
+            detected[first.id] = differing.getValue(first.id)
+        }
+    }
 
     private fun computeBaselineAndMutated(
         ctx: ReplayContext,
@@ -385,27 +523,7 @@ class ReplayPositionTradesUseCase @Inject constructor(
         manualOverride: Map<Long, List<LotAllocation>> = emptyMap(),
         dropManualForTxIds: Set<Long> = emptySet(),
     ): BaselineAndMutated {
-        // 偵測手動配對時不納入質押檢查，避免既有質押限制讓 FIFO 基線失敗而誤清手動保護
-        val baselineFifo = runCatching {
-            replayCalculator.replay(
-                PositionReplayCalculator.Input(
-                    account = ctx.account,
-                    stockSymbol = ctx.symbol,
-                    transactions = ctx.transactions,
-                    existingLotsByBuyTxId = ctx.lotsByBuyTxId,
-                    splits = ctx.splits,
-                    pledgeCollaterals = emptyList(),
-                    feeRoundingMode = ctx.feeRoundingMode,
-                    today = ctx.today,
-                ),
-            )
-        }.getOrNull()
-
-        val detectedManual = when {
-            baselineFifo != null -> replayCalculator.detectManualAllocations(ctx.existingMatches, baselineFifo.matches)
-            ctx.existingMatches.isNotEmpty() -> replayCalculator.extractStoredAllocations(ctx.existingMatches)
-            else -> emptyMap()
-        }
+        val detectedManual = detectManualAllocations(ctx)
         val baselineWithManual = if (detectedManual.isNotEmpty()) {
             runCatching {
                 replayCalculator.replay(
@@ -463,6 +581,7 @@ class ReplayPositionTradesUseCase @Inject constructor(
             ),
         )
         return BaselineAndMutated(
+            baseline = baselineWithManual,
             baselineDiscrepancies = discrepancies,
             detectedManual = detectedManual,
             mutated = mutated,
