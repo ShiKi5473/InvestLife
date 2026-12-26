@@ -28,6 +28,11 @@ data class Transaction(
     val borrowFee: BigDecimal = BigDecimal.ZERO,
     val interest: BigDecimal = BigDecimal.ZERO,
     val leverageAmount: BigDecimal = BigDecimal.ZERO,
+    /**
+     * 平倉時是否由使用者手動指定批次；false 為先進先出，重算時可以改配。
+     * 開倉，以及 v11 之前記錄而無從得知的平倉為 null。
+     */
+    val isManualLotSelection: Boolean? = null,
 ) {
     /** 當沖類型可能是開倉或平倉，以是否有已實現損益區分 */
     val isClosing: Boolean

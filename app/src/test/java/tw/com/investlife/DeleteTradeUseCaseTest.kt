@@ -408,6 +408,98 @@ class DeleteTradeUseCaseTest {
         assertEquals(ledgerWith(firstSale = false).first.contents(), ledger.contents())
     }
 
+    /** 匯入較早的對帳單不會重算既有賣出，刪除時要改回先進先出 */
+    @Test
+    fun deletingSaleRecordedBeforeImportedEarlierSale_restoresFifo() = runTest {
+        val ledger = Ledger().open()
+        ledger.trade(TradeType.BUY_CASH, 100, day = 1, price = "10")
+        ledger.trade(TradeType.BUY_CASH, 100, day = 2, price = "20")
+        val later = ledger.trade(TradeType.SELL_CASH, 100, day = 20, price = "40")
+        val imported = ledger.trade(TradeType.SELL_CASH, 100, day = 10, price = "30")
+        assertEquals(false, ledger.store.transactions.getValue(imported.id).isManualLotSelection)
+
+        val impact = ledger.delete.previewImpact(later.id)?.affectedClosings?.single()
+        assertEquals(imported.id, impact?.transactionId)
+        ledger.delete(later.id)
+
+        assertEquals(decimals("0", "100"), ledger.remainingShares())
+        val pnl = checkNotNull(ledger.store.transactions.getValue(imported.id).realizedPnl)
+        assertTrue("應以第一批成本計算，約 2,000：$pnl", pnl > BigDecimal("1900"))
+    }
+
+    /** 舊版沒有記錄是否手動指定，和先進先出不同的配對一律保留 */
+    @Test
+    fun deletingSale_keepsAllocationOfOlderRecordsWithUnknownSelection() = runTest {
+        val ledger = Ledger().open()
+        ledger.trade(TradeType.BUY_CASH, 100, day = 1, price = "10")
+        ledger.trade(TradeType.BUY_CASH, 100, day = 2, price = "20")
+        val later = ledger.trade(TradeType.SELL_CASH, 100, day = 20, price = "40")
+        val imported = ledger.trade(TradeType.SELL_CASH, 100, day = 10, price = "30")
+        ledger.store.transactions.replaceAll { _, transaction -> transaction.copy(isManualLotSelection = null) }
+        val before = ledger.store.transactions.getValue(imported.id)
+
+        assertNull(ledger.delete.previewImpact(later.id))
+        ledger.delete(later.id)
+
+        assertEquals(before, ledger.store.transactions.getValue(imported.id))
+        assertEquals(decimals("100", "0"), ledger.remainingShares())
+    }
+
+    /** 手動指定的批次剛好等於先進先出時，刪除別筆後仍要保留使用者的選擇 */
+    @Test
+    fun deletingSale_keepsManualLotThatMatchedFifo() = runTest {
+        val ledger = Ledger().open()
+        ledger.trade(TradeType.BUY_CASH, 100, day = 1, price = "10")
+        val second = ledger.trade(TradeType.BUY_CASH, 100, day = 2, price = "20")
+        val first = ledger.trade(TradeType.SELL_CASH, 100, day = 3, price = "40")
+        val manual = ledger.sellFromLot(second, 100, day = 4, price = "45")
+        assertEquals(true, manual.isManualLotSelection)
+
+        assertNull(ledger.delete.previewImpact(first.id))
+        ledger.delete(first.id)
+
+        assertEquals(decimals("100", "0"), ledger.remainingShares())
+        assertEquals(manual, ledger.store.transactions.getValue(manual.id))
+    }
+
+    /** 匯入不重算既有賣出；之後任一次重算都要回到依日期順序記錄的結果 */
+    @Test
+    fun randomImportedLedger_isRestoredToFifoByNextReplay() = runTest {
+        val types = listOf(TradeType.BUY_CASH, TradeType.BUY_CASH, TradeType.SELL_CASH, TradeType.BUY_MARGIN, TradeType.SELL_MARGIN)
+        var checked = 0
+        var corrected = 0
+        repeat(150) { seed ->
+            val random = Random(seed)
+            data class Entry(val type: TradeType, val shares: Long, val day: Long, val price: String)
+            val expected = Ledger().open()
+            val entries = mutableListOf<Entry>()
+            var day = 0L
+            repeat(12) {
+                day += random.nextLong(1, 4)
+                val entry = Entry(types.random(random), random.nextLong(1, 5) * 100, day, random.nextInt(80, 220).toString())
+                runCatching { expected.trade(entry.type, entry.shares, entry.day, entry.price) }.onSuccess { entries += entry }
+            }
+            val last = Entry(TradeType.BUY_CASH, 100, 0, "100")
+            val withLast = Ledger().open()
+            (listOf(last) + entries).forEach { withLast.trade(it.type, it.shares, it.day, it.price) }
+
+            // 打亂順序匯入（不重算），最後一筆才走補登重算
+            val ledger = Ledger().open()
+            var pending = entries.shuffled(random)
+            while (pending.isNotEmpty()) {
+                val left = pending.filter { runCatching { ledger.trade(it.type, it.shares, it.day, it.price) }.isFailure }
+                if (left.size == pending.size) return@repeat
+                pending = left
+            }
+            if (ledger.contents() != expected.contents()) corrected++
+            ledger.backdatedTrade(last.type, last.shares, last.day, last.price)
+
+            assertEquals("seed=$seed", withLast.contents().joinToString("\n"), ledger.contents().joinToString("\n"))
+            checked++
+        }
+        assertTrue("比對 $checked 組，其中 $corrected 組匯入後不照先進先出", checked > 100 && corrected > 20)
+    }
+
     @Test
     fun deletingEarlierSale_keepsInterestOfUnrelatedMarginSaleAfterRateChange() = runTest {
         val ledger = Ledger().open()
@@ -721,7 +813,7 @@ class DeleteTradeUseCaseTest {
                     entry.type == TradeType.BUY_CASH && chronological.store.lots.values.any { it.buyTxId == tx.id && it.remainingShares.signum() > 0 }
                 }.keys.toList()
                 val entry = if (!shuffled && splitDay == null && cashLots.size > 1 && random.nextInt(4) == 0) {
-                    Entry(TradeType.SELL_CASH, 200, day, price, fromLot = cashLots.drop(1).random(random))
+                    Entry(TradeType.SELL_CASH, 200, day, price, fromLot = cashLots.random(random))
                 } else {
                     Entry(types.random(random), shares, day, price)
                 }

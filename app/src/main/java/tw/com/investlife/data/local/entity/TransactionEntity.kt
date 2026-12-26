@@ -46,4 +46,5 @@ data class TransactionEntity(
     val interest: BigDecimal = BigDecimal.ZERO,
     @ColumnInfo(defaultValue = "0")
     val leverageAmount: BigDecimal = BigDecimal.ZERO,
+    val isManualLotSelection: Boolean? = null,
 )

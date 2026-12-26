@@ -225,6 +225,37 @@ class ReplayPositionTradesUseCaseTest {
     }
 
     @Test
+    fun manualSelectionFlag_isRecordedByBackdatedEntryAndClearedByEdit() = runTest {
+        val h = Harness().open()
+        h.trade(TradeType.BUY_CASH, 1000, "100", day = 0)
+        val buy2 = h.trade(TradeType.BUY_CASH, 1000, "120", day = 2)
+        val fifoSale = h.trade(TradeType.SELL_CASH, 500, "150", day = 20)
+        val lot2 = h.store.lots.values.single { it.buyTxId == buy2.id }
+
+        val manualSale = h.replay.commitBackdatedTrade(
+            h.req(TradeType.SELL_CASH, 500, "140", day = 10, lots = listOf(LotAllocation(lot2.id, BigDecimal("500")))),
+        )
+        assertEquals(true, h.store.transactions.getValue(manualSale.id).isManualLotSelection)
+        assertEquals(false, h.store.transactions.getValue(fifoSale.id).isManualLotSelection)
+        assertEquals("開倉不記錄", null, h.store.transactions.getValue(buy2.id).isManualLotSelection)
+
+        fun edit(note: String, price: String) = EditTradeRequest(
+            transactionId = manualSale.id,
+            tradeType = TradeType.SELL_CASH,
+            shares = BigDecimal("500"),
+            price = BigDecimal(price),
+            date = manualSale.date,
+            note = note,
+        )
+        h.replay.commitEditTrade(edit(note = "只改備註", price = "140"))
+        assertEquals("只改備註要保留", true, h.store.transactions.getValue(manualSale.id).isManualLotSelection)
+
+        assertTrue(h.replay.previewEditTrade(edit(note = "", price = "145")).resetManualAllocationOnTarget)
+        h.replay.commitEditTrade(edit(note = "", price = "145"))
+        assertEquals(false, h.store.transactions.getValue(manualSale.id).isManualLotSelection)
+    }
+
+    @Test
     fun previewBackdatedClose_matchesWhatIsSaved() = runTest {
         val h = Harness().open()
         h.trade(TradeType.BUY_CASH, 1000, "100", day = 0)

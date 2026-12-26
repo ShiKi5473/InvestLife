@@ -77,8 +77,9 @@ class DeleteTradeUseCase @Inject constructor(
         } catch (e: TradeNotDeletableException) {
             e
         }
-        // 質押過的股票要重算，確認每個質押日的庫存都足夠
-        if (directBlocker == null && !hasPledgeRecord(transaction)) return null
+        // 質押過的股票要重算，確認每個質押日的庫存都足夠；
+        // 之後才匯入的較早平倉可能因這筆而不照先進先出，也要重算
+        if (directBlocker == null && !hasPledgeRecord(transaction) && !hasClosingRecordedAfter(transaction)) return null
 
         val replayError = try {
             return replayPositionTradesUseCase.previewDeleteTrade(transactionId)
@@ -94,6 +95,10 @@ class DeleteTradeUseCase @Inject constructor(
         }
         return null
     }
+
+    private suspend fun hasClosingRecordedAfter(transaction: Transaction): Boolean = transaction.isClosing &&
+        transactionRepository.getByAccountUpTo(transaction.accountId, LocalDate.MAX)
+            .any { it.isClosing && it.positionKey == transaction.positionKey && it.id > transaction.id }
 
     private suspend fun hasPledgeRecord(transaction: Transaction): Boolean =
         !transaction.isClosing &&

@@ -109,6 +109,7 @@ fun TransactionEntity.toDomain(): Transaction = Transaction(
     borrowFee = borrowFee,
     interest = interest,
     leverageAmount = leverageAmount,
+    isManualLotSelection = isManualLotSelection,
 )
 
 fun Transaction.toEntity(): TransactionEntity = TransactionEntity(
@@ -129,6 +130,7 @@ fun Transaction.toEntity(): TransactionEntity = TransactionEntity(
     borrowFee = borrowFee,
     interest = interest,
     leverageAmount = leverageAmount,
+    isManualLotSelection = isManualLotSelection,
 )
 
 fun InventoryLotEntity.toDomain(): InventoryLot = InventoryLot(

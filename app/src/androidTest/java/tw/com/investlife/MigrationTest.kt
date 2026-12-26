@@ -1,6 +1,7 @@
 package tw.com.investlife
 
 import androidx.room.testing.MigrationTestHelper
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -1116,7 +1117,74 @@ class MigrationTest {
         migratedDb.close()
     }
 
+    @Test
+    fun migrate10To11_keepsTransactionsAndLeavesManualSelectionUnknown() {
+        helper.createDatabase(TEST_DB_V11, 10).apply {
+            insertAccountForChain()
+            execSQL(
+                """
+                INSERT INTO transactions (id, accountId, stockSymbol, stockName, tradeType, shares, price, fee, tax, netAmount, date, note, realizedPnl, matchedCostBasis)
+                VALUES (7, 1, '0050', '元大台灣50', 'SELL_CASH', '100', '120.5', '4', '12', '12034', 20600, '備註', '1284', '10750')
+                """.trimIndent(),
+            )
+            close()
+        }
+
+        val migratedDb = helper.runMigrationsAndValidate(TEST_DB_V11, 11, true, Migrations.MIGRATION_10_11)
+
+        migratedDb.query("SELECT price, realizedPnl, note, isManualLotSelection FROM transactions WHERE id = 7").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("120.5", cursor.getString(0))
+            assertEquals("1284", cursor.getString(1))
+            assertEquals("備註", cursor.getString(2))
+            assertTrue(cursor.isNull(3))
+        }
+        migratedDb.close()
+    }
+
+    @Test
+    fun migrate2To11_chainedMigrationKeepsAccounts() {
+        helper.createDatabase(TEST_DB_CHAIN_2_TO_11, 2).apply {
+            insertAccountForChain()
+            close()
+        }
+
+        val migratedDb = helper.runMigrationsAndValidate(
+            TEST_DB_CHAIN_2_TO_11,
+            11,
+            true,
+            Migrations.MIGRATION_2_3,
+            Migrations.MIGRATION_3_4,
+            Migrations.MIGRATION_4_5,
+            Migrations.MIGRATION_5_6,
+            Migrations.MIGRATION_6_7,
+            Migrations.MIGRATION_7_8,
+            Migrations.MIGRATION_8_9,
+            Migrations.MIGRATION_9_10,
+            Migrations.MIGRATION_10_11,
+        )
+        migratedDb.query("SELECT name, initialCapital FROM accounts WHERE id = 1").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("國泰證券", cursor.getString(0))
+            assertEquals("500000.50", cursor.getString(1))
+        }
+        migratedDb.close()
+    }
+
+    private fun SupportSQLiteDatabase.insertAccountForChain() = execSQL(
+        """
+        INSERT INTO accounts (
+            id, name, note, initialCapital, initialDate,
+            feeDiscount, minFeeRegular, minFeeOddLot,
+            marginRate, shortRate, shortFeeRate,
+            includeInSummary, sortOrder
+        ) VALUES (1, '國泰證券', '主力戶', '500000.50', 20089, '0.28', '20', '1', '0.0625', '0.002', '0.0008', 1, 0)
+        """.trimIndent(),
+    )
+
     companion object {
+        private const val TEST_DB_CHAIN_2_TO_11 = "investlife-migration-test-2-to-11"
+        private const val TEST_DB_V11 = "investlife-migration-test-v11"
         private const val TEST_DB_CHAIN_2_TO_10 = "investlife-migration-test-2-to-10"
         private const val TEST_DB_V10 = "investlife-migration-test-v10"
         private const val TEST_DB_CHAIN_2_TO_9 = "investlife-migration-test-2-to-9"

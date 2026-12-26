@@ -139,6 +139,7 @@ class CloseTradeCalculator(
                 matchedCostBasis = matchedCostBasis,
                 interest = settlements.sumOf { it.interest },
                 leverageAmount = settlements.sumOf { it.leverageAmount },
+                isManualLotSelection = selectedLots != null,
             ),
             updatedLots = slices.map { it.lot.copy(remainingShares = it.remainingAfter) },
             matches = buildLotMatches(

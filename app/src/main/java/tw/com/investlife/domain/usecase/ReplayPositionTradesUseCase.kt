@@ -115,6 +115,7 @@ class ReplayPositionTradesUseCase @Inject constructor(
                 netAmount = BigDecimal.ZERO,
                 date = request.date,
                 note = request.note.trim(),
+                isManualLotSelection = !request.selectedLotAllocations.isNullOrEmpty(),
             )
             val overridesFee = request.overrideFee?.let { mapOf(candidateTx.id to it) }.orEmpty()
             val overridesTax = request.overrideTax?.let { mapOf(candidateTx.id to it) }.orEmpty()
@@ -167,6 +168,7 @@ class ReplayPositionTradesUseCase @Inject constructor(
                 netAmount = BigDecimal.ZERO,
                 date = request.date,
                 note = request.note.trim(),
+                isManualLotSelection = !request.selectedLotAllocations.isNullOrEmpty(),
             )
             val overridesFee = request.overrideFee?.let { mapOf(tempId to it) }.orEmpty()
             val overridesTax = request.overrideTax?.let { mapOf(tempId to it) }.orEmpty()
@@ -382,10 +384,10 @@ class ReplayPositionTradesUseCase @Inject constructor(
         mutated.transactions.firstOrNull { it.isClosing != originalById.getValue(it.id).isClosing }?.let {
             throw TradeNotDeletableException("刪除後 ${it.date} 的當沖交易會變成未平倉，請先刪除那筆交易")
         }
-        // 刪除前後重算結果相同的平倉不受影響，維持原紀錄，不因帳戶利率後來改過而重算利息
+        // 批次與重算結果都沒變的平倉不受影響，維持原紀錄，不因帳戶利率後來改過而重算利息
         val baseline = result.baseline ?: return mutated
         val baselineById = baseline.transactions.associateBy { it.id }
-        val changedCloseIds = replayCalculator.detectManualAllocations(baseline.matches, mutated.matches).keys +
+        val changedCloseIds = replayCalculator.findDifferingAllocations(ctx.existingMatches, mutated.matches).keys +
             mutated.transactions.filterNot { it.hasSameAmountsAs(baselineById.getValue(it.id)) }.map { it.id }
         return mutated.copy(
             transactions = mutated.transactions.map {
@@ -485,11 +487,15 @@ class ReplayPositionTradesUseCase @Inject constructor(
     )
 
     /**
-     * 找出使用者手動指定批次的平倉。依時間逐筆比對：前面有一筆不照先進先出，後面的批次會跟著不同，
-     * 要先固定那一筆再比下一筆，否則後面照先進先出的平倉也會被當成手動指定而不再重算。
+     * 找出要保留批次的平倉：使用者手動指定的，以及無從得知是否手動指定、但和先進先出不同的舊紀錄。
+     *
+     * 舊紀錄依時間逐筆比對：前面有一筆不照先進先出，後面的批次會跟著不同，要先固定那一筆再比下一筆，
+     * 否則後面照先進先出的平倉也會被當成手動指定而不再重算。
      */
     private fun detectManualAllocations(ctx: ReplayContext): Map<Long, List<LotAllocation>> {
-        val detected = linkedMapOf<Long, List<LotAllocation>>()
+        val storedAllocations = replayCalculator.extractStoredAllocations(ctx.existingMatches)
+        val manualCloseIds = ctx.transactions.filter { it.isManualLotSelection == true }.map { it.id }.toSet()
+        val detected = storedAllocations.filterKeys { it in manualCloseIds }.toMutableMap()
         while (true) {
             // 不納入質押檢查，避免既有質押限制讓基線失敗而誤清手動保護
             val baseline = runCatching {
@@ -506,10 +512,12 @@ class ReplayPositionTradesUseCase @Inject constructor(
                         today = ctx.today,
                     ),
                 )
-            }.getOrNull() ?: return replayCalculator.extractStoredAllocations(ctx.existingMatches)
+            }.getOrNull() ?: return storedAllocations
 
-            val differing = replayCalculator.detectManualAllocations(ctx.existingMatches, baseline.matches)
-            val first = baseline.transactions.firstOrNull { it.id in differing && it.id !in detected } ?: return detected
+            val differing = replayCalculator.findDifferingAllocations(ctx.existingMatches, baseline.matches)
+            val first = baseline.transactions.firstOrNull {
+                it.isManualLotSelection == null && it.id in differing && it.id !in detected
+            } ?: return detected
             detected[first.id] = differing.getValue(first.id)
         }
     }
@@ -658,5 +666,7 @@ class ReplayPositionTradesUseCase @Inject constructor(
             note = request.note.trim(),
             fee = request.overrideFee ?: existing.fee,
             tax = request.overrideTax ?: existing.tax,
+            // 修改後改依先進先出重新配對
+            isManualLotSelection = false,
         )
 }

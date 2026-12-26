@@ -236,6 +236,7 @@ data class TransactionBackupDto(
     @Serializable(with = BigDecimalSerializer::class) val borrowFee: BigDecimal = BigDecimal.ZERO,
     @Serializable(with = BigDecimalSerializer::class) val interest: BigDecimal = BigDecimal.ZERO,
     @Serializable(with = BigDecimalSerializer::class) val leverageAmount: BigDecimal = BigDecimal.ZERO,
+    val isManualLotSelection: Boolean? = null,
 )
 
 @Serializable
@@ -385,13 +386,13 @@ fun CashFlowBackupDto.toEntity() = CashFlowEntity(id, accountId, type, amount, d
 fun TransactionEntity.toBackupDto() = TransactionBackupDto(
     id, accountId, stockSymbol, stockName, tradeType, shares, price,
     fee, tax, netAmount, date, note, realizedPnl, matchedCostBasis,
-    borrowFee, interest, leverageAmount,
+    borrowFee, interest, leverageAmount, isManualLotSelection,
 )
 
 fun TransactionBackupDto.toEntity() = TransactionEntity(
     id, accountId, stockSymbol, stockName, tradeType, shares, price,
     fee, tax, netAmount, date, note, realizedPnl, matchedCostBasis,
-    borrowFee, interest, leverageAmount,
+    borrowFee, interest, leverageAmount, isManualLotSelection,
 )
 
 fun InventoryLotEntity.toBackupDto() = InventoryLotBackupDto(

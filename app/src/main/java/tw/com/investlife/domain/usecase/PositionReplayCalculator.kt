@@ -206,10 +206,9 @@ class PositionReplayCalculator(
     }
 
     /**
-     * 比對資料庫現有配對與基準 FIFO 配對；若某筆平倉的批次分配不同，視為使用者手動指定的批次，
-     * 重算時沿用該手動分配，避免默默改配。
+     * 比對資料庫現有配對與基準配對，回傳批次分配不同的平倉及其現有分配。
      */
-    fun detectManualAllocations(
+    fun findDifferingAllocations(
         existingMatches: List<TradeLotMatch>,
         baselineFifoMatches: List<TradeLotMatch>,
     ): Map<Long, List<LotAllocation>> {
@@ -298,6 +297,7 @@ class PositionReplayCalculator(
 
                 val savedTx = if (tx.tradeType == TradeType.STOCK_DIVIDEND) {
                     tx.copy(
+                        isManualLotSelection = null,
                         fee = BigDecimal.ZERO,
                         tax = BigDecimal.ZERO,
                         netAmount = BigDecimal.ZERO,
@@ -331,6 +331,7 @@ class PositionReplayCalculator(
                         borrowFee = if (shouldRecompute) computed.borrowFee else tx.borrowFee,
                         interest = BigDecimal.ZERO,
                         leverageAmount = if (shouldRecompute) computed.leverageAmount else tx.leverageAmount,
+                        isManualLotSelection = null,
                         realizedPnl = null,
                         matchedCostBasis = null,
                     )
@@ -419,7 +420,7 @@ class PositionReplayCalculator(
                     return null
                 }
 
-                val savedTx = closeResult.transaction.copy(id = tx.id)
+                val savedTx = closeResult.transaction.copy(id = tx.id, isManualLotSelection = tx.isManualLotSelection)
                 closeResult.updatedLots.forEach { workingLots[it.id] = it }
                 workingTxs += savedTx
                 dayOutTxs += savedTx

@@ -183,4 +183,13 @@ object Migrations {
             db.execSQL("ALTER TABLE `credit_loans` ADD COLUMN `prepaymentMode` TEXT NOT NULL DEFAULT 'SHORTEN_TERM'")
         }
     }
+
+    /**
+     * v11：transactions 記錄平倉是否由使用者手動指定批次；既有交易無從得知，維持 NULL。
+     */
+    val MIGRATION_10_11 = object : Migration(10, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `transactions` ADD COLUMN `isManualLotSelection` INTEGER")
+        }
+    }
 }
