@@ -293,6 +293,20 @@ class PortfolioDiagnosticsUseCaseTest {
     }
 
     @Test
+    fun drawdown_largeDepositAndWithdrawalBetweenSnapshots_areNotNettedFirst() {
+        // 淨值 10,000，當天存入 1,000,000、虧 30,000、提領 970,000 → −30,000 ÷ 1,010,000
+        val facts = run(
+            snapshots = List(25) { snapshot(accountId = 1L, dayIndex = it, nav = "10000") },
+            cashFlows = listOf(
+                cashFlow(CashFlowType.ADD_CAPITAL, dayIndex = 10, amount = "1000000"),
+                cashFlow(CashFlowType.WITHDRAW_CAPITAL, dayIndex = 10, amount = "970000"),
+            ),
+        )
+        assertEquals(BigDecimal("-2.97"), facts.twr12MonthPercent)
+        assertEquals(0, BigDecimal("2.97").compareTo(facts.maxDrawdownPercent))
+    }
+
+    @Test
     fun drawdown_newAccountAppearing_isNotCountedAsReturn() {
         val accountB = account.copy(id = 2L, name = "副帳戶", initialDate = dayOf(10))
         val snaps = (0 until 25).map { snapshot(accountId = 1L, dayIndex = it, nav = "100000") } +

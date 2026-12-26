@@ -349,6 +349,7 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
     /**
      * 依日期順序抵減提領：提領本金之後才存入的錢才算補回，先存入的不算。
      * 回補先填超過已實現獲利的盈餘提領，再填提領的本金，剩下的才減少已提領盈餘。
+     * 新增本金先填提領的本金，再填超領的盈餘，剩下的是真正的新本金。
      */
     private fun settleWithdrawals(cashFlows: List<CashFlow>, realizedProfit: BigDecimal): OutstandingWithdrawals {
         var capitalDue = BigDecimal.ZERO
@@ -358,12 +359,16 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
             compareBy({ it.date }, { it.type == CashFlowType.ADD_CAPITAL || it.type == CashFlowType.REPLENISH }),
         )
         for (cf in ordered) {
+            val overdrawnProfit = profitOut.subtract(realizedProfit).max(BigDecimal.ZERO).min(profitOut)
             when (cf.type) {
                 CashFlowType.WITHDRAW_CAPITAL -> capitalDue = capitalDue.add(cf.amount)
                 CashFlowType.WITHDRAW_PROFIT -> profitOut = profitOut.add(cf.amount)
-                CashFlowType.ADD_CAPITAL -> capitalDue = capitalDue.subtract(cf.amount).max(BigDecimal.ZERO)
+                CashFlowType.ADD_CAPITAL -> {
+                    val toCapital = cf.amount.min(capitalDue)
+                    capitalDue = capitalDue.subtract(toCapital)
+                    profitOut = profitOut.subtract(cf.amount.subtract(toCapital).min(overdrawnProfit))
+                }
                 CashFlowType.REPLENISH -> {
-                    val overdrawnProfit = profitOut.subtract(realizedProfit).max(BigDecimal.ZERO)
                     val toCapital = cf.amount.subtract(overdrawnProfit).max(BigDecimal.ZERO).min(capitalDue)
                     capitalDue = capitalDue.subtract(toCapital)
                     profitOut = profitOut.subtract(cf.amount.subtract(toCapital))

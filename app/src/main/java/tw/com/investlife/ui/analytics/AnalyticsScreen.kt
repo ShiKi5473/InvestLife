@@ -167,15 +167,11 @@ fun AnalyticsScreen(
                         item(key = "analytics_loading", contentType = "LoadingState") {
                             LoadingStateCard()
                         }
-                    } else if (uiState.hasLoadError || uiState.errorMessage != null) {
+                    } else if (uiState.hasLoadError) {
                         item(key = "analytics_error", contentType = "ErrorState") {
                             ErrorStateCard(
                                 title = stringResource(R.string.common_error_title),
-                                message = if (uiState.hasLoadError) {
-                                    stringResource(R.string.analytics_load_error)
-                                } else {
-                                    uiState.errorMessage.orEmpty()
-                                },
+                                message = stringResource(R.string.analytics_load_error),
                                 actionLabel = stringResource(R.string.common_retry),
                                 onAction = onRetry,
                             )

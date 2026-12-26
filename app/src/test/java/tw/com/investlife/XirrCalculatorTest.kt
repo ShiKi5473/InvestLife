@@ -108,15 +108,32 @@ class XirrCalculatorTest {
     }
 
     @Test
-    fun xirr_largeDepositOnClosingDate_isNotTotalLoss() {
+    fun xirr_largeRecentDeposit_isTooShortInsteadOfExtremeRate() {
         val today = LocalDate.of(2026, 12, 26)
-        val flows = listOf(
-            DatedCashFlow(today.minusDays(60), BigDecimal("-1000")),
-            DatedCashFlow(today, BigDecimal("-300000")),
-            DatedCashFlow(today, BigDecimal("298500")),
+        // (早期投入, 幾天前, 大額投入, 幾天前, 期末淨值)：只看第一筆會得到 −94% 或 +822%
+        val cases = listOf(
+            listOf("-1000", "60", "-300000", "0", "298500"),
+            listOf("-1000", "32", "-300000", "1", "298500"),
+            listOf("-10000", "40", "-1000000", "2", "1025000"),
         )
-        assertNull(XirrCalculator.calculateXirrPercent(flows))
-        assertFalse(XirrCalculator.isPeriodTooShort(flows))
+        for ((early, earlyDays, large, largeDays, closing) in cases) {
+            val flows = listOf(
+                DatedCashFlow(today.minusDays(earlyDays.toLong()), BigDecimal(early)),
+                DatedCashFlow(today.minusDays(largeDays.toLong()), BigDecimal(large)),
+                DatedCashFlow(today, BigDecimal(closing)),
+            )
+            assertNull(XirrCalculator.calculateXirrPercent(flows))
+            assertTrue(XirrCalculator.isPeriodTooShort(flows))
+        }
+
+        // 長期投入的大筆資金不會因為最近小額加碼而停止計算
+        val longTerm = listOf(
+            DatedCashFlow(today.minusDays(365), BigDecimal("-1000000")),
+            DatedCashFlow(today.minusDays(1), BigDecimal("-100000")),
+            DatedCashFlow(today, BigDecimal("1200000")),
+        )
+        assertFalse(XirrCalculator.isPeriodTooShort(longTerm))
+        assertEquals(BigDecimal("10.00"), XirrCalculator.calculateXirrPercent(longTerm))
     }
 
     @Test

@@ -655,7 +655,7 @@
     <string name="home_xirr_badge_format">XIRR %1$s%%</string>
     <string name="home_xirr_badge_unavailable">XIRR --</string>
     <string name="home_xirr_badge_too_short_format">XIRR -- · 未滿 %1$d 天</string>
-    <string name="home_xirr_too_short_note_format">第一筆資金投入滿 %1$d 天後，才會計算年化 XIRR。</string>
+    <string name="home_xirr_too_short_note_format">資金平均投入滿 %1$d 天後，才會計算年化 XIRR。剛存入大筆資金時，平均天數會變短。</string>
     <string name="home_metric_realized_pnl">已實現損益</string>
     <string name="home_metric_received_cash_div">已發現金股息</string>
     <string name="home_metric_withdrawable_profit">可提領盈餘</string>

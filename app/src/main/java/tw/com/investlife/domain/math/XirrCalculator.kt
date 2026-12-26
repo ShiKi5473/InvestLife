@@ -18,7 +18,7 @@ data class DatedCashFlow(
  * 優先採用牛頓法（Newton-Raphson）快速收斂；若導數趨近零或發散，自動退回二分法（Bisection）保證穩定收斂。
  */
 object XirrCalculator {
-    /** 投入滿這麼多天才年化；期間太短時，小幅漲跌會被放大成沒有參考價值的數字 */
+    /** 資金平均投入滿這麼多天才年化；期間太短時，小幅漲跌會被放大成沒有參考價值的數字 */
     const val MIN_PERIOD_DAYS = 30L
 
     private val MC = BigDecimalMath.MATH_CONTEXT
@@ -45,7 +45,7 @@ object XirrCalculator {
 
     /**
      * 計算 XIRR 百分比數值（例如 0.1234 -> 12.34，四捨五入至小數第 2 位）。
-     * 期間不足 [MIN_PERIOD_DAYS] 天或無解時回傳 null。
+     * 資金平均投入不足 [MIN_PERIOD_DAYS] 天或無解時回傳 null。
      */
     fun calculateXirrPercent(
         cashFlows: List<DatedCashFlow>,
@@ -67,10 +67,18 @@ object XirrCalculator {
         return solved?.setScale(6, RoundingMode.HALF_UP)
     }
 
-    /** 從第一筆投入到期末不足 [MIN_PERIOD_DAYS] 天；沒有投入紀錄時為 false。 */
+    /**
+     * 依金額加權，各筆投入到期末平均不足 [MIN_PERIOD_DAYS] 天；沒有投入紀錄時為 false。
+     * 只看第一筆的話，很早以前投入一點、最近才存入大筆資金時，仍會把幾天的漲跌年化。
+     */
     fun isPeriodTooShort(cashFlows: List<DatedCashFlow>): Boolean {
-        val firstDate = cashFlows.filter { it.amount.signum() < 0 }.minOfOrNull { it.date } ?: return false
-        return ChronoUnit.DAYS.between(firstDate, cashFlows.maxOf { it.date }) < MIN_PERIOD_DAYS
+        val investments = cashFlows.filter { it.amount.signum() < 0 }
+        if (investments.isEmpty()) return false
+        val closingDate = cashFlows.maxOf { it.date }
+        val amountDays = investments.sumOf {
+            it.amount.negate().multiply(BigDecimal.valueOf(ChronoUnit.DAYS.between(it.date, closingDate)))
+        }
+        return amountDays < investments.sumOf { it.amount.negate() }.multiply(BigDecimal.valueOf(MIN_PERIOD_DAYS))
     }
 
     internal data class NormalizedCashFlow(
