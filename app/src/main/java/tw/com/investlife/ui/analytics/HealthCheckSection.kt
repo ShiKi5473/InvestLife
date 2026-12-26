@@ -173,7 +173,7 @@ private fun FindingRow(finding: DiagnosticFinding, coverageBasis: IncomeCoverage
                 text = findingTitle(finding.code),
                 style = InvestLifeTheme.financialTypography.listValue,
                 color = colors.textPrimary,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
@@ -308,7 +308,7 @@ private fun OverlapExposureRow(item: OverlapExposureItem, isPrivacyMode: Boolean
                 text = "${item.symbol} ${item.name}".trim(),
                 style = MaterialTheme.typography.bodyMedium,
                 color = InvestLifeTheme.colors.textPrimary,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             DetailText(
@@ -423,7 +423,7 @@ private fun findingDescription(finding: DiagnosticFinding, coverageBasis: Income
                 R.string.health_trading_desc,
                 finding.count ?: 0,
                 value,
-                finding.secondaryValue?.formatFinancial(scale = 0) ?: stringResource(R.string.health_value_unavailable),
+                finding.secondaryValue?.formatFinancial(scale = 0) ?: stringResource(R.string.common_value_unavailable),
             )
         DiagnosticCode.MAX_DRAWDOWN ->
             stringResource(

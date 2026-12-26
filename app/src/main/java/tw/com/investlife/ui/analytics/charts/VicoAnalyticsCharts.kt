@@ -292,12 +292,21 @@ fun AnalyticsAreaLineChart(
         latestSecondarySign < 0 -> colors.loss
         else -> colors.flat
     }
+    val singlePointMarker = LineCartesianLayer.Point(
+        component = rememberShapeComponent(fill = fill(lineColor), shape = CorneredShape.Pill),
+        sizeDp = 8f,
+    )
     val line = LineCartesianLayer.rememberLine(
         fill = LineCartesianLayer.LineFill.single(fill(lineColor)),
         areaFill = if (focusOnChange) {
             null
         } else {
             LineCartesianLayer.AreaFill.single(fill(lineColor.copy(alpha = AREA_ALPHA)))
+        },
+        pointProvider = if (points.size == 1) {
+            LineCartesianLayer.PointProvider.single(singlePointMarker)
+        } else {
+            null
         },
     )
 

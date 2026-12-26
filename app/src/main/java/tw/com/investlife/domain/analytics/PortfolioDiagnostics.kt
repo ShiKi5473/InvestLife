@@ -524,7 +524,12 @@ class PortfolioDiagnosticsUseCase @Inject constructor(
             null
         }
         val twr12MonthPercent = drawdown.twr12MonthPercent
-        val negativeCarrySpreadPercent = if (twr12MonthPercent != null && weightedDebtAprPercent != null) {
+        // 報酬率是整段期間的累計值，紀錄太短時不能直接減去年利率
+        val negativeCarrySpreadPercent = if (
+            twr12MonthPercent != null &&
+            weightedDebtAprPercent != null &&
+            drawdown.coveredDays >= MIN_CARRY_COVERAGE_DAYS
+        ) {
             twr12MonthPercent.subtract(weightedDebtAprPercent)
         } else {
             null
@@ -836,6 +841,7 @@ class PortfolioDiagnosticsUseCase @Inject constructor(
         val currentDrawdownPercent: BigDecimal?,
         val twr12MonthPercent: BigDecimal?,
         val sampleDays: Int,
+        val coveredDays: Long,
     )
 
     /**
@@ -843,7 +849,8 @@ class PortfolioDiagnosticsUseCase @Inject constructor(
      *
      * - 每段報酬只計入「前後兩個快照日都有淨資產」的帳戶，新帳戶首次出現不會被當成獲利。
      * - 外部現金流（本金存入／回補為流入，提領為流出，期初本金於建立日流入，
-     *   不入帳戶現金的質押撥款為流出、還本為流入，信貸外部資金還本為流入）視為發生在區間結束日，從期末淨值扣除。
+     *   不入帳戶現金的質押撥款為流出、還本為流入，信貸外部資金還本為流入）的淨額若為流入，視為期初就投入，
+     *   加進期初淨值；若為流出，視為期末才提領，加回期末淨值。大額存入當天買進時，報酬才不會只除以存入前的小額淨值。
      */
     private fun computeDrawdown(
         asOfDate: LocalDate,
@@ -867,7 +874,7 @@ class PortfolioDiagnosticsUseCase @Inject constructor(
             .mapValues { (_, list) -> list.associate { it.accountId to it.netAssetValue!! } }
         val dates = navByDate.keys.sorted()
         if (dates.size < MIN_DRAWDOWN_SAMPLES) {
-            return DrawdownResult(null, null, null, dates.size)
+            return DrawdownResult(null, null, null, sampleDays = dates.size, coveredDays = 0)
         }
 
         val cashFlowsByAccount = cashFlows.groupBy { it.accountId }
@@ -897,12 +904,12 @@ class PortfolioDiagnosticsUseCase @Inject constructor(
             val nav0 = navByDate.getValue(d0)
             val nav1 = navByDate.getValue(d1)
             val common = nav0.keys.intersect(nav1.keys)
-            val denominator = common.sumOf { nav0.getValue(it) }
-            if (denominator.signum() <= 0) continue
             val flow = externalFlows
                 .filter { it.accountId in common && it.date.isAfter(d0) && !it.date.isAfter(d1) }
                 .sumOf { it.portfolioInflowAmount }
-            val numerator = common.sumOf { nav1.getValue(it) }.subtract(flow)
+            val denominator = common.sumOf { nav0.getValue(it) }.add(flow.max(BigDecimal.ZERO))
+            if (denominator.signum() <= 0) continue
+            val numerator = common.sumOf { nav1.getValue(it) }.subtract(flow.min(BigDecimal.ZERO))
             val growth = numerator.divide(denominator, FinancialConstants.DIVISION_CONTEXT).max(BigDecimal.ZERO)
             index = index.multiply(growth, FinancialConstants.DIVISION_CONTEXT)
             if (index > peak) peak = index
@@ -919,6 +926,7 @@ class PortfolioDiagnosticsUseCase @Inject constructor(
             currentDrawdownPercent = current.multiply(FinancialConstants.HUNDRED).setScale(2, RoundingMode.HALF_UP),
             twr12MonthPercent = twr12MonthPercent,
             sampleDays = dates.size,
+            coveredDays = ChronoUnit.DAYS.between(dates.first(), dates.last()),
         )
     }
 
@@ -1221,6 +1229,8 @@ class PortfolioDiagnosticsUseCase @Inject constructor(
     companion object {
         /** 計算最大回撤所需的最少淨值快照日數（約一個月交易日） */
         const val MIN_DRAWDOWN_SAMPLES: Int = 20
+
+        private const val MIN_CARRY_COVERAGE_DAYS = 330L
 
         /** 重疊權值股實質曝險顯示上限 */
         const val TOP_OVERLAP_COUNT: Int = 3

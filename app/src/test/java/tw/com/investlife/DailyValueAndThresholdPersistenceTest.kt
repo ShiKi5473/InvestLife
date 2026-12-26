@@ -23,10 +23,14 @@ import tw.com.investlife.data.backup.toBackupDto
 import tw.com.investlife.data.backup.toDomain
 import tw.com.investlife.data.local.datastore.UserPreferencesDataSource
 import tw.com.investlife.data.repository.UserPreferencesRepositoryImpl
+import tw.com.investlife.domain.analytics.AnalyticsPeriod
 import tw.com.investlife.domain.analytics.DiagnosticThresholds
+import tw.com.investlife.domain.analytics.DonutDimension
+import tw.com.investlife.domain.analytics.HoldingTrendScope
 import tw.com.investlife.domain.analytics.PortfolioAnalyticsCalculator
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.DailySnapshot
+import tw.com.investlife.domain.model.TradeLotMatch
 import java.io.File
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -74,6 +78,56 @@ class DailyValueAndThresholdPersistenceTest {
         // 舊快照的股票市值仍完整呈現，只有淨資產無法彙總
         assertEquals(0, BigDecimal("300").compareTo(point.stockMarketValue))
         assertNull(point.netAssetValue)
+    }
+
+    @Test
+    fun dailyValueHistory_deductsUnassignedLiabilityAsOfEachDate() {
+        val snaps = listOf(
+            snap(day1, 1L, mv = "300", cost = "250", cash = "50", nav = "350"),
+            snap(day2, 1L, mv = "300", cost = "250", cash = "50", nav = "350"),
+        )
+
+        val history = PortfolioAnalyticsCalculator().computeDailyValueHistory(snaps) { date ->
+            if (date.isBefore(day2)) BigDecimal.ZERO else BigDecimal("100")
+        }
+
+        assertEquals(listOf(BigDecimal("350"), BigDecimal("250")), history.map { it.netAssetValue })
+    }
+
+    @Test
+    fun trend_monthEndMissingAnAccount_usesLatestCompleteDay() {
+        val today = LocalDate.of(2026, 12, 15)
+        val matches = listOf(
+            match(id = 1L, closeDate = LocalDate.of(2026, 10, 10), realizedPnl = "7"),
+            match(id = 2L, closeDate = LocalDate.of(2026, 11, 30), realizedPnl = "100"),
+        )
+        val snaps = listOf(
+            // 10 月底兩個帳戶都有紀錄
+            snap(LocalDate.of(2026, 10, 30), 1L, mv = "2000", cost = "1500", cash = "0", nav = "2000"),
+            snap(LocalDate.of(2026, 10, 30), 2L, mv = "500", cost = "400", cash = "0", nav = "500"),
+            snap(LocalDate.of(2026, 11, 27), 1L, mv = "2200", cost = "1500", cash = "0", nav = "2200"),
+            snap(LocalDate.of(2026, 11, 27), 2L, mv = "600", cost = "400", cash = "0", nav = "600"),
+            // 11 月最後一天漏了帳戶 1
+            snap(LocalDate.of(2026, 11, 30), 2L, mv = "610", cost = "400", cash = "0", nav = "610"),
+        )
+        val calculator = PortfolioAnalyticsCalculator()
+        val series = calculator.computeHoldingsAnalytics(
+            holdings = emptyList(),
+            transactions = emptyList(),
+            matches = matches,
+            dailyValues = calculator.computeDailyValueHistory(snaps),
+            quotes = emptyMap(),
+            trendScope = HoldingTrendScope.ALL_HISTORICAL,
+            selectedTrendSymbol = null,
+            trendPeriod = AnalyticsPeriod.MONTH,
+            donutDimension = DonutDimension.MARKET_VALUE,
+            today = today,
+        ).trendSeries
+
+        assertEquals(listOf("7月", "8月", "9月", "10月", "11月", "12月"), series.map { it.label })
+        assertEquals(listOf("0", "0", "0", "2500", "2800", "0"), series.map { it.value.toPlainString() })
+        // 未實現 + 截至該日的已實現；最後一期沒有紀錄，改用即時估值（目前沒有持股）
+        assertEquals(listOf("0", "0", "0", "607", "907", "107"), series.map { it.secondaryValue?.toPlainString() })
     }
 
     @Test
@@ -275,6 +329,26 @@ class DailyValueAndThresholdPersistenceTest {
             scope.cancel()
         }
     }
+
+    private fun match(id: Long, closeDate: LocalDate, realizedPnl: String) = TradeLotMatch(
+        id = id,
+        closeTxId = id,
+        openTxId = id,
+        lotId = id,
+        accountId = 1L,
+        stockSymbol = "2330",
+        stockName = "台積電",
+        matchedShares = BigDecimal.ONE,
+        openDate = closeDate,
+        openUnitCost = BigDecimal.ZERO,
+        closeDate = closeDate,
+        closePrice = BigDecimal.ZERO,
+        allocatedCostBasis = BigDecimal.ZERO,
+        allocatedNetProceeds = BigDecimal.ZERO,
+        allocatedFee = BigDecimal.ZERO,
+        allocatedTax = BigDecimal.ZERO,
+        realizedPnl = BigDecimal(realizedPnl),
+    )
 
     private fun snap(
         date: LocalDate,

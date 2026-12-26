@@ -1,7 +1,7 @@
 package tw.com.investlife.ui.analytics
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -105,7 +105,10 @@ private fun FundsSummaryCard(report: FundsAnalyticsReport, isPrivacyMode: Boolea
             isMasked = isPrivacyMode,
             prefix = "NT$ ",
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             InlineLabeledAmount(
                 label = stringResource(R.string.analytics_total_deposited),
                 amount = report.totalDeposited,

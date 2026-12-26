@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -153,6 +154,7 @@ fun HoldingsDonutChart(
                 animated
             }
 
+            val currentSelectedSymbol by rememberUpdatedState(selectedSymbol)
             Canvas(
                 modifier = Modifier
                     .size(156.dp)
@@ -178,7 +180,7 @@ fun HoldingsDonutChart(
                                     }
                                     acc += sweep
                                 }
-                                selectedSymbol = if (hitSymbol == selectedSymbol) null else hitSymbol
+                                selectedSymbol = if (hitSymbol == currentSelectedSymbol) null else hitSymbol
                             } else {
                                 selectedSymbol = null
                             }

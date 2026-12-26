@@ -1,6 +1,7 @@
 package tw.com.investlife
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -39,7 +40,7 @@ class XirrCalculatorTest {
             DatedCashFlow(LocalDate.of(2025, 7, 2), BigDecimal("-100000")),
             DatedCashFlow(LocalDate.of(2026, 1, 1), BigDecimal("230000")),
         )
-        val xirrPercent = XirrCalculator.calculateXirrPercent(flows)
+        val xirrPercent = XirrCalculator.calculateXirrPercent(flows)!!
         // 聯立方程式 2.3*x^2 - x - 1 = 0 => (1+r)^(-0.5) ≈ 0.91168 => XIRR ≈ 20.31%
         assertTrue(
             "預期約 20.31%，實際為 $xirrPercent",
@@ -48,8 +49,7 @@ class XirrCalculatorTest {
     }
 
     @Test
-    fun xirr_newtonFailureFallsBackToBisectionCleanly() {
-        // 極端負猜測值或使牛頓法溢位/發散的現金流：直接驗證二分法與退回機制
+    fun xirr_newtonStepOutOfRange_isShortenedAndMatchesBisection() {
         val flows = listOf(
             DatedCashFlow(LocalDate.of(2025, 1, 1), BigDecimal("-100000")),
             DatedCashFlow(LocalDate.of(2025, 7, 2), BigDecimal("120000")),
@@ -57,18 +57,77 @@ class XirrCalculatorTest {
         )
         val normalized = XirrCalculator.normalizeCashFlows(flows)!!
 
-        // 給予極端初始猜測 r = 999 使牛頓法跨出合理邊界並回傳 null
-        val newtonBadGuess = XirrCalculator.solveByNewtonRaphson(normalized, BigDecimal("999"))
-        assertNull(newtonBadGuess)
-
-        // 二分法必須仍能準確收斂
+        // 從 r = 999 出發時第一步會跨過 −100%，縮短步長後仍要收斂到同一個解
+        val newtonRate = XirrCalculator.solveByNewtonRaphson(normalized, BigDecimal("999"))
         val bisectionRate = XirrCalculator.solveByBisection(normalized)
+        assertNotNull(newtonRate)
         assertNotNull(bisectionRate)
+        assertTrue((newtonRate!! - bisectionRate!!).abs() < BigDecimal("0.000001"))
+        assertEquals(
+            XirrCalculator.calculateXirrPercent(flows),
+            XirrCalculator.calculateXirrPercent(flows, initialGuess = BigDecimal("999")),
+        )
+    }
 
-        // 整體 API 自動退回二分法並回傳正確百分比
-        val percentFromFallback = XirrCalculator.calculateXirrPercent(flows, initialGuess = BigDecimal("999"))
-        val percentStandard = XirrCalculator.calculateXirrPercent(flows)
-        assertEquals(percentStandard, percentFromFallback)
+    @Test
+    fun xirr_losingMonthlyDeposits_convergesByNewtonAndMatchesBisection() {
+        val start = LocalDate.of(2022, 1, 1)
+        val deposits = (0L until 48L).map { DatedCashFlow(start.plusMonths(it), BigDecimal("-10000")) }
+        for (closingValue in listOf("440000", "360000", "240000", "20000")) {
+            val flows = deposits + DatedCashFlow(start.plusMonths(48), BigDecimal(closingValue))
+            val normalized = XirrCalculator.normalizeCashFlows(flows)!!
+            val newtonRate = XirrCalculator.solveByNewtonRaphson(normalized)
+            val bisectionRate = XirrCalculator.solveByBisection(normalized)!!
+            assertNotNull("期末 $closingValue 應由牛頓法求解", newtonRate)
+            assertTrue(newtonRate!!.signum() < 0)
+            assertTrue((newtonRate - bisectionRate).abs() < BigDecimal("0.000001"))
+        }
+    }
+
+    @Test
+    fun xirr_periodUnder30Days_isNullInsteadOfZeroOrInflated() {
+        val today = LocalDate.of(2026, 12, 26)
+        // (期末淨值, 天數)：投入 100,000 後短期漲跌，年化會變成 0、−100% 或上萬 %
+        val shortCases = listOf("99900" to 0L, "95000" to 1L, "103000" to 1L, "110000" to 6L, "90000" to 5L, "50000" to 26L, "101000" to 29L)
+        for ((closingValue, days) in shortCases) {
+            val flows = listOf(
+                DatedCashFlow(today.minusDays(days), BigDecimal("-100000")),
+                DatedCashFlow(today, BigDecimal(closingValue)),
+            )
+            assertNull("$days 天、期末 $closingValue", XirrCalculator.calculateXirrPercent(flows))
+            assertTrue(XirrCalculator.isPeriodTooShort(flows))
+        }
+
+        val thirtyDays = listOf(
+            DatedCashFlow(today.minusDays(30), BigDecimal("-100000")),
+            DatedCashFlow(today, BigDecimal("101000")),
+        )
+        assertFalse(XirrCalculator.isPeriodTooShort(thirtyDays))
+        // 1.01^(365/30) − 1
+        assertEquals(BigDecimal("12.87"), XirrCalculator.calculateXirrPercent(thirtyDays))
+    }
+
+    @Test
+    fun xirr_largeDepositOnClosingDate_isNotTotalLoss() {
+        val today = LocalDate.of(2026, 12, 26)
+        val flows = listOf(
+            DatedCashFlow(today.minusDays(60), BigDecimal("-1000")),
+            DatedCashFlow(today, BigDecimal("-300000")),
+            DatedCashFlow(today, BigDecimal("298500")),
+        )
+        assertNull(XirrCalculator.calculateXirrPercent(flows))
+        assertFalse(XirrCalculator.isPeriodTooShort(flows))
+    }
+
+    @Test
+    fun xirr_noRateSatisfiesTheFlows_isNull() {
+        // 提領後又投入更多、期末仍有剩：任何報酬率都無法讓淨現值歸零
+        val flows = listOf(
+            DatedCashFlow(LocalDate.of(2024, 1, 1), BigDecimal("100000")),
+            DatedCashFlow(LocalDate.of(2025, 1, 1), BigDecimal("-100000")),
+            DatedCashFlow(LocalDate.of(2026, 1, 1), BigDecimal("100000")),
+        )
+        assertNull(XirrCalculator.calculateXirrPercent(flows))
     }
 
     @Test
@@ -83,21 +142,12 @@ class XirrCalculatorTest {
     }
 
     @Test
-    fun xirr_onlyWithdrawals_returnsZero() {
+    fun xirr_onlyWithdrawals_isNull() {
         val flows = listOf(
             DatedCashFlow(LocalDate.of(2025, 1, 1), BigDecimal("100000")),
             DatedCashFlow(LocalDate.of(2026, 1, 1), BigDecimal("50000")),
         )
-        assertEquals(BigDecimal("0.00"), XirrCalculator.calculateXirrPercent(flows))
-    }
-
-    @Test
-    fun xirr_sameDayInvestmentAndValueCancelOut_isNotTotalLoss() {
-        val flows = listOf(
-            DatedCashFlow(LocalDate.of(2026, 12, 1), BigDecimal("-100000")),
-            DatedCashFlow(LocalDate.of(2026, 12, 1), BigDecimal("100000")),
-        )
-        assertEquals(BigDecimal("0.00"), XirrCalculator.calculateXirrPercent(flows))
+        assertNull(XirrCalculator.calculateXirrPercent(flows))
     }
 
     @Test
@@ -107,7 +157,7 @@ class XirrCalculatorTest {
             DatedCashFlow(LocalDate.of(2017, 1, 1), BigDecimal("-1000000")),
             DatedCashFlow(LocalDate.of(2025, 6, 1), BigDecimal("500")),
         )
-        val xirrPercent = XirrCalculator.calculateXirrPercent(flows)
+        val xirrPercent = XirrCalculator.calculateXirrPercent(flows)!!
         assertTrue("長期大幅虧損應回傳負年化報酬率，實際為 $xirrPercent", xirrPercent < BigDecimal.ZERO)
     }
 }

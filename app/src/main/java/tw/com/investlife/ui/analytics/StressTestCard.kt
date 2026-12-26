@@ -175,9 +175,15 @@ private fun StressScenarioRow(
         )
         val repayment = scenario.totalRequiredRepaymentToTarget
         if (repayment.signum() > 0 && scenario.marketDropPercent.signum() > 0) {
+            val excludesLoans = scenario.pledgeRows.any { it.missingQuoteSymbols.isNotEmpty() } ||
+                scenario.marginAccountRows.any { it.missingQuoteSymbols.isNotEmpty() }
             Text(
                 text = stringResource(
-                    R.string.stress_matrix_total_repay_format,
+                    if (excludesLoans) {
+                        R.string.stress_matrix_total_repay_partial_format
+                    } else {
+                        R.string.stress_matrix_total_repay_format
+                    },
                     maskedAmount(repayment, isPrivacyMode),
                     report.targetMaintenanceRatioPercent.formatFinancial(),
                 ),

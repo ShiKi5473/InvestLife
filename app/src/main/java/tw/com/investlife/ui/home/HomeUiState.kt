@@ -34,7 +34,8 @@ data class HomeSummaryUiModel(
     val todayPnlPercent: BigDecimal = BigDecimal.ZERO,
     val totalPnl: BigDecimal = BigDecimal.ZERO,
     val totalReturnRatePercent: BigDecimal = BigDecimal.ZERO,
-    val annualizedXirrPercent: BigDecimal = BigDecimal.ZERO,
+    val annualizedXirrPercent: BigDecimal? = null,
+    val isXirrPeriodTooShort: Boolean = false,
     val showAnnualizedReturn: Boolean = true,
 )
 

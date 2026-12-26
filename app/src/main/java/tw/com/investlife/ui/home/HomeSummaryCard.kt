@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
+import tw.com.investlife.domain.math.XirrCalculator
 import tw.com.investlife.ui.components.BadgeTone
 import tw.com.investlife.ui.components.InlineLabeledAmount
 import tw.com.investlife.ui.components.LabeledAmount
@@ -45,10 +46,7 @@ internal fun HomeHeroSummaryCard(
         featured = true,
         headerTrailing = if (summary.showAnnualizedReturn) {
             {
-                ProfitLossBadge(
-                    text = "XIRR ${summary.annualizedXirrPercent.toPlainString()}%",
-                    tone = BadgeTone.BRAND,
-                )
+                ProfitLossBadge(text = summary.xirrBadgeText(), tone = BadgeTone.BRAND)
             }
         } else {
             null
@@ -102,6 +100,14 @@ internal fun HomeHeroSummaryCard(
 
         QuoteStatusText(isRefreshingQuotes, lastQuoteUpdatedMillis, isIntradayQuote)
     }
+}
+
+@Composable
+private fun HomeSummaryUiModel.xirrBadgeText(): String = when {
+    annualizedXirrPercent != null ->
+        stringResource(R.string.home_xirr_badge_format, annualizedXirrPercent.toPlainString())
+    isXirrPeriodTooShort -> stringResource(R.string.home_xirr_badge_too_short_format, XirrCalculator.MIN_PERIOD_DAYS)
+    else -> stringResource(R.string.home_xirr_badge_unavailable)
 }
 
 @Composable

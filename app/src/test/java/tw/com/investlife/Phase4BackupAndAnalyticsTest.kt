@@ -76,6 +76,7 @@ import tw.com.investlife.domain.model.RecurringOccurrenceStatus
 import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.ui.analytics.charts.AnalyticsPointsExtraKey
 import tw.com.investlife.ui.analytics.charts.formatAnalyticsBottomLabel
@@ -428,7 +429,7 @@ class Phase4BackupAndAnalyticsTest {
             holdings = holdings,
             transactions = emptyList(),
             matches = emptyList(),
-            snapshots = emptyList(),
+            dailyValues = emptyList(),
             quotes = quotes,
             trendScope = HoldingTrendScope.CURRENT_HELD,
             selectedTrendSymbol = null,
@@ -448,6 +449,104 @@ class Phase4BackupAndAnalyticsTest {
         assertEquals("00679B", holdingsReport.donutSlices.first().symbol)
         assertEquals(BigDecimal("2000"), holdingsReport.donutTotal)
         assertFalse(holdingsReport.top1RatioPercent < BigDecimal("40"))
+    }
+
+    private fun fundsReport(
+        cashFlows: List<CashFlow>,
+        tradePnl: String = "0",
+        loanInterest: String = "0",
+        transactions: List<Transaction> = emptyList(),
+        unassignedCredit: String = "0",
+    ) = PortfolioAnalyticsCalculator().computeFundsAnalytics(
+        accounts = listOf(
+            Account(id = 1L, name = "主帳戶", initialCapital = BigDecimal("500000"), initialDate = LocalDate.of(2026, 1, 1)),
+        ),
+        cashFlows = cashFlows,
+        accountMetricsList = listOf(
+            AccountMetrics(
+                accountPresentValue = BigDecimal("520000"),
+                investedCapital = BigDecimal("500000"),
+                totalReturnRatePercent = BigDecimal.ZERO,
+                cashBalance = BigDecimal("520000"),
+                stockMarketValue = BigDecimal.ZERO,
+                annualizedReturnXirrPercent = null,
+                unrealizedPnl = BigDecimal.ZERO,
+                realizedPnl = BigDecimal(tradePnl),
+                receivedCashDividend = BigDecimal.ZERO,
+                withdrawableProfit = BigDecimal("1"),
+                withdrawnProfit = BigDecimal.ZERO,
+                loanInterestPaid = BigDecimal(loanInterest),
+            ),
+        ),
+        period = AnalyticsPeriod.MONTH,
+        today = LocalDate.of(2026, 11, 26),
+        transactions = transactions,
+        unassignedCreditLoanOutstanding = BigDecimal(unassignedCredit),
+    )
+
+    private fun flow(type: CashFlowType, amount: String, month: Int, day: Int = 1) =
+        CashFlow(accountId = 1L, type = type, amount = BigDecimal(amount), date = LocalDate.of(2026, month, day))
+
+    @Test
+    fun fundsAnalytics_capitalPutBackAfterWithdrawal_reducesAndClearsTheWarning() {
+        val withdrawal = flow(CashFlowType.WITHDRAW_CAPITAL, "100000", month = 3)
+        val partial = fundsReport(listOf(flow(CashFlowType.ADD_CAPITAL, "60000", month = 5), withdrawal))
+        assertEquals(WithdrawalHealthStatus.WARNING, partial.healthStatus)
+        assertEquals(BigDecimal("40000"), partial.pendingReplenishAmount)
+
+        for (type in listOf(CashFlowType.ADD_CAPITAL, CashFlowType.REPLENISH)) {
+            // 同一天補回也算
+            val restored = fundsReport(listOf(flow(type, "100000", month = 3), withdrawal))
+            assertEquals(WithdrawalHealthStatus.HEALTHY, restored.healthStatus)
+            assertEquals(0, restored.pendingReplenishAmount.signum())
+            assertEquals(BigDecimal("100000"), restored.withdrawnCapitalTotal)
+        }
+    }
+
+    @Test
+    fun fundsAnalytics_replenish_coversOverdrawnProfitThenCapital() {
+        // 已實現 30,000 卻提領盈餘 50,000（超領 20,000），另提領本金 100,000
+        val withdrawals = listOf(
+            flow(CashFlowType.WITHDRAW_PROFIT, "50000", month = 2),
+            flow(CashFlowType.WITHDRAW_CAPITAL, "100000", month = 3),
+        )
+        assertEquals(BigDecimal("120000"), fundsReport(withdrawals, tradePnl = "30000").pendingReplenishAmount)
+
+        val replenished = fundsReport(withdrawals + flow(CashFlowType.REPLENISH, "110000", month = 4), tradePnl = "30000")
+        assertEquals(BigDecimal("10000"), replenished.pendingReplenishAmount)
+        assertEquals(BigDecimal("30000"), replenished.withdrawnProfitNet)
+    }
+
+    @Test
+    fun fundsAnalytics_marginInterestAlreadyInRealizedPnl_isNotDeductedAgain() {
+        val marginSell = Transaction(
+            accountId = 1L,
+            stockSymbol = "2330",
+            stockName = "台積電",
+            tradeType = TradeType.SELL_MARGIN,
+            shares = BigDecimal("1000"),
+            price = BigDecimal("110"),
+            fee = BigDecimal.ZERO,
+            tax = BigDecimal.ZERO,
+            netAmount = BigDecimal("110000"),
+            date = LocalDate.of(2026, 7, 1),
+            interest = BigDecimal("1849"),
+        )
+        val report = fundsReport(
+            cashFlows = listOf(flow(CashFlowType.WITHDRAW_PROFIT, "10000", month = 8)),
+            tradePnl = "10000",
+            loanInterest = "1849",
+            transactions = listOf(marginSell),
+        )
+        assertEquals(0, report.pendingReplenishAmount.signum())
+        assertEquals(WithdrawalHealthStatus.HEALTHY, report.healthStatus)
+    }
+
+    @Test
+    fun fundsAnalytics_unassignedCreditLoan_isDeductedFromNetAssets() {
+        val report = fundsReport(emptyList(), unassignedCredit = "200000")
+        assertEquals(BigDecimal("320000"), report.totalNetAssetValue)
+        assertEquals(BigDecimal("200000"), report.totalLiabilities)
     }
 
     @Test

@@ -269,6 +269,7 @@ class HomeViewModel private constructor(
                 currentPrices = currentPriceMap,
                 valuationDate = today,
                 prefs = prefs,
+                computeXirr = true,
             )
             AccountCardUiModel(
                 account = account,
@@ -325,8 +326,8 @@ class HomeViewModel private constructor(
         }
 
         // 彙總所有計入帳戶的外部現金流求解全體 XIRR（沿用同一份已載入資料，不查詢 DB）
-        val aggregatedXirr = if (includedCards.isNotEmpty() && accountsNetAssetValue > BigDecimal.ZERO) {
-            val allFlows = buildList {
+        val aggregatedXirrFlows = if (includedCards.isNotEmpty()) {
+            buildList {
                 for (card in includedCards) {
                     val acc = card.account
                     val accLoans = loansByAccount[acc.id].orEmpty()
@@ -351,9 +352,8 @@ class HomeViewModel private constructor(
                 }
                 add(DatedCashFlow(today, accountsNetAssetValue))
             }
-            XirrCalculator.calculateXirrPercent(allFlows)
         } else {
-            BigDecimal.ZERO
+            emptyList()
         }
 
         // 本月預估股利（依除權息日或發放日落於當月）
@@ -478,7 +478,8 @@ class HomeViewModel private constructor(
                 todayPnlPercent = todayPnlPercent,
                 totalPnl = totalPnl,
                 totalReturnRatePercent = totalReturnRatePercent,
-                annualizedXirrPercent = aggregatedXirr,
+                annualizedXirrPercent = XirrCalculator.calculateXirrPercent(aggregatedXirrFlows),
+                isXirrPeriodTooShort = XirrCalculator.isPeriodTooShort(aggregatedXirrFlows),
                 showAnnualizedReturn = prefs.showHomeAnnualizedReturn,
             ),
             accounts = accountCards,

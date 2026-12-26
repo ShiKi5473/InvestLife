@@ -9,6 +9,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -193,14 +194,21 @@ class HomeViewModelPerformanceTest {
                 "00679B" to BigDecimal("30"),
             )
             for (card in loadedState.accounts) {
-                val expected = calcMetrics(card.account.id, priceMap, today)
+                val expected = calcMetrics.calculate(
+                    account = card.account,
+                    data = store.ledgerData(card.account.id),
+                    currentPrices = priceMap,
+                    valuationDate = today,
+                    computeXirr = true,
+                )
                 val actual = card.metrics
                 assertEquals(0, expected.accountPresentValue.compareTo(actual.accountPresentValue))
                 assertEquals(0, expected.investedCapital.compareTo(actual.investedCapital))
                 assertEquals(0, expected.totalReturnRatePercent.compareTo(actual.totalReturnRatePercent))
                 assertEquals(0, expected.cashBalance.compareTo(actual.cashBalance))
                 assertEquals(0, expected.stockMarketValue.compareTo(actual.stockMarketValue))
-                assertEquals(0, expected.annualizedReturnXirrPercent.compareTo(actual.annualizedReturnXirrPercent))
+                assertNotNull(actual.annualizedReturnXirrPercent)
+                assertEquals(expected.annualizedReturnXirrPercent, actual.annualizedReturnXirrPercent)
                 assertEquals(0, expected.unrealizedPnl.compareTo(actual.unrealizedPnl))
                 assertEquals(0, expected.realizedPnl.compareTo(actual.realizedPnl))
                 assertEquals(0, expected.receivedCashDividend.compareTo(actual.receivedCashDividend))
@@ -212,6 +220,8 @@ class HomeViewModelPerformanceTest {
                 assertEquals(0, expected.totalLiabilities.compareTo(actual.totalLiabilities))
                 assertEquals(0, expected.netAssetValue.compareTo(actual.netAssetValue))
             }
+
+            assertNotNull(loadedState.summary.annualizedXirrPercent)
 
             // refreshState 在 true <-> false 之間切換時，只更新 UI flag、不查詢 DB 也不改變金額
             cashFlowRepo.getByAccountCalls = 0

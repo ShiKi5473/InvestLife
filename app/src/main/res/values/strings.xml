@@ -98,6 +98,7 @@
     <string name="common_retry">重試</string>
     <string name="common_show_amount">顯示金額</string>
     <string name="common_hide_amount">隱藏金額</string>
+    <string name="common_value_unavailable">--</string>
     <string name="common_amount_hidden">金額已隱藏</string>
     <string name="common_hidden">已隱藏</string>
     <string name="common_more_actions">更多操作</string>
@@ -290,7 +291,6 @@
     <string name="health_overview_realized">已實現損益</string>
     <string name="health_income_ttm_dividend">近 12 個月股息</string>
     <string name="health_income_annual_interest">預估年利息</string>
-    <string name="health_value_unavailable">--</string>
     <string name="health_drawdown_title">近 12 個月最大回撤</string>
     <string name="health_drawdown_desc">時間加權淨值最大回撤 %1$s%%，目前距高點 %2$s%%（門檻 %3$s%%，依 %4$d 個快照日計算，已排除出入金）</string>
     <string name="health_overview_drawdown_pending">最大回撤：資料累積中（%1$d／%2$d 天）</string>
@@ -310,7 +310,7 @@
     <string name="health_thresholds_overlap_exposure">單一公司實際曝險（% 淨資產）</string>
     <string name="health_thresholds_runway">現金可支應月數（月，越小越危險）</string>
     <string name="health_thresholds_negative_carry_enabled">比較報酬與借款利率</string>
-    <string name="health_thresholds_negative_carry_subtitle">近 12 個月報酬率低於借款加權利率時提醒</string>
+    <string name="health_thresholds_negative_carry_subtitle">近 12 個月報酬率低於借款加權利率時提醒，市值紀錄滿 11 個月後開始比較</string>
     <string name="health_thresholds_negative_carry_tolerance">報酬減利率的門檻（%，僅留意，可填 0 或負數）</string>
     <string name="health_thresholds_coverage_basis_label">股息覆蓋與借款支出的計算方式</string>
     <string name="health_coverage_basis_interest_only">僅利息</string>
@@ -649,6 +649,10 @@
     <string name="home_metric_stock_mv">股票市值</string>
     <string name="home_metric_invested_capital">投資本金</string>
     <string name="home_metric_xirr">年化 XIRR</string>
+    <string name="home_xirr_badge_format">XIRR %1$s%%</string>
+    <string name="home_xirr_badge_unavailable">XIRR --</string>
+    <string name="home_xirr_badge_too_short_format">XIRR -- · 未滿 %1$d 天</string>
+    <string name="home_xirr_too_short_note_format">第一筆資金投入滿 %1$d 天後，才會計算年化 XIRR。</string>
     <string name="home_metric_realized_pnl">已實現損益</string>
     <string name="home_metric_received_cash_div">已發現金股息</string>
     <string name="home_metric_withdrawable_profit">可提領盈餘</string>
@@ -1129,6 +1133,7 @@
     <string name="stress_matrix_needs_short_cover">需回補融券</string>
     <string name="stress_matrix_missing_quotes_format">缺報價：%s</string>
     <string name="stress_matrix_total_repay_format">回到 %2$s%% 需還款 NT$ %1$s</string>
+    <string name="stress_matrix_total_repay_partial_format">回到 %2$s%% 需還款 NT$ %1$s（不含缺報價的借款）</string>
     <string name="stress_matrix_assumptions_title">試算假設</string>
     <string name="analytics_account_scope_desc">選擇帳戶</string>
     <string name="analytics_funds_chart_title">資金進出</string>
@@ -1143,7 +1148,7 @@
     <string name="analytics_daily_mv_partial_short">資料不完整</string>
     <string name="analytics_withdrawal_advice_warning">已動用投資本金 NT$ %1$s，建議優先回補。</string>
     <string name="analytics_withdrawal_advice_caution">已領盈餘達到可提領上限，再提領就會動用本金。</string>
-    <string name="analytics_withdrawal_advice_healthy">只提領了已實現的盈餘，沒有動用本金。</string>
+    <string name="analytics_withdrawal_advice_healthy">目前沒有動用本金。</string>
     <string name="health_all_clear">目前沒有需要留意的項目。</string>
     <string name="health_show_others">其他 %1$d 項（良好、參考）</string>
     <string name="health_income_coverage_principal_desc">近 12 個月淨股息為預估年還款（本金＋利息）的 %1$s 倍（門檻 %2$s 倍）</string>
