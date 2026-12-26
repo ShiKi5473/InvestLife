@@ -130,7 +130,7 @@ enum class BundleSyncFailure {
  * - 下載 `manifest.json` 並比對 `bundle_file_state` 的 sha256，只抓取有變動的檔案
  * - 每個檔案先完成 byte 長度與 SHA-256 驗證再解壓／解析，失敗即整檔放棄不寫入
  * - `eod` CSV 在手機端過濾，僅寫入帳本用得到的代號（交易、質押擔保品、自動定期定額）、其 `proxySymbol` 及 `IR0001`
- * - 持有期間的收盤價有補齊或變動時，標記 `markDirty(earliestDate)` 並排程重建推估快照
+ * - 持有期間的既有收盤價被更正時標記 `markDirty`；只是補到缺少的收盤價時標記 `markMissing`，實際快照不會改成推估
  */
 @Singleton
 class StaticBundleSyncService private constructor(
@@ -257,7 +257,8 @@ class StaticBundleSyncService private constructor(
         val nowMillis = now.toInstant().toEpochMilli()
         var updatedCount = 0
         var totalCloses = 0
-        var earliestDirtyDate: LocalDate? = null
+        var earliestCorrectedDate: LocalDate? = null
+        var earliestMissingDate: LocalDate? = null
         val failures = mutableListOf<BundleSyncFailure>()
 
         for (entry in manifest.files.sortedBy { kindOrder(it.kind) }) {
@@ -270,17 +271,17 @@ class StaticBundleSyncService private constructor(
             fileOutcome.onSuccess { stats ->
                 updatedCount++
                 totalCloses += stats.closesWritten
-                val dirty = stats.earliestDirtyDate
-                if (dirty != null) {
-                    earliestDirtyDate = if (earliestDirtyDate == null) dirty else minOf(earliestDirtyDate!!, dirty)
-                }
+                earliestCorrectedDate = listOfNotNull(earliestCorrectedDate, stats.earliestCorrectedDate).minOrNull()
+                earliestMissingDate = listOfNotNull(earliestMissingDate, stats.earliestMissingDate).minOrNull()
             }.onFailure { exc ->
                 failures.add(failureOf(exc))
             }
         }
 
+        earliestCorrectedDate?.let { snapshotInvalidator.markDirty(it) }
+        earliestMissingDate?.let { snapshotInvalidator.markMissing(it) }
+        val earliestDirtyDate = listOfNotNull(earliestCorrectedDate, earliestMissingDate).minOrNull()
         if (earliestDirtyDate != null) {
-            snapshotInvalidator.markDirty(earliestDirtyDate!!)
             snapshotRebuildScheduler.scheduleImmediate(keepExisting = false)
         }
 
@@ -307,7 +308,8 @@ class StaticBundleSyncService private constructor(
 
     private data class EntryStats(
         val closesWritten: Int = 0,
-        val earliestDirtyDate: LocalDate? = null,
+        val earliestCorrectedDate: LocalDate? = null,
+        val earliestMissingDate: LocalDate? = null,
     )
 
     /** `eod` 檔要在 metadata 套用後才判斷，代理標的可能剛更新 */
@@ -357,7 +359,7 @@ class StaticBundleSyncService private constructor(
                 val allowedSymbols = collectAllowedEodSymbols()
                 val csvText = gunzipToUtf8(rawBytes)
                 val closes = parseEodCsv(csvText, allowedSymbols)
-                val dirtyFrom = findEarliestDirtyDate(closes)
+                val stats = findDatesToRebuild(closes)
                 val appliedState = entry.sha256 + APPLIED_SYMBOLS_SEPARATOR + allowedSymbols.sorted().joinToString(",")
                 transactionRunner {
                     if (closes.isNotEmpty()) {
@@ -365,7 +367,7 @@ class StaticBundleSyncService private constructor(
                     }
                     marketBundleRepository.upsertFileState(BundleFileState(entry.path, appliedState, nowMillis))
                 }
-                EntryStats(closesWritten = closes.size, earliestDirtyDate = dirtyFrom)
+                stats
             }
             else -> error("未知檔案類型 ${entry.kind}")
         }
@@ -423,10 +425,10 @@ class StaticBundleSyncService private constructor(
      * 只有持有期間的收盤價會影響市值快照；指數、代理標的與已出清的股票不必重建。
      * 缺收盤價的日子若已有收盤同步寫入的實際快照，市值本來就正確，也不重建（重建會把它改成推估值）。
      */
-    private suspend fun findEarliestDirtyDate(incoming: List<HistoricalClose>): LocalDate? {
+    private suspend fun findDatesToRebuild(incoming: List<HistoricalClose>): EntryStats {
         val heldPeriods = loadHeldPeriods()
         val held = incoming.filter { close -> heldPeriods[close.symbol]?.contains(close.date) == true }
-        if (held.isEmpty()) return null
+        if (held.isEmpty()) return EntryStats(closesWritten = incoming.size)
         val existingByKey = stockPriceHistoryRepository
             .getCloses(heldPeriods.keys, held.minOf { it.date }, held.maxOf { it.date })
             .associate { (HistoricalSnapshotBuilder.normalize(it.symbol) to it.date) to it.close }
@@ -435,10 +437,14 @@ class StaticBundleSyncService private constructor(
             .filterValues { snapshots -> snapshots.none { it.isEstimated } }
             .keys
 
-        return held.filter { close ->
-            val existing = existingByKey[close.symbol to close.date]
-            if (existing == null) close.date !in datesWithActualSnapshot else existing.compareTo(close.close) != 0
-        }.minOfOrNull { it.date }
+        val (missing, known) = held.partition { (it.symbol to it.date) !in existingByKey }
+        return EntryStats(
+            closesWritten = incoming.size,
+            earliestCorrectedDate = known
+                .filter { existingByKey.getValue(it.symbol to it.date).compareTo(it.close) != 0 }
+                .minOfOrNull { it.date },
+            earliestMissingDate = missing.map { it.date }.filter { it !in datesWithActualSnapshot }.minOrNull(),
+        )
     }
 
     /** 各代號從第一筆交易到最後一筆交易的期間；仍有庫存者不設結束日 */

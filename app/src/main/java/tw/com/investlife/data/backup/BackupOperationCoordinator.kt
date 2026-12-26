@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.widget.Toast
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,7 +28,7 @@ class BackupOperationCoordinator private constructor(
     private val scope: CoroutineScope,
     private val formatNotRestorable: (String) -> String,
     private val formatExportFailed: (String) -> String,
-    private val tryDeleteEmptyDocument: (ContentResolver, Uri) -> Unit,
+    private val showOutsideSettings: (String) -> Unit,
 ) {
     @Inject
     constructor(
@@ -38,7 +39,9 @@ class BackupOperationCoordinator private constructor(
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
         formatNotRestorable = { message -> context.getString(R.string.settings_backup_not_restorable_format, message) },
         formatExportFailed = { message -> context.getString(R.string.settings_backup_export_failed_format, message) },
-        tryDeleteEmptyDocument = ::deleteEmptyDocument,
+        showOutsideSettings = { message ->
+            context.mainExecutor.execute { Toast.makeText(context, message, Toast.LENGTH_LONG).show() }
+        },
     )
 
     private val _isBusy = MutableStateFlow(false)
@@ -71,24 +74,32 @@ class BackupOperationCoordinator private constructor(
 
     fun exportBackupToUri(contentResolver: ContentResolver, uri: Uri): Job? =
         exportBackup(
+            isNewFile = { isEmptyDocument(contentResolver, uri) },
             writeJson = { json ->
                 contentResolver.openOutputStream(uri, "wt")
                     ?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
                     ?: error("無法寫入所選檔案")
             },
-            onWriteFailed = { tryDeleteEmptyDocument(contentResolver, uri) },
+            deleteFile = { deleteDocument(contentResolver, uri) },
         )
 
+    /**
+     * @param isNewFile 目標是否為剛建立的空檔。使用者可能選擇覆寫既有的備份，這時匯出失敗不能刪除，
+     *   內容無法還原時也不能蓋掉它
+     */
     internal fun exportBackup(
+        isNewFile: () -> Boolean,
         writeJson: suspend (String) -> Unit,
-        onWriteFailed: () -> Unit,
+        deleteFile: () -> Unit,
     ): Job? {
         if (_isBusy.value) return null
         _isBusy.value = true
         return scope.launch {
             try {
+                val isNew = runCatching { isNewFile() }.getOrDefault(false)
                 runSuspendCatching {
                     val export = backupManager.exportVerifiedBackup()
+                    check(isNew || export.verificationError == null) { export.verificationError.orEmpty() }
                     writeJson(export.json)
                     export
                 }.onSuccess { export ->
@@ -98,7 +109,7 @@ class BackupOperationCoordinator private constructor(
                         reportExportProblem(formatNotRestorable(export.verificationError))
                     }
                 }.onFailure { e ->
-                    onWriteFailed()
+                    if (isNew) deleteFile()
                     reportExportProblem(formatExportFailed(e.message ?: "未知錯誤"))
                 }
             } finally {
@@ -152,11 +163,17 @@ class BackupOperationCoordinator private constructor(
     private fun reportExportProblem(message: String) {
         // 從還原對話框選擇「先備份」時，備份沒有成功就不該能直接覆寫
         _pendingRestoreBackup.value = null
+        // 已離開設定頁時看不到對話框，另外提示以免誤以為已有備份；回到設定頁仍會顯示完整說明
+        if (_exportProblem.subscriptionCount.value == 0) showOutsideSettings(message)
         _exportProblem.value = message
     }
 
     companion object {
-        private fun deleteEmptyDocument(resolver: ContentResolver, uri: Uri) {
+        /** 查不到大小時視為既有檔案 */
+        private fun isEmptyDocument(resolver: ContentResolver, uri: Uri): Boolean =
+            resolver.openFileDescriptor(uri, "r")?.use { it.statSize == 0L } ?: false
+
+        private fun deleteDocument(resolver: ContentResolver, uri: Uri) {
             runCatching { DocumentsContract.deleteDocument(resolver, uri) }
                 .onFailure { runCatching { resolver.delete(uri, null, null) } }
         }
@@ -166,12 +183,13 @@ class BackupOperationCoordinator private constructor(
             scope: CoroutineScope,
             formatNotRestorable: (String) -> String = { "無法還原：$it" },
             formatExportFailed: (String) -> String = { "匯出失敗：$it" },
+            showOutsideSettings: (String) -> Unit = {},
         ) = BackupOperationCoordinator(
             backupManager = backupManager,
             scope = scope,
             formatNotRestorable = formatNotRestorable,
             formatExportFailed = formatExportFailed,
-            tryDeleteEmptyDocument = { _, _ -> },
+            showOutsideSettings = showOutsideSettings,
         )
     }
 }

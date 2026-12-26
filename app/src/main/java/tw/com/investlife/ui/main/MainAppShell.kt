@@ -6,9 +6,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -58,23 +56,18 @@ fun MainAppShell(
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
-    var corruptNoticeFileName by remember {
-        mutableStateOf(DatabaseCorruptionHandler.pendingCorruptionNotice(context))
-    }
+    val corruptNoticeFileName by remember { DatabaseCorruptionHandler.observeCorruptionNotice(context) }
+        .collectAsStateWithLifecycle()
 
     corruptNoticeFileName?.let { fileName ->
         AlertDialog(
-            onDismissRequest = {
-                DatabaseCorruptionHandler.clearCorruptionNotice(context)
-                corruptNoticeFileName = null
-            },
+            onDismissRequest = { DatabaseCorruptionHandler.clearCorruptionNotice(context) },
             title = { Text(stringResource(R.string.db_corrupt_dialog_title)) },
             text = { Text(stringResource(R.string.db_corrupt_dialog_msg_format, fileName)) },
             confirmButton = {
                 TextButton(
                     onClick = {
                         DatabaseCorruptionHandler.clearCorruptionNotice(context)
-                        corruptNoticeFileName = null
                         navController.navigate(AppDestination.Settings)
                     },
                 ) {
@@ -82,12 +75,7 @@ fun MainAppShell(
                 }
             },
             dismissButton = {
-                TextButton(
-                    onClick = {
-                        DatabaseCorruptionHandler.clearCorruptionNotice(context)
-                        corruptNoticeFileName = null
-                    },
-                ) {
+                TextButton(onClick = { DatabaseCorruptionHandler.clearCorruptionNotice(context) }) {
                     Text(stringResource(R.string.common_confirm))
                 }
             },

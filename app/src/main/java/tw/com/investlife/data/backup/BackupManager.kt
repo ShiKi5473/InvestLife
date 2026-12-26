@@ -424,12 +424,16 @@ class BackupManager @Inject constructor(
                     stockPriceHistoryDao.deleteAllCloses()
                     stockPriceHistoryDao.deleteAllFetchLog()
                     stockPriceHistoryDao.upsertCloses(payload.stockPriceHistory.map { it.toEntity() })
-                    if (payload.priceHistoryFetchLog.isNotEmpty()) {
-                        stockPriceHistoryDao.upsertFetchLogs(payload.priceHistoryFetchLog.map { it.toEntity() })
+                    // 記為已下載卻沒有收盤價的月份不還原：舊版只查單一交易所，讓歷史回補重查一次
+                    val monthsWithCloses = payload.stockPriceHistory
+                        .map { it.symbol to YearMonth.from(it.date).toString() }
+                        .toSet()
+                    val usableLog = payload.priceHistoryFetchLog.filter { (it.symbol to it.yearMonth) in monthsWithCloses }
+                    if (usableLog.isNotEmpty()) {
+                        stockPriceHistoryDao.upsertFetchLogs(usableLog.map { it.toEntity() })
                     }
                 } else if (payload.priceHistoryFetchLog.isNotEmpty()) {
                     stockPriceHistoryDao.deleteAllFetchLog()
-                    stockPriceHistoryDao.upsertFetchLogs(payload.priceHistoryFetchLog.map { it.toEntity() })
                 }
                 // 還原後清掉資料包套用狀態，下次同步才會補齊備份時間點之後缺少的收盤價
                 marketBundleDao.deleteAllFileStates()
@@ -453,7 +457,13 @@ class BackupManager @Inject constructor(
                     recurringScheduleDao.insertAllOccurrences(payload.recurringOccurrences.map { it.toEntity() })
                 }
                 if (payload.manualQuotes.isNotEmpty()) {
-                    stockQuoteCacheDao.upsertQuotes(payload.manualQuotes.map { it.toEntity() })
+                    // 手機上已有較新的收盤報價時，不用備份裡的舊手動價蓋掉
+                    val newerCloses = stockQuoteCacheDao.getBySymbols(payload.manualQuotes.map { it.symbol })
+                        .filter { it.quoteDate != null }
+                        .associate { it.symbol to it.updatedAtEpochMillis }
+                    val quotes = payload.manualQuotes.map { it.toEntity() }
+                        .filter { it.updatedAtEpochMillis > (newerCloses[it.symbol] ?: Long.MIN_VALUE) }
+                    if (quotes.isNotEmpty()) stockQuoteCacheDao.upsertQuotes(quotes)
                 }
             }
             val prefsError = payload.preferences?.let { prefs ->

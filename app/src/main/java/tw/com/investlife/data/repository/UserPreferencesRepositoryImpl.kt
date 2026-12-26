@@ -72,6 +72,9 @@ class UserPreferencesRepositoryImpl @Inject constructor(
     override suspend fun setBundleSyncStatus(syncEpochMillis: Long, latestEodDate: LocalDate?) =
         dataSource.setBundleSyncStatus(syncEpochMillis, latestEodDate)
 
+    override suspend fun getOrInitBothExchangesSince(nowMillis: Long): Long =
+        dataSource.getOrInitBothExchangesSince(nowMillis)
+
     override suspend fun setDiagnosticThresholds(thresholds: DiagnosticThresholds) =
         dataSource.setDiagnosticThresholds(thresholds)
 

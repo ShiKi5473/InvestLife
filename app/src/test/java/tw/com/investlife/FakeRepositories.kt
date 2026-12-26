@@ -634,6 +634,10 @@ class FakeUserPreferencesRepository(
         state.value = state.value.copy(yahooFallbackEnabled = enabled)
     }
 
+    private var bothExchangesSince: Long? = null
+    override suspend fun getOrInitBothExchangesSince(nowMillis: Long): Long =
+        bothExchangesSince ?: nowMillis.also { bothExchangesSince = it }
+
     override suspend fun setBundleSyncStatus(syncEpochMillis: Long, latestEodDate: LocalDate?) {
         state.value = state.value.copy(
             lastBundleSyncEpochMillis = syncEpochMillis,

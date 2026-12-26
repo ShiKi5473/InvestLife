@@ -18,6 +18,7 @@ import tw.com.investlife.domain.repository.InventoryLotRepository
 import tw.com.investlife.domain.repository.StockPriceHistoryRepository
 import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.repository.TransactionRepository
+import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.util.runSuspendCatching
 import tw.com.investlife.worker.WorkScheduler
 import java.time.LocalDate
@@ -44,6 +45,7 @@ class HistoricalMarketValueBackfillService @Inject constructor(
     private val dailySnapshotRepository: DailySnapshotRepository,
     private val stockPriceHistoryRepository: StockPriceHistoryRepository,
     private val snapshotRebuildService: SnapshotRebuildService,
+    private val userPreferencesRepository: UserPreferencesRepository,
 ) {
     private val mutex = Mutex()
 
@@ -223,7 +225,8 @@ class HistoricalMarketValueBackfillService @Inject constructor(
      */
     private suspend fun loadUsableFetchLog(): Map<Pair<String, YearMonth>, Long> {
         val fetchLog = stockPriceHistoryRepository.getFetchLog()
-        val suspicious = fetchLog.filterValues { it < SINGLE_EXCHANGE_FETCH_UNTIL_MILLIS }.keys
+        val bothExchangesSince = userPreferencesRepository.getOrInitBothExchangesSince(System.currentTimeMillis())
+        val suspicious = fetchLog.filterValues { it < bothExchangesSince }.keys
         if (suspicious.isEmpty()) return fetchLog
         val monthsWithCloses = stockPriceHistoryRepository.getCloses(
             symbols = suspicious.map { it.first }.toSet(),
@@ -286,10 +289,6 @@ class HistoricalMarketValueBackfillService @Inject constructor(
 
         /** 當月或剛結束的月份資料可能不完整，下載後超過此時間才重抓 */
         private const val REFETCH_INCOMPLETE_AFTER_MS = 6 * 60 * 60 * 1000L
-
-        /** 在此之前下載的月份只查過單一交易所 */
-        private val SINGLE_EXCHANGE_FETCH_UNTIL_MILLIS =
-            LocalDate.of(2026, 12, 27).atStartOfDay(WorkScheduler.TAIPEI_ZONE).toInstant().toEpochMilli()
 
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"

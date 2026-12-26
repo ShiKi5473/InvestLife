@@ -110,9 +110,13 @@ class StaticBundleSyncAndCalendarTest {
 
     private class RecordingInvalidator : SnapshotInvalidator {
         var dirtyFrom: LocalDate? = null
+        var missingFrom: LocalDate? = null
         override suspend fun markDirty(fromDate: LocalDate) {
-            val prev = dirtyFrom
-            dirtyFrom = if (prev != null) minOf(prev, fromDate) else fromDate
+            dirtyFrom = listOfNotNull(dirtyFrom, fromDate).min()
+        }
+
+        override suspend fun markMissing(fromDate: LocalDate) {
+            missingFrom = listOfNotNull(missingFrom, fromDate).min()
         }
 
         override suspend fun peek(): DirtyMark? = dirtyFrom?.let { DirtyMark(it, 1L) }
@@ -246,12 +250,16 @@ class StaticBundleSyncAndCalendarTest {
 
         assertTrue(env.sync().success)
         assertNull(env.invalidator.dirtyFrom)
+        assertNull(env.invalidator.missingFrom)
 
-        // 推估快照的日子補到收盤價、或既有收盤價改變時才需要重建
+        // 推估快照的日子補到收盤價：只補那些日子，不能重算實際快照
         env.putSnapshot(LocalDate.of(2026, 12, 3), isEstimated = true)
         env.putEod("2026-12-01,2330,950", "2026-12-02,2330,960", "2026-12-03,2330,970")
         env.sync()
-        assertEquals(LocalDate.of(2026, 12, 3), env.invalidator.dirtyFrom)
+        assertNull(env.invalidator.dirtyFrom)
+        assertEquals(LocalDate.of(2026, 12, 3), env.invalidator.missingFrom)
+
+        // 既有收盤價被更正才需要從那天起全部重算
 
         env.putEod("2026-12-01,2330,950", "2026-12-02,2330,961", "2026-12-03,2330,970")
         env.sync()

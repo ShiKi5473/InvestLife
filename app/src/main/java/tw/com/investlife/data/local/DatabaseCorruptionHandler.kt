@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 
 /**
@@ -13,12 +16,21 @@ object DatabaseCorruptionHandler {
     private const val PREFS_NAME = "db_integrity"
     private const val KEY_CORRUPT_BACKUP_NAME = "corrupt_backup_name"
 
-    fun pendingCorruptionNotice(context: Context): String? =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val notice = MutableStateFlow<String?>(null)
+    private val corruptionLock = Any()
+    private var isFileQuarantined = false
+
+    /** 保留下來的損毀檔名；使用中才發現損毀時也會立即更新 */
+    fun observeCorruptionNotice(context: Context): StateFlow<String?> {
+        val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_CORRUPT_BACKUP_NAME, null)
             ?.takeIf { it.isNotBlank() }
+        notice.compareAndSet(null, stored)
+        return notice.asStateFlow()
+    }
 
     fun clearCorruptionNotice(context: Context) {
+        notice.value = null
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .remove(KEY_CORRUPT_BACKUP_NAME)
@@ -30,6 +42,7 @@ object DatabaseCorruptionHandler {
             .edit()
             .putString(KEY_CORRUPT_BACKUP_NAME, backupFileName)
             .commit()
+        notice.value = backupFileName
     }
 
     /** 將損毀的 DB 主檔與 `-wal`/`-shm` 改名保留；回傳主檔改名後的 [File]，失敗時回傳 null。 */
@@ -61,14 +74,15 @@ object DatabaseCorruptionHandler {
                 override fun onOpen(db: SupportSQLiteDatabase) = originalCallback.onOpen(db)
 
                 override fun onCorruption(db: SupportSQLiteDatabase) {
-                    val path = db.path
-                    runCatching { db.close() }
-                    if (!path.isNullOrBlank()) {
-                        val dbFile = File(path)
-                        val preserved = quarantineCorruptedFiles(dbFile)
-                        recordCorruptionNotice(appContext, preserved?.name ?: dbFile.name)
-                    } else {
-                        recordCorruptionNotice(appContext, config.name ?: "invest_life.db")
+                    synchronized(corruptionLock) {
+                        val wasOpen = db.isOpen
+                        // 同時進行的其他查詢也會回報同一次損毀，這時檔案已改名，不能再動到新建立的資料庫
+                        if (!wasOpen && isFileQuarantined) return
+                        val path = db.path
+                        if (wasOpen) runCatching { db.close() }
+                        val preserved = path?.takeIf { it.isNotBlank() }?.let { quarantineCorruptedFiles(File(it)) }
+                        isFileQuarantined = isFileQuarantined || preserved != null
+                        recordCorruptionNotice(appContext, preserved?.name ?: config.name ?: "invest_life.db")
                     }
                 }
             }

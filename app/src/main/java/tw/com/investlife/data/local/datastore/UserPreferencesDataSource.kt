@@ -81,6 +81,7 @@ class UserPreferencesDataSource @Inject constructor(
         val DIAG_MARGIN_MAINTENANCE_CALL = stringPreferencesKey("diag_margin_maintenance_call")
         val DIAG_INCOME_COVERAGE_BASIS = stringPreferencesKey("diag_income_coverage_basis")
         val FAILED_PARSE_LOG_ENABLED = booleanPreferencesKey("failed_parse_log_enabled")
+        val BOTH_EXCHANGES_SINCE_EPOCH_MILLIS = longPreferencesKey("both_exchanges_since_epoch_millis")
     }
 
     private fun readPair(
@@ -329,6 +330,14 @@ class UserPreferencesDataSource @Inject constructor(
 
     suspend fun setSkippedUpdateVersion(version: String) {
         dataStore.edit { it[Keys.SKIPPED_UPDATE_VERSION] = version }
+    }
+
+    suspend fun getOrInitBothExchangesSince(nowMillis: Long): Long {
+        dataStore.data.first()[Keys.BOTH_EXCHANGES_SINCE_EPOCH_MILLIS]?.let { return it }
+        val updated = dataStore.edit { prefs ->
+            if (Keys.BOTH_EXCHANGES_SINCE_EPOCH_MILLIS !in prefs) prefs[Keys.BOTH_EXCHANGES_SINCE_EPOCH_MILLIS] = nowMillis
+        }
+        return updated[Keys.BOTH_EXCHANGES_SINCE_EPOCH_MILLIS] ?: nowMillis
     }
 
     suspend fun setBundleSyncStatus(syncEpochMillis: Long, latestEodDate: LocalDate?) {

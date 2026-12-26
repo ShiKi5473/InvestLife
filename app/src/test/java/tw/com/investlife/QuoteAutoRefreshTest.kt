@@ -421,6 +421,7 @@ class QuoteAutoRefreshTest {
         val dirtyCalls = mutableListOf<LocalDate>()
         val invalidator = object : SnapshotInvalidator {
             override suspend fun markDirty(fromDate: LocalDate) { dirtyCalls.add(fromDate) }
+            override suspend fun markMissing(fromDate: LocalDate) = Unit
             override suspend fun peek(): DirtyMark? = null
             override suspend fun clearIfUnchanged(mark: DirtyMark) = Unit
         }
@@ -476,6 +477,7 @@ class QuoteAutoRefreshTest {
         val today = LocalDate.of(2026, 11, 30)
         val invalidator = object : SnapshotInvalidator {
             override suspend fun markDirty(fromDate: LocalDate) = Unit
+            override suspend fun markMissing(fromDate: LocalDate) = Unit
             override suspend fun peek(): DirtyMark = DirtyMark(LocalDate.of(2026, 11, 20), 1L)
             override suspend fun clearIfUnchanged(mark: DirtyMark) = Unit
         }

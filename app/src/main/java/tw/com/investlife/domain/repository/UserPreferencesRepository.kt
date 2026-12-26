@@ -39,6 +39,9 @@ interface UserPreferencesRepository {
     suspend fun setAutoUpdateCheckEnabled(enabled: Boolean) {}
     suspend fun setLastUpdateCheck(epochMillis: Long) {}
     suspend fun setSkippedUpdateVersion(version: String) {}
+    /** 歷史回補開始會查詢兩個交易所的時間；第一次呼叫時記下 [nowMillis] */
+    suspend fun getOrInitBothExchangesSince(nowMillis: Long): Long
+
     suspend fun getLastAutoImportedModifiedMillis(): Long = 0L
     suspend fun setLastAutoImportedModifiedMillis(millis: Long) {}
 }
