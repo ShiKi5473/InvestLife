@@ -8,6 +8,7 @@ import androidx.navigation.toRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -18,8 +19,11 @@ import kotlinx.coroutines.flow.stateIn
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.CreditLoan
 import tw.com.investlife.domain.model.CreditLoanFundSource
+import tw.com.investlife.domain.model.CreditLoanStatus
+import tw.com.investlife.domain.model.RecurringExecutionMode
 import tw.com.investlife.domain.model.RecurringFrequencyType
 import tw.com.investlife.domain.model.RecurringOccurrence
+import tw.com.investlife.domain.model.RecurringOccurrenceStatus
 import tw.com.investlife.domain.model.RecurringSchedule
 import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.model.StockQuote
@@ -30,6 +34,7 @@ import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.RecurringScheduleRepository
 import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.usecase.DueScheduleInstance
+import tw.com.investlife.domain.usecase.LiabilityMath
 import tw.com.investlife.domain.usecase.RecurringScheduleCalculator
 import tw.com.investlife.domain.usecase.RecurringScheduleProcessor
 import tw.com.investlife.domain.usecase.StockSymbolClassifier
@@ -49,6 +54,10 @@ data class RecurringScheduleCardUiModel(
     val recentOccurrences: List<RecurringOccurrence>,
     /** 停用或已超過結束日期時為 null */
     val nextOccurrence: DueScheduleInstance?,
+    /** 自動買進的排程今天會執行；收盤價公布後才下單 */
+    val runsAfterCloseToday: Boolean,
+    val isLoanRepaid: Boolean,
+    val pendingCount: Int,
     val monthlyDays: List<Int>,
     val weeklyDays: List<DayOfWeek>,
 )
@@ -82,19 +91,27 @@ class RecurringScheduleViewModel @Inject constructor(
         RecurringScheduleType.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
     }
     private val errorState = MutableStateFlow<String?>(null)
+    private var saveJob: Job? = null
 
     private val dataFlow = combine(
         recurringScheduleRepository.observeAllSchedules(),
         recurringScheduleRepository.observeAllOccurrences(),
         accountRepository.observeAccounts(),
-        creditLoanRepository.observeAllLoans(),
+        combine(creditLoanRepository.observeAllLoans(), creditLoanRepository.observeAllPayments(), ::Pair),
         stockQuoteRepository.observeAllQuotes(),
-    ) { schedules, occurrences, accounts, loans, quotes ->
+    ) { schedules, occurrences, accounts, (loans, payments), quotes ->
         DataBundle(
             schedules = schedules,
             occurrences = occurrences,
             accounts = accounts,
             loans = loans,
+            repaidLoanIds = loans
+                .filter {
+                    it.status == CreditLoanStatus.CLOSED ||
+                        LiabilityMath.creditLoanOutstanding(listOf(it), payments).signum() <= 0
+                }
+                .map { it.id }
+                .toSet(),
             quotes = quotes,
         )
     }
@@ -108,12 +125,7 @@ class RecurringScheduleViewModel @Inject constructor(
         val accountsById = bundle.accounts.associateBy { it.id }
         val loansById = bundle.loans.associateBy { it.id }
         val quotesBySymbol = bundle.quotes.associateBy { it.symbol.trim().uppercase() }
-        val occurrencesBySchedule = bundle.occurrences
-            .groupBy { it.scheduleId }
-            .mapValues { (_, list) ->
-                list.sortedWith(compareByDescending<RecurringOccurrence> { it.scheduledFor }.thenByDescending { it.dueDate })
-                    .take(5)
-            }
+        val occurrencesBySchedule = bundle.occurrences.groupBy { it.scheduleId }
 
         val cards = bundle.schedules
             .sortedWith(
@@ -147,16 +159,36 @@ class RecurringScheduleViewModel @Inject constructor(
                         titleText to sub
                     }
                 }
+                val occurrences = occurrencesBySchedule[schedule.id].orEmpty()
+                val pending = occurrences.filter { it.status == RecurringOccurrenceStatus.PENDING }
+                val isAutoBuy = schedule.scheduleType == RecurringScheduleType.STOCK_DCA &&
+                    schedule.executionMode == RecurringExecutionMode.AUTO_EXECUTE
+                val isLoanRepaid = schedule.scheduleType == RecurringScheduleType.CREDIT_LOAN_REPAYMENT &&
+                    schedule.targetId in bundle.repaidLoanIds
+                // 開啟 App 時就會建立當日的待執行紀錄，但要到收盤後才買進
+                val awaitingClose = pending
+                    .filter { isAutoBuy && !it.scheduledFor.isBefore(today) }
+                    .minByOrNull { it.scheduledFor }
+                val next = when {
+                    !schedule.isEnabled || isLoanRepaid -> null
+                    awaitingClose != null -> DueScheduleInstance(
+                        dueDate = awaitingClose.dueDate,
+                        scheduledFor = awaitingClose.scheduledFor,
+                        calendarConfirmed = awaitingClose.calendarConfirmed,
+                    )
+                    else -> scheduleCalculator.nextOccurrence(schedule, today, calendar)
+                }
                 RecurringScheduleCardUiModel(
                     schedule = schedule,
                     targetTitle = title,
                     targetSubtitle = subtitle,
-                    recentOccurrences = occurrencesBySchedule[schedule.id].orEmpty(),
-                    nextOccurrence = if (schedule.isEnabled) {
-                        scheduleCalculator.nextOccurrence(schedule, today, calendar)
-                    } else {
-                        null
-                    },
+                    recentOccurrences = occurrences
+                        .sortedWith(compareByDescending<RecurringOccurrence> { it.scheduledFor }.thenByDescending { it.dueDate })
+                        .take(RECENT_OCCURRENCE_COUNT),
+                    nextOccurrence = next,
+                    runsAfterCloseToday = isAutoBuy && next?.scheduledFor == today,
+                    isLoanRepaid = isLoanRepaid,
+                    pendingCount = pending.size,
                     monthlyDays = scheduleCalculator.parseMonthlyDays(schedule.daysSpec),
                     weeklyDays = scheduleCalculator.parseWeeklyDays(schedule.daysSpec).sorted(),
                 )
@@ -197,7 +229,9 @@ class RecurringScheduleViewModel @Inject constructor(
         schedule: RecurringSchedule,
         onSuccess: () -> Unit = {},
     ) {
-        launchCatching {
+        // 儲存後會接著補處理到期的期別，期間再按一次不可重複建立
+        if (saveJob?.isActive == true) return
+        saveJob = launchCatching {
             validateSchedule(schedule)
             val normalized = if (schedule.scheduleType == RecurringScheduleType.STOCK_DCA) {
                 schedule.copy(
@@ -213,7 +247,7 @@ class RecurringScheduleViewModel @Inject constructor(
                     note = schedule.note.trim(),
                 )
             }
-            recurringScheduleRepository.upsertSchedule(normalized)
+            recurringScheduleProcessor.saveSchedule(normalized)
             if (normalized.isEnabled) {
                 recurringScheduleProcessor.processDue(isPostClose = false)
             }
@@ -223,7 +257,7 @@ class RecurringScheduleViewModel @Inject constructor(
 
     fun toggleEnabled(scheduleId: Long, isEnabled: Boolean) {
         launchCatching {
-            recurringScheduleRepository.setScheduleEnabled(scheduleId, isEnabled)
+            recurringScheduleProcessor.setScheduleEnabled(scheduleId, isEnabled)
             if (isEnabled) {
                 recurringScheduleProcessor.processDue(isPostClose = false)
             }
@@ -312,12 +346,10 @@ class RecurringScheduleViewModel @Inject constructor(
         else -> ""
     }
 
-    private fun launchCatching(block: suspend () -> Unit) {
-        viewModelScope.launchCatching(
-            onError = { e -> errorState.value = e.message ?: "操作失敗，請稍後再試" },
-        ) {
-            block()
-        }
+    private fun launchCatching(block: suspend () -> Unit): Job = viewModelScope.launchCatching(
+        onError = { e -> errorState.value = e.message ?: "操作失敗，請稍後再試" },
+    ) {
+        block()
     }
 
     private data class DataBundle(
@@ -325,6 +357,11 @@ class RecurringScheduleViewModel @Inject constructor(
         val occurrences: List<RecurringOccurrence>,
         val accounts: List<Account>,
         val loans: List<CreditLoan>,
+        val repaidLoanIds: Set<Long>,
         val quotes: List<StockQuote>,
     )
+
+    private companion object {
+        const val RECENT_OCCURRENCE_COUNT = 5
+    }
 }

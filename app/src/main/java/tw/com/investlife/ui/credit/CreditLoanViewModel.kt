@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -33,6 +34,7 @@ import tw.com.investlife.domain.usecase.CreditLoanSchedulePeriod
 import tw.com.investlife.domain.usecase.DeleteCreditLoanUseCase
 import tw.com.investlife.domain.usecase.LiabilityMath
 import tw.com.investlife.domain.usecase.PrepaymentSimulation
+import tw.com.investlife.domain.usecase.RecurringScheduleProcessor
 import tw.com.investlife.util.launchCatching
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -78,6 +80,9 @@ class CreditLoanViewModel @Inject constructor(
 
     private val errorState = MutableStateFlow<String?>(null)
 
+    /** 儲存完成前再按一次不可重複寫入 */
+    private var saveJob: Job? = null
+
     private val dataFlow = combine(
         creditLoanRepository.observeAllLoans(),
         creditLoanRepository.observeAllRateTiers(),
@@ -92,7 +97,7 @@ class CreditLoanViewModel @Inject constructor(
         dataFlow,
         errorState,
     ) { data, err ->
-        val today = LocalDate.now()
+        val today = LocalDate.now(RecurringScheduleProcessor.TAIPEI_ZONE)
         val accountMap = data.accounts.associateBy { it.id }
         val tiersByLoan = data.tiers.groupBy { it.loanId }
         val paymentsByLoan = data.payments.groupBy { it.loanId }
@@ -152,7 +157,8 @@ class CreditLoanViewModel @Inject constructor(
         tiers: List<CreditLoanRateTier>,
         onSuccess: () -> Unit = {},
     ) {
-        viewModelScope.launchCatching(onError = { errorState.value = it.message }) {
+        if (saveJob?.isActive == true) return
+        saveJob = viewModelScope.launchCatching(onError = { errorState.value = it.message }) {
             require(loan.name.isNotBlank()) { "請輸入貸款名稱" }
             require(loan.bank.isNotBlank()) { "請輸入銀行名稱" }
             require(loan.principal.signum() > 0) { "核貸本金必須大於 0" }
@@ -235,7 +241,8 @@ class CreditLoanViewModel @Inject constructor(
         payment: CreditLoanPayment,
         onSuccess: () -> Unit = {},
     ) {
-        viewModelScope.launchCatching(onError = { errorState.value = it.message }) {
+        if (saveJob?.isActive == true) return
+        saveJob = viewModelScope.launchCatching(onError = { errorState.value = it.message }) {
             val loan = creditLoanRepository.getLoanById(payment.loanId)
                 ?: throw IllegalArgumentException("找不到對應的信用貸款")
             require(payment.principal.signum() >= 0) { "還款本金不可為負數" }

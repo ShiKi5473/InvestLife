@@ -49,6 +49,7 @@ import tw.com.investlife.ui.components.LocalDatePickerDialog
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.SHORT_PRIVACY_MASK
+import tw.com.investlife.ui.components.formatShares
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.toDecimalInputOrNull
 import java.math.BigDecimal
@@ -443,7 +444,7 @@ fun AddSellTradeBottomSheet(
                         Text(
                             stringResource(
                                 R.string.realized_close_shares_label_format,
-                                effectiveAvailableShares.stripTrailingZeros().toPlainString(),
+                                if (InvestLifeTheme.isPrivacyMode) SHORT_PRIVACY_MASK else effectiveAvailableShares.formatShares(),
                             ),
                         )
                     },
@@ -475,7 +476,7 @@ fun AddSellTradeBottomSheet(
                 Text(
                     text = stringResource(
                         R.string.sell_pledged_cap_notice,
-                        pledgedShares.stripTrailingZeros().toPlainString(),
+                        if (InvestLifeTheme.isPrivacyMode) SHORT_PRIVACY_MASK else pledgedShares.formatShares(),
                     ),
                     style = InvestLifeTheme.financialTypography.secondaryLabel,
                     color = colors.warning,

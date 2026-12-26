@@ -60,6 +60,26 @@ class RecurringNotifier @Inject constructor(
         )
     }
 
+    override fun notifyDcaBudgetTooSmall(
+        scheduleId: Long,
+        dueDate: LocalDate,
+        accountName: String,
+        stockSymbol: String,
+        budget: BigDecimal,
+        price: BigDecimal,
+    ) {
+        post(
+            scheduleId = scheduleId,
+            dueDate = dueDate,
+            title = context.getString(R.string.recurring_notify_dca_budget_title, accountName, stockSymbol),
+            body = context.getString(
+                R.string.recurring_notify_dca_budget_body,
+                budget.toNotificationAmount(),
+                price.stripTrailingZeros().toPlainString(),
+            ),
+        )
+    }
+
     override fun notifyDcaExecuted(
         scheduleId: Long,
         dueDate: LocalDate,

@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -25,6 +26,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
@@ -36,6 +39,7 @@ import tw.com.investlife.ui.components.OverflowMenu
 import tw.com.investlife.ui.components.OverflowMenuItem
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
+import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
 
 /** 首頁帳戶卡：預設只列淨資產與三項最常看的數字，其餘指標按箭頭展開。 */
@@ -119,10 +123,21 @@ internal fun BrokerAccountSummaryCard(
                 modifier = Modifier.padding(end = spacing.cardPadding),
                 verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
+                val headline = stringResource(
+                    R.string.home_account_headline_desc,
+                    if (isPrivacyMode) stringResource(R.string.common_hidden) else metrics.netAssetValue.formatFinancial(),
+                    if (isPrivacyMode) {
+                        stringResource(R.string.common_hidden)
+                    } else {
+                        metrics.totalReturnRatePercent.formatFinancial(scale = 2, showPlusSign = true, suffix = "%")
+                    },
+                )
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clearAndSetSemantics { contentDescription = headline },
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     PrivacyMaskableText(
                         amount = metrics.netAssetValue,

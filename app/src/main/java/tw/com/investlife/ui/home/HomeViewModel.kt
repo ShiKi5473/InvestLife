@@ -28,9 +28,7 @@ import tw.com.investlife.domain.model.PledgeLoan
 import tw.com.investlife.domain.model.PledgeLoanEvent
 import tw.com.investlife.domain.model.PledgeRiskLevel
 import tw.com.investlife.domain.model.RecurringOccurrence
-import tw.com.investlife.domain.model.RecurringOccurrenceStatus
 import tw.com.investlife.domain.model.RecurringSchedule
-import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.repository.AccountRepository
@@ -593,12 +591,7 @@ class HomeViewModel private constructor(
 
     fun skipPendingDca(scheduleId: Long, dueDate: LocalDate) {
         launchCatching {
-            recurringScheduleRepository.updateOccurrenceStatus(
-                scheduleId = scheduleId,
-                dueDate = dueDate,
-                status = RecurringOccurrenceStatus.SKIPPED,
-                resultRefId = null,
-            )
+            recurringScheduleRepository.skipPendingOccurrence(scheduleId, dueDate)
         }
     }
 

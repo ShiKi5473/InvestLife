@@ -36,8 +36,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,7 +45,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -58,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.withResumed
 import tw.com.investlife.R
+import tw.com.investlife.ui.components.ActionErrorDialog
 import tw.com.investlife.ui.components.ErrorStateCard
 import tw.com.investlife.ui.components.FeeDiscountField
 import tw.com.investlife.ui.components.InvestLifeTopAppBar
@@ -100,12 +98,8 @@ fun AccountEditorScreen(
         }
     }
 
-    val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(uiState.errorMessage) {
-        val message = uiState.errorMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message)
-        onClearError()
-    }
+    // 載入失敗另有整頁的錯誤畫面
+    ActionErrorDialog(message = uiState.errorMessage.takeUnless { uiState.loadFailed }, onDismiss = onClearError)
 
     var showDatePicker by remember { mutableStateOf(false) }
     var showDiscardDialog by remember { mutableStateOf(false) }
@@ -131,7 +125,6 @@ fun AccountEditorScreen(
             .imePadding(),
         containerColor = colors.background,
         contentWindowInsets = WindowInsets.safeDrawing,
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             InvestLifeTopAppBar(
                 title = stringResource(if (uiState.isEditMode) R.string.editor_title_edit else R.string.editor_title_add),

@@ -64,7 +64,8 @@ fun RecordRow(
                         text = supporting,
                         style = InvestLifeTheme.financialTypography.secondaryLabel,
                         color = colors.textSecondary,
-                        maxLines = 1,
+                        // 平常一行；放大字級時換行，不截掉數字
+                        maxLines = 2,
                     )
                 }
                 Column(

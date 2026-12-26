@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -70,6 +71,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -103,6 +106,7 @@ import tw.com.investlife.ui.account.detail.tabs.DividendEditorBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.PledgeLoanEditorBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.UpdateQuotePriceBottomSheet
 import tw.com.investlife.ui.account.detail.tabs.toBadgeTone
+import tw.com.investlife.ui.components.ActionErrorDialog
 import tw.com.investlife.ui.components.AppBottomSheet
 import tw.com.investlife.ui.components.DropdownChip
 import tw.com.investlife.ui.components.DropdownOption
@@ -228,12 +232,7 @@ fun AccountDetailScreen(
             pendingImportedCount = null
         }
     }
-    LaunchedEffect(uiState.errorMessage) {
-        uiState.errorMessage?.let { msg ->
-            snackbarHostState.showSnackbar(msg)
-            onClearError()
-        }
-    }
+    ActionErrorDialog(message = uiState.errorMessage, onDismiss = onClearError)
 
     var showStockSearchSheet by rememberSaveable { mutableStateOf(false) }
     var showSortSheet by rememberSaveable { mutableStateOf(false) }
@@ -290,6 +289,17 @@ fun AccountDetailScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
                 actions = {
+                    // 庫存分頁的摘要已標示更新狀態
+                    if (uiState.isRefreshingQuotes && uiState.selectedTab != AccountDetailTab.INVENTORY) {
+                        val refreshing = stringResource(R.string.quote_refreshing)
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .semantics { contentDescription = refreshing },
+                            color = colors.brandAccent,
+                            strokeWidth = 2.dp,
+                        )
+                    }
                     IconButton(onClick = { showQuickEntrySheet = true }) {
                         Icon(
                             imageVector = Icons.Rounded.Bolt,

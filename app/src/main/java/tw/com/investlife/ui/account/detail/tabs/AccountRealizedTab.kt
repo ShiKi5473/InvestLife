@@ -149,10 +149,12 @@ private fun RealizedGroupDetails(group: RealizedStockGroupUiModel, isPrivacyMode
     HorizontalDivider(color = colors.cardBorder)
     MetricGrid(
         isMasked = isPrivacyMode,
+        columns = 2,
         items = listOf(
             GridMetric(stringResource(R.string.realized_avg_buy_cost_label), group.avgBuyCost, scale = 2),
             GridMetric(stringResource(R.string.realized_avg_sell_price_label), group.avgSellPrice, scale = 2),
-            GridMetric(stringResource(R.string.realized_fee_tax_total_label), group.totalFee.add(group.totalTax)),
+            GridMetric(stringResource(R.string.realized_fee_total_label), group.totalFee),
+            GridMetric(stringResource(R.string.realized_tax_total_label), group.totalTax),
         ),
     )
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

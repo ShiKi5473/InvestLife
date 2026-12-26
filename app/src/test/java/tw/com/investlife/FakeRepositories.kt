@@ -879,12 +879,6 @@ class FakeRecurringScheduleRepository : tw.com.investlife.domain.repository.Recu
         emitAll()
     }
 
-    override suspend fun setScheduleEnabled(scheduleId: Long, isEnabled: Boolean) {
-        val current = schedules[scheduleId] ?: return
-        schedules[scheduleId] = current.copy(isEnabled = isEnabled)
-        emitAll()
-    }
-
     override suspend fun deleteScheduleById(id: Long) {
         schedules.remove(id)
         occurrences.entries.removeAll { it.key.first == id }
@@ -937,5 +931,11 @@ class FakeRecurringScheduleRepository : tw.com.investlife.domain.repository.Recu
         val current = occurrences[key] ?: return
         occurrences[key] = current.copy(status = status, resultRefId = resultRefId)
         emitAll()
+    }
+
+    override suspend fun skipPendingOccurrence(scheduleId: Long, dueDate: LocalDate) {
+        if (occurrences[scheduleId to dueDate]?.status == tw.com.investlife.domain.model.RecurringOccurrenceStatus.PENDING) {
+            updateOccurrenceStatus(scheduleId, dueDate, tw.com.investlife.domain.model.RecurringOccurrenceStatus.SKIPPED, null)
+        }
     }
 }
