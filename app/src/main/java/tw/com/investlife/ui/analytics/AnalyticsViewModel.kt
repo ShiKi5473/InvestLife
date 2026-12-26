@@ -254,12 +254,25 @@ class AnalyticsViewModel @Inject constructor(
                 val filteredDividends = market.dividends.filter { it.accountId in targetIds && !it.payDate.isAfter(today) }
                 val filteredSnapshots = market.snapshots.filter { it.accountId in targetIds }
 
+                // 沒有撥入帳戶的信貸只在檢視全部帳戶時計入
+                val unassignedLoans = if (ctrl.selectedAccountId == null) {
+                    pledge.creditLoans.filter { it.depositAccountId == null }
+                } else {
+                    emptyList()
+                }
+                val unassignedPayments = unassignedLoans.flatMap { creditPaymentsByLoan[it.id].orEmpty() }
+                fun unassignedCreditOutstandingOn(date: LocalDate): BigDecimal =
+                    LiabilityMath.creditLoanOutstanding(unassignedLoans, unassignedPayments, date)
+                val unassignedCreditOutstanding = unassignedCreditOutstandingOn(today)
+
                 val fundsReport = analyticsCalculator.computeFundsAnalytics(
                     accounts = targetAccounts,
                     cashFlows = filteredCashFlows,
                     accountMetricsList = metricsList,
                     period = ctrl.fundsPeriod,
                     today = today,
+                    transactions = filteredTxs,
+                    unassignedCreditLoanOutstanding = unassignedCreditOutstanding,
                 )
 
                 val filteredTxById = filteredTxs.associateBy { it.id }
@@ -306,11 +319,17 @@ class AnalyticsViewModel @Inject constructor(
                     emptyList()
                 }
 
+                val dailyValues = if (ctrl.mode == AnalyticsMode.HOLDINGS) {
+                    analyticsCalculator.computeDailyValueHistory(filteredSnapshots, ::unassignedCreditOutstandingOn)
+                } else {
+                    emptyList()
+                }
+
                 val holdingsReport = analyticsCalculator.computeHoldingsAnalytics(
                     holdings = adjustedHoldings,
                     transactions = filteredTxs,
                     matches = filteredMatches,
-                    snapshots = filteredSnapshots,
+                    dailyValues = dailyValues,
                     quotes = quoteMap,
                     trendScope = ctrl.trendScope,
                     selectedTrendSymbol = ctrl.selectedTrendSymbol,
@@ -383,17 +402,6 @@ class AnalyticsViewModel @Inject constructor(
                         incomeCoverageBasis = market.prefs.incomeCoverageBasis,
                         includeUnassignedCreditLoans = ctrl.selectedAccountId == null,
                     )
-                    val unassignedCreditOutstanding = if (ctrl.selectedAccountId == null) {
-                        val unassignedLoans = pledge.creditLoans.filter { it.depositAccountId == null }
-                        val unassignedPayments = unassignedLoans.flatMap { creditPaymentsByLoan[it.id].orEmpty() }
-                        LiabilityMath.creditLoanOutstanding(
-                            loans = unassignedLoans,
-                            payments = unassignedPayments,
-                            asOfDate = today,
-                        )
-                    } else {
-                        BigDecimal.ZERO
-                    }
                     val stressReport = unifiedStressTestUseCase(
                         asOfDate = today,
                         accounts = targetAccounts.zip(metricsList).map { (acc, m) ->
@@ -423,12 +431,6 @@ class AnalyticsViewModel @Inject constructor(
                     facts to stressReport
                 } else {
                     null to null
-                }
-
-                val dailyValues = if (ctrl.mode == AnalyticsMode.HOLDINGS) {
-                    analyticsCalculator.computeDailyValueHistory(filteredSnapshots)
-                } else {
-                    emptyList()
                 }
 
                 AnalyticsUiState(

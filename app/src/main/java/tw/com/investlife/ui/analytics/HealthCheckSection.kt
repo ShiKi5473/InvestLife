@@ -423,7 +423,7 @@ private fun findingDescription(finding: DiagnosticFinding, coverageBasis: Income
                 R.string.health_trading_desc,
                 finding.count ?: 0,
                 value,
-                finding.secondaryValue?.formatFinancial(scale = 0) ?: stringResource(R.string.health_value_unavailable),
+                finding.secondaryValue?.formatFinancial(scale = 0) ?: stringResource(R.string.common_value_unavailable),
             )
         DiagnosticCode.MAX_DRAWDOWN ->
             stringResource(

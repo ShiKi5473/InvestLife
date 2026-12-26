@@ -12,18 +12,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import tw.com.investlife.R
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.math.BigDecimal
 
-/** 小標籤在上、金額在下；[percent] 不為 null 時在金額旁顯示漲跌幅。 */
+/** 小標籤在上、金額在下（null 表示無法計算，顯示「--」）；[percent] 不為 null 時在金額旁顯示漲跌幅。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LabeledAmount(
     label: String,
-    amount: BigDecimal,
+    amount: BigDecimal?,
     modifier: Modifier = Modifier,
     percent: BigDecimal? = null,
     trendColoring: Boolean = false,
@@ -50,15 +52,23 @@ fun LabeledAmount(
             horizontalArrangement = Arrangement.spacedBy(6.dp, alignment),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            PrivacyMaskableText(
-                amount = amount,
-                style = style,
-                isMasked = isMasked,
-                trendColoring = trendColoring,
-                scale = scale,
-                prefix = prefix,
-                suffix = suffix,
-            )
+            if (amount == null) {
+                Text(
+                    text = stringResource(R.string.common_value_unavailable),
+                    style = style,
+                    color = InvestLifeTheme.colors.textSecondary,
+                )
+            } else {
+                PrivacyMaskableText(
+                    amount = amount,
+                    style = style,
+                    isMasked = isMasked,
+                    trendColoring = trendColoring,
+                    scale = scale,
+                    prefix = prefix,
+                    suffix = suffix,
+                )
+            }
             if (percent != null) {
                 TrendPercentText(value = percent, isMasked = isMasked)
             }
@@ -118,7 +128,7 @@ fun TrendPercentText(
 @Immutable
 data class GridMetric(
     val label: String,
-    val amount: BigDecimal,
+    val amount: BigDecimal?,
     val trend: Boolean = false,
     val isPercent: Boolean = false,
     val scale: Int = if (isPercent) 2 else 0,

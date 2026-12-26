@@ -600,6 +600,62 @@ class MarginMaintenanceAndStressTest {
     }
 
     @Test
+    fun stressTestMatrix_pledgeMissingQuote_isExcludedFromRatioAndTotalRepayment() {
+        val quotes = mapOf(
+            "2330" to StockQuote("2330", "台積電", "TSE", BigDecimal("1000"), BigDecimal("1000"), BigDecimal.ZERO, BigDecimal.ZERO),
+        )
+        fun pledge(id: Long, vararg symbols: String) = StressTestPledgeInput(
+            accountName = "主帳戶",
+            loan = PledgeLoan(
+                id = id,
+                accountId = 1L,
+                lender = "元大證金",
+                loanType = PledgeLoanType.BROKER_UNRESTRICTED,
+                annualRate = BigDecimal("0.025"),
+                startDate = LocalDate.of(2026, 1, 15),
+                status = PledgeLoanStatus.ACTIVE,
+            ),
+            collaterals = symbols.map { symbol ->
+                PledgeCollateral(
+                    loanId = id,
+                    stockSymbol = symbol,
+                    stockName = symbol,
+                    shares = BigDecimal("1000"),
+                    source = PledgeCollateralSource.EXTERNAL,
+                    pledgedDate = LocalDate.of(2026, 1, 15),
+                )
+            },
+            events = listOf(
+                PledgeLoanEvent(
+                    loanId = id,
+                    type = PledgeLoanEventType.DRAW,
+                    amount = BigDecimal("700000"),
+                    date = LocalDate.of(2026, 1, 15),
+                    affectsAccountCash = false,
+                ),
+            ),
+        )
+
+        val scenario = stressTestUseCase(
+            asOfDate = valuationDate,
+            accounts = emptyList(),
+            pledgeInputs = listOf(pledge(1L, "2330"), pledge(2L, "2330", "9999")),
+            quotesBySymbol = quotes,
+            allSplits = emptyList(),
+            marketDropPercents = listOf(BigDecimal.ZERO),
+        ).scenarios.single()
+
+        val (complete, missing) = scenario.pledgeRows
+        // 回到 160% 需還款：700,000 - 1,000,000 / 1.6 = 75,000
+        assertEquals(0, BigDecimal("75000").compareTo(complete.requiredRepaymentToTarget))
+        assertEquals(listOf("9999"), missing.missingQuoteSymbols)
+        assertNull(missing.maintenanceRatioPercent)
+        assertNull(missing.requiredRepaymentToTarget)
+        assertEquals(PledgeRiskLevel.WARNING, missing.riskLevel)
+        assertEquals(0, BigDecimal("75000").compareTo(scenario.totalRequiredRepaymentToTarget))
+    }
+
+    @Test
     fun stressTestMatrix_shortOnlyPosition_gainsValueWhenMarketDrops() = runTest {
         val accId = accountRepo.upsertAccount(
             Account(

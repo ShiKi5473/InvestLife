@@ -13,6 +13,7 @@ import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeLotMatch
+import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateTodayPnlUseCase
@@ -23,6 +24,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 import java.time.temporal.IsoFields
+import java.util.TreeMap
 import javax.inject.Inject
 
 enum class AnalyticsPeriod(val label: String) {
@@ -200,6 +202,9 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
         accountMetricsList: List<AccountMetrics>,
         period: AnalyticsPeriod,
         today: LocalDate = LocalDate.now(),
+        transactions: List<Transaction> = emptyList(),
+        /** 沒有撥入任何帳戶的信貸；只在檢視全部帳戶時計入，與首頁總資產一致 */
+        unassignedCreditLoanOutstanding: BigDecimal = BigDecimal.ZERO,
     ): FundsAnalyticsReport {
         val initialCapitalSum = accounts.fold(BigDecimal.ZERO) { acc, a -> acc.add(a.initialCapital) }
         var addCap = BigDecimal.ZERO
@@ -220,22 +225,28 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
         val totalDeposited = addedCapitalTotal.add(replenish)
         val totalWithdrawn = withdrawProfit.add(withdrawCap)
         val netInflow = totalDeposited.subtract(totalWithdrawn)
-        val netWithdrawnProfit = withdrawProfit.subtract(replenish).max(BigDecimal.ZERO)
 
         val totalWithdrawable = accountMetricsList.fold(BigDecimal.ZERO) { acc, m ->
             acc.add(m.withdrawableProfit)
         }
-        val totalNetAssetValue = accountMetricsList.fold(BigDecimal.ZERO) { acc, m ->
-            acc.add(m.netAssetValue)
-        }
-        val totalLiabilities = accountMetricsList.fold(BigDecimal.ZERO) { acc, m ->
-            acc.add(m.totalLiabilities)
-        }
-        val totalRealizedAndDiv = accountMetricsList.fold(BigDecimal.ZERO) { acc, m ->
-            acc.add(m.tradeRealizedPnl).add(m.receivedCashDividend).subtract(m.loanInterestPaid)
-        }
-        val pendingReplenish = withdrawCap
-            .add(netWithdrawnProfit.subtract(totalRealizedAndDiv.max(BigDecimal.ZERO)).max(BigDecimal.ZERO))
+        val totalNetAssetValue = accountMetricsList
+            .fold(BigDecimal.ZERO) { acc, m -> acc.add(m.netAssetValue) }
+            .subtract(unassignedCreditLoanOutstanding)
+        val totalLiabilities = accountMetricsList
+            .fold(unassignedCreditLoanOutstanding) { acc, m -> acc.add(m.totalLiabilities) }
+        // loanInterestPaid 含融資利息，但融資賣出的已實現損益已扣過，加回來才不會重複扣
+        val marginInterestInPnl = transactions
+            .filter { it.tradeType == TradeType.SELL_MARGIN && !it.date.isAfter(today) }
+            .fold(BigDecimal.ZERO) { acc, tx -> acc.add(tx.interest) }
+        val realizedProfit = accountMetricsList
+            .fold(marginInterestInPnl) { acc, m ->
+                acc.add(m.tradeRealizedPnl).add(m.receivedCashDividend).subtract(m.loanInterestPaid)
+            }
+            .max(BigDecimal.ZERO)
+        val withdrawals = settleWithdrawals(cashFlows, realizedProfit)
+        val netWithdrawnProfit = withdrawals.profitOut
+        val pendingReplenish = withdrawals.capitalDue
+            .add(netWithdrawnProfit.subtract(realizedProfit).max(BigDecimal.ZERO))
 
         val barDenominator = addedCapitalTotal.add(netWithdrawnProfit)
         val withdrawnProfitRatio = if (barDenominator > BigDecimal.ZERO) {
@@ -251,7 +262,7 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
         }
 
         val healthStatus = when {
-            withdrawCap > BigDecimal.ZERO || pendingReplenish > BigDecimal.ZERO -> WithdrawalHealthStatus.WARNING
+            pendingReplenish > BigDecimal.ZERO -> WithdrawalHealthStatus.WARNING
             netWithdrawnProfit > BigDecimal.ZERO && totalWithdrawable.signum() == 0 -> WithdrawalHealthStatus.CAUTION
             else -> WithdrawalHealthStatus.HEALTHY
         }
@@ -333,11 +344,40 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
         )
     }
 
+    private class OutstandingWithdrawals(val capitalDue: BigDecimal, val profitOut: BigDecimal)
+
+    /**
+     * 依日期順序抵減提領：提領本金之後才存入的錢才算補回，先存入的不算。
+     * 回補先填超過已實現獲利的盈餘提領，再填提領的本金，剩下的才減少已提領盈餘。
+     */
+    private fun settleWithdrawals(cashFlows: List<CashFlow>, realizedProfit: BigDecimal): OutstandingWithdrawals {
+        var capitalDue = BigDecimal.ZERO
+        var profitOut = BigDecimal.ZERO
+        // 同一天有進有出時視為先提領、再補回
+        val ordered = cashFlows.sortedWith(
+            compareBy({ it.date }, { it.type == CashFlowType.ADD_CAPITAL || it.type == CashFlowType.REPLENISH }),
+        )
+        for (cf in ordered) {
+            when (cf.type) {
+                CashFlowType.WITHDRAW_CAPITAL -> capitalDue = capitalDue.add(cf.amount)
+                CashFlowType.WITHDRAW_PROFIT -> profitOut = profitOut.add(cf.amount)
+                CashFlowType.ADD_CAPITAL -> capitalDue = capitalDue.subtract(cf.amount).max(BigDecimal.ZERO)
+                CashFlowType.REPLENISH -> {
+                    val overdrawnProfit = profitOut.subtract(realizedProfit).max(BigDecimal.ZERO)
+                    val toCapital = cf.amount.subtract(overdrawnProfit).max(BigDecimal.ZERO).min(capitalDue)
+                    capitalDue = capitalDue.subtract(toCapital)
+                    profitOut = profitOut.subtract(cf.amount.subtract(toCapital))
+                }
+            }
+        }
+        return OutstandingWithdrawals(capitalDue, profitOut.max(BigDecimal.ZERO))
+    }
+
     fun computeHoldingsAnalytics(
         holdings: List<AdjustedHoldingSummary>,
         transactions: List<Transaction>,
         matches: List<TradeLotMatch>,
-        snapshots: List<DailySnapshot>,
+        dailyValues: List<DailyValuePoint>,
         quotes: Map<String, StockQuote>,
         trendScope: HoldingTrendScope,
         selectedTrendSymbol: String?,
@@ -449,13 +489,13 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
             RankedHoldingItem(it.symbol, it.name, it.todayPnl, safeRatioPercent(it.todayPnl, it.marketValue))
         }
 
-        // 5. 期間績效與市值趨勢（讀取 DailySnapshotEntity，並支援三種範圍切換）
+        // 5. 期間績效與市值趨勢（支援三種範圍切換）
         val trendSymbols = transactions.map { it.stockSymbol to it.stockName }
             .distinctBy { it.first }
             .sortedBy { it.first }
 
         val trendSeries = buildTrendSeries(
-            snapshots = snapshots,
+            dailyValues = dailyValues,
             evals = evals.associate { it.symbol to (it.marketValue to it.unrealizedPnl) },
             transactions = transactions,
             matches = matches,
@@ -528,8 +568,13 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
 
     /**
      * 將每日快照依日期彙總成跨帳戶的每日市值紀錄（日期由舊到新）。
+     *
+     * @param unassignedLiabilityOn 指定日期尚未撥入任何帳戶的負債，從淨資產扣除
      */
-    fun computeDailyValueHistory(snapshots: List<DailySnapshot>): List<DailyValuePoint> {
+    fun computeDailyValueHistory(
+        snapshots: List<DailySnapshot>,
+        unassignedLiabilityOn: (LocalDate) -> BigDecimal = { BigDecimal.ZERO },
+    ): List<DailyValuePoint> {
         if (snapshots.isEmpty()) return emptyList()
         val firstDateByAccount = snapshots.groupBy { it.accountId }
             .mapValues { (_, list) -> list.minOf { it.date } }
@@ -545,7 +590,7 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
                     totalCost = list.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.totalCost) },
                     cashBalance = list.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.cashBalance) },
                     netAssetValue = if (allHaveNav) {
-                        list.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.netAssetValue!!) }
+                        list.fold(unassignedLiabilityOn(date).negate()) { acc, s -> acc.add(s.netAssetValue!!) }
                     } else {
                         null
                     },
@@ -555,8 +600,23 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
             }
     }
 
+    /** 截至指定日期的累計已實現損益；逐期查詢時不必每期重掃全部配對紀錄。 */
+    private class CumulativeRealizedPnl(matches: List<TradeLotMatch>) {
+        private val totalByDate = TreeMap<LocalDate, BigDecimal>()
+
+        init {
+            var total = BigDecimal.ZERO
+            for (match in matches.sortedBy { it.closeDate }) {
+                total = total.add(match.realizedPnl)
+                totalByDate[match.closeDate] = total
+            }
+        }
+
+        fun upTo(date: LocalDate): BigDecimal = totalByDate.floorEntry(date)?.value ?: BigDecimal.ZERO
+    }
+
     private fun buildTrendSeries(
-        snapshots: List<DailySnapshot>,
+        dailyValues: List<DailyValuePoint>,
         evals: Map<String, Pair<BigDecimal, BigDecimal>>,
         transactions: List<Transaction>,
         matches: List<TradeLotMatch>,
@@ -570,12 +630,12 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
     ): List<AnalyticsSeriesPoint> {
         // 期數從最早的快照或交易開始，讓去年以前的走勢也看得到
         val earliestDataDate = listOfNotNull(
-            snapshots.minOfOrNull { it.date },
+            dailyValues.firstOrNull()?.date,
             transactions.minOfOrNull { it.date },
         ).minOrNull()
         // 「日」週期以實際有收盤價或快照的交易日為期，避免假日出現重複的平線
         val tradingDays = if (period == AnalyticsPeriod.DAY) {
-            (historicalCloses.map { it.date } + snapshots.map { it.date }).distinct().sorted()
+            (historicalCloses.map { it.date } + dailyValues.map { it.date }).distinct().sorted()
         } else {
             emptyList()
         }
@@ -583,39 +643,28 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
 
         return when (scope) {
             HoldingTrendScope.ALL_HISTORICAL -> {
-                // 使用每日快照彙總總市值與歷史累計損益（若某期無快照，則沿用前值或當期估值）
-                val groupedSnaps = snapshots
-                    .groupBy { it.date }
-                    .mapValues { (_, list) ->
-                        val mv = list.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.totalMarketValue) }
-                        val cost = list.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.totalCost) }
-                        mv to mv.subtract(cost)
-                    }
-                val currentTotalMv = evals.values.fold(BigDecimal.ZERO) { acc, p -> acc.add(p.first) }
-                val currentTotalUnrealized = evals.values.fold(BigDecimal.ZERO) { acc, p -> acc.add(p.second) }
-                val totalRealized = matches.fold(BigDecimal.ZERO) { acc, m -> acc.add(m.realizedPnl) }
-
-                var lastMv = BigDecimal.ZERO
-                var lastPnl = BigDecimal.ZERO
+                // 取各期期末的每日市值紀錄；某期沒有紀錄時沿用前一期，最後一期則改用即時估值
+                val realizedPnl = CumulativeRealizedPnl(matches)
+                var dayCount = 0
                 buckets.mapIndexed { idx, (key, shortLabel, fullLabel) ->
-                    val latestInBucket = groupedSnaps.entries
-                        .filter { periodKeyFor(it.key, period) == key }
-                        .maxByOrNull { it.key }
-                    if (latestInBucket != null) {
-                        lastMv = latestInBucket.value.first
-                        lastPnl = latestInBucket.value.second.add(
-                            matches.filter { !it.closeDate.isAfter(latestInBucket.key) }
-                                .fold(BigDecimal.ZERO) { acc, m -> acc.add(m.realizedPnl) },
-                        )
-                    } else if (idx == buckets.lastIndex && (currentTotalMv > BigDecimal.ZERO || totalRealized.signum() != 0)) {
-                        lastMv = currentTotalMv
-                        lastPnl = currentTotalUnrealized.add(totalRealized)
+                    val endDate = bucketEndDate(key, period, today)
+                    while (dayCount < dailyValues.size && !dailyValues[dayCount].date.isAfter(endDate)) dayCount++
+                    val closing = closingDay(dailyValues.subList(0, dayCount))
+                    val isLiveBucket = idx == buckets.lastIndex &&
+                        (dayCount == 0 || periodKeyFor(dailyValues[dayCount - 1].date, period) != key)
+                    val (marketValue, unrealized) = when {
+                        isLiveBucket -> evals.values.fold(BigDecimal.ZERO to BigDecimal.ZERO) { acc, (mv, pnl) ->
+                            acc.first.add(mv) to acc.second.add(pnl)
+                        }
+                        closing != null -> closing.stockMarketValue to closing.unrealizedPnl
+                        else -> BigDecimal.ZERO to BigDecimal.ZERO
                     }
+                    val pnlDate = if (isLiveBucket) today else closing?.date ?: endDate
                     AnalyticsSeriesPoint(
                         label = shortLabel,
                         fullDateLabel = fullLabel,
-                        value = lastMv,
-                        secondaryValue = lastPnl,
+                        value = marketValue,
+                        secondaryValue = unrealized.add(realizedPnl.upTo(pnlDate)),
                     )
                 }
             }
@@ -662,6 +711,20 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
     }
 
     /**
+     * 期末那天有帳戶漏記時，合計會少算整個帳戶；改用往前一個月內最近的完整日期，都不完整才用當天。
+     */
+    private fun closingDay(days: List<DailyValuePoint>): DailyValuePoint? {
+        val latest = days.lastOrNull() ?: return null
+        val earliestAllowed = latest.date.minusDays(HoldingHistory.MAX_CARRY_FORWARD_DAYS)
+        for (index in days.indices.reversed()) {
+            val day = days[index]
+            if (day.date.isBefore(earliestAllowed)) break
+            if (!day.isPartial) return day
+        }
+        return latest
+    }
+
+    /**
      * 以 [HoldingHistory] 還原指定股票在各期期末（不超過今天）的持股與成本，乘上當日收盤價得到市值。
      * - 今天這一期沿用即時報價估值（evals），與頁面其他區塊一致。
      * - 某檔在該日找不到收盤價（含往前 31 天）時，以當時成本估值，不讓整條線斷掉。
@@ -691,20 +754,15 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
             closes = historicalCloses.filter { inScope(it.symbol) },
         )
         val valuations = history.valuations(endDates, scope)
-        val scopeMatches = matches.filter { inScope(it.stockSymbol) }
+        val realizedPnl = CumulativeRealizedPnl(
+            if (includeRealized) matches.filter { inScope(it.stockSymbol) } else emptyList(),
+        )
         val liveEvals = evals.filterKeys { inScope(it) }
         val liveMv = liveEvals.values.fold(BigDecimal.ZERO) { acc, p -> acc.add(p.first) }
         val liveUnrealized = liveEvals.values.fold(BigDecimal.ZERO) { acc, p -> acc.add(p.second) }
 
         return buckets.mapIndexed { idx, (_, shortLabel, fullLabel) ->
             val date = endDates[idx]
-            val realizedUpTo = if (includeRealized) {
-                scopeMatches.filter { !it.closeDate.isAfter(date) }
-                    .fold(BigDecimal.ZERO) { acc, m -> acc.add(m.realizedPnl) }
-            } else {
-                BigDecimal.ZERO
-            }
-
             val (marketValue, unrealized) = if (idx == buckets.lastIndex && date == today && liveEvals.isNotEmpty()) {
                 liveMv to liveUnrealized
             } else {
@@ -726,7 +784,7 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
                 label = shortLabel,
                 fullDateLabel = fullLabel,
                 value = marketValue,
-                secondaryValue = unrealized.add(realizedUpTo),
+                secondaryValue = unrealized.add(realizedPnl.upTo(date)),
             )
         }
     }

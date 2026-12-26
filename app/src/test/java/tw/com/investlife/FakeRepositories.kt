@@ -32,6 +32,7 @@ import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TradeLotMatchRepository
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
+import tw.com.investlife.domain.usecase.AccountLedgerData
 import java.math.BigDecimal
 import java.time.LocalDate
 
@@ -58,6 +59,17 @@ class InMemoryLedgerStore {
     var nextPledgeLoanId = 1L
     var nextPledgeCollateralId = 1L
     var nextPledgeEventId = 1L
+
+    /** 供 CalculateAccountMetricsUseCase.calculate 使用的帳戶資料；信貸不在這個 store 內。 */
+    fun ledgerData(accountId: Long): AccountLedgerData = AccountLedgerData(
+        cashFlows = cashFlows.values.filter { it.accountId == accountId },
+        transactions = transactions.values.filter { it.accountId == accountId },
+        openLots = lots.values.filter { it.accountId == accountId },
+        dividends = dividends.values.filter { it.accountId == accountId },
+        splits = splits.values.toList(),
+        pledgeLoans = pledgeLoans.values.filter { it.accountId == accountId },
+        pledgeEvents = pledgeEvents.values.toList(),
+    )
 
     fun snapshot(): StoreSnapshot = StoreSnapshot(
         accounts = LinkedHashMap(accounts),

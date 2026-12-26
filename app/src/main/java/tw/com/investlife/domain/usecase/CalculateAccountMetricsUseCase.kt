@@ -125,6 +125,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
 
     /**
      * 以已載入的帳本資料純函式計算單一帳戶指標，不進行任何資料庫查詢。
+     * XIRR 需要迭代求解，只有會顯示它的畫面才傳 [computeXirr] = true。
      */
     fun calculate(
         account: Account,
@@ -132,7 +133,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
         currentPrices: Map<String, BigDecimal>,
         valuationDate: LocalDate = LocalDate.now(),
         prefs: AppPreferences = AppPreferences(),
-        computeXirr: Boolean = true,
+        computeXirr: Boolean = false,
         allowZeroQuoteInMaintenance: Boolean = false,
     ): AccountMetrics {
         val cashFlows = data.cashFlows.filter { !it.date.isAfter(valuationDate) }
@@ -448,8 +449,8 @@ class CalculateAccountMetricsUseCase @Inject constructor(
         }
 
         // 6. XIRR（牛頓法 + 二分法退回機制；共用外部現金流口徑，納入不入帳戶現金之質押撥款／還本）
-        val annualizedReturnXirrPercent = if (computeXirr) {
-            val xirrFlows = buildList {
+        val xirrFlows = if (computeXirr) {
+            buildList {
                 ExternalCashFlowBuilder.buildForAccount(
                     account = account,
                     cashFlows = cashFlows,
@@ -460,9 +461,8 @@ class CalculateAccountMetricsUseCase @Inject constructor(
                 ).forEach { add(it.toDatedCashFlow()) }
                 add(DatedCashFlow(date = valuationDate, amount = netAssetValue))
             }
-            XirrCalculator.calculateXirrPercent(xirrFlows)
         } else {
-            BigDecimal.ZERO
+            emptyList()
         }
 
         return AccountMetrics(
@@ -471,7 +471,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             totalReturnRatePercent = totalReturnRatePercent,
             cashBalance = cashBalance,
             stockMarketValue = stockMarketValue,
-            annualizedReturnXirrPercent = annualizedReturnXirrPercent,
+            annualizedReturnXirrPercent = XirrCalculator.calculateXirrPercent(xirrFlows),
             unrealizedPnl = unrealizedPnl,
             realizedPnl = realizedPnl,
             receivedCashDividend = receivedCashDividend,
@@ -493,6 +493,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             shortMarketValueForMaintenance = shortMarketValueForMaintenance,
             maintenanceRatioPercent = maintenanceRatioPercent,
             missingQuoteSymbols = missingQuoteSymbols,
+            isXirrPeriodTooShort = XirrCalculator.isPeriodTooShort(xirrFlows),
         )
     }
 }

@@ -271,6 +271,28 @@ class PortfolioDiagnosticsUseCaseTest {
     }
 
     @Test
+    fun drawdown_largeDepositInvestedSameDay_isMeasuredAgainstDepositedCapital() {
+        // (存入前淨值, 當日存入, 當日收盤淨值, 時間加權報酬率)
+        val cases = listOf(
+            listOf("3000", "300000", "298500", "-1.49"),
+            listOf("100000", "300000", "386000", "-3.50"),
+            listOf("10000", "1000000", "1060000", "4.95"),
+        )
+        for ((before, deposit, close, expectedTwr) in cases) {
+            val navs = List(10) { before } + List(15) { close }
+            val facts = run(
+                snapshots = navs.mapIndexed { i, nav -> snapshot(accountId = 1L, dayIndex = i, nav = nav) },
+                cashFlows = listOf(cashFlow(CashFlowType.ADD_CAPITAL, dayIndex = 10, amount = deposit)),
+            )
+
+            val expected = BigDecimal(expectedTwr)
+            assertEquals(expected, facts.twr12MonthPercent)
+            assertEquals(0, expected.negate().max(BigDecimal.ZERO).compareTo(facts.maxDrawdownPercent))
+            assertEquals(facts.maxDrawdownPercent, facts.currentDrawdownPercent)
+        }
+    }
+
+    @Test
     fun drawdown_newAccountAppearing_isNotCountedAsReturn() {
         val accountB = account.copy(id = 2L, name = "副帳戶", initialDate = dayOf(10))
         val snaps = (0 until 25).map { snapshot(accountId = 1L, dayIndex = it, nav = "100000") } +
@@ -575,7 +597,7 @@ class PortfolioDiagnosticsUseCaseTest {
             holdings = holdings,
             transactions = emptyList(),
             matches = emptyList(),
-            snapshots = emptyList(),
+            dailyValues = emptyList(),
             quotes = quotes,
             trendScope = HoldingTrendScope.CURRENT_HELD,
             selectedTrendSymbol = null,
@@ -623,7 +645,7 @@ class PortfolioDiagnosticsUseCaseTest {
             holdings = holdings,
             transactions = emptyList(),
             matches = emptyList(),
-            snapshots = emptyList(),
+            dailyValues = emptyList(),
             quotes = quotes,
             trendScope = HoldingTrendScope.CURRENT_HELD,
             selectedTrendSymbol = null,

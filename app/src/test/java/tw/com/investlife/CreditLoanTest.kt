@@ -372,11 +372,10 @@ class CreditLoanTest {
             ),
         )
         // 建立 >= 20 個近 12 個月快照點使 TWR ≈ +2.0%（低於 5% APR，觸發負利差 WARNING）
-        val snapshots = (0 until 21).map { idx ->
-            val d = asOf.minusDays((20 - idx).toLong() * 5L)
+        fun snapshotsEvery(days: Long) = (0 until 21).map { idx ->
             val nav = if (idx == 0) BigDecimal("1000000") else BigDecimal("1020000")
             DailySnapshot(
-                date = d,
+                date = asOf.minusDays((20 - idx) * days),
                 accountId = 1L,
                 totalMarketValue = nav,
                 totalCost = BigDecimal("1000000"),
@@ -385,6 +384,7 @@ class CreditLoanTest {
                 totalLiabilities = BigDecimal.ZERO,
             )
         }
+        val snapshots = snapshotsEvery(days = 18)
 
         val diagnostics = PortfolioDiagnosticsUseCase()
 
@@ -435,6 +435,23 @@ class CreditLoanTest {
         val negCarryFinding = fullBasisFacts.findings.firstOrNull { it.code == DiagnosticCode.NEGATIVE_CARRY }
         assertNotNull(negCarryFinding)
         assertEquals(DiagnosticSeverity.WARNING, negCarryFinding!!.severity)
+
+        // 紀錄只涵蓋 100 天時，累計報酬率不能和年利率相減，不判定負利差
+        val shortHistoryFacts = diagnostics(
+            asOfDate = asOf,
+            accountMetrics = listOf(account to metrics),
+            pledgeSummaries = emptyList(),
+            dividends = ttmDiv,
+            matches = emptyList(),
+            snapshots = snapshotsEvery(days = 5),
+            thresholds = DiagnosticThresholds(negativeCarryEnabled = true),
+            creditLoans = listOf(creditLoan),
+            creditRateTiers = tiers,
+            creditPayments = emptyList(),
+        )
+        assertNotNull(shortHistoryFacts.twr12MonthPercent)
+        assertNull(shortHistoryFacts.negativeCarrySpreadPercent)
+        assertTrue(shortHistoryFacts.findings.none { it.code == DiagnosticCode.NEGATIVE_CARRY })
 
         // 關閉負利差開關後，不再發出 NEGATIVE_CARRY 判定
         val disabledNegCarry = diagnostics(

@@ -18,9 +18,13 @@ data class DatedCashFlow(
  * 優先採用牛頓法（Newton-Raphson）快速收斂；若導數趨近零或發散，自動退回二分法（Bisection）保證穩定收斂。
  */
 object XirrCalculator {
+    /** 投入滿這麼多天才年化；期間太短時，小幅漲跌會被放大成沒有參考價值的數字 */
+    const val MIN_PERIOD_DAYS = 30L
+
     private val MC = BigDecimalMath.MATH_CONTEXT
     private val DAYS_IN_YEAR = BigDecimal("365")
     private val HUNDRED = BigDecimal("100")
+    private val TWO = BigDecimal("2")
     private val DEFAULT_GUESS = BigDecimal("0.1")
     private val TOTAL_LOSS_RATE = BigDecimal("-1.000000")
 
@@ -41,28 +45,32 @@ object XirrCalculator {
 
     /**
      * 計算 XIRR 百分比數值（例如 0.1234 -> 12.34，四捨五入至小數第 2 位）。
+     * 期間不足 [MIN_PERIOD_DAYS] 天或無解時回傳 null。
      */
     fun calculateXirrPercent(
         cashFlows: List<DatedCashFlow>,
         initialGuess: BigDecimal = DEFAULT_GUESS,
-    ): BigDecimal {
-        val rate = calculateXirrRate(cashFlows, initialGuess)
-        return rate.multiply(HUNDRED, MC).setScale(2, RoundingMode.HALF_UP)
-    }
+    ): BigDecimal? =
+        calculateXirrRate(cashFlows, initialGuess)?.multiply(HUNDRED, MC)?.setScale(2, RoundingMode.HALF_UP)
 
     /**
-     * 計算 XIRR 小數報酬率（例如 12.34% -> 0.123400，保留 6 位小數）。
+     * 計算 XIRR 小數報酬率（例如 12.34% -> 0.123400，保留 6 位小數）；無法計算時回傳 null。
      */
     fun calculateXirrRate(
         cashFlows: List<DatedCashFlow>,
         initialGuess: BigDecimal = DEFAULT_GUESS,
-    ): BigDecimal {
-        // 只有投入、沒有任何回收（期末淨值 ≤ 0 時期末現金流被濾除）＝全損，報酬率為 −100%
+    ): BigDecimal? {
+        if (isPeriodTooShort(cashFlows)) return null
         if (isTotalLoss(cashFlows)) return TOTAL_LOSS_RATE
-        val normalized = normalizeCashFlows(cashFlows) ?: return BigDecimal.ZERO
-        val newtonResult = solveByNewtonRaphson(normalized, initialGuess)
-        val solved = newtonResult ?: solveByBisection(normalized) ?: return BigDecimal.ZERO
-        return solved.setScale(6, RoundingMode.HALF_UP)
+        val normalized = normalizeCashFlows(cashFlows) ?: return null
+        val solved = solveByNewtonRaphson(normalized, initialGuess) ?: solveByBisection(normalized)
+        return solved?.setScale(6, RoundingMode.HALF_UP)
+    }
+
+    /** 從第一筆投入到期末不足 [MIN_PERIOD_DAYS] 天；沒有投入紀錄時為 false。 */
+    fun isPeriodTooShort(cashFlows: List<DatedCashFlow>): Boolean {
+        val firstDate = cashFlows.filter { it.amount.signum() < 0 }.minOfOrNull { it.date } ?: return false
+        return ChronoUnit.DAYS.between(firstDate, cashFlows.maxOf { it.date }) < MIN_PERIOD_DAYS
     }
 
     internal data class NormalizedCashFlow(
@@ -71,10 +79,12 @@ object XirrCalculator {
     )
 
     /**
-     * 依日期合併後仍有投入（負值），但完全沒有回收或期末價值（正值）。
-     * 同日投入與期末價值相抵為 0 的情況（例如剛建立的帳戶）不視為全損。
+     * 期末淨值 ≤ 0，且依日期合併後只有投入（負值）、沒有任何回收（正值）。
+     * 期末當天有投入時，合併後的淨額可能是負的，所以期末價值要在合併前判斷。
      */
     internal fun isTotalLoss(cashFlows: List<DatedCashFlow>): Boolean {
+        val closingDate = cashFlows.maxOfOrNull { it.date } ?: return false
+        if (cashFlows.any { it.date == closingDate && it.amount.signum() > 0 }) return false
         val netByDate = cashFlows
             .groupBy { it.date }
             .mapValues { (_, items) -> items.fold(BigDecimal.ZERO) { acc, item -> acc + item.amount } }
@@ -115,13 +125,18 @@ object XirrCalculator {
         initialGuess: BigDecimal = DEFAULT_GUESS,
     ): BigDecimal? {
         var r = initialGuess.coerceInRange()
+        // 先投入、後領回時 NPV 隨報酬率遞減：NPV > 0 表示解在右側，反之在左側
+        var low = MIN_RATE
+        var high = MAX_RATE
         for (i in 0 until MAX_NEWTON_ITERATIONS) {
             val (npv, derivative) = evaluateNpvAndDerivative(flows, r) ?: return null
             if (npv.abs() <= NPV_TOLERANCE) return r
             if (derivative.abs() <= DERIVATIVE_EPSILON) return null
+            if (npv.signum() > 0) low = r else high = r
 
-            val nextR = r.subtract(npv.divide(derivative, MC), MC)
-            if (nextR <= MIN_RATE || nextR > MAX_RATE) return null
+            // 虧損時第一步常會跨過 −100%；改取範圍中點繼續，不必退回較慢的二分法
+            val newtonR = r.subtract(npv.divide(derivative, MC), MC)
+            val nextR = if (newtonR > low && newtonR < high) newtonR else low.add(high, MC).divide(TWO, MC)
 
             if (nextR.subtract(r, MC).abs() <= STEP_TOLERANCE) {
                 val (checkNpv, _) = evaluateNpvAndDerivative(flows, nextR) ?: return null
@@ -156,9 +171,8 @@ object XirrCalculator {
         var lowNpv = chosen.first.second
         var high = chosen.second.first
 
-        val two = BigDecimal("2")
         for (i in 0 until MAX_BISECTION_ITERATIONS) {
-            val mid = low.add(high, MC).divide(two, MC)
+            val mid = low.add(high, MC).divide(TWO, MC)
             val midNpv = evaluateNpv(flows, mid)
             if (midNpv == null) {
                 if (low < BigDecimal.ZERO) {
@@ -180,7 +194,7 @@ object XirrCalculator {
                 high = mid
             }
         }
-        return low.add(high, MC).divide(two, MC)
+        return low.add(high, MC).divide(TWO, MC)
     }
 
     private fun evaluateNpv(
@@ -189,12 +203,13 @@ object XirrCalculator {
     ): BigDecimal? {
         val base = BigDecimal.ONE.add(rate, MC)
         if (base.signum() <= 0) return null
+        val lnBase = BigDecimalMath.ln(base)
         var sum = BigDecimal.ZERO
         for (flow in flows) {
             if (flow.yearFraction.signum() == 0) {
                 sum = sum.add(flow.amount, MC)
             } else {
-                val discount = BigDecimalMath.powOrNull(base, flow.yearFraction.negate()) ?: return null
+                val discount = discountFactorOrNull(lnBase, flow.yearFraction) ?: return null
                 sum = sum.add(flow.amount.multiply(discount, MC), MC)
             }
         }
@@ -207,6 +222,7 @@ object XirrCalculator {
     ): Pair<BigDecimal, BigDecimal>? {
         val base = BigDecimal.ONE.add(rate, MC)
         if (base.signum() <= 0) return null
+        val lnBase = BigDecimalMath.ln(base)
         var npv = BigDecimal.ZERO
         var derivative = BigDecimal.ZERO
 
@@ -214,7 +230,7 @@ object XirrCalculator {
             if (flow.yearFraction.signum() == 0) {
                 npv = npv.add(flow.amount, MC)
             } else {
-                val discount = BigDecimalMath.powOrNull(base, flow.yearFraction.negate()) ?: return null
+                val discount = discountFactorOrNull(lnBase, flow.yearFraction) ?: return null
                 val pv = flow.amount.multiply(discount, MC)
                 npv = npv.add(pv, MC)
 
@@ -225,6 +241,10 @@ object XirrCalculator {
         }
         return npv to derivative
     }
+
+    /** (1 + r)^(−t)；ln(1 + r) 由呼叫端每輪只算一次，超出可計算範圍時為 null。 */
+    private fun discountFactorOrNull(lnBase: BigDecimal, yearFraction: BigDecimal): BigDecimal? =
+        BigDecimalMath.expOrNull(lnBase.multiply(yearFraction, MC).negate())
 
     private fun BigDecimal.coerceInRange(): BigDecimal = when {
         this <= MIN_RATE -> BigDecimal("-0.95")

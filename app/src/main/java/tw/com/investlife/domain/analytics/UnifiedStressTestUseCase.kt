@@ -202,7 +202,6 @@ class UnifiedStressTestUseCase @Inject constructor(
                     currentPrices = stressedPricesBySymbol,
                     valuationDate = asOfDate,
                     prefs = prefs,
-                    computeXirr = false,
                     allowZeroQuoteInMaintenance = true,
                 )
                 stressedAccountsNav = stressedAccountsNav.add(stressedMetrics.netAssetValue)
@@ -263,9 +262,10 @@ class UnifiedStressTestUseCase @Inject constructor(
                     asOfDate = asOfDate,
                     allowZeroPrice = true,
                 )
-                val requiredRepayment = if (summary.maintenanceRatioPercent == null) {
-                    null
-                } else {
+                // 與融資帳戶一致：缺報價時擔保品市值不完整，不試算維持率與還款金額
+                val isMissingQuotes = summary.missingQuoteSymbols.isNotEmpty()
+                val ratio = summary.maintenanceRatioPercent.takeUnless { isMissingQuotes }
+                val requiredRepayment = ratio?.let {
                     calculatePledgeRepaymentToTarget(
                         outstandingPrincipal = summary.outstandingPrincipal,
                         collateralMarketValue = summary.collateralMarketValue,
@@ -279,8 +279,8 @@ class UnifiedStressTestUseCase @Inject constructor(
                     lender = pledgeInput.loan.lender,
                     outstandingPrincipal = summary.outstandingPrincipal,
                     stressedCollateralMarketValue = summary.collateralMarketValue,
-                    maintenanceRatioPercent = summary.maintenanceRatioPercent,
-                    riskLevel = summary.riskLevel,
+                    maintenanceRatioPercent = ratio,
+                    riskLevel = if (isMissingQuotes) PledgeRiskLevel.WARNING else summary.riskLevel,
                     callRatioPercent = pledgeInput.loan.callRatio,
                     warningRatioPercent = pledgeInput.loan.warningRatio,
                     requiredRepaymentToTarget = requiredRepayment,

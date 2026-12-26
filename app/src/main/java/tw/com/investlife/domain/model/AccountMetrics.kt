@@ -18,8 +18,8 @@ data class AccountMetrics(
     val cashBalance: BigDecimal,
     /** 5. 股票市值 */
     val stockMarketValue: BigDecimal,
-    /** 6. 年化報酬率 XIRR（%） */
-    val annualizedReturnXirrPercent: BigDecimal,
+    /** 6. 年化報酬率 XIRR（%）；未要求計算、期間太短或無解時為 null */
+    val annualizedReturnXirrPercent: BigDecimal?,
     /** 7. 未實現損益 */
     val unrealizedPnl: BigDecimal,
     /** 8. 已實現損益 */
@@ -62,6 +62,8 @@ data class AccountMetrics(
     val maintenanceRatioPercent: BigDecimal? = null,
     /** 27. 計算整戶維持率時缺少有效報價之代號清單（大寫去重排序） */
     val missingQuoteSymbols: List<String> = emptyList(),
+    /** 28. XIRR 為 null 是因為第一筆投入至今不足 30 天 */
+    val isXirrPeriodTooShort: Boolean = false,
 ) {
     /** 帳戶目前是否持有融資或融券整戶維持率部位 */
     val hasMarginOrShortPosition: Boolean

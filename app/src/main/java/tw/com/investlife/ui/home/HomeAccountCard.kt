@@ -28,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
+import tw.com.investlife.domain.math.XirrCalculator
 import tw.com.investlife.ui.components.BadgeTone
 import tw.com.investlife.ui.components.GridMetric
 import tw.com.investlife.ui.components.MetricGrid
@@ -143,6 +144,16 @@ internal fun BrokerAccountSummaryCard(
                     Column(verticalArrangement = Arrangement.spacedBy(spacing.elementSpacing)) {
                         HorizontalDivider(color = colors.cardBorder)
                         MetricGrid(isMasked = isPrivacyMode, items = model.detailMetrics())
+                        if (metrics.isXirrPeriodTooShort) {
+                            Text(
+                                text = stringResource(
+                                    R.string.home_xirr_too_short_note_format,
+                                    XirrCalculator.MIN_PERIOD_DAYS,
+                                ),
+                                style = InvestLifeTheme.financialTypography.secondaryLabel,
+                                color = colors.textSecondary,
+                            )
+                        }
                     }
                 }
             }
