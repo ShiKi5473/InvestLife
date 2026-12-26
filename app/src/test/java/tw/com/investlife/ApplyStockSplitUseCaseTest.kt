@@ -124,6 +124,156 @@ class ApplyStockSplitUseCaseTest {
         assertEquals(listOf("50", "50"), adjusted.map { it.adjustedRemainingShares.toPlainString() })
     }
 
+    @Test
+    fun findUnitDates_onlyFlagsTradesThatCannotBeInTheOriginalUnits() {
+        fun trade(id: Long, date: LocalDate, price: String, type: TradeType = TradeType.BUY_CASH) =
+            openingTransaction(smallLot(id = id, shares = "100")).copy(date = date, price = BigDecimal(price), tradeType = type)
+        fun flagged(split: StockSplit, vararg trades: Transaction) =
+            ApplyStockSplitUseCase.findUnitDates(listOf(split), trades.toList()).keys
+
+        val splitDate = split("1", "1").effectiveDate
+        val before = splitDate.minusDays(60)
+        val after = splitDate.plusDays(3)
+        // 正向兩倍 ETF 七年漲 9.8 倍、十年漲 22 倍，都是分割前的單位
+        val leveraged = split("22", "1")
+        assertEquals(
+            emptySet<Long>(),
+            flagged(
+                leveraged,
+                trade(1L, splitDate.minusYears(7), "45"),
+                trade(2L, splitDate.minusYears(10), "20"),
+                trade(3L, splitDate.minusYears(3), "100"),
+                trade(4L, before, "400"),
+                trade(5L, after, "20"),
+            ),
+        )
+        // 同樣的日期改以分割後的股數記錄
+        assertEquals(
+            setOf(1L, 2L, 3L, 4L, 6L),
+            flagged(
+                leveraged,
+                trade(1L, splitDate.minusYears(7), "2.05"),
+                trade(2L, splitDate.minusYears(9), "1.2"),
+                trade(3L, splitDate.minusYears(2), "5"),
+                trade(4L, before, "18"),
+                trade(6L, before, "19", TradeType.SELL_CASH),
+                trade(5L, after, "20"),
+            ),
+        )
+        // 1 拆 4：多年前的低價買進不能當成分割後單位，近期的分割後價位才算
+        val quarter = split("4", "1")
+        assertEquals(setOf(3L), flagged(quarter, trade(1L, splitDate.minusYears(6), "60"), trade(2L, before, "180"), trade(3L, before, "45"), trade(5L, after, "50")))
+        // 1 拆 2、減資分不出是漲跌還是單位不同；沒有分割後的交易或成交價也不判斷
+        assertEquals(emptySet<Long>(), flagged(split("2", "1"), trade(1L, before, "100"), trade(5L, after, "75")))
+        assertEquals(emptySet<Long>(), flagged(split("7", "10"), trade(1L, before, "100"), trade(5L, after, "100")))
+        assertEquals(emptySet<Long>(), flagged(leveraged, trade(1L, before, "18")))
+        assertEquals(emptySet<Long>(), flagged(leveraged, trade(1L, before, "0", TradeType.STOCK_DIVIDEND), trade(5L, after, "20")))
+    }
+
+    @Test
+    fun findUnitDates_withTwoSplits_picksTheUnitsClosestToTheRecordedPrice() {
+        val first = split("24", "1")
+        val second = StockSplit(2L, "2002", first.effectiveDate.plusYears(1), BigDecimal("4"), BigDecimal.ONE)
+        fun trade(id: Long, date: LocalDate, price: String) =
+            openingTransaction(smallLot(id = id, shares = "2400")).copy(date = date, price = BigDecimal(price))
+        val trades = listOf(
+            trade(1L, first.effectiveDate.minusDays(30), "12"),
+            trade(2L, first.effectiveDate.minusDays(30), "3"),
+            trade(3L, first.effectiveDate.minusDays(30), "290"),
+            trade(4L, first.effectiveDate.plusDays(5), "12.5"),
+            trade(5L, second.effectiveDate.plusDays(5), "3.2"),
+        )
+        assertEquals(
+            mapOf(1L to first.effectiveDate, 2L to second.effectiveDate),
+            ApplyStockSplitUseCase.findUnitDates(listOf(second, first), trades),
+        )
+    }
+
+    @Test
+    fun findUnitDates_avoidsFalsePositivesOnCapitalReductionReverseSplitAndRallies() {
+        fun trade(id: Long, date: LocalDate, price: String) =
+            openingTransaction(smallLot(id = id, shares = "1000")).copy(date = date, price = BigDecimal(price))
+        fun flagged(split: StockSplit, vararg trades: Transaction) =
+            ApplyStockSplitUseCase.findUnitDates(listOf(split), trades.toList()).keys
+
+        val splitDate = split("1", "1").effectiveDate
+        val after = splitDate.plusDays(5)
+        // 減資 3:10（大跌 70% 後減資回原價）
+        assertEquals(emptySet<Long>(), flagged(split("3", "10"), trade(1L, splitDate.minusMonths(6), "30"), trade(2L, after, "30")))
+        // 1:5 反分割（大跌 80% 後反分割回原價）
+        assertEquals(emptySet<Long>(), flagged(split("1", "5"), trade(1L, splitDate.minusMonths(6), "50"), trade(2L, after, "50")))
+        // 1:7 反分割（大跌 85% 後反分割回原價）
+        assertEquals(emptySet<Long>(), flagged(split("1", "7"), trade(1L, splitDate.minusMonths(6), "70"), trade(2L, after, "70")))
+        // 11 個月內漲 3.5 倍後 1 拆 4
+        assertEquals(emptySet<Long>(), flagged(split("4", "1"), trade(1L, splitDate.minusMonths(11), "100"), trade(2L, after, "87.5")))
+        // 2.5 年漲 6 倍後 1 拆 10
+        assertEquals(emptySet<Long>(), flagged(split("10", "1"), trade(1L, splitDate.minusDays(912), "100"), trade(2L, after, "60")))
+    }
+
+    @Test
+    fun findUnitDates_usesReferencePriceOnlyWhenAfterSplit_andIsOrderIndependent() {
+        val split24 = split("24", "1")
+        val splitDate = split24.effectiveDate
+        val before = splitDate.minusDays(30)
+        fun trade(id: Long, date: LocalDate, price: String) =
+            openingTransaction(smallLot(id = id, shares = "12000")).copy(date = date, price = BigDecimal(price))
+
+        val preBuy = trade(1L, before, "10")
+        // 尚無分割後交易時，以分割後現價可偵測出單位錯誤
+        assertEquals(
+            mapOf(1L to splitDate),
+            ApplyStockSplitUseCase.findUnitDates(
+                splitsForSymbol = listOf(split24),
+                transactions = listOf(preBuy),
+                referencePrice = splitDate.plusDays(1) to BigDecimal("10.5"),
+            ),
+        )
+        // 若現價日期還在分割前，不可當作分割後參考價
+        assertEquals(
+            emptyMap<Long, LocalDate>(),
+            ApplyStockSplitUseCase.findUnitDates(
+                splitsForSymbol = listOf(split24),
+                transactions = listOf(preBuy),
+                referencePrice = splitDate.minusDays(1) to BigDecimal("10.5"),
+            ),
+        )
+        // 同日多筆分割後交易的順序不影響結果（一律以 id 排序）
+        val afterLowId = trade(2L, splitDate.plusDays(3), "10.5")
+        val afterHighId = trade(3L, splitDate.plusDays(3), "260")
+        val a = ApplyStockSplitUseCase.findUnitDates(listOf(split24), listOf(preBuy, afterHighId, afterLowId))
+        val b = ApplyStockSplitUseCase.findUnitDates(listOf(split24), listOf(preBuy, afterLowId, afterHighId))
+        assertEquals(a, b)
+        assertEquals(mapOf(1L to splitDate), a)
+    }
+
+    @Test
+    fun adjustLots_betweenTwoSplits_dividesPostSecondSplitUnitLotBackToIntermediateUnit() {
+        val first = split("4", "1")
+        val second = StockSplit(2L, "2002", first.effectiveDate.plusDays(60), BigDecimal("4"), BigDecimal.ONE)
+        val buyDate = first.effectiveDate.minusDays(10)
+        val intermediateBuyDate = first.effectiveDate.plusDays(5)
+        val midDate = first.effectiveDate.plusDays(20)
+        val lot = smallLot(id = 1L, shares = "1600").copy(buyDate = buyDate, unitCost = BigDecimal("10"))
+        val intermediateLot = smallLot(id = 2L, shares = "100").copy(buyDate = intermediateBuyDate, unitCost = BigDecimal("40"))
+        val txs = listOf(
+            openingTransaction(lot).copy(date = buyDate, price = BigDecimal("10")),
+            openingTransaction(intermediateLot).copy(date = intermediateBuyDate, price = BigDecimal("40")),
+            openingTransaction(smallLot(id = 3L, shares = "100")).copy(date = second.effectiveDate.plusDays(5), price = BigDecimal("10.5")),
+        )
+        val unitDates = ApplyStockSplitUseCase.findUnitDates(listOf(first, second), txs)
+        assertEquals(second.effectiveDate, unitDates[1L])
+
+        val adjusted = useCase.adjustLots(
+            lots = listOf(lot, intermediateLot),
+            splitsForSymbol = listOf(first, second),
+            transactions = txs,
+            asOfDate = midDate,
+            unitDates = unitDates,
+        )
+        assertEquals(0, adjusted[0].adjustedRemainingShares.compareTo(BigDecimal("400")))
+        assertEquals(0, adjusted[1].adjustedRemainingShares.compareTo(BigDecimal("100")))
+    }
+
     private fun smallLot(id: Long, shares: String) = InventoryLot(
         id = id,
         accountId = 1L,
@@ -397,6 +547,7 @@ class ApplyStockSplitUseCaseTest {
             id = 2L,
             tradeType = TradeType.SELL_CASH,
             shares = BigDecimal("1000"),
+            price = BigDecimal("10"),
             date = LocalDate.of(2026, 7, 20),
         )
         val adj = useCase.adjustLots(

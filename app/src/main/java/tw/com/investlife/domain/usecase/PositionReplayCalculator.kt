@@ -51,6 +51,8 @@ class PositionReplayCalculator(
 
     fun replay(input: Input): Output {
         val normSymbol = input.stockSymbol.trim().uppercase()
+        // 依全部交易判斷一次；重算途中只看得到較早的交易，無法比較分割前後的價格
+        val unitDates = ApplyStockSplitUseCase.findUnitDates(input.splits, input.transactions)
         val sortedByDate = input.transactions.groupBy { it.date }.toSortedMap()
 
         val replayedTxs = mutableListOf<Transaction>()
@@ -76,7 +78,8 @@ class PositionReplayCalculator(
                     collaterals = activeCollaterals,
                     lots = lotsById.values.toList(),
                     txs = replayedTxs,
-                    splits = input.splits.filter { !it.effectiveDate.isAfter(pDate) },
+                    splits = input.splits,
+                    unitDates = unitDates,
                     reasonPrefix = "${pDate.format(DATE_FORMAT)} 質押擔保品不足",
                 )
             }
@@ -96,6 +99,7 @@ class PositionReplayCalculator(
                 priorTxs = replayedTxs,
                 priorLots = lotsById,
                 daySplits = daySplits,
+                unitDates = unitDates,
                 activeCollaterals = activeCollaterals,
                 nextTempLotIdStart = nextTempLotId,
                 defaultCustomSortOrder = baseCustomSortOrder,
@@ -134,6 +138,7 @@ class PositionReplayCalculator(
                         priorTxs = replayedTxs,
                         priorLots = lotsById,
                         daySplits = daySplits,
+                        unitDates = unitDates,
                         activeCollaterals = activeCollaterals,
                         nextTempLotIdStart = nextTempLotId,
                         defaultCustomSortOrder = baseCustomSortOrder,
@@ -147,6 +152,7 @@ class PositionReplayCalculator(
                     priorTxs = replayedTxs,
                     priorLots = lotsById,
                     daySplits = daySplits,
+                    unitDates = unitDates,
                     activeCollaterals = activeCollaterals,
                     nextTempLotIdStart = nextTempLotId,
                     defaultCustomSortOrder = baseCustomSortOrder,
@@ -167,7 +173,8 @@ class PositionReplayCalculator(
                     collaterals = activeCollaterals,
                     lots = lotsById.values.toList(),
                     txs = replayedTxs,
-                    splits = input.splits.filter { !it.effectiveDate.isAfter(pDate) },
+                    splits = input.splits,
+                    unitDates = unitDates,
                     reasonPrefix = "${pDate.format(DATE_FORMAT)} 質押擔保品不足",
                 )
             }
@@ -180,20 +187,21 @@ class PositionReplayCalculator(
                 collaterals = activeCollaterals,
                 lots = lotsById.values.toList(),
                 txs = replayedTxs,
-                splits = input.splits.filter { !it.effectiveDate.isAfter(pDate) },
+                splits = input.splits,
+                unitDates = unitDates,
                 reasonPrefix = "${pDate.format(DATE_FORMAT)} 質押擔保品不足",
             )
         }
 
         // 最後再確認截至今天仍有效的質押股數是否充足
         if (activeCollaterals.any { !it.pledgedDate.isAfter(input.today) && (it.releasedDate == null || it.releasedDate.isAfter(input.today)) }) {
-            val todaySplits = input.splits.filter { !it.effectiveDate.isAfter(input.today) }
             checkPledgeAtDate(
                 date = input.today,
                 collaterals = activeCollaterals,
                 lots = lotsById.values.toList(),
                 txs = replayedTxs,
-                splits = todaySplits,
+                splits = input.splits,
+                unitDates = unitDates,
                 reasonPrefix = "目前有效質押股數不足",
             )
         }
@@ -269,6 +277,7 @@ class PositionReplayCalculator(
         priorTxs: List<Transaction>,
         priorLots: Map<Long, InventoryLot>,
         daySplits: List<StockSplit>,
+        unitDates: Map<Long, LocalDate>,
         activeCollaterals: List<PledgeCollateral>,
         nextTempLotIdStart: Long,
         defaultCustomSortOrder: Int,
@@ -367,12 +376,19 @@ class PositionReplayCalculator(
                                 !lot.buyDate.isAfter(date) &&
                                     txById[lot.buyTxId]?.tradeType in TradeType.SPOT_CASH_ORIGIN_TYPES
                             },
-                            splitsForSymbol = daySplits,
+                            splitsForSymbol = input.splits,
                             transactions = workingTxs,
                             asOfDate = date,
+                            unitDates = unitDates,
                         ).sumOf { it.adjustedRemainingShares }
                         val sellable = spotTotal.subtract(pledged).max(BigDecimal.ZERO)
-                        if (tx.shares > sellable) {
+                        val txSharesOnDate = ApplyStockSplitUseCase.sharesOnDate(
+                            shares = tx.shares,
+                            tradeDate = date,
+                            unitDate = unitDates[tx.id],
+                            splits = input.splits,
+                        )
+                        if (txSharesOnDate > sellable) {
                             val msg = "${formatTradeRef(tx)} 無法完成：當天已質押 ${formatShares(pledged)} 股，最多只能賣出 ${formatShares(sellable)} 股"
                             if (rethrow) throw InsufficientInventoryException(msg) else return null
                         }
@@ -402,10 +418,12 @@ class PositionReplayCalculator(
                         ),
                         openLots = openLots,
                         closableLots = closableLots,
-                        splits = daySplits,
+                        splits = input.splits,
                         transactions = workingTxs,
                         feeRoundingMode = input.feeRoundingMode,
                         selectedLots = manualAllocations,
+                        unitDates = unitDates,
+                        requestUnitDate = unitDates[tx.id],
                     )
                 } catch (e: InsufficientInventoryException) {
                     if (rethrow) {
@@ -441,6 +459,7 @@ class PositionReplayCalculator(
         lots: List<InventoryLot>,
         txs: List<Transaction>,
         splits: List<StockSplit>,
+        unitDates: Map<Long, LocalDate>,
         reasonPrefix: String,
     ) {
         val pledged = pledgedSharesAtDate(collaterals, date, splits)
@@ -455,6 +474,7 @@ class PositionReplayCalculator(
             splitsForSymbol = splits,
             transactions = txs,
             asOfDate = date,
+            unitDates = unitDates,
         ).sumOf { it.adjustedRemainingShares }
         if (held < pledged) {
             throw InsufficientInventoryException(

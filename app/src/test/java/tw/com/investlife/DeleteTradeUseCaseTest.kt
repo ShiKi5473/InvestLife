@@ -28,7 +28,6 @@ import tw.com.investlife.domain.usecase.DeleteTradeUseCase
 import tw.com.investlife.domain.usecase.EditTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
-import tw.com.investlife.domain.usecase.InsufficientInventoryException
 import tw.com.investlife.domain.usecase.LotAllocation
 import tw.com.investlife.domain.usecase.ReplayPositionTradesUseCase
 import tw.com.investlife.domain.usecase.TradeNotDeletableException
@@ -125,7 +124,13 @@ class DeleteTradeUseCaseTest {
             selectedLotAllocations = lots,
         )
 
-        suspend fun trade(type: TradeType, shares: Long, day: Long, price: String = "100"): Transaction =
+        /** 沒有漲跌、只隨分割換算的股價 */
+        private fun marketPrice(day: Long): String = store.splits.values
+            .filter { !it.effectiveDate.isAfter(start.plusDays(day)) }
+            .fold(BigDecimal("100")) { price, split -> price.multiply(split.denominator).divide(split.numerator, 8, RoundingMode.HALF_UP) }
+            .toPlainString()
+
+        suspend fun trade(type: TradeType, shares: Long, day: Long, price: String = marketPrice(day)): Transaction =
             execute(request(type, shares, day, price)).transaction
 
         /** 手動指定賣出 [opening] 買進的那一批 */
@@ -435,12 +440,25 @@ class DeleteTradeUseCaseTest {
         trade(TradeType.BUY_CASH, 500, day = 45, price = "10")
     }
 
-    private fun Ledger.sharesByBuyDay(): Map<Long, String> = applySplit.adjustLots(
+    private fun Ledger.sharesByBuyDay(referencePrice: Pair<LocalDate, BigDecimal>? = null): Map<Long, String> {
+        val splits = store.splits.values.toList()
+        val txs = store.transactions.values.toList()
+        val unitDates = ApplyStockSplitUseCase.findUnitDates(splits, txs, referencePrice = referencePrice)
+        return applySplit.adjustLots(
+            lots = store.lots.values.filter { it.remainingShares.signum() > 0 },
+            splitsForSymbol = splits,
+            transactions = txs,
+            asOfDate = start.plusDays(60),
+            unitDates = unitDates,
+        ).associate { ChronoUnit.DAYS.between(start, it.lot.buyDate) to it.adjustedRemainingShares.stripTrailingZeros().toPlainString() }
+    }
+
+    private fun Ledger.sharesByLot(): Map<Long, Double> = applySplit.adjustLots(
         lots = store.lots.values.filter { it.remainingShares.signum() > 0 },
         splitsForSymbol = store.splits.values.toList(),
         transactions = store.transactions.values.toList(),
-        asOfDate = start.plusDays(60),
-    ).associate { ChronoUnit.DAYS.between(start, it.lot.buyDate) to it.adjustedRemainingShares.stripTrailingZeros().toPlainString() }
+        asOfDate = start.plusDays(365),
+    ).associate { it.lot.buyTxId to it.adjustedRemainingShares.setScale(3, RoundingMode.HALF_UP).toDouble() }
 
     @Test
     fun buyInPostSplitUnits_doesNotInflateOtherLots() = runTest {
@@ -452,36 +470,136 @@ class DeleteTradeUseCaseTest {
         assertEquals(mapOf(10L to "620", 12L to "480", 45L to "500"), ledger.sharesByBuyDay())
     }
 
-    /** 整段重算會憑空多出股數，補登與修改都要擋下；刪除改為直接刪除 */
+    /** 補登、修改與刪除都會整段重算，不能多出股數或損益 */
     @Test
-    fun buyInPostSplitUnits_blocksReplayInsteadOfCreatingShares() = runTest {
+    fun buyInPostSplitUnits_replayDoesNotCreateShares() = runTest {
         val ledger = ledgerWithBuyInPostSplitUnits()
-        val before = ledger.state()
+        val sale = ledger.store.transactions.values.single { it.isClosing }
 
-        val error = runCatching { ledger.backdatedTrade(TradeType.BUY_CASH, 10, day = 11, price = "250") }.exceptionOrNull()
-        assertTrue("$error", error is InsufficientInventoryException && "2025/01/06 的 10000 股在股票分割之前" in error.message.orEmpty())
+        val added = ledger.backdatedTrade(TradeType.BUY_CASH, 10, day = 11, price = "250")
+        assertEquals(mapOf(10L to "720", 11L to "240", 12L to "480", 45L to "500"), ledger.sharesByBuyDay())
+        assertEquals(sale, ledger.store.transactions.getValue(sale.id))
+
         val smallBuy = ledger.store.transactions.values.single { it.price.compareTo(BigDecimal("264")) == 0 }
-        assertTrue(runCatching { ledger.edit(smallBuy, shares = 31, price = "264") }.isFailure)
-        assertEquals(before, ledger.state())
+        ledger.edit(smallBuy, shares = 31, price = "264")
+        ledger.delete(added.id)
+        assertEquals(mapOf(10L to "744", 12L to "480", 45L to "500"), ledger.sharesByBuyDay())
+        assertEquals(sale, ledger.store.transactions.getValue(sale.id))
+    }
+
+    /** 全部都以分割後股數記錄，而且最早的一批只賣出一部分 */
+    @Test
+    fun partlySoldBuysInPostSplitUnits_keepRecordedShares() = runTest {
+        val ledger = Ledger().open()
+        ledger.trade(TradeType.BUY_CASH, 9_600, day = 0, price = "10")
+        ledger.trade(TradeType.BUY_CASH, 480, day = 10, price = "11")
+        val sale = ledger.trade(TradeType.SELL_CASH, 9_000, day = 40, price = "11")
+        ledger.split("24", "1", day = 30)
+        assertEquals(mapOf(0L to "600", 10L to "480"), ledger.sharesByBuyDay())
+
+        val secondSale = ledger.trade(TradeType.SELL_CASH, 700, day = 41, price = "12")
+        assertEquals(mapOf(10L to "380"), ledger.sharesByBuyDay())
+        ledger.delete(secondSale.id)
+        ledger.delete(sale.id)
+        assertEquals(decimals("9600", "480"), ledger.remainingShares())
+    }
+
+    /** 還沒有其他分割後的交易時，以正要賣出的價格比較 */
+    @Test
+    fun firstSaleAfterSplit_ofBuyInPostSplitUnits_usesItsWholeCost() = runTest {
+        val ledger = Ledger().open()
+        ledger.trade(TradeType.BUY_CASH, 12_000, day = 0, price = "10")
+        ledger.split("24", "1", day = 30)
+        val sale = ledger.trade(TradeType.SELL_CASH, 12_000, day = 40, price = "11")
+        assertEquals(decimals("0"), ledger.remainingShares())
+        assertTrue("${sale.realizedPnl}", checkNotNull(sale.realizedPnl) < BigDecimal("12000"))
     }
 
     @Test
-    fun correctingBuyInPostSplitUnits_restoresTheLedger() = runTest {
+    fun buyInPostReverseSplitUnits_isNotReducedAgain() = runTest {
+        val ledger = Ledger().open()
+        ledger.trade(TradeType.BUY_CASH, 100, day = 0, price = "500")
+        ledger.trade(TradeType.BUY_CASH, 2_000, day = 10, price = "50")
+        ledger.trade(TradeType.SELL_CASH, 100, day = 40, price = "510")
+        ledger.split("1", "10", day = 30)
+        assertEquals(mapOf(10L to "200"), ledger.sharesByBuyDay())
+    }
+
+    @Test
+    fun correctingBuysInPostSplitUnits_oneByOne_neverShowsExtraShares() = runTest {
         val ledger = Ledger().open()
         val first = ledger.trade(TradeType.BUY_CASH, 7_200, day = 0, price = "10")
         val second = ledger.trade(TradeType.BUY_CASH, 4_800, day = 1, price = "11")
         ledger.trade(TradeType.BUY_CASH, 30, day = 10, price = "264")
-        ledger.trade(TradeType.SELL_CASH, 12_000, day = 40, price = "11")
+        val sale = ledger.trade(TradeType.SELL_CASH, 12_000, day = 40, price = "11")
         ledger.split("24", "1", day = 30)
-        assertEquals(mapOf(10L to "720"), ledger.sharesByBuyDay())
 
         ledger.edit(first, shares = 300, price = "240")
+        assertEquals(mapOf(10L to "720"), ledger.sharesByBuyDay())
         ledger.edit(second, shares = 200, price = "264")
-
         assertEquals(mapOf(10L to "720"), ledger.sharesByBuyDay())
         assertEquals(decimals("0", "0", "30"), ledger.remainingShares())
-        ledger.backdatedTrade(TradeType.BUY_CASH, 10, day = 11, price = "250")
-        assertEquals(mapOf(10L to "720", 11L to "240"), ledger.sharesByBuyDay())
+        val pnlChange = checkNotNull(ledger.store.transactions.getValue(sale.id).realizedPnl).subtract(sale.realizedPnl)
+        assertTrue("損益只差手續費：$pnlChange", pnlChange.abs() < BigDecimal("100"))
+    }
+
+    /** 分割前的買進不論用哪種單位記錄，持股、批次與損益都要相同 */
+    @Test
+    fun randomBuysInPostSplitUnits_matchLedgerInOriginalUnits() = runTest {
+        var mixedLedgers = 0
+        repeat(200) ledgers@{ seed ->
+            val random = Random(seed)
+            val ratio = listOf(4L, 10L, 22L, 24L).random(random)
+            val isSplitLate = random.nextInt(3) == 0
+            val splitDay = 40L
+            val expected = Ledger().open()
+            val actual = Ledger().open()
+            suspend fun registerSplit() = listOf(expected, actual).forEach { it.split("$ratio", "1", splitDay) }
+            var converted = 0
+            var day = 0L
+            var splitRegistered = false
+            var hasTradeAfterSplit = false
+            repeat(20) {
+                day += random.nextLong(1, 6)
+                if (!splitRegistered && !isSplitLate && day >= splitDay) registerSplit().also { splitRegistered = true }
+                val isBeforeSplit = day < splitDay
+                val basePrice = BigDecimal(random.nextInt(170, 230))
+                val postSplitPrice = basePrice.divide(BigDecimal(ratio), 6, RoundingMode.HALF_UP)
+                val price = (if (isBeforeSplit) basePrice else postSplitPrice).toPlainString()
+                if (isBeforeSplit || random.nextBoolean()) {
+                    val shares = random.nextLong(1, 500)
+                    expected.trade(TradeType.BUY_CASH, shares, day, price)
+                    if (isBeforeSplit && random.nextBoolean()) {
+                        converted++
+                        actual.trade(TradeType.BUY_CASH, shares * ratio, day, postSplitPrice.toPlainString())
+                    } else {
+                        actual.trade(TradeType.BUY_CASH, shares, day, price)
+                    }
+                } else {
+                    val shares = random.nextLong(1, 2_000)
+                    val (sold, soldInActual) = listOf(expected, actual)
+                        .map { ledger -> runCatching { ledger.trade(TradeType.SELL_CASH, shares, day, price) }.isSuccess }
+                    if (sold != soldInActual) {
+                        // 還沒登錄分割時，兩種單位可以賣的股數本來就不同，之後的紀錄無法比較
+                        assertTrue("seed=$seed day=$day", isSplitLate)
+                        return@ledgers
+                    }
+                    if (!sold) return@repeat
+                }
+                if (!isBeforeSplit) hasTradeAfterSplit = true
+                if (splitRegistered) assertEquals("seed=$seed day=$day", expected.sharesByLot(), actual.sharesByLot())
+            }
+            if (!splitRegistered) registerSplit()
+            if (!hasTradeAfterSplit) return@ledgers
+            assertEquals("seed=$seed", expected.sharesByLot().values.sum(), actual.sharesByLot().values.sum(), 0.01)
+            if (!isSplitLate) {
+                // 分割前零股（<1000 股）改以分割後整股（≥1000 股）記帳時，最低手續費（整股 vs 零股）與單價捨入可能差幾元
+                val profits = listOf(expected, actual).map { ledger -> ledger.store.transactions.values.map { it.realizedPnl?.toDouble() ?: 0.0 } }
+                profits[0].zip(profits[1]).forEach { (e, a) -> assertEquals("seed=$seed", e, a, 25.0) }
+            }
+            if (converted > 0) mixedLedgers++
+        }
+        assertTrue("$mixedLedgers", mixedLedgers > 120)
     }
 
     /** 股數單位正確、只是賣完第一批後才補登分割：以交易重算的持股為準，重算後批次也要修正（沿用原本配對的批次） */
@@ -496,6 +614,74 @@ class DeleteTradeUseCaseTest {
 
         ledger.backdatedTrade(TradeType.BUY_CASH, 10, day = 11, price = "405")
         assertEquals(mapOf(0L to "300", 1L to "350", 11L to "40"), ledger.sharesByBuyDay())
+    }
+
+    @Test
+    fun lateSplit_whenOnlyPostSplitUnitLotRemains_preservesSettledShares() = runTest {
+        val ledger = Ledger().open()
+        ledger.trade(TradeType.BUY_CASH, 1, day = 0, price = "400")
+        ledger.trade(TradeType.BUY_CASH, 1_000, day = 10, price = "100")
+        ledger.trade(TradeType.SELL_CASH, 1, day = 40, price = "101")
+        ledger.split("4", "1", day = 30)
+        // (1 + 1000/4) * 4 - 1 = 1003
+        assertEquals(BigDecimal("1003"), ledger.sharesByBuyDay().values.sumOf(::BigDecimal))
+    }
+
+    @Test
+    fun preSplitSellInPreSplitUnits_againstPostSplitUnitBuy_keepsExactSharesAndPnl() = runTest {
+        val ledger = Ledger().open()
+        val buy = ledger.trade(TradeType.BUY_CASH, 12_000, day = 0, price = "10")
+        ledger.trade(TradeType.SELL_CASH, 200, day = 10, price = "240")
+        ledger.split("24", "1", day = 30)
+        val afterSplitBuy = ledger.trade(TradeType.BUY_CASH, 10, day = 40, price = "10.5")
+
+        val added = ledger.backdatedTrade(TradeType.BUY_CASH, 100, day = 5, price = "240")
+        // 原始買進 500 股（分割前單位 = 12,000 分割後）+ 補登 100 股 - 賣出 200 股 = 400 股 * 24 = 9,600 股 + 10 股 = 9,610 股
+        assertEquals(BigDecimal("9610"), ledger.sharesByBuyDay().values.sumOf(::BigDecimal))
+        val sale = ledger.store.transactions.values.single { it.isClosing }
+        val expectedCostBasis = buy.netAmount.multiply(BigDecimal("200")).divide(BigDecimal("500"), 0, RoundingMode.HALF_UP)
+        assertTrue(
+            "expected ~$expectedCostBasis, was ${sale.matchedCostBasis}",
+            checkNotNull(sale.matchedCostBasis).subtract(expectedCostBasis).abs() <= BigDecimal("2"),
+        )
+
+        ledger.delete(added.id)
+        assertEquals(BigDecimal("7210"), ledger.sharesByBuyDay().values.sumOf(::BigDecimal))
+        ledger.delete(afterSplitBuy.id)
+        // 已刪除唯一一筆分割後交易，改以分割後現價作為參考價仍應維持 7,200 股
+        val postSplitQuote = start.plusDays(41) to BigDecimal("10.5")
+        assertEquals(BigDecimal("7200"), ledger.sharesByBuyDay(referencePrice = postSplitQuote).values.sumOf(::BigDecimal))
+    }
+
+    @Test
+    fun preSplitSellInPostSplitUnits_againstPreSplitUnitBuy_replaysAndDeletesCleanly() = runTest {
+        val ledger = Ledger().open()
+        ledger.trade(TradeType.BUY_CASH, 500, day = 0, price = "240")
+        ledger.split("24", "1", day = 30)
+        ledger.trade(TradeType.BUY_CASH, 10, day = 40, price = "10.5")
+        ledger.backdatedTrade(TradeType.SELL_CASH, 2_400, day = 10, price = "10")
+
+        // 觸發整段重算：補登分割前買進不應拋出庫存不足
+        val added = ledger.backdatedTrade(TradeType.BUY_CASH, 50, day = 5, price = "240")
+        assertEquals(BigDecimal("10810"), ledger.sharesByBuyDay().values.sumOf(::BigDecimal))
+        ledger.delete(added.id)
+        assertEquals(BigDecimal("9610"), ledger.sharesByBuyDay().values.sumOf(::BigDecimal))
+    }
+
+    @Test
+    fun deletingClosingOnMixedUnitLotsWithRescale_restoresExactShares() = runTest {
+        val ledger = Ledger().open()
+        ledger.trade(TradeType.BUY_CASH, 1, day = 0, price = "400")
+        ledger.trade(TradeType.BUY_CASH, 1_000, day = 10, price = "100")
+        val firstSale = ledger.trade(TradeType.SELL_CASH, 1, day = 40, price = "101")
+        ledger.split("4", "1", day = 30)
+        val secondSale = ledger.trade(TradeType.SELL_CASH, 103, day = 41, price = "102")
+        assertEquals(BigDecimal("900"), ledger.sharesByBuyDay().values.sumOf(::BigDecimal))
+
+        ledger.delete(secondSale.id)
+        assertEquals(BigDecimal("1003"), ledger.sharesByBuyDay().values.sumOf(::BigDecimal))
+        ledger.delete(firstSale.id)
+        assertEquals(decimals("1", "1000"), ledger.remainingShares())
     }
 
     @Test
@@ -806,7 +992,15 @@ class DeleteTradeUseCaseTest {
             repeat(14) {
                 day += random.nextLong(1, 5)
                 val shares = random.nextLong(1, 6) * 200
-                val price = random.nextInt(80, 220).toString()
+                val basePrice = BigDecimal(random.nextInt(80, 220))
+                val price = if (splitDay != null && day >= splitDay) {
+                    basePrice.multiply(BigDecimal(ratio.second))
+                        .divide(BigDecimal(ratio.first), 4, RoundingMode.HALF_UP)
+                        .stripTrailingZeros()
+                        .toPlainString()
+                } else {
+                    basePrice.toPlainString()
+                }
                 val cashLots = recorded.filter { (entry, tx) ->
                     entry.type == TradeType.BUY_CASH && chronological.store.lots.values.any { it.buyTxId == tx.id && it.remainingShares.signum() > 0 }
                 }.keys.toList()

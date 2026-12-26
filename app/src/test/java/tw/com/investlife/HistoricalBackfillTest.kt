@@ -338,6 +338,37 @@ class HistoricalBackfillTest {
         assertDecimal("950", after.getValue("00631L").shares)
     }
 
+    @Test
+    fun holdingHistory_twoSplits_dividesPostFirstSplitUnitTradeOnce() {
+        val firstSplit = StockSplit(
+            id = 1L,
+            stockSymbol = "00631L",
+            effectiveDate = d(5),
+            numerator = BigDecimal("4"),
+            denominator = BigDecimal.ONE,
+        )
+        val secondSplit = StockSplit(
+            id = 2L,
+            stockSymbol = "00631L",
+            effectiveDate = d(8),
+            numerator = BigDecimal("4"),
+            denominator = BigDecimal.ONE,
+        )
+        // d(3) 收盤 160；以第一次 1 拆 4 後的價位 40、股數 400 登錄（代表分割前 100 股）
+        val trade = tx(id = 13L, type = TradeType.BUY_CASH, date = d(3), shares = "400", price = "40", net = "16000")
+        val history = tw.com.investlife.domain.analytics.HoldingHistory(
+            transactions = listOf(trade),
+            splits = listOf(firstSplit, secondSplit),
+            lots = listOf(lot.copy(buyTxId = trade.id, buyDate = d(3), originalShares = BigDecimal("400"), remainingShares = BigDecimal("400"), unitCost = BigDecimal("40"))),
+            matches = emptyList(),
+            closes = listOf(close(d(3), "160"), close(d(6), "40"), close(d(9), "10")),
+        )
+        val (before, between, afterBoth) = history.valuations(listOf(d(4), d(6), d(9)))
+        assertDecimal("100", before.getValue("00631L").shares)
+        assertDecimal("400", between.getValue("00631L").shares)
+        assertDecimal("1600", afterBoth.getValue("00631L").shares)
+    }
+
     // ---------- 交易所回應解析 ----------
 
     @Test

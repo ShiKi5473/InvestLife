@@ -225,23 +225,31 @@ class DeleteTradeUseCase @Inject constructor(
     /** @property tolerance 換算誤差的上限 */
     private class ConsumedShares(val shares: BigDecimal, val tolerance: BigDecimal)
 
+    private data class SplitRescale(val factor: BigDecimal, val appliesToOtherLots: Boolean)
+
     /** 平倉時的股數換算回買進日單位 */
     private fun consumedShares(
         closing: Transaction,
         lot: InventoryLot,
         matches: List<TradeLotMatch>,
         records: PositionRecords,
-        rescale: BigDecimal,
+        rescale: SplitRescale,
     ): ConsumedShares {
         val recordedThen = records.transactions.filter { it.id <= closing.id }
-        val hasSplit = records.splits.any {
-            it.effectiveDate.isAfter(lot.buyDate) && !it.effectiveDate.isAfter(closing.date)
+        val lotUnitDate = records.unitDates[lot.buyTxId] ?: lot.buyDate
+        val closingUnitDate = records.unitDates[closing.id] ?: closing.date
+        val isInSplitGroup = !lotUnitDate.isAfter(closing.date) && records.splits.any {
+            it.effectiveDate.isAfter(lotUnitDate) && !it.effectiveDate.isAfter(closing.date)
         }
-        val factor = if (hasSplit) {
-            applyStockSplitUseCase.computeSettledFactor(lot, records.splits, recordedThen, closing.date)
-                .multiply(rescale, FinancialConstants.DIVISION_CONTEXT)
-        } else {
-            BigDecimal.ONE
+        var factor = applyStockSplitUseCase.computeSettledFactor(lot, records.splits, recordedThen, closing.date, records.unitDates)
+        if (isInSplitGroup || rescale.appliesToOtherLots) {
+            factor = factor.multiply(rescale.factor, FinancialConstants.DIVISION_CONTEXT)
+        }
+        if (closingUnitDate.isAfter(closing.date)) {
+            val closingFactor = records.splits
+                .filter { it.effectiveDate.isAfter(closing.date) && !it.effectiveDate.isAfter(closingUnitDate) }
+                .fold(BigDecimal.ONE) { acc, split -> acc.multiply(split.ratio, FinancialConstants.DIVISION_CONTEXT) }
+            factor = factor.multiply(closingFactor, FinancialConstants.DIVISION_CONTEXT)
         }
         val isReproduced = factor.signum() > 0 && matches.all {
             val expectedUnitCost = lot.unitCost.divide(factor, FinancialConstants.DIVISION_CONTEXT)
@@ -268,33 +276,40 @@ class DeleteTradeUseCase @Inject constructor(
     /**
      * 記錄 [closing] 當時，為了讓部位合計等於實際持股，對經過分割的批次再套用的倍率
      * （見 [ApplyStockSplitUseCase.adjustLots]）。平倉前後的倍率相同，因此可由目前剩餘的批次算出；
-     * 經過分割的批次都已賣完時無法得知，視為 1。
+     * 經過分割的批次都已賣完時，若還有其他批次承接差額則改從其他批次計算，否則視為 1。
      */
-    private suspend fun splitRescaleAt(closing: Transaction, records: PositionRecords): BigDecimal {
-        val splits = records.splits.filter { !it.effectiveDate.isAfter(closing.date) }
-        if (splits.isEmpty()) return BigDecimal.ONE
+    private suspend fun splitRescaleAt(closing: Transaction, records: PositionRecords): SplitRescale {
+        val splitsUpToClose = records.splits.filter { !it.effectiveDate.isAfter(closing.date) }
+        if (splitsUpToClose.isEmpty()) return SplitRescale(BigDecimal.ONE, appliesToOtherLots = false)
         val recordedThen = records.transactions.filter { it.id <= closing.id }
         val txById = recordedThen.associateBy { it.id }
-        val largest = applyStockSplitUseCase.adjustLots(
+        val adjusted = applyStockSplitUseCase.adjustLots(
             lots = inventoryLotRepository.getOpenLotsForSymbol(closing.accountId, closing.stockSymbol)
                 .filter { !it.buyDate.isAfter(closing.date) && txById[it.buyTxId]?.positionKey == closing.positionKey },
-            splitsForSymbol = splits,
+            splitsForSymbol = records.splits,
             transactions = recordedThen,
             asOfDate = closing.date,
+            unitDates = records.unitDates,
         )
-            .filter { item -> splits.any { it.effectiveDate.isAfter(item.lot.buyDate) } }
+        val (splitItems, otherItems) = adjusted.partition { item ->
+            val unitDate = records.unitDates[item.lot.buyTxId] ?: item.lot.buyDate
+            !unitDate.isAfter(closing.date) && splitsUpToClose.any { it.effectiveDate.isAfter(unitDate) }
+        }
+        val appliesToOtherLots = splitItems.isEmpty()
+        val largest = (if (appliesToOtherLots) otherItems else splitItems)
             .maxByOrNull { it.adjustedRemainingShares }
             ?.takeIf { it.adjustedRemainingShares.signum() > 0 }
-            ?: return BigDecimal.ONE
+            ?: return SplitRescale(BigDecimal.ONE, appliesToOtherLots = false)
         val unscaled = largest.lot.remainingShares.multiply(
-            applyStockSplitUseCase.computeSettledFactor(largest.lot, splits, recordedThen, closing.date),
+            applyStockSplitUseCase.computeSettledFactor(largest.lot, records.splits, recordedThen, closing.date, records.unitDates),
             FinancialConstants.DIVISION_CONTEXT,
         )
-        return if (unscaled.signum() > 0) {
+        val factor = if (unscaled.signum() > 0) {
             largest.adjustedRemainingShares.divide(unscaled, FinancialConstants.DIVISION_CONTEXT)
         } else {
             BigDecimal.ONE
         }
+        return SplitRescale(factor, appliesToOtherLots = appliesToOtherLots)
     }
 
     private fun snapToWhole(shares: BigDecimal, tolerance: BigDecimal): BigDecimal {
@@ -310,7 +325,10 @@ class DeleteTradeUseCase @Inject constructor(
         val transactions: List<Transaction>,
         val matches: List<TradeLotMatch>,
         val splits: List<StockSplit>,
-    )
+    ) {
+        /** 以全部交易判斷；只看平倉當時已記錄的交易會無法比較 */
+        val unitDates: Map<Long, LocalDate> by lazy { ApplyStockSplitUseCase.findUnitDates(splits, transactions) }
+    }
 
     private companion object {
         val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy/MM/dd")

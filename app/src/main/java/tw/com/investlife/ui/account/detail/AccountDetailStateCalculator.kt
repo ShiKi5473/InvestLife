@@ -287,6 +287,10 @@ internal class AccountDetailStateCalculator(
             transactions = ledger.transactions,
         )
 
+        val referencePrices = quoteMap.values
+            .filter { it.lastPrice.signum() > 0 }
+            .associate { it.symbol.trim().uppercase() to ((it.quoteDate ?: today) to it.lastPrice) }
+
         val adjustedSummaries = applyStockSplitUseCase.adjustHoldings(
             lots = openLongLots,
             allSplits = market.splits,
@@ -294,6 +298,7 @@ internal class AccountDetailStateCalculator(
             asOfDate = today,
             receivedDividendsBySymbol = divAllocation.inventoryPortionBySymbol,
             adjustCostWithDividendInventory = prefs.adjustCostWithDividendInventory,
+            referencePrices = referencePrices,
         )
         val adjustedShortSummaries = applyStockSplitUseCase.adjustHoldings(
             lots = openShortLots,
@@ -301,6 +306,7 @@ internal class AccountDetailStateCalculator(
             transactions = ledger.transactions,
             asOfDate = today,
             adjustCostWithDividendInventory = false,
+            referencePrices = referencePrices,
         )
 
         val effectiveUnrealizedDiscount = if (prefs.includeFeeDiscountInUnrealized) {
@@ -435,6 +441,7 @@ internal class AccountDetailStateCalculator(
             .values
             .map { symbolHoldings ->
                 val first = symbolHoldings.first()
+                val quote = quoteMap[first.stockSymbol]?.takeIf { it.lastPrice.signum() > 0 }
                 SellableHoldingOption(
                     stockSymbol = first.stockSymbol,
                     stockName = first.stockName,
@@ -449,6 +456,8 @@ internal class AccountDetailStateCalculator(
                         .orEmpty()
                         .associate { lot -> lot.id to lotOriginTypeById.getValue(lot.id) },
                     pledgedShares = pledgedSharesBySymbol[first.stockSymbol.trim().uppercase()] ?: BigDecimal.ZERO,
+                    latestQuoteDate = quote?.let { it.quoteDate ?: today },
+                    latestQuotePrice = quote?.lastPrice,
                 )
             }
             .sortedByDescending { it.latestTradeDate }
@@ -550,6 +559,7 @@ internal class AccountDetailStateCalculator(
             transactions = ledger.transactions,
             asOfDate = today,
             adjustCostWithDividendInventory = false,
+            referencePrices = referencePrices,
         )
         val pledgeableHoldings = spotCashSummaries
             .map { summary ->

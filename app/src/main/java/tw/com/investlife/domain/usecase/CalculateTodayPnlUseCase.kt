@@ -116,8 +116,12 @@ class CalculateTodayPnlUseCase @Inject constructor(
             }
 
         val (longLots, shortLots) = ApplyStockSplitUseCase.partitionLongShort(lots, txById)
-        val adjustedLong = applyStockSplitUseCase.adjustLots(longLots, splits, transactions, marketDate)
-        val adjustedShort = applyStockSplitUseCase.adjustLots(shortLots, splits, transactions, marketDate)
+        val referencePrice = effectiveQuoteDate
+            ?.takeIf { quote.lastPrice.signum() > 0 }
+            ?.let { it to quote.lastPrice }
+        val unitDates = ApplyStockSplitUseCase.findUnitDates(splits, transactions, referencePrice = referencePrice)
+        val adjustedLong = applyStockSplitUseCase.adjustLots(longLots, splits, transactions, marketDate, unitDates)
+        val adjustedShort = applyStockSplitUseCase.adjustLots(shortLots, splits, transactions, marketDate, unitDates)
         val heldLong = heldPnl(adjustedLong)
         val heldShort = heldPnl(adjustedShort).negate()
 

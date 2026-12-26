@@ -332,6 +332,11 @@ class AnalyticsReportBuilder @Inject constructor(
         private val longShortLots by lazy {
             ApplyStockSplitUseCase.partitionLongShort(openLots, transactions.associateBy { it.id })
         }
+        private val referencePrices by lazy {
+            quoteBySymbol.values
+                .filter { it.lastPrice.signum() > 0 }
+                .associate { it.symbol.trim().uppercase() to ((it.quoteDate ?: today) to it.lastPrice) }
+        }
         private val longHoldings by lazy {
             applyStockSplitUseCase.adjustHoldings(
                 lots = longShortLots.first,
@@ -345,6 +350,7 @@ class AnalyticsReportBuilder @Inject constructor(
                     transactions = transactions,
                 ).inventoryPortionBySymbol,
                 adjustCostWithDividendInventory = market.prefs.adjustCostWithDividendInventory,
+                referencePrices = referencePrices,
             )
         }
 
@@ -480,6 +486,7 @@ class AnalyticsReportBuilder @Inject constructor(
                 transactions = transactions,
                 asOfDate = today,
                 adjustCostWithDividendInventory = false,
+                referencePrices = referencePrices,
             )
             return longHoldings.mapNotNull { toPosition(it, isShort = false) } +
                 shortHoldings.mapNotNull { toPosition(it, isShort = true) }

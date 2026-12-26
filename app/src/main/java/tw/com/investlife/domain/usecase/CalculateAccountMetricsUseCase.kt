@@ -254,6 +254,11 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             transactions = transactions,
         )
 
+        val referencePrices = currentPrices
+            .filterValues { it.signum() > 0 }
+            .mapKeys { it.key.trim().uppercase() }
+            .mapValues { (_, price) -> valuationDate to price }
+
         val longHoldings = applyStockSplitUseCase.adjustHoldings(
             lots = longLots,
             allSplits = splits,
@@ -261,6 +266,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             asOfDate = valuationDate,
             receivedDividendsBySymbol = dividendAllocation.inventoryPortionBySymbol,
             adjustCostWithDividendInventory = prefs.adjustCostWithDividendInventory,
+            referencePrices = referencePrices,
         )
 
         val shortHoldings = applyStockSplitUseCase.adjustHoldings(
@@ -269,6 +275,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             transactions = transactions,
             asOfDate = valuationDate,
             adjustCostWithDividendInventory = false,
+            referencePrices = referencePrices,
         )
 
         val marginLoanOutstanding = longLots.fold(BigDecimal.ZERO) { acc, lot ->
@@ -298,6 +305,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
                 transactions = transactions,
                 asOfDate = valuationDate,
                 adjustCostWithDividendInventory = false,
+                referencePrices = referencePrices,
             )
         } else {
             longHoldings

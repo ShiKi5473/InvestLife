@@ -67,6 +67,8 @@ class CloseTradeCalculator(
         transactions: List<Transaction>,
         feeRoundingMode: FeeRoundingMode,
         selectedLots: List<LotAllocation>? = null,
+        unitDates: Map<Long, LocalDate> = ApplyStockSplitUseCase.findUnitDates(splits, transactions, request),
+        requestUnitDate: LocalDate? = ApplyStockSplitUseCase.findPendingUnitDate(splits, transactions, request),
     ): Result {
         val txById = transactions.associateBy { it.id }
         val slices = matchLots(
@@ -76,6 +78,8 @@ class CloseTradeCalculator(
             splits = splits,
             transactions = transactions,
             selectedLots = selectedLots,
+            unitDates = unitDates,
+            requestUnitDate = requestUnitDate,
         )
 
         // M1：賣出先依實際配對結果計算當日同日現股買進沖銷股數，再重算證交稅
@@ -179,14 +183,33 @@ class CloseTradeCalculator(
         splits: List<StockSplit>,
         transactions: List<Transaction>,
         selectedLots: List<LotAllocation>?,
+        unitDates: Map<Long, LocalDate>,
+        requestUnitDate: LocalDate?,
     ): List<LotSlice> {
         val adjustedById = applyStockSplitUseCase.adjustLots(
             lots = openLots.filter { !it.buyDate.isAfter(request.date) },
             splitsForSymbol = splits,
             transactions = transactions,
             asOfDate = request.date,
+            unitDates = unitDates,
         ).associateBy { it.lot.id }
-        val available = closableLots.map { adjustedById.getValue(it.id) }
+        val requestFactor = if (requestUnitDate != null && requestUnitDate.isAfter(request.date)) {
+            splits.filter { it.effectiveDate.isAfter(request.date) && !it.effectiveDate.isAfter(requestUnitDate) }
+                .fold(BigDecimal.ONE) { acc, split -> acc.multiply(split.ratio, FinancialConstants.DIVISION_CONTEXT) }
+        } else {
+            BigDecimal.ONE
+        }
+        val available = closableLots.map { closable ->
+            val item = adjustedById.getValue(closable.id)
+            if (requestFactor.compareTo(BigDecimal.ONE) == 0) {
+                item
+            } else {
+                item.copy(
+                    adjustedRemainingShares = item.adjustedRemainingShares.multiply(requestFactor, FinancialConstants.DIVISION_CONTEXT),
+                    adjustedUnitCost = item.adjustedUnitCost.divide(requestFactor, FinancialConstants.DIVISION_CONTEXT),
+                )
+            }
+        }
         if (selectedLots == null) {
             var remainingToClose = request.shares
             val slices = mutableListOf<LotSlice>()

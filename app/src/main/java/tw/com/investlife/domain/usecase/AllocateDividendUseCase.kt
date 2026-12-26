@@ -37,6 +37,8 @@ class AllocateDividendUseCase @Inject constructor(
             .filter { it.remainingShares > BigDecimal.ZERO }
             .groupBy { it.accountId to it.stockSymbol.trim().uppercase() }
         val splitsBySymbol = allSplits.groupBy { it.stockSymbol.trim().uppercase() }
+        val transactionsBySymbol = transactions.groupBy { it.stockSymbol.trim().uppercase() }
+        val unitDatesBySymbol = mutableMapOf<String, Map<Long, java.time.LocalDate>>()
 
         val invBySymbol = linkedMapOf<String, BigDecimal>()
         val soldBySymbol = linkedMapOf<String, BigDecimal>()
@@ -46,12 +48,17 @@ class AllocateDividendUseCase @Inject constructor(
         for (div in dividends) {
             val symbol = div.stockSymbol.trim().uppercase()
             val symbolSplits = splitsBySymbol[symbol].orEmpty()
+            val symbolTxs = transactionsBySymbol[symbol].orEmpty()
+            val unitDates = unitDatesBySymbol.getOrPut(symbol) {
+                ApplyStockSplitUseCase.findUnitDates(symbolSplits, symbolTxs)
+            }
             val stillHeldAtExDate = applyStockSplitUseCase.adjustLots(
                 lots = lotsByAccountAndSymbol[div.accountId to symbol].orEmpty()
                     .filter { !it.buyDate.isAfter(div.exDate) },
                 splitsForSymbol = symbolSplits,
-                transactions = transactions,
+                transactions = symbolTxs,
                 asOfDate = div.exDate,
+                unitDates = unitDates,
             )
                 // 除息日當天買進不參與當次除息
                 .filter { it.lot.buyDate.isBefore(div.exDate) }

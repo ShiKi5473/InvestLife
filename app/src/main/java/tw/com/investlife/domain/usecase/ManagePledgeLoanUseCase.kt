@@ -243,7 +243,7 @@ class ManagePledgeLoanUseCase @Inject constructor(
         val allSymbolTxs = transactionRepository.getByAccountUpTo(accountId, LocalDate.MAX)
             .filter { it.stockSymbol.trim().equals(normSymbol, ignoreCase = true) }
         val txsById = allSymbolTxs.associateBy { it.id }
-        val splits = stockSplitRepository.getSplitsForSymbolUpTo(normSymbol, asOfDate)
+        val splits = stockSplitRepository.getSplitsForSymbolUpTo(normSymbol, LocalDate.MAX)
         // adjustLots 須傳入該股全部未沖銷批次與全部交易，篩選條件於換算後套用
         val adjustedInventoryShares = applyStockSplitUseCase.adjustLots(
             lots = allOpenLots,

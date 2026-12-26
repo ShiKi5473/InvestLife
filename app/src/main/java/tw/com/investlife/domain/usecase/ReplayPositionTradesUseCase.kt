@@ -3,7 +3,6 @@ package tw.com.investlife.domain.usecase
 import androidx.compose.runtime.Immutable
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.FeeRoundingMode
-import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.PledgeCollateral
 import tw.com.investlife.domain.model.StockSplit
@@ -25,7 +24,6 @@ import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 
 /** 受重算影響的單筆已平倉交易前後差異 */
@@ -525,7 +523,6 @@ class ReplayPositionTradesUseCase @Inject constructor(
         manualOverride: Map<Long, List<LotAllocation>> = emptyMap(),
         dropManualForTxIds: Set<Long> = emptySet(),
     ): BaselineAndMutated {
-        requireSplitUnitsMatch(ctx, nextTransactions, editedTxIds = recomputeCostForTxIds)
         val detectedManual = detectManualAllocations(ctx)
         val baselineWithManual = if (detectedManual.isNotEmpty()) {
             runCatching {
@@ -589,47 +586,6 @@ class ReplayPositionTradesUseCase @Inject constructor(
             detectedManual = detectedManual,
             mutated = mutated,
         )
-    }
-
-    /**
-     * 分割前的買進若以分割後的股數記錄，重算會再乘一次分割比例，憑空多出股數與損益，因此不重算。
-     * 把那筆交易改成分割前的股數與價格時放行，讓使用者可以逐筆修正。
-     */
-    private fun requireSplitUnitsMatch(
-        ctx: ReplayContext,
-        nextTransactions: List<Transaction>,
-        editedTxIds: Set<Long>,
-    ) {
-        val mismatched = findOpeningsInPostSplitUnits(ctx, nextTransactions)
-        if (mismatched.isEmpty()) return
-        val mismatchedIds = mismatched.map { it.id }.toSet()
-        val isCorrecting = findOpeningsInPostSplitUnits(ctx, ctx.transactions)
-            .any { it.id in editedTxIds && it.id !in mismatchedIds }
-        if (isCorrecting) return
-        val first = mismatched.first()
-        val others = if (mismatched.size > 1) "等 ${mismatched.size} 筆交易" else ""
-        throw InsufficientInventoryException(
-            "${first.date.format(DATE_FORMAT)} 的 ${first.shares.stripTrailingZeros().toPlainString()} 股$others" +
-                "在股票分割之前，卻是用分割後的股數記錄，重新計算會多出股數。請先把股數和價格改成分割前的",
-        )
-    }
-
-    /** 平倉時沒有套用分割比例，而且成交價與分割後的價位相近的開倉交易 */
-    private fun findOpeningsInPostSplitUnits(ctx: ReplayContext, transactions: List<Transaction>): List<Transaction> {
-        if (ctx.splits.isEmpty()) return emptyList()
-        val txById = transactions.associateBy { it.id }
-        return ctx.existingMatches.mapNotNull { match ->
-            val opening = txById[match.openTxId] ?: return@mapNotNull null
-            val closing = txById[match.closeTxId] ?: return@mapNotNull null
-            val lot = ctx.lotsByBuyTxId[match.openTxId] ?: return@mapNotNull null
-            val factor = applyStockSplitUseCase.computeSplitFactor(ctx.splits, opening.date, closing.date)
-            val adjustedUnitCost = lot.unitCost.divide(factor, FinancialConstants.DIVISION_CONTEXT)
-            val closedWithoutSplit = match.openUnitCost.subtract(lot.unitCost).abs() <
-                match.openUnitCost.subtract(adjustedUnitCost).abs()
-            opening.takeIf {
-                closedWithoutSplit && ApplyStockSplitUseCase.hasPostSplitPrice(opening, closing, factor)
-            }
-        }.distinctBy { it.id }.sortedWith(compareBy({ it.date }, { it.id }))
     }
 
     private fun computeAffectedClosings(
@@ -703,8 +659,4 @@ class ReplayPositionTradesUseCase @Inject constructor(
             fee = request.overrideFee ?: existing.fee,
             tax = request.overrideTax ?: existing.tax,
         )
-
-    private companion object {
-        val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy/MM/dd")
-    }
 }
