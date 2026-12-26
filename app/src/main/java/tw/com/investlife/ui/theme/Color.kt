@@ -46,7 +46,7 @@ val OnBrandGoldDark = Color(0xFF17140E)
 val DarkSecondaryContainer = Color(0xFF332D22)
 val OnDarkSecondaryContainer = Color(0xFFEAD9B5)
 
-val BrandGoldLight = Color(0xFF8C6F39)
+val BrandGoldLight = Color(0xFF796031)
 val BrandGoldLightContainer = BrandGoldLight.copy(alpha = 0.12f)
 val OnBrandGoldLight = Color(0xFFFFFFFF)
 val LightSecondaryContainer = Color(0xFFF0E6D2)
@@ -59,31 +59,31 @@ val OnBrandBlue = OnBrandGoldDark
 
 val WarningAmberDark = Color(0xFFE59934)
 val WarningAmberDarkContainer = WarningAmberDark.copy(alpha = 0.14f)
-val WarningAmberLight = Color(0xFFC27112)
+val WarningAmberLight = Color(0xFF90540D)
 val WarningAmberLightContainer = WarningAmberLight.copy(alpha = 0.12f)
 
 // =============================================================================
 // 台股語意色（紅漲綠跌，調校以融入黑曜灰與香檳金視覺階層）
 // =============================================================================
-val StockUpDark = Color(0xFFF05A5A)
+val StockUpDark = Color(0xFFF26E6E)
 val StockUpDarkContainer = StockUpDark.copy(alpha = 0.13f)
-val StockUpLight = Color(0xFFC62828)
+val StockUpLight = Color(0xFFBB2525)
 val StockUpLightContainer = StockUpLight.copy(alpha = 0.12f)
 
 val StockDownDark = Color(0xFF18B87A)
 val StockDownDarkContainer = StockDownDark.copy(alpha = 0.13f)
-val StockDownLight = Color(0xFF1E7E4E)
+val StockDownLight = Color(0xFF1A6F45)
 val StockDownLightContainer = StockDownLight.copy(alpha = 0.12f)
 
-val StockFlatDark = Color(0xFF9E9689)
+val StockFlatDark = Color(0xFFA0988B)
 val StockFlatDarkContainer = StockFlatDark.copy(alpha = 0.12f)
-val StockFlatLight = Color(0xFF756E63)
+val StockFlatLight = Color(0xFF69635A)
 val StockFlatLightContainer = StockFlatLight.copy(alpha = 0.12f)
 
 // =============================================================================
 // 系統狀態與危險操作語意色（與台股紅漲綠跌分離，避免「綠＝斷頭／危險＝獲利」混淆）
 // =============================================================================
-val StatusDangerDark = Color(0xFFE5484D)
+val StatusDangerDark = Color(0xFFEC7A7D)
 val OnStatusDangerDark = Color(0xFF1C0406)
 val StatusDangerDarkContainer = StatusDangerDark.copy(alpha = 0.14f)
 val StatusDangerLight = Color(0xFFB3261E)
@@ -91,7 +91,7 @@ val StatusDangerLightContainer = StatusDangerLight.copy(alpha = 0.12f)
 
 val StatusSafeDark = Color(0xFF2ECC8B)
 val StatusSafeDarkContainer = StatusSafeDark.copy(alpha = 0.14f)
-val StatusSafeLight = Color(0xFF1B7F4E)
+val StatusSafeLight = Color(0xFF176F44)
 val StatusSafeLightContainer = StatusSafeLight.copy(alpha = 0.12f)
 
 // =============================================================================

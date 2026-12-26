@@ -82,10 +82,16 @@ object NotificationIds {
 class NotificationPoster @Inject constructor(
     @param:ApplicationContext private val context: Context,
 ) {
-    fun canPost(): Boolean = hasPermission() && NotificationManagerCompat.from(context).areNotificationsEnabled()
+    /** 未授予通知權限時同樣回傳 false */
+    fun canPost(): Boolean = NotificationManagerCompat.from(context).areNotificationsEnabled()
 
     fun post(channel: AppNotificationChannel, notificationId: Int, title: String, body: String) {
-        if (!hasPermission()) return
+        // 權限檢查直接寫在這裡，Lint 才能確認 notify 之前已檢查
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
         val manager = NotificationManagerCompat.from(context)
         if (!manager.areNotificationsEnabled()) return
         // 重複建立同一頻道只會更新名稱與說明，不影響使用者的設定
@@ -115,8 +121,4 @@ class NotificationPoster @Inject constructor(
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         PendingIntent.FLAG_IMMUTABLE,
     )
-
-    private fun hasPermission(): Boolean =
-        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
 }

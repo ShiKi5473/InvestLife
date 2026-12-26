@@ -65,6 +65,7 @@ import tw.com.investlife.ui.components.ProfitLossBadge
 import tw.com.investlife.ui.components.SHORT_PRIVACY_MASK
 import tw.com.investlife.ui.components.SettingSwitchRow
 import tw.com.investlife.ui.components.formatFinancial
+import tw.com.investlife.ui.components.formatShares
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.ThousandsSeparatorVisualTransformation
 import tw.com.investlife.util.toDecimalInputOrNull
@@ -94,6 +95,7 @@ internal fun PledgeLoanDetailBottomSheet(
     val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
 
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showCloseConfirm by remember { mutableStateOf(false) }
     var collateralPendingRelease by remember { mutableStateOf<PledgeCollateral?>(null) }
     var eventPendingDelete by remember { mutableStateOf<PledgeLoanEvent?>(null) }
     var showAddEventForm by remember { mutableStateOf(false) }
@@ -121,13 +123,14 @@ internal fun PledgeLoanDetailBottomSheet(
     AppBottomSheet(
         onDismissRequest = onDismissRequest,
         title = loan.lender,
-        subtitle = "${loan.loanType.localizedLabel()} · ${
-            if (loan.status == PledgeLoanStatus.ACTIVE) {
-                stringResource(R.string.pledge_status_active)
-            } else {
-                stringResource(R.string.pledge_status_closed)
-            }
-        }",
+        subtitle = listOf(
+            loan.loanType.localizedLabel(),
+            stringResource(
+                if (loan.status == PledgeLoanStatus.ACTIVE) R.string.pledge_status_active else R.string.pledge_status_closed,
+            ),
+            loan.maturityDate?.let { stringResource(R.string.pledge_maturity_date_format, it.format(dateFormatter)) }
+                ?: stringResource(R.string.pledge_maturity_none),
+        ).joinToString(" · "),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -142,12 +145,11 @@ internal fun PledgeLoanDetailBottomSheet(
             }
             OutlinedButton(
                 onClick = {
-                    val next = if (loan.status == PledgeLoanStatus.ACTIVE) {
-                        PledgeLoanStatus.CLOSED
-                    } else {
-                        PledgeLoanStatus.ACTIVE
+                    when {
+                        loan.status != PledgeLoanStatus.ACTIVE -> onSetStatus(PledgeLoanStatus.ACTIVE)
+                        summary.outstandingPrincipal.signum() > 0 -> showCloseConfirm = true
+                        else -> onSetStatus(PledgeLoanStatus.CLOSED)
                     }
-                    onSetStatus(next)
                 },
                 modifier = Modifier.weight(1f),
             ) {
@@ -524,6 +526,37 @@ internal fun PledgeLoanDetailBottomSheet(
                 }
             }
         }
+    }
+
+    if (showCloseConfirm) {
+        val unpaid = if (isPrivacyMode) SHORT_PRIVACY_MASK else summary.outstandingPrincipal.formatFinancial()
+        AlertDialog(
+            onDismissRequest = { showCloseConfirm = false },
+            title = { Text(stringResource(R.string.pledge_close_unpaid_title)) },
+            text = { Text(stringResource(R.string.pledge_close_unpaid_msg, unpaid)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showCloseConfirm = false
+                        eventType = PledgeLoanEventType.REPAY
+                        eventAmountInput = summary.outstandingPrincipal.stripTrailingZeros().toPlainString()
+                        showAddEventForm = true
+                    },
+                ) {
+                    Text(stringResource(R.string.pledge_close_record_repay))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showCloseConfirm = false
+                        onSetStatus(PledgeLoanStatus.CLOSED)
+                    },
+                ) {
+                    Text(stringResource(R.string.pledge_close_anyway), color = colors.danger)
+                }
+            },
+        )
     }
 
     if (showDeleteConfirm) {
@@ -1043,7 +1076,7 @@ private fun CollateralSelectorFields(
                                     R.string.pledge_holding_option_format,
                                     h.stockSymbol,
                                     h.stockName,
-                                    available.stripTrailingZeros().toPlainString(),
+                                    if (InvestLifeTheme.isPrivacyMode) SHORT_PRIVACY_MASK else available.formatShares(),
                                 ),
                             )
                         },

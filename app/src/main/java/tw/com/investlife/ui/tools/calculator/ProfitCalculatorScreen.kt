@@ -2,6 +2,7 @@ package tw.com.investlife.ui.tools.calculator
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,11 +36,13 @@ import tw.com.investlife.R
 import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.ui.components.FeeDiscountField
 import tw.com.investlife.ui.components.FinancialText
+import tw.com.investlife.ui.components.GridMetric
 import tw.com.investlife.ui.components.InvestLifeTopAppBar
 import tw.com.investlife.ui.components.MetricCard
+import tw.com.investlife.ui.components.MetricGrid
+import tw.com.investlife.ui.components.ProfitLossBadge
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.ThousandsSeparatorVisualTransformation
-import java.math.BigDecimal
 
 @Composable
 fun ProfitCalculatorScreen(
@@ -134,7 +137,6 @@ fun ProfitCalculatorScreen(
                     Text(
                         text = stringResource(
                             R.string.calculator_account_applied_format,
-                            selectedAccount.name,
                             selectedAccount.feeDiscount.stripTrailingZeros().toPlainString(),
                             selectedAccount.minFeeRegular.toPlainString(),
                             selectedAccount.minFeeOddLot.toPlainString(),
@@ -163,8 +165,8 @@ fun ProfitCalculatorScreen(
                         keyboardType = KeyboardType.Number,
                         imeAction = ImeAction.Next,
                     ),
-                    isError = !uiState.sharesValid,
-                    supportingText = if (!uiState.sharesValid) {
+                    isError = uiState.showsSharesError,
+                    supportingText = if (uiState.showsSharesError) {
                         { Text(stringResource(R.string.calculator_shares_error)) }
                     } else {
                         null
@@ -185,7 +187,9 @@ fun ProfitCalculatorScreen(
                             keyboardType = KeyboardType.Decimal,
                             imeAction = ImeAction.Next,
                         ),
-                        isError = !uiState.buyValid,
+                        visualTransformation = ThousandsSeparatorVisualTransformation(),
+                        isError = uiState.showsBuyError,
+                        supportingText = priceErrorText(uiState.showsBuyError),
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedTextField(
@@ -203,91 +207,58 @@ fun ProfitCalculatorScreen(
                                 keyboardController?.hide()
                             },
                         ),
-                        isError = !uiState.sellValid,
+                        visualTransformation = ThousandsSeparatorVisualTransformation(),
+                        isError = uiState.showsSellError,
+                        supportingText = priceErrorText(uiState.showsSellError),
                         modifier = Modifier.weight(1f),
                     )
                 }
             }
 
-            MetricCard(title = stringResource(R.string.calculator_result_card_title)) {
-                FinancialText(
-                    amount = uiState.netPnl,
-                    style = InvestLifeTheme.financialTypography.primaryAsset,
-                    trendColoring = true,
-                    prefix = stringResource(R.string.calculator_net_pnl_prefix),
-                )
-                HorizontalDivider(color = colors.cardBorder)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.calculator_return_rate_label),
-                            style = InvestLifeTheme.financialTypography.secondaryLabel,
-                            color = colors.textSecondary,
-                        )
-                        val rateText = uiState.returnRatePercent?.let { rate ->
-                            val sign = if (rate.signum() > 0) "+" else ""
-                            "$sign${rate.toPlainString()}%"
-                        } ?: "—"
-                        val rateColor = when {
-                            uiState.returnRatePercent == null -> colors.textSecondary
-                            uiState.returnRatePercent.signum() > 0 -> colors.profit
-                            uiState.returnRatePercent.signum() < 0 -> colors.loss
-                            else -> colors.textPrimary
-                        }
-                        Text(
-                            text = rateText,
-                            style = InvestLifeTheme.financialTypography.cardMetric,
-                            color = rateColor,
-                        )
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        horizontalAlignment = Alignment.End,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.calculator_breakeven_label),
-                            style = InvestLifeTheme.financialTypography.secondaryLabel,
-                            color = colors.textSecondary,
-                        )
-                        Text(
-                            text = uiState.breakevenPrice?.let {
-                                stringResource(R.string.calculator_price_unit_format, it.toPlainString())
-                            } ?: "—",
-                            style = InvestLifeTheme.financialTypography.cardMetric,
-                            color = colors.textPrimary,
-                        )
-                    }
-                }
-                if (uiState.buyCost != null && uiState.sellCost != null) {
-                    val buyCost = uiState.buyCost
-                    val sellCost = uiState.sellCost
-                    FinancialText(
-                        text = stringResource(
-                            R.string.calculator_fee_tax_breakdown_format,
-                            buyCost.fee.toPlainString(),
-                            sellCost.fee.toPlainString(),
-                            sellCost.tax.toPlainString(),
-                        ),
-                        style = InvestLifeTheme.financialTypography.secondaryLabel,
-                        color = colors.textSecondary,
-                    )
-                }
-                if (uiState.buyCost != null) {
-                    val totalCost = uiState.buyCost.netAmount.setScale(0)
-                    FinancialText(
-                        text = stringResource(
-                            R.string.calculator_total_cost_format,
-                            totalCost.toPlainString(),
-                        ),
-                        style = InvestLifeTheme.financialTypography.secondaryLabel,
-                        color = colors.textSecondary,
-                    )
-                }
+            CalculatorResultCard(uiState)
+        }
+    }
+}
+
+private fun priceErrorText(isError: Boolean): (@Composable () -> Unit)? =
+    if (isError) ({ Text(stringResource(R.string.calculator_price_error)) }) else null
+
+@Composable
+private fun CalculatorResultCard(uiState: ProfitCalculatorUiState) {
+    val colors = InvestLifeTheme.colors
+    val style = InvestLifeTheme.financialTypography.primaryAsset
+    MetricCard(title = stringResource(R.string.calculator_net_pnl_label), featured = true) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            val netPnl = uiState.netPnl
+            if (netPnl == null) {
+                Text(text = "—", style = style, color = colors.textSecondary)
+            } else {
+                FinancialText(amount = netPnl, style = style, trendColoring = true, prefix = "NT$ ")
             }
+            uiState.returnRatePercent?.let { ProfitLossBadge(value = it, isMasked = false) }
+        }
+        val metrics = buildList {
+            uiState.breakevenPrice?.let {
+                add(GridMetric(stringResource(R.string.calculator_breakeven_label), it, scale = 2))
+            }
+            uiState.buyCost?.let { add(GridMetric(stringResource(R.string.calculator_buy_total_label), it.netAmount)) }
+            uiState.sellCost?.let { add(GridMetric(stringResource(R.string.calculator_sell_net_label), it.netAmount)) }
+        }
+        val costs = buildList {
+            uiState.buyCost?.let { add(GridMetric(stringResource(R.string.calculator_buy_fee_label), it.fee)) }
+            uiState.sellCost?.let {
+                add(GridMetric(stringResource(R.string.calculator_sell_fee_label), it.fee))
+                add(GridMetric(stringResource(R.string.calculator_tax_label), it.tax))
+            }
+        }
+        if (metrics.isNotEmpty()) {
+            HorizontalDivider(color = colors.cardBorder)
+            MetricGrid(items = metrics, isMasked = false)
+            MetricGrid(items = costs, isMasked = false)
         }
     }
 }

@@ -49,8 +49,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -59,7 +57,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,6 +76,7 @@ import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.usecase.PendingDcaItem
 import tw.com.investlife.ui.account.detail.AccountDetailTab
 import tw.com.investlife.ui.account.detail.tabs.toBadgeTone
+import tw.com.investlife.ui.components.ActionErrorDialog
 import tw.com.investlife.ui.components.BrandLogoBadge
 import tw.com.investlife.ui.components.LabeledAmount
 import tw.com.investlife.ui.components.LoadingStateCard
@@ -120,13 +118,8 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     var pendingDeleteAccount by remember { mutableStateOf<Account?>(null) }
     var mixedLiabilityTarget by remember { mutableStateOf<HomeLiabilityRoute.Mixed?>(null) }
-    val snackbarHostState = remember { SnackbarHostState() }
 
-    LaunchedEffect(uiState.errorMessage) {
-        val message = uiState.errorMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message)
-        onClearError()
-    }
+    ActionErrorDialog(message = uiState.errorMessage, onDismiss = onClearError)
 
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
@@ -155,7 +148,6 @@ fun HomeScreen(
                 .imePadding(),
             containerColor = colors.background,
             contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 TopAppBar(
                     navigationIcon = {
