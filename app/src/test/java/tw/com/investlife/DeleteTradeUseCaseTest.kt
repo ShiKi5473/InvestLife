@@ -28,6 +28,7 @@ import tw.com.investlife.domain.usecase.DeleteTradeUseCase
 import tw.com.investlife.domain.usecase.EditTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
+import tw.com.investlife.domain.usecase.InsufficientInventoryException
 import tw.com.investlife.domain.usecase.LiabilityMath
 import tw.com.investlife.domain.usecase.LotAllocation
 import tw.com.investlife.domain.usecase.ReplayPositionTradesUseCase
@@ -485,6 +486,76 @@ class DeleteTradeUseCaseTest {
 
         assertEquals(decimals("100", "0"), ledger.remainingShares())
         assertEquals(manual, ledger.store.transactions.getValue(manual.id))
+    }
+
+    /** 匯入的賣出改配後會和舊紀錄或手動指定的批次衝突時，其他先進先出的賣出仍要能重算 */
+    @Test
+    fun importedSaleConflictingWithKeptLots_doesNotFreezeOtherSales() = runTest {
+        // null 是舊紀錄，配對本來就是先進先出，重算時依日期改配；true 是手動指定，維持第 1 天的批次
+        for (selection in listOf(null, true)) {
+            suspend fun ledger(): Triple<Ledger, List<Transaction>, List<Transaction>> {
+                val ledger = Ledger().open(hasFees = false)
+                val buys = listOf("10", "20", "30", "40").mapIndexed { index, price ->
+                    ledger.trade(TradeType.BUY_CASH, 100, day = index + 1L, price = price)
+                }
+                val kept = ledger.trade(TradeType.SELL_CASH, 100, day = 20, price = "50")
+                ledger.store.transactions[kept.id] = kept.copy(isManualLotSelection = selection)
+                val imported = ledger.trade(TradeType.SELL_CASH, 100, day = 10, price = "50")
+                return Triple(ledger, buys, listOf(imported, kept, ledger.trade(TradeType.SELL_CASH, 100, day = 30, price = "50")))
+            }
+            fun Ledger.lotDayOf(sale: Transaction): Long {
+                val lotId = store.matches.values.single { it.closeTxId == sale.id }.lotId
+                return ChronoUnit.DAYS.between(start, store.lots.getValue(lotId).buyDate)
+            }
+            // 刪除匯入的賣出後，最後一筆改配第 2 天的批次
+            ledger().let { (ledger, _, sales) ->
+                ledger.delete(sales[0].id)
+                assertEquals("$selection", listOf(1L, 2L), sales.drop(1).map { ledger.lotDayOf(it) })
+            }
+            // 減少第 3 天的買進，最後一筆改由第 3、4 天各沖銷 50 股
+            ledger().let { (ledger, buys, sales) ->
+                ledger.edit(buys[2], shares = 50, price = "30")
+                assertEquals("$selection", if (selection == true) 1L else 2L, ledger.lotDayOf(sales[1]))
+                assertEquals("$selection", BigDecimal("50"), ledger.remainingShares().sumOf { it })
+            }
+            // 補登一筆中間的賣出：會用掉手動指定的批次時拒絕，帳本不變
+            ledger().let { (ledger, _, sales) ->
+                val before = ledger.state()
+                val result = runCatching { ledger.backdatedTrade(TradeType.SELL_CASH, 100, day = 15, price = "50") }
+                if (selection == true) {
+                    assertTrue("${result.exceptionOrNull()}", result.exceptionOrNull() is InsufficientInventoryException)
+                    assertEquals(before, ledger.state())
+                } else {
+                    result.getOrThrow()
+                    assertEquals(3L, ledger.lotDayOf(sales[1]))
+                    assertEquals(0, ledger.remainingShares().sumOf { it }.signum())
+                }
+            }
+        }
+    }
+
+    /** 減資後手動賣出整批，補登減資前的買進會讓零頭移到別批，不可因為差不到 1 股就無法補登 */
+    @Test
+    fun backdatedBuyBeforeReduction_keepsManualLotsDespiteFraction() = runTest {
+        val ledger = Ledger().open(hasFees = false)
+        val first = ledger.trade(TradeType.BUY_CASH, 1_000, day = 0, price = "20")
+        val second = ledger.trade(TradeType.BUY_CASH, 1_000, day = 1, price = "21")
+        ledger.split("6821", "10000", day = 10)
+        val sales = listOf(
+            ledger.sellFromLot(first, 682, day = 20, price = "30"),
+            ledger.sellFromLot(second, 682, day = 21, price = "31"),
+        )
+        ledger.backdatedTrade(TradeType.BUY_CASH, 100, day = 5, price = "20")
+
+        sales.zip(listOf(first, second)).forEach { (sale, buy) ->
+            val matches = ledger.store.matches.values.filter { it.closeTxId == sale.id }
+            assertEquals(0, matches.sumOf { it.matchedShares }.compareTo(BigDecimal("682")))
+            val fromSelectedLot = matches.filter { ledger.store.lots.getValue(it.lotId).buyTxId == buy.id }.sumOf { it.matchedShares }
+            assertTrue("$fromSelectedLot", fromSelectedLot > BigDecimal("681"))
+            assertEquals(true, ledger.store.transactions.getValue(sale.id).isManualLotSelection)
+        }
+        // 2,100 股減資後為 1,432 股，賣出 1,364 股
+        assertEquals(BigDecimal("68"), ledger.sharesByBuyDay().values.sumOf(::BigDecimal).setScale(0, RoundingMode.HALF_UP))
     }
 
     /** 匯入不重算既有賣出；之後任一次重算都要回到依日期順序記錄的結果 */

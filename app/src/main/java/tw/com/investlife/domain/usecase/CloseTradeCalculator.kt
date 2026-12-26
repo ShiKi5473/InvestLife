@@ -241,15 +241,36 @@ class CloseTradeCalculator(
             "指定沖銷總股數 ($totalSelected) 必須等於成交股數 (${request.shares})"
         }
         val availableById = available.associateBy { it.lot.id }
-        return selectedLots.groupBy { it.lotId }.map { (lotId, allocations) ->
+        val sharesByLotId = linkedMapOf<Long, BigDecimal>()
+        var fraction = BigDecimal.ZERO
+        for ((lotId, allocations) in selectedLots.groupBy { it.lotId }) {
             val item = availableById[lotId]
-                ?: throw InsufficientInventoryException("指定的庫存批次 (ID=$lotId) 不存在或類型不相容")
+                ?: throw InsufficientInventoryException("指定的批次已沒有剩餘股數，或不能用這種交易沖銷")
             val shares = allocations.sumOf { it.sharesToClose }
-            if (shares > item.adjustedRemainingShares) {
+            val shortage = shares.subtract(item.adjustedRemainingShares)
+            if (shortage >= BigDecimal.ONE) {
+                val left = item.adjustedRemainingShares.setScale(0, RoundingMode.FLOOR).toPlainString()
                 throw InsufficientInventoryException(
-                    "庫存批次 (ID=$lotId) 可用股數不足：可用 ${item.adjustedRemainingShares}，欲沖銷 $shares",
+                    "${item.lot.buyDate} 買進的批次只剩 $left 股，不夠沖銷 ${shares.stripTrailingZeros().toPlainString()} 股",
                 )
             }
+            sharesByLotId[lotId] = shares.min(item.adjustedRemainingShares)
+            fraction = fraction.add(shortage.max(BigDecimal.ZERO))
+        }
+        // 減資或分割後各批都有不足 1 股的零頭，重算後可能移到別批：差額由其他批次補足
+        for (item in available) {
+            if (fraction.signum() <= 0) break
+            val taken = sharesByLotId[item.lot.id] ?: BigDecimal.ZERO
+            val extra = item.adjustedRemainingShares.subtract(taken).min(fraction)
+            if (extra.signum() <= 0) continue
+            sharesByLotId[item.lot.id] = taken.add(extra)
+            fraction = fraction.subtract(extra)
+        }
+        if (fraction.signum() > 0) {
+            throw InsufficientInventoryException("庫存股數不足，尚欠 ${fraction.stripTrailingZeros().toPlainString()} 股無法沖銷")
+        }
+        return sharesByLotId.filterValues { it.signum() > 0 }.map { (lotId, shares) ->
+            val item = availableById.getValue(lotId)
             sliceOf(item.lot, shares, item.adjustedRemainingShares, item.adjustedUnitCost)
         }
     }

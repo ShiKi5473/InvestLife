@@ -489,38 +489,45 @@ class ReplayPositionTradesUseCase @Inject constructor(
     /**
      * 找出要保留批次的平倉：使用者手動指定的，以及無從得知是否手動指定、但和先進先出不同的舊紀錄。
      *
-     * 舊紀錄依時間逐筆比對：前面有一筆不照先進先出，後面的批次會跟著不同，要先固定那一筆再比下一筆，
-     * 否則後面照先進先出的平倉也會被當成手動指定而不再重算。
+     * 先不看註記，依時間逐筆找出和先進先出不同的平倉：前面有一筆不照先進先出，後面的批次會跟著不同，
+     * 要先固定那一筆再比下一筆，否則後面照先進先出的平倉也會被當成手動指定而不再重算。
+     * 其中已知是先進先出的（例如匯入較早的對帳單後順序改變）不保留，重算時改配。
      */
     private fun detectManualAllocations(ctx: ReplayContext): Map<Long, List<LotAllocation>> {
         val storedAllocations = replayCalculator.extractStoredAllocations(ctx.existingMatches)
-        val manualCloseIds = ctx.transactions.filter { it.isManualLotSelection == true }.map { it.id }.toSet()
-        val detected = storedAllocations.filterKeys { it in manualCloseIds }.toMutableMap()
+        val differing = linkedMapOf<Long, List<LotAllocation>>()
         while (true) {
-            // 不納入質押檢查，避免既有質押限制讓基線失敗而誤清手動保護
-            val baseline = runCatching {
-                replayCalculator.replay(
-                    PositionReplayCalculator.Input(
-                        account = ctx.account,
-                        stockSymbol = ctx.symbol,
-                        transactions = ctx.transactions,
-                        existingLotsByBuyTxId = ctx.lotsByBuyTxId,
-                        manualAllocationsByCloseTxId = detected,
-                        splits = ctx.splits,
-                        pledgeCollaterals = emptyList(),
-                        feeRoundingMode = ctx.feeRoundingMode,
-                        today = ctx.today,
-                    ),
-                )
-            }.getOrNull() ?: return storedAllocations
-
-            val differing = replayCalculator.findDifferingAllocations(ctx.existingMatches, baseline.matches)
-            val first = baseline.transactions.firstOrNull {
-                it.isManualLotSelection == null && it.id in differing && it.id !in detected
-            } ?: return detected
-            detected[first.id] = differing.getValue(first.id)
+            val baseline = replayForDetection(ctx, differing) ?: return storedAllocations
+            val differingNow = replayCalculator.findDifferingAllocations(ctx.existingMatches, baseline.matches)
+            val first = baseline.transactions.firstOrNull { it.id in differingNow && it.id !in differing } ?: break
+            differing[first.id] = differingNow.getValue(first.id)
         }
+        val selectionById = ctx.transactions.associate { it.id to it.isManualLotSelection }
+        val manual = storedAllocations.filterKeys { selectionById[it] == true }
+        val kept = differing.filterKeys { selectionById[it] == null } + manual
+        // 改配先進先出後若和要保留的批次衝突，維持目前的配對，其餘照先進先出的平倉仍可重算
+        return if (replayForDetection(ctx, kept) != null) kept else differing + manual
     }
+
+    /** 不納入質押檢查，避免既有質押限制讓基線失敗而誤清手動保護 */
+    private fun replayForDetection(
+        ctx: ReplayContext,
+        manualAllocations: Map<Long, List<LotAllocation>>,
+    ): PositionReplayCalculator.Output? = runCatching {
+        replayCalculator.replay(
+            PositionReplayCalculator.Input(
+                account = ctx.account,
+                stockSymbol = ctx.symbol,
+                transactions = ctx.transactions,
+                existingLotsByBuyTxId = ctx.lotsByBuyTxId,
+                manualAllocationsByCloseTxId = manualAllocations,
+                splits = ctx.splits,
+                pledgeCollaterals = emptyList(),
+                feeRoundingMode = ctx.feeRoundingMode,
+                today = ctx.today,
+            ),
+        )
+    }.getOrNull()
 
     private fun computeBaselineAndMutated(
         ctx: ReplayContext,
