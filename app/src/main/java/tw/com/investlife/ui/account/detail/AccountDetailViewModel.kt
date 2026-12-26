@@ -783,6 +783,7 @@ class AccountDetailViewModel private constructor(
             lastQuoteUpdatedMillis = market.quoteRefresh.lastUpdatedEpochMillis
                 ?: market.quotes.maxOfOrNull { it.updatedAtEpochMillis }?.takeIf { it > 0L },
             isIntradayQuote = market.quoteRefresh.isIntradaySource,
+            quoteDate = market.quoteRefresh.quoteDate,
             pendingDcaItems = accountPendingDcaItems,
         )
 

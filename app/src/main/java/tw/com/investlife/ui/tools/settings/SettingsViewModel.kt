@@ -22,6 +22,7 @@ import tw.com.investlife.R
 import tw.com.investlife.data.ai.LocalModelStorageManager
 import tw.com.investlife.data.ai.OnDeviceLlmBenchmarkService
 import tw.com.investlife.data.backup.BackupManager
+import tw.com.investlife.data.backup.BackupOperationCoordinator
 import tw.com.investlife.data.backup.ValidatedBackup
 import tw.com.investlife.data.remote.BundleSyncFailure
 import tw.com.investlife.data.remote.StaticBundleSyncService
@@ -57,6 +58,7 @@ class SettingsViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val prefsRepo: UserPreferencesRepository,
     private val backupManager: BackupManager,
+    private val backupCoordinator: BackupOperationCoordinator,
     private val workScheduler: WorkScheduler,
     private val accountRepository: AccountRepository,
     private val transactionRepository: TransactionRepository,
@@ -96,18 +98,32 @@ class SettingsViewModel @Inject constructor(
         initialValue = false,
     )
 
-    private val _pendingRestoreBackup = MutableStateFlow<ValidatedBackup?>(null)
-    val pendingRestoreBackup: StateFlow<ValidatedBackup?> = _pendingRestoreBackup.asStateFlow()
+    val pendingRestoreBackup: StateFlow<ValidatedBackup?> = backupCoordinator.pendingRestoreBackup
 
     /** 匯出失敗或匯出的備份無法還原；須由使用者確認，以免誤以為已有備份而清除或覆寫資料 */
-    private val _exportProblem = MutableStateFlow<String?>(null)
-    val exportProblem: StateFlow<String?> = _exportProblem.asStateFlow()
+    val exportProblem: StateFlow<String?> = backupCoordinator.exportProblem
 
     private val _statusMessage = MutableStateFlow<String?>(null)
-    val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+    val statusMessage: StateFlow<String?> = combine(
+        _statusMessage,
+        backupCoordinator.statusMessage,
+    ) { local, backup -> backup ?: local }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = backupCoordinator.statusMessage.value,
+        )
 
     private val _isBusy = MutableStateFlow(false)
-    val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+    val isBusy: StateFlow<Boolean> = combine(
+        _isBusy,
+        backupCoordinator.isBusy,
+    ) { local, backup -> local || backup }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = backupCoordinator.isBusy.value,
+        )
 
     val failedParseLogCount: StateFlow<Int> = failedParseLogRepository.countFlow.stateIn(
         scope = viewModelScope,
@@ -282,42 +298,15 @@ class SettingsViewModel @Inject constructor(
 
     fun exportBackupToUri(contentResolver: android.content.ContentResolver, uri: Uri) {
         if (_isBusy.value) return
-        viewModelScope.launch {
-            _isBusy.value = true
-            try {
-                runSuspendCatching {
-                    val export = withContext(Dispatchers.IO) { backupManager.exportVerifiedBackup() }
-                    withContext(Dispatchers.IO) { contentResolver.overwriteText(uri, export.json) }
-                    export
-                }.onSuccess { export ->
-                    if (export.verificationError == null) {
-                        _statusMessage.value = "備份匯出成功"
-                    } else {
-                        reportExportProblem(
-                            context.getString(R.string.settings_backup_not_restorable_format, export.verificationError),
-                        )
-                    }
-                }.onFailure { e ->
-                    reportExportProblem(context.getString(R.string.settings_backup_export_failed_format, e.message ?: "未知錯誤"))
-                }
-            } finally {
-                _isBusy.value = false
-            }
-        }
-    }
-
-    private fun reportExportProblem(message: String) {
-        // 從還原對話框選擇「先備份」時，備份沒有成功就不該能直接覆寫
-        _pendingRestoreBackup.value = null
-        _exportProblem.value = message
+        backupCoordinator.exportBackupToUri(contentResolver, uri)
     }
 
     fun dismissExportProblem() {
-        _exportProblem.value = null
+        backupCoordinator.dismissExportProblem()
     }
 
     fun prepareRestoreFromUri(contentResolver: android.content.ContentResolver, uri: Uri) {
-        if (_isBusy.value) return
+        if (_isBusy.value || backupCoordinator.isBusy.value) return
         viewModelScope.launch {
             _isBusy.value = true
             try {
@@ -331,7 +320,7 @@ class SettingsViewModel @Inject constructor(
                         backupManager.validateBackupJson(rawJson).getOrThrow()
                     }
                 }.onSuccess { validated ->
-                    _pendingRestoreBackup.value = validated
+                    backupCoordinator.setPendingRestoreBackup(validated)
                 }.onFailure { e ->
                     _statusMessage.value = "備份檔驗證失敗：${e.message}"
                 }
@@ -343,50 +332,21 @@ class SettingsViewModel @Inject constructor(
 
     fun confirmRestoreBackup() {
         if (_isBusy.value) return
-        val validated = _pendingRestoreBackup.value ?: return
-        _pendingRestoreBackup.value = null
-        viewModelScope.launch {
-            _isBusy.value = true
-            try {
-                runSuspendCatching {
-                    withContext(Dispatchers.IO) { backupManager.restoreValidatedBackup(validated) }
-                }.onSuccess {
-                    _statusMessage.value =
-                        "還原完成：共匯入 ${validated.accountCount} 個帳戶、${validated.transactionCount} 筆交易"
-                }.onFailure { e ->
-                    _statusMessage.value = "還原失敗（已回滾）：${e.message}"
-                }
-            } finally {
-                _isBusy.value = false
-            }
-        }
+        backupCoordinator.confirmRestoreBackup()
     }
 
     fun cancelRestoreBackup() {
-        _pendingRestoreBackup.value = null
+        backupCoordinator.cancelRestoreBackup()
     }
 
     fun wipeAllAccountData() {
         if (_isBusy.value) return
-        viewModelScope.launch {
-            _isBusy.value = true
-            try {
-                runSuspendCatching {
-                    withContext(Dispatchers.IO) { backupManager.wipeAllAccountData() }
-                }.onSuccess {
-                    _statusMessage.value = "已清空所有帳戶與帳務資料"
-                }.onFailure { e ->
-                    _statusMessage.value = "清除失敗：${e.message}"
-                }
-            } finally {
-                _isBusy.value = false
-            }
-        }
+        backupCoordinator.wipeAllAccountData()
     }
 
     fun triggerImmediateClosingSync() {
         workScheduler.triggerImmediateClosingSync()
-        _statusMessage.value = "已排程執行收盤報價同步與今日快照寫入"
+        _statusMessage.value = "已排程執行收盤報價同步與市值紀錄更新"
     }
 
     fun triggerManualSnapshotRebuild() {
@@ -439,6 +399,7 @@ class SettingsViewModel @Inject constructor(
 
     fun clearStatusMessage() {
         _statusMessage.value = null
+        backupCoordinator.consumeStatusMessage()
     }
 
     fun showMessage(message: String) {

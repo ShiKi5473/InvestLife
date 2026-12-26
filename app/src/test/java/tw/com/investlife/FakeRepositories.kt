@@ -721,6 +721,8 @@ class FakeStockQuoteRepository(
     override suspend fun maxUpdatedAt(): Long? =
         quotesMap.values.maxOfOrNull { it.updatedAtEpochMillis }
 
+    override suspend fun maxQuoteDate(): LocalDate? = quotesMap.values.mapNotNull { it.quoteDate }.maxOrNull()
+
     override suspend fun getMarketsUpdatedForClose(
         tradingDate: LocalDate,
         releasedAtEpochMillis: Long,
@@ -747,6 +749,13 @@ class FakeStockQuoteRepository(
 
     override suspend fun upsertQuotes(quotes: List<StockQuote>) {
         quotes.forEach { q -> quotesMap[q.symbol.trim().uppercase()] = q }
+        flow.value = quotesMap.values.toList()
+    }
+
+    override suspend fun deleteOtcWarrantsExcept(keepSymbols: Set<String>) {
+        quotesMap.values.removeAll {
+            it.market == "OTC" && it.symbol.length == 6 && !it.symbol.startsWith("0") && it.symbol !in keepSymbols
+        }
         flow.value = quotesMap.values.toList()
     }
 }

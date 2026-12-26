@@ -14,21 +14,23 @@ import java.time.LocalDate
  *
  * 回傳值：
  * - `null`：回應不是預期格式（例如被擋時回傳的 HTML），呼叫端應停止並稍後重試
- * - 空清單：該月份查無資料（尚未上市、已下市或該月無交易）
+ * - 空清單：該月份查無資料（尚未上市、已下市、該月無交易或早於交易所提供的範圍）
  * - 非空清單：(交易日, 收盤價)，收盤價為「--」等無成交的日子會被略過
  */
 internal object HistoricalPriceParser {
 
     private const val CLOSE_FIELD = "收盤價"
     private const val DEFAULT_CLOSE_INDEX = 6
-    private const val NO_DATA_KEYWORD = "沒有符合條件"
+
+    /** 證交所只提供 99 年 1 月 4 日起的資料，更早的月份會回覆「查詢日期小於…」 */
+    private val NO_DATA_KEYWORDS = listOf("沒有符合條件", "查詢日期小於")
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     fun parseTwse(body: String): List<Pair<LocalDate, BigDecimal>>? {
         val root = parseObject(body) ?: return null
         val stat = root["stat"]?.jsonPrimitive?.contentOrNullSafe().orEmpty()
-        if (stat.contains(NO_DATA_KEYWORD)) return emptyList()
+        if (NO_DATA_KEYWORDS.any { it in stat }) return emptyList()
         if (stat != "OK") return null
         val closeIndex = closeIndexOf(root["fields"] as? JsonArray)
         val rows = root["data"] as? JsonArray ?: return emptyList()

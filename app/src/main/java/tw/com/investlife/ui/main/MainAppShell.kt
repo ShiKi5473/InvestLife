@@ -1,9 +1,17 @@
 package tw.com.investlife.ui.main
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -12,6 +20,8 @@ import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import tw.com.investlife.R
+import tw.com.investlife.data.local.DatabaseCorruptionHandler
 import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.model.ThemeMode
 import tw.com.investlife.ui.account.detail.AccountDetailScreen
@@ -47,6 +57,42 @@ fun MainAppShell(
     modifier: Modifier = Modifier,
 ) {
     val navController = rememberNavController()
+    val context = LocalContext.current
+    var corruptNoticeFileName by remember {
+        mutableStateOf(DatabaseCorruptionHandler.pendingCorruptionNotice(context))
+    }
+
+    corruptNoticeFileName?.let { fileName ->
+        AlertDialog(
+            onDismissRequest = {
+                DatabaseCorruptionHandler.clearCorruptionNotice(context)
+                corruptNoticeFileName = null
+            },
+            title = { Text(stringResource(R.string.db_corrupt_dialog_title)) },
+            text = { Text(stringResource(R.string.db_corrupt_dialog_msg_format, fileName)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        DatabaseCorruptionHandler.clearCorruptionNotice(context)
+                        corruptNoticeFileName = null
+                        navController.navigate(AppDestination.Settings)
+                    },
+                ) {
+                    Text(stringResource(R.string.db_corrupt_dialog_go_settings))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        DatabaseCorruptionHandler.clearCorruptionNotice(context)
+                        corruptNoticeFileName = null
+                    },
+                ) {
+                    Text(stringResource(R.string.common_confirm))
+                }
+            },
+        )
+    }
 
     NavHost(
         navController = navController,

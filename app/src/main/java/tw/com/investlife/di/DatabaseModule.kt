@@ -7,6 +7,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import tw.com.investlife.data.local.DatabaseCorruptionHandler
 import tw.com.investlife.data.local.InvestLifeDatabase
 import tw.com.investlife.data.local.dao.AccountDao
 import tw.com.investlife.data.local.dao.CashFlowDao
@@ -38,6 +39,7 @@ object DatabaseModule {
         InvestLifeDatabase::class.java,
         "invest_life.db",
     )
+        .openHelperFactory(DatabaseCorruptionHandler.openHelperFactory(context))
         .addMigrations(
             Migrations.MIGRATION_2_3,
             Migrations.MIGRATION_3_4,

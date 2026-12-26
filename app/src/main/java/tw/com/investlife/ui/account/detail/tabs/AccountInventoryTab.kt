@@ -216,7 +216,7 @@ private fun InventorySummaryBar(
         modifier = modifier,
         featured = true,
         headerTrailing = {
-            QuoteStatusText(state.isRefreshingQuotes, state.lastQuoteUpdatedMillis, state.isIntradayQuote)
+            QuoteStatusText(state.isRefreshingQuotes, state.lastQuoteUpdatedMillis, state.isIntradayQuote, state.quoteDate)
         },
     ) {
         FlowRow(

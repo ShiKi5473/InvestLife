@@ -63,24 +63,11 @@ class QuoteAutoRefreshTest {
     }
 
     @Test
-    fun selectIntradayPrice_fallsBackCleanlyFromLastTradeToBidAskPrevClose() {
-        assertEquals(
-            BigDecimal("1045.00"),
-            TwseClosingSyncService.selectIntradayPrice("1045.00", "1040.00_1035.00_", "1050.00_", "1030.00"),
-        )
-        assertEquals(
-            BigDecimal("1040.00"),
-            TwseClosingSyncService.selectIntradayPrice("-", "1040.00_1035.00_", "1050.00_", "1030.00"),
-        )
-        assertEquals(
-            BigDecimal("1050.00"),
-            TwseClosingSyncService.selectIntradayPrice("-", "-", "1050.00_1055.00_", "1030.00"),
-        )
-        assertEquals(
-            BigDecimal("1030.00"),
-            TwseClosingSyncService.selectIntradayPrice("-", "-", "-", "1030.00"),
-        )
-        assertNull(TwseClosingSyncService.selectIntradayPrice("-", "0", "-", "-"))
+    fun selectIntradayPrice_usesLastTradeThenPreviousClose() {
+        assertEquals(BigDecimal("1045.00"), TwseClosingSyncService.selectIntradayPrice("1045.00", "1040.00", "1030.00"))
+        assertEquals(BigDecimal("1040.00"), TwseClosingSyncService.selectIntradayPrice("-", "1040.00", "1030.00"))
+        assertEquals(BigDecimal("1030.00"), TwseClosingSyncService.selectIntradayPrice("-", "", "1030.00"))
+        assertNull(TwseClosingSyncService.selectIntradayPrice("-", "0", "-"))
     }
 
     @Test
@@ -90,14 +77,16 @@ class QuoteAutoRefreshTest {
               "rtcode": "0000",
               "msgArray": [
                 {"c": "2330", "n": "台積電", "ex": "tse", "z": "1040.0000", "b": "1035.0000_", "a": "1045.0000_", "y": "1020.0000"},
-                {"c": "00679B", "n": "元大美債20年", "ex": "otc", "z": "-", "b": "28.50_", "a": "28.55_", "y": "28.40"}
+                {"c": "00679B", "n": "元大美債20年", "ex": "otc", "z": "-", "b": "28.50_", "a": "28.55_", "y": "28.40", "trade": {"t": "13:30:00", "z": "28.53"}},
+                {"c": "1101", "n": "台泥", "ex": "tse", "z": "-", "y": "30.00", "trade": "-"}
               ]
             }
         """.trimIndent()
         val parsed = Json { ignoreUnknownKeys = true }.decodeFromString<TwseMisResponseDto>(raw)
-        assertEquals(2, parsed.msgArray.size)
+        assertEquals(3, parsed.msgArray.size)
         assertEquals("2330", parsed.msgArray[0].symbol)
         assertEquals("otc", parsed.msgArray[1].exchange)
+        assertEquals(listOf("", "28.53", ""), parsed.msgArray.map { it.lastTradeDetailPrice })
     }
 
     @Test

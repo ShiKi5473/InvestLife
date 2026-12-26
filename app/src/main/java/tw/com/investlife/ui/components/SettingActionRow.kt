@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.ui.theme.InvestLifeTheme
@@ -20,6 +21,7 @@ fun SettingActionRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    subtitleColor: Color = Color.Unspecified,
     enabled: Boolean = true,
     isDestructive: Boolean = false,
 ) {
@@ -44,7 +46,7 @@ fun SettingActionRow(
             Text(
                 text = subtitle,
                 style = InvestLifeTheme.financialTypography.secondaryLabel,
-                color = colors.textSecondary,
+                color = if (subtitleColor != Color.Unspecified) subtitleColor else colors.textSecondary,
             )
         }
     }

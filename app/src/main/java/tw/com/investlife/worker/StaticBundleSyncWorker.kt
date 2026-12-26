@@ -8,20 +8,24 @@ import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import tw.com.investlife.data.remote.StaticBundleSyncService
+import tw.com.investlife.data.remote.TwseClosingSyncService
+import tw.com.investlife.domain.model.TradingCalendar
 import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.domain.usecase.RecurringScheduleProcessor
 import tw.com.investlife.util.runSuspendCatching
-import javax.inject.Inject
+import java.time.LocalDate
 
 /**
- * 每日台北時間 19:30 執行外部靜態資料包同步（僅在使用者啟用外部資料包時執行）。
+ * 每日台北時間 19:30 執行外部靜態資料包同步（僅在使用者啟用外部資料包時執行），
+ * 並在當天的收盤同步始終等不到資料時再補一次。
  */
 @HiltWorker
 class StaticBundleSyncWorker @AssistedInject constructor(
     @Assisted appContext: Context,
     @Assisted workerParams: WorkerParameters,
     private val staticBundleSyncService: StaticBundleSyncService,
+    private val closingSyncService: TwseClosingSyncService,
     private val userPreferencesRepository: UserPreferencesRepository,
     private val marketBundleRepository: MarketBundleRepository,
     private val workScheduler: WorkScheduler,
@@ -33,7 +37,9 @@ class StaticBundleSyncWorker @AssistedInject constructor(
         val prefs = userPreferencesRepository.getSnapshot()
         val calendar = marketBundleRepository.loadTradingCalendar()
 
-        val result = if (!prefs.staticBundleEnabled) {
+        if (!isImmediate) runSuspendCatching { catchUpClosingSync(calendar) }
+
+        val result = if (!shouldRunSync(prefs.staticBundleEnabled)) {
             Result.success()
         } else {
             val outcome = staticBundleSyncService.sync()
@@ -56,7 +62,19 @@ class StaticBundleSyncWorker @AssistedInject constructor(
         return result
     }
 
+    private suspend fun catchUpClosingSync(calendar: TradingCalendar) {
+        val today = LocalDate.now(WorkScheduler.TAIPEI_ZONE)
+        if (WorkScheduler.resolveValuationTradingDate(calendar = calendar) != today) return
+        val dcaSymbols = recurringScheduleProcessor.getDueAutoDcaSymbols(today)
+        if (closingSyncService.writeMissingSnapshots(today, dcaSymbols)) {
+            recurringScheduleProcessor.processDue(today = today, isPostClose = true)
+        }
+    }
+
     companion object {
         const val MAX_RETRY_ATTEMPTS = 3
+
+        /** 即時與排程同步都須尊重使用者開關，關閉同步後不得再執行已排隊的任務。 */
+        internal fun shouldRunSync(staticBundleEnabled: Boolean): Boolean = staticBundleEnabled
     }
 }

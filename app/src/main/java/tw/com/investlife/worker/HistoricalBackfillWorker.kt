@@ -26,8 +26,8 @@ import javax.inject.Singleton
  * 背景執行歷史市值回補：下載未完成月份的收盤價並重建推估快照。
  *
  * 續傳由 worker 自行排程（而非 WorkManager 內建退避），以便依原因決定等待時間：
- * - 時間預算用完（正常分段）：1 分鐘後續傳
- * - 逾時／被交易所限流／例外：15 分鐘起倍增，上限 2 小時；續傳 [MAX_CONTINUATIONS] 次仍未完成即停止
+ * - 時間預算用完（正常分段）：1 分鐘後續傳，不限次數
+ * - 逾時／被交易所限流／例外：15 分鐘起倍增，上限 2 小時；連續續傳 [MAX_BLOCKED_CONTINUATIONS] 次仍失敗即停止
  * 已下載的月份記在本機，續傳不會重抓。
  */
 @HiltWorker
@@ -63,14 +63,14 @@ class HistoricalBackfillWorker @AssistedInject constructor(
                 ),
             )
         }
-        if (continuation >= MAX_CONTINUATIONS) {
+        val blocked = outcome == null || outcome.wasBlocked
+        if (blocked && continuation >= MAX_BLOCKED_CONTINUATIONS) {
             return Result.failure(workDataOf(KEY_PENDING_MONTHS to (outcome?.pendingMonths ?: -1)))
         }
-        val blocked = outcome == null || outcome.wasBlocked
         // 以同名 REPLACE 排入續傳（會一併結束目前這次執行，結果以新排入的工作為準）
         scheduler.enqueue(
             delayMillis = continuationDelayMillis(continuation, blocked),
-            continuation = continuation + 1,
+            continuation = nextContinuation(continuation, blocked),
             reason = if (blocked) REASON_BLOCKED else REASON_BUDGET,
         )
         return Result.success()
@@ -88,15 +88,18 @@ class HistoricalBackfillWorker @AssistedInject constructor(
         const val KEY_SYMBOL_PROGRESS = "symbol_progress"
         const val KEY_CONTINUATION = "continuation"
 
-        /** 續傳排程的 tag 前綴：「backfill_continuation:次數:原因」，供畫面判斷等待原因 */
+        /** 續傳排程的 tag 前綴：「backfill_continuation:連續失敗次數:原因」，供畫面判斷等待原因 */
         const val TAG_CONTINUATION_PREFIX = "backfill_continuation:"
         const val REASON_BLOCKED = "blocked"
         const val REASON_BUDGET = "budget"
 
-        const val MAX_CONTINUATIONS = 8
+        const val MAX_BLOCKED_CONTINUATIONS = 8
         private const val BUDGET_CONTINUATION_DELAY_MS = 60_000L
         private const val BLOCKED_BASE_DELAY_MS = 15 * 60_000L
         private const val BLOCKED_MAX_DELAY_MS = 2 * 60 * 60_000L
+
+        /** 正常分段代表下載有進展，連續失敗次數重新計算 */
+        internal fun nextContinuation(continuation: Int, blocked: Boolean): Int = if (blocked) continuation + 1 else 0
 
         internal fun continuationDelayMillis(continuation: Int, blocked: Boolean): Long =
             if (!blocked) {
@@ -144,7 +147,7 @@ class HistoricalBackfillScheduler @Inject constructor(
 
     /**
      * 使用者按下回補：立即開始（REPLACE，若正在等待續傳則改為馬上執行）。
-     * worker 續傳時帶入延遲、續傳次數與原因。
+     * worker 續傳時帶入延遲、連續失敗次數與原因。
      */
     fun enqueue(
         delayMillis: Long = 0L,
@@ -159,7 +162,7 @@ class HistoricalBackfillScheduler @Inject constructor(
             )
             .setInputData(workDataOf(HistoricalBackfillWorker.KEY_CONTINUATION to continuation))
         if (delayMillis > 0L) builder.setInitialDelay(delayMillis, TimeUnit.MILLISECONDS)
-        if (continuation > 0 && reason != null) {
+        if (reason != null) {
             builder.addTag("${HistoricalBackfillWorker.TAG_CONTINUATION_PREFIX}$continuation:$reason")
         }
         workManager.enqueueUniqueWork(

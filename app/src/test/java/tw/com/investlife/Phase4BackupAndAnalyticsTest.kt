@@ -140,6 +140,8 @@ class Phase4BackupAndAnalyticsTest {
             marketBundleDao = marketBundleDao,
             creditLoanDao = FakeCreditLoanDao(),
             recurringScheduleDao = FakeRecurringScheduleDao(),
+            stockQuoteCacheDao = FakeStockQuoteCacheDao(),
+            snapshotWriteLock = tw.com.investlife.data.history.SnapshotWriteLock(),
         )
 
         val defaultName = manager.defaultBackupFileName(LocalDateTime.of(2026, 11, 26, 15, 30))
@@ -216,7 +218,7 @@ class Phase4BackupAndAnalyticsTest {
 
         val json = manager.exportBackupJson(LocalDateTime.of(2026, 11, 26, 15, 30))
         val validated = manager.validateBackupJson(json).getOrThrow()
-        assertEquals(2, validated.schemaVersion)
+        assertEquals(3, validated.schemaVersion)
         assertEquals(1, validated.accountCount)
         assertEquals(1, validated.transactionCount)
 
@@ -264,7 +266,7 @@ class Phase4BackupAndAnalyticsTest {
         assertTrue(manager.validateBackupJson(badMultiplierJson).isFailure)
 
         // Schema 版本錯誤應拒絕還原
-        val invalidSchemaJson = json.replace("\"schemaVersion\": 2", "\"schemaVersion\": 99")
+        val invalidSchemaJson = json.replace("\"schemaVersion\": 3", "\"schemaVersion\": 99")
         assertTrue(manager.validateBackupJson(invalidSchemaJson).isFailure)
 
         // v1 舊備份格式向下相容（無質押資料與 preferences）
@@ -559,6 +561,8 @@ class Phase4BackupAndAnalyticsTest {
             marketBundleDao = FakeMarketBundleDao(),
             creditLoanDao = creditLoanDao,
             recurringScheduleDao = FakeRecurringScheduleDao(),
+            stockQuoteCacheDao = FakeStockQuoteCacheDao(),
+            snapshotWriteLock = tw.com.investlife.data.history.SnapshotWriteLock(),
         )
 
         accountDao.insertAll(
@@ -654,6 +658,8 @@ class Phase4BackupAndAnalyticsTest {
             marketBundleDao = FakeMarketBundleDao(),
             creditLoanDao = creditLoanDao,
             recurringScheduleDao = recurringDao,
+            stockQuoteCacheDao = FakeStockQuoteCacheDao(),
+            snapshotWriteLock = tw.com.investlife.data.history.SnapshotWriteLock(),
         )
 
         accountDao.insertAll(
@@ -1097,6 +1103,31 @@ private class FakeCreditLoanDao : CreditLoanDao {
     }
     override suspend fun deletePaymentById(id: Long) { payments.removeAll { it.id == id } }
     override suspend fun deleteAllPayments() { payments.clear() }
+}
+
+private class FakeStockQuoteCacheDao : tw.com.investlife.data.local.dao.StockQuoteCacheDao {
+    private val items = mutableListOf<tw.com.investlife.data.local.entity.StockQuoteCacheEntity>()
+    override fun observeAllQuotes(): Flow<List<tw.com.investlife.data.local.entity.StockQuoteCacheEntity>> =
+        MutableStateFlow(items.toList())
+    override suspend fun count(): Int = items.size
+    override suspend fun maxUpdatedAt(): Long? = items.maxOfOrNull { it.updatedAtEpochMillis }
+    override suspend fun maxQuoteDate(): LocalDate? = items.mapNotNull { it.quoteDate }.maxOrNull()
+    override suspend fun getMarketsUpdatedForClose(
+        tradingDate: LocalDate,
+        releasedAtEpochMillis: Long,
+        minQuoteCount: Int,
+    ): List<String> = emptyList()
+    override suspend fun getBySymbols(symbols: List<String>) = items.filter { it.symbol in symbols }
+    override suspend fun getSymbolMarkets() = emptyList<tw.com.investlife.data.local.dao.SymbolMarketRow>()
+    override suspend fun getQuoteBySymbol(symbol: String) = items.firstOrNull { it.symbol == symbol }
+    override suspend fun getManualQuotes() = items.filter { it.quoteDate == null }
+    override suspend fun upsertQuotes(quotes: List<tw.com.investlife.data.local.entity.StockQuoteCacheEntity>) {
+        quotes.forEach { q ->
+            items.removeAll { it.symbol == q.symbol }
+            items += q
+        }
+    }
+    override suspend fun deleteOtcWarrantsExcept(keepSymbols: Set<String>) = Unit
 }
 
 private class FakeRecurringScheduleDao : RecurringScheduleDao {

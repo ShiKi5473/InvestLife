@@ -39,7 +39,7 @@ internal suspend fun writeLiveDailySnapshots(
             date = valuationDate,
             accountId = account.id,
             totalMarketValue = metrics.stockMarketValue,
-            totalCost = metrics.stockCostBasis,
+            totalCost = metrics.rawStockCostBasis,
             cashBalance = metrics.cashBalance,
             netAssetValue = metrics.netAssetValue,
             totalLiabilities = metrics.totalLiabilities,

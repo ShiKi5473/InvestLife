@@ -23,6 +23,9 @@ interface StockQuoteCacheDao {
     @Query("SELECT MAX(updatedAtEpochMillis) FROM stock_quote_cache")
     suspend fun maxUpdatedAt(): Long?
 
+    @Query("SELECT MAX(quoteDate) FROM stock_quote_cache")
+    suspend fun maxQuoteDate(): LocalDate?
+
     @Query(
         "SELECT market FROM stock_quote_cache WHERE quoteDate >= :tradingDate AND updatedAtEpochMillis >= :releasedAtEpochMillis GROUP BY market HAVING COUNT(*) >= :minQuoteCount",
     )
@@ -41,9 +44,14 @@ interface StockQuoteCacheDao {
     @Query("SELECT * FROM stock_quote_cache WHERE symbol = :symbol LIMIT 1")
     suspend fun getQuoteBySymbol(symbol: String): StockQuoteCacheEntity?
 
+    @Query("SELECT * FROM stock_quote_cache WHERE quoteDate IS NULL ORDER BY symbol ASC")
+    suspend fun getManualQuotes(): List<StockQuoteCacheEntity>
+
     @Upsert
     suspend fun upsertQuotes(quotes: List<StockQuoteCacheEntity>)
 
-    @Query("DELETE FROM stock_quote_cache")
-    suspend fun clearAll()
+    @Query(
+        "DELETE FROM stock_quote_cache WHERE market = 'OTC' AND LENGTH(symbol) = 6 AND symbol NOT LIKE '0%' AND symbol NOT IN (:keepSymbols)",
+    )
+    suspend fun deleteOtcWarrantsExcept(keepSymbols: Set<String>)
 }

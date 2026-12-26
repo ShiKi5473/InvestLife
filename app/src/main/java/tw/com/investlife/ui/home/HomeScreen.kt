@@ -269,6 +269,7 @@ fun HomeScreen(
                                 isRefreshingQuotes = uiState.isRefreshingQuotes,
                                 lastQuoteUpdatedMillis = uiState.lastQuoteUpdatedMillis,
                                 isIntradayQuote = uiState.isIntradayQuote,
+                                quoteDate = uiState.quoteDate,
                                 onOpenLiabilities = onLiabilityClick,
                             )
                         }

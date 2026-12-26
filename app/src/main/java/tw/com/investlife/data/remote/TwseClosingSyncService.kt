@@ -7,16 +7,22 @@ import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -86,18 +92,25 @@ data class TwseMisQuoteDto(
     @SerialName("n") val name: String = "",
     @SerialName("ex") val exchange: String = "",
     @SerialName("z") val lastTradePrice: String = "",
-    @SerialName("b") val bestBidPrices: String = "",
-    @SerialName("a") val bestAskPrices: String = "",
+    @SerialName("trade") val lastTrade: JsonElement? = null,
     @SerialName("y") val previousClose: String = "",
     @SerialName("d") val tradeDate: String = "",
-)
+) {
+    /** 最近一次揭示沒有成交時 [lastTradePrice] 為「-」，實際的最近成交價仍在 `trade.z` */
+    val lastTradeDetailPrice: String
+        get() = ((lastTrade as? JsonObject)?.get("z") as? JsonPrimitive)?.contentOrNull.orEmpty()
+}
 
+/**
+ * @property lastUpdatedEpochMillis 寫入報價的時間，不代表價格是當天的
+ * @property quoteDate 報價中最新的行情日期
+ */
 @Immutable
 data class QuoteRefreshState(
     val isRefreshing: Boolean = false,
     val lastUpdatedEpochMillis: Long? = null,
     val isIntradaySource: Boolean = false,
-    val lastErrorMessage: String? = null,
+    val quoteDate: LocalDate? = null,
 )
 
 /**
@@ -241,137 +254,112 @@ class TwseClosingSyncService private constructor(
     private var closingRetryIntervalMillis: Long = CLOSING_THROTTLE_MS
 
     /**
-     * 若本地報價目錄尚不足 [minCount] 檔（代表尚未完成首次全市場同步），則抓取上市／上櫃收盤行情寫入快取。
-     */
-    suspend fun ensureMarketDirectoryPopulated(minCount: Int = 200): Int = syncMutex.withLock {
-        val cachedCount = stockQuoteRepository.count()
-        if (cachedCount < minCount) {
-            syncMarketQuotesDirectoryInternal().upsertedCount
-        } else {
-            0
-        }
-    }
-
-    /**
-     * 抓取上市 (TWSE) 與上櫃 (TPEx) 全市場最新收盤報價寫入本地快取，保留既有手動設定之現金殖利率。
-     */
-    suspend fun syncMarketQuotesDirectory(): Int = syncMutex.withLock {
-        val outcome = syncMarketQuotesDirectoryInternal()
-        if (outcome.upsertedCount > 0) {
-            _refreshState.value = _refreshState.value.copy(
-                lastUpdatedEpochMillis = System.currentTimeMillis(),
-                isIntradaySource = false,
-                lastErrorMessage = null,
-            )
-        }
-        outcome.upsertedCount
-    }
-
-    /**
      * 依台灣交易時間與快取新鮮度智慧刷新報價：
-     * - 快取不足 200 檔時先同步全市場目錄；
+     * - 快取不足 [MIN_DIRECTORY_SIZE] 檔時先同步全市場目錄；
+     * - 使用者關閉自動更新股價時，非 [force] 的呼叫到此為止；
      * - 平日 09:00–14:15：抓追蹤標的即時價（TWSE MIS 主源 + Yahoo 備援）；
      * - 其餘時段：快取早於最近交易日 14:15 或手動強制刷新時，抓取官方全市場收盤價。
      */
     suspend fun refreshQuotesSmartly(
         force: Boolean = false,
         now: ZonedDateTime = ZonedDateTime.now(WorkScheduler.TAIPEI_ZONE),
-    ): Int = syncMutex.withLock {
+    ): Int = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            try {
+                refreshQuotesLocked(force, now)
+            } finally {
+                _refreshState.update { it.copy(isRefreshing = false) }
+            }
+        }
+    }
+
+    private suspend fun refreshQuotesLocked(force: Boolean, now: ZonedDateTime): Int {
         val nowMillis = now.toInstant().toEpochMilli()
-        val cachedCount = stockQuoteRepository.count()
         val cachedMaxMillis = stockQuoteRepository.maxUpdatedAt()?.takeIf { it > 0L }
         if (_refreshState.value.lastUpdatedEpochMillis == null && cachedMaxMillis != null) {
-            _refreshState.value = _refreshState.value.copy(lastUpdatedEpochMillis = cachedMaxMillis)
+            // 程序重啟後，由寫入時間判斷快取的是盤中價還是收盤價
+            val releasedAt = stockQuoteRepository.maxQuoteDate()?.let(::closingReleaseEpochMillis)
+            publishUpdated(cachedMaxMillis, isIntraday = releasedAt != null && cachedMaxMillis < releasedAt)
         }
 
-        _refreshState.value = _refreshState.value.copy(isRefreshing = true)
-        var shouldResetRefreshing = true
-        return@withLock try {
-            if (cachedCount < 200) {
-                val initOutcome = attemptClosingSync(nowMillis)
-                if (initOutcome.upsertedCount > 0) {
-                    _refreshState.value = _refreshState.value.copy(
-                        isRefreshing = false,
-                        lastUpdatedEpochMillis = System.currentTimeMillis(),
-                        isIntradaySource = false,
-                        lastErrorMessage = null,
-                    )
-                    shouldResetRefreshing = false
-                }
+        if (stockQuoteRepository.count() < MIN_DIRECTORY_SIZE) {
+            val initOutcome = attemptClosingSync(nowMillis)
+            if (initOutcome.upsertedCount > 0) {
+                publishUpdated(System.currentTimeMillis(), isIntraday = false)
             }
+        }
+        if (!force && !userPreferencesRepository.getSnapshot().autoRefreshQuotesEnabled) return 0
 
-            val trackedSymbols = collectIntradaySymbols()
-            val inIntradayWindow = isTaiwanMarketIntraday(now) || isPostClosePreOfficialWindow(now)
+        val trackedSymbols = collectIntradaySymbols()
+        val inIntradayWindow = isTaiwanMarketIntraday(now) || isPostClosePreOfficialWindow(now)
 
-            if (inIntradayWindow && trackedSymbols.isNotEmpty()) {
-                if (!force && nowMillis - lastIntradayAttemptMillis < INTRADAY_THROTTLE_MS) {
-                    return@withLock 0
-                }
-                lastIntradayAttemptMillis = nowMillis
-                val count = syncIntradayTrackedQuotesInternal(trackedSymbols, now)
-                if (count > 0) {
-                    _refreshState.value = _refreshState.value.copy(
-                        isRefreshing = false,
-                        lastUpdatedEpochMillis = System.currentTimeMillis(),
-                        isIntradaySource = true,
-                        lastErrorMessage = null,
-                    )
-                    shouldResetRefreshing = false
-                } else if (force) {
-                    val err = "盤中即時報價同步失敗，請稍後再試"
-                    _refreshState.value = _refreshState.value.copy(
-                        isRefreshing = false,
-                        lastErrorMessage = err,
-                    )
-                    shouldResetRefreshing = false
-                    throw QuoteSyncFailedException(err)
-                }
-                count
-            } else {
-                val isStale = !isOfficialCloseCached(now)
-                // 程序重啟後記憶體中沒有上次嘗試時間，改以公布時間後最近一次寫入快取的時間判斷
-                val throttleElapsed = if (lastClosingAttemptMillis == 0L) {
-                    val syncedRecently = cachedMaxMillis != null &&
-                        cachedMaxMillis >= latestExpectedClosingReleaseEpochMillis(now) &&
-                        nowMillis - cachedMaxMillis in 0 until CLOSING_PENDING_RETRY_MS
-                    !syncedRecently
-                } else {
-                    nowMillis - lastClosingAttemptMillis >= closingRetryIntervalMillis
-                }
-
-                if (!force && (!isStale || !throttleElapsed)) {
-                    return@withLock 0
-                }
-                val outcome = attemptClosingSync(nowMillis)
-                if (outcome.upsertedCount > 0) {
-                    _refreshState.value = _refreshState.value.copy(
-                        isRefreshing = false,
-                        lastUpdatedEpochMillis = System.currentTimeMillis(),
-                        // 官方尚未公布當日收盤時，持股仍保留盤中價，來源標示不變
-                        isIntradaySource = _refreshState.value.isIntradaySource && !isOfficialCloseCached(now),
-                        lastErrorMessage = null,
-                    )
-                    shouldResetRefreshing = false
-                } else if (force && !outcome.twseOk && !outcome.tpexOk) {
-                    val err = "收盤報價同步失敗，請檢查網路連線"
-                    _refreshState.value = _refreshState.value.copy(
-                        isRefreshing = false,
-                        lastErrorMessage = err,
-                    )
-                    shouldResetRefreshing = false
-                    throw QuoteSyncFailedException(err)
-                }
-                outcome.upsertedCount
+        if (inIntradayWindow && trackedSymbols.isNotEmpty()) {
+            if (!force && nowMillis - lastIntradayAttemptMillis < INTRADAY_THROTTLE_MS) return 0
+            lastIntradayAttemptMillis = nowMillis
+            _refreshState.update { it.copy(isRefreshing = true) }
+            val count = syncIntradayTrackedQuotesInternal(trackedSymbols, now)
+            if (count > 0) {
+                publishUpdated(System.currentTimeMillis(), isIntraday = true)
+            } else if (force) {
+                throw QuoteSyncFailedException("盤中即時報價同步失敗，請稍後再試")
             }
-        } finally {
-            if (shouldResetRefreshing) {
-                _refreshState.value = _refreshState.value.copy(isRefreshing = false)
-            }
+            return count
+        }
+
+        val isStale = !isOfficialCloseCached(now)
+        // 程序重啟後記憶體中沒有上次嘗試時間，改以公布時間後最近一次寫入快取的時間判斷
+        val throttleElapsed = if (lastClosingAttemptMillis == 0L) {
+            val syncedRecently = cachedMaxMillis != null &&
+                cachedMaxMillis >= latestExpectedClosingReleaseEpochMillis(now) &&
+                nowMillis - cachedMaxMillis in 0 until CLOSING_PENDING_RETRY_MS
+            !syncedRecently
+        } else {
+            nowMillis - lastClosingAttemptMillis >= closingRetryIntervalMillis
+        }
+        if (!force && (!isStale || !throttleElapsed)) return 0
+
+        val outcome = attemptClosingSync(nowMillis)
+        if (outcome.upsertedCount > 0) {
+            // 官方尚未公布當日收盤時，持股仍保留盤中價，來源標示不變
+            val keepsIntradayPrices = _refreshState.value.isIntradaySource && !isOfficialCloseCached(now)
+            publishUpdated(System.currentTimeMillis(), isIntraday = keepsIntradayPrices)
+        }
+        if (force) {
+            closingFailureMessage(outcome, trackedSymbols)?.let { throw QuoteSyncFailedException(it) }
+        }
+        return outcome.upsertedCount
+    }
+
+    private suspend fun publishUpdated(updatedAtEpochMillis: Long, isIntraday: Boolean) {
+        val quoteDate = stockQuoteRepository.maxQuoteDate()
+        _refreshState.update {
+            it.copy(
+                lastUpdatedEpochMillis = updatedAtEpochMillis,
+                isIntradaySource = isIntraday,
+                quoteDate = quoteDate,
+            )
+        }
+    }
+
+    /** 只有一個市場下載失敗時，用得到那個市場的標的仍是舊價格，須讓使用者知道；沒有失敗或不受影響則為 null */
+    private suspend fun closingFailureMessage(outcome: QuoteSyncOutcome, trackedSymbols: List<String>): String? {
+        if (!outcome.twseOk && !outcome.tpexOk) return "收盤報價同步失敗，請檢查網路連線"
+        val failedMarket = when {
+            !outcome.twseOk -> MARKET_TSE
+            !outcome.tpexOk -> MARKET_OTC
+            else -> return null
+        }
+        if (stockQuoteRepository.getBySymbols(trackedSymbols).none { it.market == failedMarket }) return null
+        return if (failedMarket == MARKET_TSE) {
+            "上市股票的收盤價沒有更新成功，請稍後再試"
+        } else {
+            "上櫃股票的收盤價沒有更新成功，請稍後再試"
         }
     }
 
     private suspend fun attemptClosingSync(nowMillis: Long): QuoteSyncOutcome {
         lastClosingAttemptMillis = nowMillis
+        _refreshState.update { it.copy(isRefreshing = true) }
         val outcome = syncMarketQuotesDirectoryInternal(nowMillis)
         // 兩個來源都正常但當日收盤尚未公布（或休市）時拉長間隔，避免反覆下載全市場資料
         closingRetryIntervalMillis = if (outcome.twseOk && outcome.tpexOk) {
@@ -408,11 +396,11 @@ class TwseClosingSyncService private constructor(
         isFinalAttempt: Boolean = false,
         today: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
         additionalSymbols: Collection<String> = emptyList(),
-    ): Int {
+    ): Int = withContext(Dispatchers.IO) {
         val outcome = syncMutex.withLock {
             syncMarketQuotesDirectoryInternal()
         }
-        return processOutcomeAndWriteSnapshots(
+        processOutcomeAndWriteSnapshots(
             outcome = outcome,
             valuationDate = valuationDate,
             isFinalAttempt = isFinalAttempt,
@@ -428,13 +416,7 @@ class TwseClosingSyncService private constructor(
             snapshotInvalidator = snapshotInvalidator,
             snapshotWriteLock = snapshotWriteLock,
             transactionRunner = transactionRunner,
-            onQuotesUpdated = {
-                _refreshState.value = _refreshState.value.copy(
-                    lastUpdatedEpochMillis = System.currentTimeMillis(),
-                    isIntradaySource = false,
-                    lastErrorMessage = null,
-                )
-            },
+            onQuotesUpdated = { publishUpdated(System.currentTimeMillis(), isIntraday = false) },
             onSnapshotsWritten = { date ->
                 onRiskNotify?.invoke(date)
             },
@@ -445,12 +427,32 @@ class TwseClosingSyncService private constructor(
     }
 
     /**
+     * 官方收盤資料有時晚於每日工作最後一次重試（約 16:15）才公布，當天就沒有市值快照與維持率檢查；
+     * 供傍晚的工作再補一次。已有當日快照時不重複下載與通知。
+     *
+     * @return 是否補上了當日快照
+     */
+    suspend fun writeMissingSnapshots(
+        valuationDate: LocalDate,
+        additionalSymbols: Collection<String> = emptyList(),
+    ): Boolean {
+        suspend fun hasSnapshot() = dailySnapshotRepository.getDatesInRange(valuationDate, valuationDate).isNotEmpty()
+        if (hasSnapshot() || accountRepository.getAllAccounts().isEmpty()) return false
+        syncClosingPricesAndWriteSnapshots(
+            valuationDate = valuationDate,
+            isFinalAttempt = true,
+            today = valuationDate,
+            additionalSymbols = additionalSymbols,
+        )
+        return hasSnapshot()
+    }
+
+    /**
      * 盤中需更新報價的標的：持股與擔保品，加上快取最新行情日起有成交的標的。
      * 後者可能已賣光，但今日損益仍需要它的報價，才能算出當日平倉損益並在隔天不再計入。
      */
     private suspend fun collectIntradaySymbols(): List<String> {
-        val latestQuoteDate = stockQuoteRepository.observeAllQuotes().first().mapNotNull { it.quoteDate }.maxOrNull()
-        val recentlyTraded = latestQuoteDate
+        val recentlyTraded = stockQuoteRepository.maxQuoteDate()
             ?.let { transactionRepository.getSymbolsTradedAfter(it.minusDays(1)) }
             .orEmpty()
             .map { it.trim().uppercase() }
@@ -490,9 +492,7 @@ class TwseClosingSyncService private constructor(
         now: ZonedDateTime,
     ): Int {
         if (symbols.isEmpty()) return 0
-        val existingBySymbol = stockQuoteRepository.observeAllQuotes()
-            .first()
-            .associateBy { it.symbol.trim().uppercase() }
+        val existingBySymbol = stockQuoteRepository.getBySymbols(symbols).associateBy { it.symbol.trim().uppercase() }
 
         val updatedMap = linkedMapOf<String, StockQuote>()
         val nowMillis = now.toInstant().toEpochMilli()
@@ -568,8 +568,7 @@ class TwseClosingSyncService private constructor(
             val existing = existingBySymbol[sym]
             val lastPrice = selectIntradayPrice(
                 lastTrade = item.lastTradePrice,
-                bestBids = item.bestBidPrices,
-                bestAsks = item.bestAskPrices,
+                lastTradeDetail = item.lastTradeDetailPrice,
                 prevClose = item.previousClose,
             ) ?: return@mapNotNull null
 
@@ -720,12 +719,16 @@ class TwseClosingSyncService private constructor(
         } else {
             stockQuoteRepository.observeAllQuotes().first().associateBy { it.symbol }
         }
+        // 上櫃行情有三千多檔權證，且到期後不會消失；只保留帳本中出現過的
+        val ledgerSymbols = collectTrackedSymbols().toSet() +
+            transactionRepository.getSymbolsTradedAfter(LocalDate.MIN).map { it.trim().uppercase() }
         val exRightsReferences = fetchExRightsReferences(twseDate, tpexDate)
         val lastCloses = loadLastClosesForUnchanged(incomingQuotes, existingBySymbol)
         val quotesToWrite = incomingQuotes.mapNotNull { incoming ->
             val existing = existingBySymbol[incoming.symbol]
-            if (isOlderThanCached(incoming, existing)) return@mapNotNull null
             val symbol = incoming.symbol.uppercase()
+            if (isOlderThanCached(incoming, existing)) return@mapNotNull null
+            if (isOtcWarrant(incoming) && symbol !in ledgerSymbols) return@mapNotNull null
             val resolved = resolveReferencePrice(
                 incoming = incoming,
                 cached = existing,
@@ -740,6 +743,9 @@ class TwseClosingSyncService private constructor(
         }
         if (quotesToWrite.isNotEmpty()) {
             stockQuoteRepository.upsertQuotes(quotesToWrite)
+        }
+        if (tpexOk) {
+            stockQuoteRepository.deleteOtcWarrantsExcept(ledgerSymbols)
         }
 
         val officialCloses = incomingQuotes.mapNotNull { quote ->
@@ -862,6 +868,8 @@ class TwseClosingSyncService private constructor(
     }
 
     companion object {
+        /** 報價少於此檔數代表還沒完成首次全市場同步 */
+        private const val MIN_DIRECTORY_SIZE = 200
         private const val MIS_BATCH_SIZE = 25
         private const val INTRADAY_THROTTLE_MS = 45_000L
         private const val CLOSING_THROTTLE_MS = 180_000L
@@ -934,7 +942,10 @@ class TwseClosingSyncService private constructor(
         }
 
         fun latestExpectedClosingReleaseEpochMillis(now: ZonedDateTime): Long =
-            latestExpectedClosingDate(now)
+            closingReleaseEpochMillis(latestExpectedClosingDate(now))
+
+        private fun closingReleaseEpochMillis(tradingDate: LocalDate): Long =
+            tradingDate
                 .atTime(OFFICIAL_CLOSING_RELEASE)
                 .atZone(WorkScheduler.TAIPEI_ZONE)
                 .toInstant()
@@ -955,27 +966,14 @@ class TwseClosingSyncService private constructor(
             return candidateDate
         }
 
+        /** 不採用委買／委賣價：它們不是成交價，當天沒有成交的股票也不會有後續資料可以更正 */
         fun selectIntradayPrice(
             lastTrade: String,
-            bestBids: String,
-            bestAsks: String,
+            lastTradeDetail: String,
             prevClose: String,
-        ): BigDecimal? {
-            parseDecimalOrNull(lastTrade)?.takeIf { it > BigDecimal.ZERO }?.let { return it }
-            firstOrderBookLevel(bestBids)?.let { return it }
-            firstOrderBookLevel(bestAsks)?.let { return it }
-            parseDecimalOrNull(prevClose)?.takeIf { it > BigDecimal.ZERO }?.let { return it }
-            return null
-        }
-
-        private fun firstOrderBookLevel(rawLevels: String): BigDecimal? {
-            if (rawLevels.isBlank()) return null
-            for (token in rawLevels.split('_')) {
-                val parsed = parseDecimalOrNull(token)
-                if (parsed != null && parsed > BigDecimal.ZERO) return parsed
-            }
-            return null
-        }
+        ): BigDecimal? = sequenceOf(lastTrade, lastTradeDetail, prevClose)
+            .mapNotNull(::parseDecimalOrNull)
+            .firstOrNull { it.signum() > 0 }
 
         internal fun parseDecimalOrNull(raw: String): BigDecimal? {
             val cleaned = raw.trim().replace(",", "").replace("+", "")
@@ -984,6 +982,10 @@ class TwseClosingSyncService private constructor(
             }
             return runCatching { BigDecimal(cleaned) }.getOrNull()
         }
+
+        /** 上櫃權證為 6 碼且不以 0 開頭；ETF、ETN 與債券 ETF 的 6 碼代號都以 0 開頭 */
+        private fun isOtcWarrant(quote: StockQuote): Boolean =
+            quote.market == MARKET_OTC && quote.symbol.length == 6 && !quote.symbol.startsWith("0")
 
         /** 官方收盤價的行情日期早於快取時不可覆寫，否則前一日收盤會蓋掉當日盤中價 */
         internal fun isOlderThanCached(incoming: StockQuote, cached: StockQuote?): Boolean {
@@ -1058,7 +1060,7 @@ class TwseClosingSyncService private constructor(
             snapshotInvalidator: SnapshotInvalidator = NoOpSnapshotInvalidator,
             snapshotWriteLock: SnapshotWriteLock? = null,
             transactionRunner: DatabaseTransactionRunner? = null,
-            onQuotesUpdated: () -> Unit = {},
+            onQuotesUpdated: suspend () -> Unit = {},
             onSnapshotsWritten: suspend (LocalDate) -> Unit = {},
             onDirtyAfterTodayWrite: () -> Unit = {},
         ): Int {

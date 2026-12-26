@@ -163,6 +163,7 @@ data class InventoryTabState(
     val isUserRefreshing: Boolean = false,
     val lastQuoteUpdatedMillis: Long? = null,
     val isIntradayQuote: Boolean = false,
+    val quoteDate: LocalDate? = null,
     val pendingDcaItems: List<PendingDcaItem> = emptyList(),
 )
 

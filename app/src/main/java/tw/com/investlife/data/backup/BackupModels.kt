@@ -22,6 +22,7 @@ import tw.com.investlife.data.local.entity.PriceHistoryFetchLogEntity
 import tw.com.investlife.data.local.entity.RecurringOccurrenceEntity
 import tw.com.investlife.data.local.entity.RecurringScheduleEntity
 import tw.com.investlife.data.local.entity.StockPriceHistoryEntity
+import tw.com.investlife.data.local.entity.StockQuoteCacheEntity
 import tw.com.investlife.data.local.entity.StockSplitEntity
 import tw.com.investlife.data.local.entity.TradeLotMatchEntity
 import tw.com.investlife.data.local.entity.TransactionEntity
@@ -49,7 +50,7 @@ import tw.com.investlife.domain.model.TradeType
 import java.math.BigDecimal
 import java.time.LocalDate
 
-const val CURRENT_BACKUP_SCHEMA_VERSION = 2
+const val CURRENT_BACKUP_SCHEMA_VERSION = 3
 
 object LocalDateIsoSerializer : KSerializer<LocalDate> {
     override val descriptor: SerialDescriptor =
@@ -91,6 +92,51 @@ data class BackupPayload(
     // 共用定期排程（Room v8）；舊版備份沒有此欄位時預設為空
     val recurringSchedules: List<RecurringScheduleBackupDto> = emptyList(),
     val recurringOccurrences: List<RecurringOccurrenceBackupDto> = emptyList(),
+    // 使用者手動輸入／無行情日期之報價（Backup v3）；舊版備份沒有此欄位時預設為空
+    val manualQuotes: List<StockQuoteBackupDto> = emptyList(),
+)
+
+@Serializable
+data class StockQuoteBackupDto(
+    val symbol: String,
+    val name: String,
+    val market: String,
+    @Serializable(with = BigDecimalSerializer::class)
+    val lastPrice: BigDecimal,
+    @Serializable(with = BigDecimalSerializer::class)
+    val previousClose: BigDecimal,
+    @Serializable(with = BigDecimalSerializer::class)
+    val changeAmount: BigDecimal,
+    @Serializable(with = BigDecimalSerializer::class)
+    val changePercent: BigDecimal,
+    @Serializable(with = BigDecimalSerializer::class)
+    val dividendYieldPercent: BigDecimal = BigDecimal.ZERO,
+    val updatedAtEpochMillis: Long = 0L,
+)
+
+fun StockQuoteCacheEntity.toBackupDto() = StockQuoteBackupDto(
+    symbol = symbol,
+    name = name,
+    market = market,
+    lastPrice = lastPrice,
+    previousClose = previousClose,
+    changeAmount = changeAmount,
+    changePercent = changePercent,
+    dividendYieldPercent = dividendYieldPercent,
+    updatedAtEpochMillis = updatedAtEpochMillis,
+)
+
+fun StockQuoteBackupDto.toEntity() = StockQuoteCacheEntity(
+    symbol = symbol.trim().uppercase(),
+    name = name,
+    market = market,
+    lastPrice = lastPrice,
+    previousClose = previousClose,
+    changeAmount = changeAmount,
+    changePercent = changePercent,
+    dividendYieldPercent = dividendYieldPercent,
+    updatedAtEpochMillis = updatedAtEpochMillis,
+    quoteDate = null,
 )
 
 @Serializable

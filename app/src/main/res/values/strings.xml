@@ -513,7 +513,7 @@
     <string name="settings_card_maintenance_summary">備援報價、歷史市值重建與回補</string>
     <string name="settings_app_info_button">系統的應用程式設定</string>
     <string name="settings_app_info_subtitle">通知或每日更新延遲時，請在此開啟「自啟動」並將電池用量設為「無限制」</string>
-    <string name="settings_sync_now_button">立即更新收盤價並記錄今日市值</string>
+    <string name="settings_sync_now_button">立即更新收盤價與市值紀錄</string>
     <string name="settings_sync_now_subtitle">平常每日 14:30 自動執行</string>
     <string name="settings_open_notification_settings">到系統設定開啟通知</string>
     <string name="settings_request_notification_permission">允許通知</string>
@@ -546,13 +546,16 @@
     <string name="update_action_close">關閉</string>
     <string name="settings_card_backup">備份與還原</string>
     <string name="settings_export_backup">匯出完整備份</string>
-    <string name="settings_export_backup_subtitle">存成 JSON 檔，可用於換機</string>
+    <string name="settings_export_backup_subtitle">存成 JSON 檔，含帳本、設定與手動輸入的股價，可用於換機</string>
     <string name="settings_import_backup">從檔案還原</string>
     <string name="settings_import_backup_subtitle">會覆寫目前所有資料</string>
     <string name="settings_wipe_all_button">清除所有帳戶資料</string>
     <string name="settings_restore_dialog_title">確認從備份檔案還原？</string>
-    <string name="settings_restore_dialog_msg_format">備份版本：Schema v%1$d\n匯出時間：%2$s\n包含 %3$d 個帳戶、%4$d 筆交易與 %5$d 筆股利。\n\n確認後將覆寫現有資料庫內容（於單一交易內原子執行）。</string>
+    <string name="settings_restore_dialog_msg_format">備份版本：Schema v%1$d\n匯出時間：%2$s\n包含 %3$d 個帳戶、%4$d 筆交易與 %5$d 筆股利。\n\n確認後將覆寫現有資料庫內容（於單一交易內原子執行），同時也會覆蓋會計計算設定、手續費進位與健檢門檻。</string>
     <string name="settings_restore_dropped_schedules_format">有 %1$d 筆定期排程對應的帳戶或信貸已刪除，還原時會略過。</string>
+    <string name="db_corrupt_dialog_title">資料庫檔案受損</string>
+    <string name="db_corrupt_dialog_msg_format">偵測到資料庫檔案受損，系統已保留原檔（%1$s）以避免資料遺失。請前往設定從先前的 JSON 備份還原帳本。</string>
+    <string name="db_corrupt_dialog_go_settings">前往設定</string>
     <string name="settings_backup_problem_title">備份未完成</string>
     <string name="settings_backup_not_restorable_format">檔案已匯出，但內容無法用於還原，請先不要清除或覆寫現有資料。\n\n原因：%1$s</string>
     <string name="settings_backup_export_failed_format">備份檔未能寫入，請先不要清除或覆寫現有資料。\n\n原因：%1$s</string>
