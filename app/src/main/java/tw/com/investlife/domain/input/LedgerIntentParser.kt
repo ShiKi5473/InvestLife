@@ -679,8 +679,8 @@ object LedgerIntentParser {
             val lots = ChineseNumberParser.parse(match.groupValues[1])
             if (lots != null) return match to lots.multiply(SHARES_PER_LOT)
         }
-        // 500股、一千零五十股、零股 500
-        for (regex in listOf(SHARES_ONLY_REGEX, ODD_LOT_SHARES_REGEX)) {
+        // 500股、一千零五十股、50零股、零股 500
+        for (regex in listOf(SHARES_ONLY_REGEX, SHARES_BEFORE_ODD_LOT_REGEX, ODD_LOT_SHARES_REGEX)) {
             val match = regex.find(text) ?: continue
             val shares = ChineseNumberParser.parse(match.groupValues[1]) ?: continue
             return match to shares
@@ -1143,6 +1143,7 @@ object LedgerIntentParser {
     private val LOTS_ONLY_REGEX = Regex("""($NUM)\s*張""")
     // 「零股 50股」的「零」不是數字
     private val SHARES_ONLY_REGEX = Regex("""(?!零\s*股)($NUM)\s*股(?![利票息])""")
+    private val SHARES_BEFORE_ODD_LOT_REGEX = Regex("""(?<![\d.])([1-9]\d{0,2}|[$CHINESE_NUM_CHARS]+)\s*零股(?=\s|$)""")
     private val ODD_LOT_SHARES_REGEX = Regex("""零股\s*($NUM)(?![\d.,$CHINESE_NUM_CHARS]|\s*[元塊])""")
 
     private val STOCK_CODE_REGEX = Regex("""00\d{2,4}[A-Za-z]?|[1-9]\d{3}[A-Za-z]?""")
