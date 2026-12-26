@@ -44,7 +44,7 @@ interface StockQuoteCacheDao {
     @Query("SELECT * FROM stock_quote_cache WHERE symbol = :symbol LIMIT 1")
     suspend fun getQuoteBySymbol(symbol: String): StockQuoteCacheEntity?
 
-    @Query("SELECT * FROM stock_quote_cache WHERE quoteDate IS NULL ORDER BY symbol ASC")
+    @Query("SELECT * FROM stock_quote_cache WHERE quoteDate IS NULL OR CAST(dividendYieldPercent AS REAL) > 0 ORDER BY symbol ASC")
     suspend fun getManualQuotes(): List<StockQuoteCacheEntity>
 
     @Upsert

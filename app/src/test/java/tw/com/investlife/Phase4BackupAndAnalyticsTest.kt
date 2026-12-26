@@ -1227,7 +1227,7 @@ private class FakeStockQuoteCacheDao : tw.com.investlife.data.local.dao.StockQuo
     override suspend fun getBySymbols(symbols: List<String>) = items.filter { it.symbol in symbols }
     override suspend fun getSymbolMarkets() = emptyList<tw.com.investlife.data.local.dao.SymbolMarketRow>()
     override suspend fun getQuoteBySymbol(symbol: String) = items.firstOrNull { it.symbol == symbol }
-    override suspend fun getManualQuotes() = items.filter { it.quoteDate == null }
+    override suspend fun getManualQuotes() = items.filter { it.quoteDate == null || it.dividendYieldPercent.signum() > 0 }
     override suspend fun upsertQuotes(quotes: List<tw.com.investlife.data.local.entity.StockQuoteCacheEntity>) {
         quotes.forEach { q ->
             items.removeAll { it.symbol == q.symbol }

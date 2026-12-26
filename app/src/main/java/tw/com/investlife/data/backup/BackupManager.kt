@@ -457,12 +457,28 @@ class BackupManager @Inject constructor(
                     recurringScheduleDao.insertAllOccurrences(payload.recurringOccurrences.map { it.toEntity() })
                 }
                 if (payload.manualQuotes.isNotEmpty()) {
-                    // 手機上已有較新的收盤報價時，不用備份裡的舊手動價蓋掉
-                    val newerCloses = stockQuoteCacheDao.getBySymbols(payload.manualQuotes.map { it.symbol })
-                        .filter { it.quoteDate != null }
-                        .associate { it.symbol to it.updatedAtEpochMillis }
-                    val quotes = payload.manualQuotes.map { it.toEntity() }
-                        .filter { it.updatedAtEpochMillis > (newerCloses[it.symbol] ?: Long.MIN_VALUE) }
+                    // 手機上已有較新的收盤報價時，不用備份裡的舊手動價蓋掉；但仍保留手動設定的殖利率
+                    val normalizedSymbols = payload.manualQuotes.map { it.symbol.trim().uppercase() }.distinct()
+                    val existingBySymbol = stockQuoteCacheDao.getBySymbols(normalizedSymbols)
+                        .associateBy { it.symbol.trim().uppercase() }
+                    val quotes = payload.manualQuotes.mapNotNull { dto ->
+                        val incoming = dto.toEntity()
+                        val key = incoming.symbol.trim().uppercase()
+                        val existing = existingBySymbol[key]
+                        if (existing != null && existing.quoteDate != null &&
+                            incoming.updatedAtEpochMillis <= existing.updatedAtEpochMillis
+                        ) {
+                            if (incoming.dividendYieldPercent > BigDecimal.ZERO &&
+                                existing.dividendYieldPercent.compareTo(incoming.dividendYieldPercent) != 0
+                            ) {
+                                existing.copy(dividendYieldPercent = incoming.dividendYieldPercent)
+                            } else {
+                                null
+                            }
+                        } else {
+                            incoming
+                        }
+                    }
                     if (quotes.isNotEmpty()) stockQuoteCacheDao.upsertQuotes(quotes)
                 }
             }

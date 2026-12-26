@@ -176,8 +176,12 @@ class DataIntegrityAndBackupTest {
             recurringScheduleDao = stubDao<RecurringScheduleDao> { _, _ -> NOT_HANDLED },
             stockQuoteCacheDao = stubDao<StockQuoteCacheDao> { name, args ->
                 when (name) {
-                    "getManualQuotes" -> manualQuotes.toList()
-                    "getBySymbols" -> phoneQuotes.toList()
+                    "getManualQuotes" -> manualQuotes.filter { it.quoteDate == null || it.dividendYieldPercent.signum() > 0 }
+                    "getBySymbols" -> {
+                        @Suppress("UNCHECKED_CAST")
+                        val requested = (args?.get(0) as List<String>).toSet()
+                        phoneQuotes.filter { it.symbol in requested }
+                    }
                     "upsertQuotes" -> {
                         @Suppress("UNCHECKED_CAST")
                         val items = args?.get(0) as List<StockQuoteCacheEntity>
@@ -339,6 +343,59 @@ class DataIntegrityAndBackupTest {
         env.phoneQuotes[0] = env.phoneQuotes[0].copy(updatedAtEpochMillis = backedUpQuote.updatedAtEpochMillis - 1)
         env.manager.restoreValidatedBackupWithResult(validated)
         assertTrue("quote.upsertQuotes:1" in env.calls)
+    }
+
+    @Test
+    fun restore_preservesNewerOfficialPrice_whileRestoringManualDividendYieldAndNormalizingSymbol() = runTest {
+        val env = newBackupEnv()
+        val withYield = StockQuoteCacheEntity(
+            symbol = "2330",
+            name = "台積電",
+            market = "TSE",
+            lastPrice = BigDecimal("1000"),
+            previousClose = BigDecimal("990"),
+            changeAmount = BigDecimal("10"),
+            changePercent = BigDecimal("1.01"),
+            dividendYieldPercent = BigDecimal("5.2"),
+            updatedAtEpochMillis = 200_000L,
+            quoteDate = LocalDate.of(2026, 12, 24),
+        )
+        env.manualQuotes.clear()
+        env.manualQuotes += withYield
+
+        // I1: quoteDate != null 但手動殖利率 > 0 時仍應匯出
+        val exported = env.manager.exportBackupJson()
+        val validated = env.manager.validateBackupJson(exported).getOrThrow()
+        assertEquals(listOf("2330"), validated.payload.manualQuotes.map { it.symbol })
+
+        // 還原至已有較新官方收盤價的手機：保留較新股價，同時合併殖利率
+        env.phoneQuotes += withYield.copy(
+            lastPrice = BigDecimal("1080"),
+            dividendYieldPercent = BigDecimal.ZERO,
+            quoteDate = LocalDate.of(2026, 12, 26),
+            updatedAtEpochMillis = 300_000L,
+        )
+        env.manualQuotes.clear()
+        env.manager.restoreValidatedBackupWithResult(validated)
+        val restored = env.manualQuotes.single()
+        assertEquals(0, BigDecimal("1080").compareTo(restored.lastPrice))
+        assertEquals(0, BigDecimal("5.2").compareTo(restored.dividendYieldPercent))
+
+        // I4: 備份檔 symbol 含空白或小寫時，仍應正確比對到本機較新官方價而不覆蓋
+        env.calls.clear()
+        env.manualQuotes.clear()
+        val paddedPayload = validated.payload.copy(
+            manualQuotes = listOf(
+                validated.payload.manualQuotes.single().copy(
+                    symbol = " 2330 ",
+                    dividendYieldPercent = BigDecimal.ZERO,
+                ),
+            ),
+        )
+        env.manager.restoreValidatedBackupWithResult(
+            validated.copy(payload = paddedPayload),
+        )
+        assertFalse(env.calls.any { it.startsWith("quote.upsertQuotes") })
     }
 
     @Test

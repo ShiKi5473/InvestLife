@@ -19,7 +19,8 @@ import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
-import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
+import tw.com.investlife.domain.repository.DirtyMark
+import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
 import tw.com.investlife.domain.usecase.DeleteTradeUseCase
@@ -56,6 +57,15 @@ class DeleteTradeUseCaseTest {
             calculateTradeCostUseCase = CalculateTradeCostUseCase(),
             applyStockSplitUseCase = applySplit,
         )
+        val dirtyDates = mutableListOf<LocalDate>()
+        private val recordingInvalidator = object : SnapshotInvalidator {
+            override suspend fun markDirty(fromDate: LocalDate) {
+                dirtyDates += fromDate
+            }
+            override suspend fun markMissing(fromDate: LocalDate) = Unit
+            override suspend fun peek(): DirtyMark? = null
+            override suspend fun clearIfUnchanged(mark: DirtyMark) = Unit
+        }
         val delete = DeleteTradeUseCase(
             transactionRunner = runner,
             transactionRepository = txRepo,
@@ -65,7 +75,7 @@ class DeleteTradeUseCaseTest {
             pledgeRepository = pledgeRepo,
             recurringScheduleRepository = recurringRepo,
             applyStockSplitUseCase = applySplit,
-            snapshotInvalidator = NoOpSnapshotInvalidator,
+            snapshotInvalidator = recordingInvalidator,
         )
         var accountId = 0L
 
@@ -362,6 +372,21 @@ class DeleteTradeUseCaseTest {
             }
         }
         assertTrue("只測到 $deletedSales 筆", deletedSales > 300)
+    }
+
+    @Test
+    fun deleteTrade_marksSnapshotDirtyOnlyWhenDeletionSucceeds() = runTest {
+        val ledger = Ledger().open()
+        val buy = ledger.trade(TradeType.BUY_CASH, 1000, day = 0)
+        val sell = ledger.trade(TradeType.SELL_CASH, 400, day = 5)
+
+        // 不可刪的開倉交易被拒時，不可標記快照失效
+        assertRejected(ledger, buy.id)
+        assertTrue("刪除失敗不應標記重算：${ledger.dirtyDates}", ledger.dirtyDates.isEmpty())
+
+        // 成功刪除平倉交易後才標記該交易日期失效
+        ledger.delete(sell.id)
+        assertEquals(listOf(sell.date), ledger.dirtyDates)
     }
 
     private suspend fun assertRejected(ledger: Ledger, transactionId: Long) {
