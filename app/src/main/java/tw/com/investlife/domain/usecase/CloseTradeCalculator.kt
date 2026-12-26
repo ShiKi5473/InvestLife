@@ -241,24 +241,28 @@ class CloseTradeCalculator(
             "指定沖銷總股數 ($totalSelected) 必須等於成交股數 (${request.shares})"
         }
         val availableById = available.associateBy { it.lot.id }
+        // 減資或分割後各批都有不足 1 股的零頭，重算後可能移到別批，差額由其他批次補足。
+        // 不足 1 股的配對就是這樣補來的，不是使用者選的批次：先補回選的批次，還原補登時才會回到原本的配對
         val sharesByLotId = linkedMapOf<Long, BigDecimal>()
-        var fraction = BigDecimal.ZERO
-        for ((lotId, allocations) in selectedLots.groupBy { it.lotId }) {
+        val (picked, fractions) = selectedLots.groupBy { it.lotId }
+            .mapValues { (_, allocations) -> allocations.sumOf { it.sharesToClose } }
+            .entries
+            .partition { it.value >= BigDecimal.ONE }
+        var fraction = fractions.sumOf { it.value }
+        for ((lotId, shares) in picked) {
             val item = availableById[lotId]
                 ?: throw InsufficientInventoryException("指定的批次已沒有剩餘股數，或不能用這種交易沖銷")
-            val shares = allocations.sumOf { it.sharesToClose }
-            val shortage = shares.subtract(item.adjustedRemainingShares)
+            val shortage = shares.subtract(item.adjustedRemainingShares).max(BigDecimal.ZERO)
             if (shortage >= BigDecimal.ONE) {
                 val left = item.adjustedRemainingShares.setScale(0, RoundingMode.FLOOR).toPlainString()
                 throw InsufficientInventoryException(
                     "${item.lot.buyDate} 買進的批次只剩 $left 股，不夠沖銷 ${shares.stripTrailingZeros().toPlainString()} 股",
                 )
             }
-            sharesByLotId[lotId] = shares.min(item.adjustedRemainingShares)
-            fraction = fraction.add(shortage.max(BigDecimal.ZERO))
+            sharesByLotId[lotId] = shares.subtract(shortage)
+            fraction = fraction.add(shortage)
         }
-        // 減資或分割後各批都有不足 1 股的零頭，重算後可能移到別批：差額由其他批次補足
-        for (item in available) {
+        for (item in (picked + fractions).mapNotNull { availableById[it.key] } + available) {
             if (fraction.signum() <= 0) break
             val taken = sharesByLotId[item.lot.id] ?: BigDecimal.ZERO
             val extra = item.adjustedRemainingShares.subtract(taken).min(fraction)

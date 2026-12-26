@@ -132,6 +132,8 @@ class DeleteTradeUseCaseTest {
             selectedLotAllocations = lots,
         )
 
+        fun marketPriceOn(day: Long): String = BigDecimal(marketPrice(day)).multiply(BigDecimal("0.2")).toPlainString()
+
         /** 沒有漲跌、只隨分割換算的股價 */
         private fun marketPrice(day: Long): String = store.splits.values
             .filter { !it.effectiveDate.isAfter(start.plusDays(day)) }
@@ -557,6 +559,30 @@ class DeleteTradeUseCaseTest {
         }
         // 2,100 股減資後為 1,432 股，賣出 1,364 股
         assertEquals(BigDecimal("68"), ledger.sharesByBuyDay().values.sumOf(::BigDecimal).setScale(0, RoundingMode.HALF_UP))
+    }
+
+    /** 零頭移到補登的批次後，刪除補登的買進仍要能完全復原 */
+    @Test
+    fun deletingBackdatedBuy_restoresManualLotsAfterFractionalSplit() = runTest {
+        val ratios = listOf("6821" to "10000", "8537" to "10000", "7" to "10", "1" to "3", "1" to "7", "3" to "2", "105" to "100")
+        var moved = 0
+        for ((numerator, denominator) in ratios) for (added in listOf(1L, 37L, 100L, 1_000L)) {
+            val ledger = Ledger().open(hasFees = false)
+            val buys = listOf(1_000L, 777L, 1_500L).mapIndexed { index, shares ->
+                ledger.trade(TradeType.BUY_CASH, shares, day = index.toLong(), price = "20")
+            }
+            ledger.split(numerator, denominator, day = 10)
+            buys.take(2).forEachIndexed { index, buy ->
+                val sellable = buy.shares.multiply(BigDecimal(numerator)).divide(BigDecimal(denominator), 0, RoundingMode.FLOOR)
+                ledger.sellFromLot(buy, sellable.toLong(), day = 20L + index, price = ledger.marketPriceOn(20))
+            }
+            val before = ledger.contents()
+            val backdated = ledger.backdatedTrade(TradeType.BUY_CASH, added, day = 5, price = "20")
+            if (ledger.store.matches.values.groupBy { it.closeTxId }.values.any { it.size > 1 }) moved++
+            ledger.delete(backdated.id)
+            assertEquals("$numerator:$denominator 補登 $added 股", before, ledger.contents())
+        }
+        assertTrue("$moved", moved > 3)
     }
 
     /** 匯入不重算既有賣出；之後任一次重算都要回到依日期順序記錄的結果 */
