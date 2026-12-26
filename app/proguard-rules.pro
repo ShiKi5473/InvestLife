@@ -41,6 +41,9 @@
 -keep class tw.com.investlife.data.ocr.** { *; }
 -keep class com.google.ai.edge.litertlm.** { *; }
 
+# ML Kit 以反射建立 ComponentRegistrar；AGP 9 起 -keep class 不再連帶保留無參數建構子
+-keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }
+
 # Ktor Client（OkHttp Engine）與 ServiceLoader 實作
 -keep class io.ktor.** { *; }
 -keep class * implements io.ktor.client.HttpClientEngineContainer { *; }

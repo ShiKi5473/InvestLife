@@ -5,13 +5,16 @@ import java.time.LocalDate
 
 interface RecurringNotificationDispatcher {
     fun notifyCreditPaymentCreated(
-        loanName: String,
+        scheduleId: Long,
         dueDate: LocalDate,
+        loanName: String,
         principal: BigDecimal,
         interest: BigDecimal,
     )
 
     fun notifyDcaInsufficientCash(
+        scheduleId: Long,
+        dueDate: LocalDate,
         accountName: String,
         stockSymbol: String,
         requiredAmount: BigDecimal,
@@ -19,6 +22,8 @@ interface RecurringNotificationDispatcher {
     )
 
     fun notifyDcaExecuted(
+        scheduleId: Long,
+        dueDate: LocalDate,
         accountName: String,
         stockSymbol: String,
         shares: BigDecimal,
@@ -28,13 +33,16 @@ interface RecurringNotificationDispatcher {
 
 object NoOpRecurringNotificationDispatcher : RecurringNotificationDispatcher {
     override fun notifyCreditPaymentCreated(
-        loanName: String,
+        scheduleId: Long,
         dueDate: LocalDate,
+        loanName: String,
         principal: BigDecimal,
         interest: BigDecimal,
     ) = Unit
 
     override fun notifyDcaInsufficientCash(
+        scheduleId: Long,
+        dueDate: LocalDate,
         accountName: String,
         stockSymbol: String,
         requiredAmount: BigDecimal,
@@ -42,6 +50,8 @@ object NoOpRecurringNotificationDispatcher : RecurringNotificationDispatcher {
     ) = Unit
 
     override fun notifyDcaExecuted(
+        scheduleId: Long,
+        dueDate: LocalDate,
         accountName: String,
         stockSymbol: String,
         shares: BigDecimal,

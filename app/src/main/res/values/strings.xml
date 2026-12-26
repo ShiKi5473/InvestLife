@@ -947,6 +947,10 @@
     <string name="recurring_pending_no_price">--</string>
     <string name="recurring_pending_confirm">確認記帳</string>
     <string name="recurring_pending_skip">略過</string>
+    <string name="dividend_notify_channel_name">除權息與股利發放提醒</string>
+    <string name="dividend_notify_channel_desc">每日上午提醒當日與下一個交易日的除權息，以及股利發放日</string>
+    <string name="pledge_notify_channel_name">質押維持率與到期提醒</string>
+    <string name="pledge_notify_channel_desc">擔保維持率低於警戒／追繳線，或借款到期前 7 天發送通知</string>
     <string name="recurring_notify_channel_name">定期排程與扣款通知</string>
     <string name="recurring_notify_channel_desc">信貸自動還款登錄與定期定額執行結果通知</string>
     <string name="recurring_notify_credit_title">信貸自動還款已登錄：%s</string>

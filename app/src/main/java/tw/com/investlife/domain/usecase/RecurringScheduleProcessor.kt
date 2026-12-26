@@ -311,8 +311,9 @@ class RecurringScheduleProcessor @Inject constructor(
             dirtyDate = scheduledFor.takeIf { loan.depositAccountId != null },
             notification = {
                 notificationDispatcher.notifyCreditPaymentCreated(
-                    loanName = loan.name,
+                    scheduleId = schedule.id,
                     dueDate = dueDate,
+                    loanName = loan.name,
                     principal = principalToPay,
                     interest = interestToPay,
                 )
@@ -381,6 +382,8 @@ class RecurringScheduleProcessor @Inject constructor(
             val required = schedule.amount ?: closePrice
             return AutoDcaResult.InsufficientCash {
                 notificationDispatcher.notifyDcaInsufficientCash(
+                    scheduleId = schedule.id,
+                    dueDate = occurrence.dueDate,
                     accountName = account.name,
                     stockSymbol = symbol,
                     requiredAmount = required,
@@ -407,6 +410,8 @@ class RecurringScheduleProcessor @Inject constructor(
             )
             return AutoDcaResult.InsufficientCash {
                 notificationDispatcher.notifyDcaInsufficientCash(
+                    scheduleId = schedule.id,
+                    dueDate = occurrence.dueDate,
                     accountName = account.name,
                     stockSymbol = symbol,
                     requiredAmount = cost.netAmount,
@@ -442,6 +447,8 @@ class RecurringScheduleProcessor @Inject constructor(
 
         return AutoDcaResult.ExecutedWithNotify {
             notificationDispatcher.notifyDcaExecuted(
+                scheduleId = schedule.id,
+                dueDate = occurrence.dueDate,
                 accountName = account.name,
                 stockSymbol = symbol,
                 shares = targetShares,

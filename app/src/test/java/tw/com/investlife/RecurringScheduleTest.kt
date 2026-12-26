@@ -588,8 +588,9 @@ class RecurringScheduleTest {
         val dcaDoneNotices = mutableListOf<String>()
 
         override fun notifyCreditPaymentCreated(
-            loanName: String,
+            scheduleId: Long,
             dueDate: LocalDate,
+            loanName: String,
             principal: BigDecimal,
             interest: BigDecimal,
         ) {
@@ -597,6 +598,8 @@ class RecurringScheduleTest {
         }
 
         override fun notifyDcaInsufficientCash(
+            scheduleId: Long,
+            dueDate: LocalDate,
             accountName: String,
             stockSymbol: String,
             requiredAmount: BigDecimal,
@@ -606,6 +609,8 @@ class RecurringScheduleTest {
         }
 
         override fun notifyDcaExecuted(
+            scheduleId: Long,
+            dueDate: LocalDate,
             accountName: String,
             stockSymbol: String,
             shares: BigDecimal,

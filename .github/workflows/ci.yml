@@ -39,7 +39,8 @@ jobs:
 
       - uses: actions/setup-java@v6
         with:
-          distribution: temurin
+          # 與 gradle/gradle-daemon-jvm.properties 要求的廠商一致，否則 Gradle 會再下載一份 JDK
+          distribution: jetbrains
           java-version: 21
           cache: gradle
 

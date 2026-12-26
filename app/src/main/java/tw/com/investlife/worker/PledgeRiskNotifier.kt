@@ -1,13 +1,6 @@
 package tw.com.investlife.worker
 
-import android.Manifest
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.content.Context
-import android.content.pm.PackageManager
-import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.first
 import tw.com.investlife.R
@@ -43,6 +36,7 @@ class PledgeRiskNotifier @Inject constructor(
     private val userPreferencesRepository: UserPreferencesRepository,
     private val calculatePledgeStatusUseCase: CalculatePledgeStatusUseCase,
     private val calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
+    private val notificationPoster: NotificationPoster,
 ) {
     suspend fun checkAndNotify(asOfDate: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE)) {
         runSuspendCatching {
@@ -51,16 +45,7 @@ class PledgeRiskNotifier @Inject constructor(
             val openLots = inventoryLotRepository.observeAllOpenLots().first()
             if (activeLoans.isEmpty() && openLots.isEmpty()) return@runSuspendCatching
 
-            val hasPermission = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!hasPermission) return@runSuspendCatching
-
-            val notificationManager = NotificationManagerCompat.from(context)
-            if (!notificationManager.areNotificationsEnabled()) return@runSuspendCatching
-
-            ensureNotificationChannel()
+            if (!notificationPoster.canPost()) return@runSuspendCatching
 
             val accounts = accountRepository.getAllAccounts()
             val accountsById = accounts.associateBy { it.id }
@@ -98,13 +83,13 @@ class PledgeRiskNotifier @Inject constructor(
 
                 when (summary.riskLevel) {
                     PledgeRiskLevel.CALL -> postNotification(
-                        notificationId = BASE_RATIO_NOTIFICATION_ID + loan.id.toInt(),
+                        notificationId = NotificationIds.pledgeRatio(loan.id),
                         title = "質押追繳警示：$accountName · ${loan.lender}",
                         body = "目前擔保維持率 $ratioText%，已低於追繳線 ${loan.callRatio.toPlainString()}%，請儘速補繳擔保品或償還本金。$missingQuoteSuffix",
                     )
 
                     PledgeRiskLevel.WARNING -> postNotification(
-                        notificationId = BASE_RATIO_NOTIFICATION_ID + loan.id.toInt(),
+                        notificationId = NotificationIds.pledgeRatio(loan.id),
                         title = "質押警戒預警：$accountName · ${loan.lender}",
                         body = "目前擔保維持率 $ratioText%，已低於警戒線 ${loan.warningRatio.toPlainString()}%，請留意後續波動。$missingQuoteSuffix",
                     )
@@ -116,16 +101,16 @@ class PledgeRiskNotifier @Inject constructor(
                 if (days != null && days <= 7L) {
                     val overdueDays = -days
                     postNotification(
-                        notificationId = BASE_MATURITY_NOTIFICATION_ID + loan.id.toInt(),
+                        notificationId = NotificationIds.pledgeMaturity(loan.id),
                         title = if (days < 0L) {
                             "質押借款已逾期：$accountName · ${loan.lender}"
                         } else {
                             "質押借款即將到期：$accountName · ${loan.lender}"
                         },
                         body = if (days < 0L) {
-                            "已於 ${loan.maturityDate} 到期（已逾期 $overdueDays 天），未償本金 NT$ ${summary.outstandingPrincipal.toPlainString()}。"
+                            "已於 ${loan.maturityDate} 到期（已逾期 $overdueDays 天），未償本金 NT$ ${summary.outstandingPrincipal.toNotificationAmount()}。"
                         } else {
-                            "將於 ${loan.maturityDate}（剩餘 $days 天）到期，未償本金 NT$ ${summary.outstandingPrincipal.toPlainString()}。"
+                            "將於 ${loan.maturityDate}（剩餘 $days 天）到期，未償本金 NT$ ${summary.outstandingPrincipal.toNotificationAmount()}。"
                         },
                     )
                 }
@@ -174,7 +159,7 @@ class PledgeRiskNotifier @Inject constructor(
                         }
                     }
                     postNotification(
-                        notificationId = BASE_MARGIN_RATIO_NOTIFICATION_ID + alert.accountId.toInt(),
+                        notificationId = NotificationIds.marginRatio(alert.accountId),
                         title = title,
                         body = body,
                     )
@@ -183,37 +168,8 @@ class PledgeRiskNotifier @Inject constructor(
         }
     }
 
-    private fun ensureNotificationChannel() {
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        if (manager.getNotificationChannel(CHANNEL_ID) == null) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "質押維持率與到期提醒",
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                description = "於擔保維持率低於警戒／追繳線或借款到期前 7 天發送通知"
-            }
-            manager.createNotificationChannel(channel)
-        }
-    }
-
     private fun postNotification(notificationId: Int, title: String, body: String) {
-        if (ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setAutoCancel(true)
-            .build()
-
-        NotificationManagerCompat.from(context).notify(notificationId, notification)
+        notificationPoster.post(AppNotificationChannel.MAINTENANCE_RISK, notificationId, title, body)
     }
 
     data class MarginRiskAlert(
@@ -227,11 +183,6 @@ class PledgeRiskNotifier @Inject constructor(
     )
 
     companion object {
-        const val CHANNEL_ID = "investlife_pledge_channel"
-        private const val BASE_RATIO_NOTIFICATION_ID = 20_000
-        private const val BASE_MATURITY_NOTIFICATION_ID = 30_000
-        private const val BASE_MARGIN_RATIO_NOTIFICATION_ID = 40_000
-
         /**
          * 依帳戶指標與融資維持率門檻判定是否需要發送預警通知（安全時回傳 null）。
          */

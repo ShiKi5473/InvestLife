@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tw.com.investlife.domain.model.Dividend
+import tw.com.investlife.domain.model.HolidayTradingCalendar
 import tw.com.investlife.worker.DividendReminderWorker
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -42,12 +43,45 @@ class DividendReminderWorkerTest {
         ).single()
 
         assertEquals("今日股利發放通知 (2 筆)", reminder.title)
-        assertEquals("0056 今日入帳，實收現金股利合計 NT$ 3500。", reminder.body)
+        assertEquals("0056 今日入帳，實收現金股利合計 NT$ 3,500。", reminder.body)
     }
 
     @Test
     fun noRemindersWithoutEventsTodayOrTomorrow() {
         assertTrue(DividendReminderWorker.buildReminders(listOf(dividend(accountId = 1L, symbol = "0056")), today).isEmpty())
+    }
+
+    @Test
+    fun exDividendAfterHoliday_isAnnouncedOnLastTradingDayBefore() {
+        val newYear = LocalDate.of(2027, 1, 1)
+        val calendar = HolidayTradingCalendar(setOf(newYear))
+        val dividends = listOf(dividend(accountId = 1L, symbol = "0056", exDate = LocalDate.of(2027, 1, 4)))
+        val reminder = DividendReminderWorker.buildReminders(dividends, LocalDate.of(2026, 12, 31), calendar).single()
+
+        assertEquals("下一個交易日（1/4）除權息預告 (1 檔)", reminder.title)
+        for (closedDay in listOf(newYear, LocalDate.of(2027, 1, 3))) {
+            assertTrue(DividendReminderWorker.buildReminders(dividends, closedDay, calendar).isEmpty())
+        }
+    }
+
+    @Test
+    fun stockOnlyDividend_doesNotClaimCashIncome() {
+        val reminder = DividendReminderWorker.buildReminders(
+            listOf(dividend(accountId = 1L, symbol = "2330", name = "2330", payDate = today, netCash = "0")),
+            today,
+        ).single()
+
+        assertEquals("2330 的股票股利今日發放。", reminder.body)
+    }
+
+    @Test
+    fun stockNameSameAsSymbol_isNotRepeated() {
+        val reminder = DividendReminderWorker.buildReminders(
+            listOf(dividend(accountId = 1L, symbol = "2330", name = "2330", exDate = today)),
+            today,
+        ).single()
+
+        assertEquals("今日為 2330 之除權息交易日。", reminder.body)
     }
 
     private fun dividend(
