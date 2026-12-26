@@ -63,6 +63,7 @@ import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
 import tw.com.investlife.ui.components.SHORT_PRIVACY_MASK
 import tw.com.investlife.ui.components.formatFinancial
+import tw.com.investlife.ui.components.formatShares
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.toDecimalInputOrNull
 import java.math.BigDecimal
@@ -593,7 +594,7 @@ private fun StockSuggestionRow(
                         add(
                             stringResource(
                                 R.string.inventory_suggestion_held_format,
-                                item.heldShares.stripTrailingZeros().toPlainString(),
+                                if (InvestLifeTheme.isPrivacyMode) SHORT_PRIVACY_MASK else item.heldShares.formatShares(),
                             ),
                         )
                     }

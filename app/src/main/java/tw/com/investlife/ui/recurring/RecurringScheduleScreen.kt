@@ -17,12 +17,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,13 +32,14 @@ import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
 import tw.com.investlife.domain.model.RecurringSchedule
 import tw.com.investlife.domain.model.RecurringScheduleType
+import tw.com.investlife.ui.components.ActionErrorDialog
 import tw.com.investlife.ui.components.EmptyStateCard
 import tw.com.investlife.ui.components.InvestLifeTopAppBar
 import tw.com.investlife.ui.components.LoadingStateCard
 import tw.com.investlife.ui.theme.InvestLifeTheme
 
 private data class RecurringEditorTarget(
-    val editing: RecurringSchedule?,
+    val editing: RecurringScheduleCardUiModel?,
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -57,17 +55,10 @@ fun RecurringScheduleScreen(
 ) {
     val colors = InvestLifeTheme.colors
     val spacing = InvestLifeTheme.spacing
-    val snackbarHostState = remember { SnackbarHostState() }
 
     var selectedFilter by rememberSaveable { mutableStateOf(uiState.initialFilterType) }
     var editorTarget by remember { mutableStateOf<RecurringEditorTarget?>(null) }
     var deleteConfirmSchedule by remember { mutableStateOf<RecurringSchedule?>(null) }
-
-    LaunchedEffect(uiState.errorMessage) {
-        val msg = uiState.errorMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
-        onClearError()
-    }
 
     deleteConfirmSchedule?.let { target ->
         AlertDialog(
@@ -94,7 +85,8 @@ fun RecurringScheduleScreen(
 
     editorTarget?.let { target ->
         RecurringScheduleEditorSheet(
-            initialSchedule = target.editing,
+            initialSchedule = target.editing?.schedule,
+            pendingCount = target.editing?.pendingCount ?: 0,
             defaultType = selectedFilter ?: uiState.initialFilterType ?: RecurringScheduleType.STOCK_DCA,
             defaultTargetId = uiState.initialTargetId,
             accounts = uiState.accounts,
@@ -106,6 +98,8 @@ fun RecurringScheduleScreen(
             },
         )
     }
+
+    ActionErrorDialog(message = uiState.errorMessage, onDismiss = onClearError)
 
     val filteredCards = remember(uiState.schedules, selectedFilter) {
         val filter = selectedFilter
@@ -121,7 +115,6 @@ fun RecurringScheduleScreen(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = colors.background,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             InvestLifeTopAppBar(
                 title = stringResource(R.string.recurring_screen_title),
@@ -198,7 +191,7 @@ fun RecurringScheduleScreen(
                     RecurringScheduleCard(
                         card = card,
                         onToggleEnabled = { enabled -> onToggleEnabled(card.schedule.id, enabled) },
-                        onEdit = { editorTarget = RecurringEditorTarget(editing = card.schedule) },
+                        onEdit = { editorTarget = RecurringEditorTarget(editing = card) },
                         onDelete = { deleteConfirmSchedule = card.schedule },
                     )
                 }

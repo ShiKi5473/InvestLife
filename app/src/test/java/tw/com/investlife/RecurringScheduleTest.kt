@@ -340,6 +340,133 @@ class RecurringScheduleTest {
         )
     }
 
+    /** 每月 5 日還款的排程；信貸自 2026-01-05 起、每月 5 日應繳 */
+    private suspend fun monthlyRepaymentEnv(schedule: (RecurringSchedule) -> RecurringSchedule = { it }): TestRecurringEnv {
+        val env = TestRecurringEnv(holidays = emptySet())
+        env.creditRepo.saveLoanWithTiers(
+            loan = CreditLoan(
+                id = 10L,
+                name = "信貸",
+                bank = "富邦",
+                principal = BigDecimal("1200000"),
+                startDate = LocalDate.of(2026, 1, 5),
+                termMonths = 60,
+                paymentDay = 5,
+            ),
+            tiers = listOf(CreditLoanRateTier(loanId = 10L, fromPeriod = 1, annualRate = BigDecimal("0.03"))),
+        )
+        env.recurringRepo.upsertSchedule(
+            schedule(
+                RecurringSchedule(
+                    id = 1L,
+                    scheduleType = RecurringScheduleType.CREDIT_LOAN_REPAYMENT,
+                    targetId = 10L,
+                    frequencyType = RecurringFrequencyType.MONTHLY_DAYS,
+                    daysSpec = "5",
+                    startDate = LocalDate.of(2026, 2, 5),
+                ),
+            ),
+        )
+        return env
+    }
+
+    @Test
+    fun reEnabledSchedule_doesNotBackfillPeriodsMissedWhilePaused() = runTest {
+        val env = monthlyRepaymentEnv()
+        env.processor.processDue(today = LocalDate.of(2026, 3, 5))
+        env.processor.setScheduleEnabled(1L, isEnabled = false, today = LocalDate.of(2026, 3, 10))
+        env.processor.processDue(today = LocalDate.of(2026, 6, 10))
+        assertEquals(2, env.creditRepo.getPaymentsByLoan(10L).size)
+
+        env.processor.setScheduleEnabled(1L, isEnabled = true, today = LocalDate.of(2026, 6, 10))
+        env.processor.processDue(today = LocalDate.of(2026, 6, 10))
+        assertEquals(2, env.creditRepo.getPaymentsByLoan(10L).size)
+        env.processor.processDue(today = LocalDate.of(2026, 7, 6))
+        assertEquals(
+            listOf(LocalDate.of(2026, 2, 5), LocalDate.of(2026, 3, 5), LocalDate.of(2026, 7, 6)),
+            env.creditRepo.getPaymentsByLoan(10L).map { it.paidDate }.sorted(),
+        )
+    }
+
+    @Test
+    fun reEnabledSchedule_stillRunsPeriodPostponedToToday() = runTest {
+        // 2026-07-05 是週日，順延到 07-06
+        val env = monthlyRepaymentEnv { it.copy(isEnabled = false) }
+        val monday = LocalDate.of(2026, 7, 6)
+        env.processor.setScheduleEnabled(1L, isEnabled = true, today = monday)
+        env.processor.processDue(today = monday)
+        assertEquals(listOf(monday), env.creditRepo.getPaymentsByLoan(10L).map { it.paidDate })
+    }
+
+    @Test
+    fun removingExpiredEndDate_doesNotBackfill_butOfflineCatchUpStillWorks() = runTest {
+        val env = monthlyRepaymentEnv { it.copy(endDate = LocalDate.of(2026, 3, 31)) }
+        val today = LocalDate.of(2026, 6, 10)
+        // App 一直沒開：啟用中的排程仍要補處理
+        env.processor.processDue(today = today)
+        assertEquals(2, env.creditRepo.getPaymentsByLoan(10L).size)
+
+        env.processor.saveSchedule(env.recurringRepo.getScheduleById(1L)!!.copy(endDate = null), today)
+        env.processor.processDue(today = today)
+        assertEquals(2, env.creditRepo.getPaymentsByLoan(10L).size)
+    }
+
+    @Test
+    fun creditRepayment_prepaymentBetweenDueDateAndPostponedDebit_keepsFullInterest() = runTest {
+        // 2026-04-05 是週日，扣款順延到 04-06；同日有提前還本
+        val env = monthlyRepaymentEnv()
+        env.processor.processDue(today = LocalDate.of(2026, 3, 5))
+        env.creditRepo.upsertPayment(
+            CreditLoanPayment(loanId = 10L, paidDate = LocalDate.of(2026, 4, 6), principal = BigDecimal("600000")),
+        )
+        env.processor.processDue(today = LocalDate.of(2026, 4, 6))
+        val repayment = env.creditRepo.getPaymentsByLoan(10L).single { it.periodNo == 3 }
+        val scheduled = CreditLoanScheduleCalculator().generateSchedule(
+            loan = env.creditRepo.getLoanById(10L)!!,
+            rateTiers = env.creditRepo.getRateTiersByLoan(10L),
+        )[2]
+        assertEquals(scheduled.scheduledInterest, repayment.interest)
+        assertTrue(repayment.interest > BigDecimal("2800"))
+    }
+
+    @Test
+    fun autoDca_budgetBelowOneShare_isSkippedWithItsOwnNotice() = runTest {
+        val today = LocalDate.of(2026, 4, 6)
+        val env = autoDcaEnv(today)
+        val schedule = env.recurringRepo.getAllSchedules().single()
+        env.recurringRepo.upsertSchedule(schedule.copy(amount = BigDecimal("50"), shares = null))
+        env.priceHistoryRepo.upsertCloses(
+            listOf(HistoricalClose(symbol = "0050", date = today, close = BigDecimal("100"))),
+        )
+        val summary = env.processor.processDue(today = today, isPostClose = true)
+        assertEquals(0, summary.dcaInsufficientCash)
+        assertEquals(listOf("0050"), env.notifications.budgetNotices)
+        assertEquals(RecurringOccurrenceStatus.SKIPPED, env.recurringRepo.getAllOccurrences().single().status)
+    }
+
+    @Test
+    fun readMonthlyDays_acceptsCommonSeparatorsAndReportsUnreadableParts() {
+        for (input in listOf("6,16,28", "28，6， 16", "6日、16日、28日", "6\u300016 28")) {
+            val days = RecurringScheduleCalculator.readMonthlyDays(input)
+            assertEquals(input, listOf(6, 16, 28), days.days)
+            assertTrue(input, days.isValid)
+        }
+        val outOfRange = RecurringScheduleCalculator.readMonthlyDays("6,16,32")
+        assertEquals(listOf("32"), outOfRange.invalidTokens)
+        assertFalse(outOfRange.isValid)
+        assertFalse(calculator.isValidDaysSpec(RecurringFrequencyType.MONTHLY_DAYS, "6,16,32"))
+        assertFalse(RecurringScheduleCalculator.readMonthlyDays("，").isValid)
+    }
+
+    @Test
+    fun skipPendingOccurrence_doesNotOverwriteFinishedPeriod() = runTest {
+        val env = monthlyRepaymentEnv()
+        val due = LocalDate.of(2026, 2, 5)
+        env.processor.processDue(today = due)
+        env.recurringRepo.skipPendingOccurrence(1L, due)
+        assertEquals(RecurringOccurrenceStatus.DONE, env.recurringRepo.getOccurrence(1L, due)?.status)
+    }
+
     @Test
     fun calculateDcaShares_respectsOddVsRegularMinFeeAndSmallBudgetReturnsZero() {
         val account = Account(
@@ -586,6 +713,7 @@ class RecurringScheduleTest {
         val creditNotices = mutableListOf<String>()
         val dcaInsufficientNotices = mutableListOf<String>()
         val dcaDoneNotices = mutableListOf<String>()
+        val budgetNotices = mutableListOf<String>()
 
         override fun notifyCreditPaymentCreated(
             scheduleId: Long,
@@ -606,6 +734,17 @@ class RecurringScheduleTest {
             availableCash: BigDecimal,
         ) {
             dcaInsufficientNotices += "$accountName:$stockSymbol"
+        }
+
+        override fun notifyDcaBudgetTooSmall(
+            scheduleId: Long,
+            dueDate: LocalDate,
+            accountName: String,
+            stockSymbol: String,
+            budget: BigDecimal,
+            price: BigDecimal,
+        ) {
+            budgetNotices += stockSymbol
         }
 
         override fun notifyDcaExecuted(

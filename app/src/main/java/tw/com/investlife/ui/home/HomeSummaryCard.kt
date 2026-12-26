@@ -2,6 +2,7 @@ package tw.com.investlife.ui.home
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -59,10 +60,11 @@ internal fun HomeHeroSummaryCard(
                 style = InvestLifeTheme.financialTypography.primaryAsset,
                 prefix = "NT$ ",
             )
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 InlineLabeledAmount(
                     label = stringResource(R.string.home_invested_capital),

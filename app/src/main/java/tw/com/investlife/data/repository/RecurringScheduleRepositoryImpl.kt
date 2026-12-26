@@ -37,9 +37,6 @@ class RecurringScheduleRepositoryImpl @Inject constructor(
     override suspend fun updateLastProcessedDate(scheduleId: Long, lastProcessedDate: LocalDate) =
         dao.updateLastProcessedDate(scheduleId, lastProcessedDate)
 
-    override suspend fun setScheduleEnabled(scheduleId: Long, isEnabled: Boolean) =
-        dao.setScheduleEnabled(scheduleId, isEnabled)
-
     override suspend fun deleteScheduleById(id: Long) =
         dao.deleteScheduleById(id)
 
@@ -70,4 +67,7 @@ class RecurringScheduleRepositoryImpl @Inject constructor(
         status: RecurringOccurrenceStatus,
         resultRefId: Long?,
     ) = dao.updateOccurrenceStatus(scheduleId, dueDate, status, resultRefId)
+
+    override suspend fun skipPendingOccurrence(scheduleId: Long, dueDate: LocalDate) =
+        dao.skipPendingOccurrence(scheduleId, dueDate)
 }

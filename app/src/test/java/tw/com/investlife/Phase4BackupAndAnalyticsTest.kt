@@ -1117,10 +1117,6 @@ private class FakeRecurringScheduleDao : RecurringScheduleDao {
         val idx = schedules.indexOfFirst { it.id == scheduleId }
         if (idx >= 0) schedules[idx] = schedules[idx].copy(lastProcessedDate = lastProcessedDate)
     }
-    override suspend fun setScheduleEnabled(scheduleId: Long, isEnabled: Boolean) {
-        val idx = schedules.indexOfFirst { it.id == scheduleId }
-        if (idx >= 0) schedules[idx] = schedules[idx].copy(isEnabled = isEnabled)
-    }
     override suspend fun deleteScheduleById(id: Long) {
         schedules.removeAll { it.id == id }
         occurrences.removeAll { it.scheduleId == id }
@@ -1157,6 +1153,11 @@ private class FakeRecurringScheduleDao : RecurringScheduleDao {
     ) {
         val idx = occurrences.indexOfFirst { it.scheduleId == scheduleId && it.dueDate == dueDate }
         if (idx >= 0) occurrences[idx] = occurrences[idx].copy(status = status, resultRefId = resultRefId)
+    }
+    override suspend fun skipPendingOccurrence(scheduleId: Long, dueDate: LocalDate) {
+        if (getOccurrence(scheduleId, dueDate)?.status == RecurringOccurrenceStatus.PENDING) {
+            updateOccurrenceStatus(scheduleId, dueDate, RecurringOccurrenceStatus.SKIPPED)
+        }
     }
     override suspend fun deleteAllOccurrences() { occurrences.clear() }
 }

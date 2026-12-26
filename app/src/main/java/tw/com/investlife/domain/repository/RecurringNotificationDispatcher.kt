@@ -21,6 +21,15 @@ interface RecurringNotificationDispatcher {
         availableCash: BigDecimal,
     )
 
+    fun notifyDcaBudgetTooSmall(
+        scheduleId: Long,
+        dueDate: LocalDate,
+        accountName: String,
+        stockSymbol: String,
+        budget: BigDecimal,
+        price: BigDecimal,
+    )
+
     fun notifyDcaExecuted(
         scheduleId: Long,
         dueDate: LocalDate,
@@ -47,6 +56,15 @@ object NoOpRecurringNotificationDispatcher : RecurringNotificationDispatcher {
         stockSymbol: String,
         requiredAmount: BigDecimal,
         availableCash: BigDecimal,
+    ) = Unit
+
+    override fun notifyDcaBudgetTooSmall(
+        scheduleId: Long,
+        dueDate: LocalDate,
+        accountName: String,
+        stockSymbol: String,
+        budget: BigDecimal,
+        price: BigDecimal,
     ) = Unit
 
     override fun notifyDcaExecuted(

@@ -623,7 +623,8 @@ class AccountDetailViewModel private constructor(
             }
             val todayPnl = todayPnlBySymbol[CalculateTodayPnlUseCase.normalize(summary.stockSymbol)]?.heldLong
                 ?: BigDecimal.ZERO
-            val minSortOrder = summary.lots.minOfOrNull { it.lot.customSortOrder } ?: 0
+            // 新買進的批次順序是 0，取最大值才是使用者排過的位置
+            val sortOrder = summary.lots.maxOfOrNull { it.lot.customSortOrder } ?: 0
 
             InventoryHoldingUiModel(
                 stockSymbol = summary.stockSymbol,
@@ -639,7 +640,7 @@ class AccountDetailViewModel private constructor(
                 todayPnl = todayPnl,
                 unrealizedPnl = unrealizedPnl,
                 returnRatePercent = returnRate,
-                customSortOrder = minSortOrder,
+                customSortOrder = sortOrder,
                 lots = summary.lots,
                 isShortPosition = false,
                 pledgedShares = pledgedSharesBySymbol[summary.stockSymbol.trim().uppercase()] ?: BigDecimal.ZERO,
@@ -679,7 +680,8 @@ class AccountDetailViewModel private constructor(
             }
             val todayPnl = todayPnlBySymbol[CalculateTodayPnlUseCase.normalize(summary.stockSymbol)]?.heldShort
                 ?: BigDecimal.ZERO
-            val minSortOrder = summary.lots.minOfOrNull { it.lot.customSortOrder } ?: 0
+            // 新買進的批次順序是 0，取最大值才是使用者排過的位置
+            val sortOrder = summary.lots.maxOfOrNull { it.lot.customSortOrder } ?: 0
 
             InventoryHoldingUiModel(
                 stockSymbol = summary.stockSymbol,
@@ -695,7 +697,7 @@ class AccountDetailViewModel private constructor(
                 todayPnl = todayPnl,
                 unrealizedPnl = unrealizedPnl,
                 returnRatePercent = returnRate,
-                customSortOrder = minSortOrder,
+                customSortOrder = sortOrder,
                 lots = summary.lots,
                 isShortPosition = true,
             )
@@ -1243,6 +1245,8 @@ class AccountDetailViewModel private constructor(
         launchCatching("定期定額記帳失敗") {
             try {
                 transactionRunner {
+                    val occurrence = recurringScheduleRepository.getOccurrence(scheduleId, dueDate)
+                    require(occurrence?.status == RecurringOccurrenceStatus.PENDING) { "這一期已經記帳或略過，不會重複買進" }
                     val result = executeTradeUseCase(
                         ExecuteTradeRequest(
                             accountId = accountId,
@@ -1277,12 +1281,7 @@ class AccountDetailViewModel private constructor(
 
     fun skipPendingDca(scheduleId: Long, dueDate: LocalDate) {
         launchCatching("略過定期定額失敗") {
-            recurringScheduleRepository.updateOccurrenceStatus(
-                scheduleId = scheduleId,
-                dueDate = dueDate,
-                status = RecurringOccurrenceStatus.SKIPPED,
-                resultRefId = null,
-            )
+            recurringScheduleRepository.skipPendingOccurrence(scheduleId, dueDate)
         }
     }
 
