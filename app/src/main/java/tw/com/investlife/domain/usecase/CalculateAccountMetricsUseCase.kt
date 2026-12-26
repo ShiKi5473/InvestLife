@@ -74,6 +74,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
         accountId: Long,
         currentPrices: Map<String, BigDecimal>,
         valuationDate: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
+        referencePrices: Map<String, Pair<LocalDate, BigDecimal>> = emptyMap(),
     ): AccountMetrics {
         val account = accountRepository.getAccountById(accountId)
             ?: throw IllegalArgumentException("找不到帳戶 ID=$accountId")
@@ -81,6 +82,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             account = account,
             currentPrices = currentPrices,
             valuationDate = valuationDate,
+            referencePrices = referencePrices,
         )
     }
 
@@ -88,12 +90,14 @@ class CalculateAccountMetricsUseCase @Inject constructor(
         accountId: Long,
         currentPrices: Map<String, BigDecimal>,
         valuationDate: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
+        referencePrices: Map<String, Pair<LocalDate, BigDecimal>> = emptyMap(),
     ): AccountMetrics? {
         val account = accountRepository.getAccountById(accountId) ?: return null
         return calculateForAccount(
             account = account,
             currentPrices = currentPrices,
             valuationDate = valuationDate,
+            referencePrices = referencePrices,
         )
     }
 
@@ -101,6 +105,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
         account: Account,
         currentPrices: Map<String, BigDecimal>,
         valuationDate: LocalDate,
+        referencePrices: Map<String, Pair<LocalDate, BigDecimal>>,
     ): AccountMetrics {
         val accountId = account.id
         val prefs = userPreferencesRepository.getSnapshot()
@@ -121,6 +126,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             currentPrices = currentPrices,
             valuationDate = valuationDate,
             prefs = prefs,
+            referencePrices = referencePrices,
         )
     }
 
@@ -128,7 +134,8 @@ class CalculateAccountMetricsUseCase @Inject constructor(
      * 以已載入的帳本資料純函式計算單一帳戶指標，不進行任何資料庫查詢。
      * XIRR 需要迭代求解，只有會顯示它的畫面才傳 [computeXirr] = true。
      *
-     * @param unitReferencePrices 判斷交易使用分割前或分割後單位的參考價；[currentPrices] 不是實際市價（例如壓力測試）時須另外傳入
+     * @param referencePrices 各股報價的行情日期與價格（見 toReferencePrices），用來判斷交易使用分割前或分割後單位；
+     * 壓力測試也要傳實際報價，不可傳模擬價格
      */
     fun calculate(
         account: Account,
@@ -138,7 +145,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
         prefs: AppPreferences = AppPreferences(),
         computeXirr: Boolean = false,
         allowZeroQuoteInMaintenance: Boolean = false,
-        unitReferencePrices: Map<String, BigDecimal> = currentPrices,
+        referencePrices: Map<String, Pair<LocalDate, BigDecimal>> = emptyMap(),
     ): AccountMetrics {
         val cashFlows = data.cashFlows.filter { !it.date.isAfter(valuationDate) }
         val transactions = data.transactions.filter { !it.date.isAfter(valuationDate) }
@@ -256,11 +263,6 @@ class CalculateAccountMetricsUseCase @Inject constructor(
             allSplits = splits,
             transactions = transactions,
         )
-
-        val referencePrices = unitReferencePrices
-            .filterValues { it.signum() > 0 }
-            .mapKeys { it.key.trim().uppercase() }
-            .mapValues { (_, price) -> valuationDate to price }
 
         val longHoldings = applyStockSplitUseCase.adjustHoldings(
             lots = longLots,

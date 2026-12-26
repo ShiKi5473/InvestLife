@@ -12,6 +12,7 @@ import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.PledgeRiskLevel
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.toReferencePrices
 import tw.com.investlife.domain.usecase.AccountLedgerData
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.domain.usecase.CalculatePledgeStatusUseCase
@@ -162,7 +163,7 @@ class UnifiedStressTestUseCase @Inject constructor(
         }
 
         // 股數單位以實際報價判斷，不可隨模擬的跌幅改變
-        val actualPricesBySymbol = upperQuotes.mapValues { (_, quote) -> quote.lastPrice }
+        val referencePrices = upperQuotes.values.toReferencePrices()
         val multiplierBySymbol = relevantSymbols.associateWith { sym ->
             profileResolver.resolve(sym).exposureMultiplier
         }
@@ -205,7 +206,7 @@ class UnifiedStressTestUseCase @Inject constructor(
                     valuationDate = asOfDate,
                     prefs = prefs,
                     allowZeroQuoteInMaintenance = true,
-                    unitReferencePrices = actualPricesBySymbol,
+                    referencePrices = referencePrices,
                 )
                 stressedAccountsNav = stressedAccountsNav.add(stressedMetrics.netAssetValue)
 

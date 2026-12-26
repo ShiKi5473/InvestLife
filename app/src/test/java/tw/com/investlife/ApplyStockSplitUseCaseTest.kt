@@ -288,6 +288,21 @@ class ApplyStockSplitUseCaseTest {
         }
     }
 
+    /** 沒有分割後的交易時只能和每天更新的報價比較，股數單位不可只因為過了三個月就改變 */
+    @Test
+    fun findUnitDates_withQuoteOnly_doesNotChangeAsDaysPass() {
+        for ((numerator, price) in listOf("4" to "47", "7" to "40", "22" to "10", "24" to "10")) {
+            val split = split(numerator, "1")
+            val buy = openingTransaction(smallLot(id = 1L, shares = "1000"))
+                .copy(date = split.effectiveDate.minusDays(30), price = BigDecimal(price))
+            val results = (0L..900L step 5).map { day ->
+                val quote = split.effectiveDate.plusDays(day) to BigDecimal(price).multiply(BigDecimal("1.04"))
+                ApplyStockSplitUseCase.findUnitDates(listOf(split), listOf(buy), referencePrice = quote)
+            }
+            assertEquals("$numerator:1", 1, results.distinct().size)
+        }
+    }
+
     @Test
     fun findUnitDates_usesReferencePriceOnlyWhenAfterSplit_andIsOrderIndependent() {
         val split24 = split("24", "1")

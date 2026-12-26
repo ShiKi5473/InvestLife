@@ -156,6 +156,7 @@ internal class AccountDetailStateCalculator(
 
         val quoteMap = market.quotes.associateBy { it.symbol }
         val priceMap = market.quotes.associate { it.symbol to it.lastPrice }
+        val referencePrices = market.quotes.toReferencePrices()
         val prefs = market.prefs
         val quotesByNormalizedSymbol = market.quotes.associateBy { CalculateTodayPnlUseCase.normalize(it.symbol) }
         val todayPnlBySymbol = calculateTodayPnlUseCase(
@@ -170,6 +171,7 @@ internal class AccountDetailStateCalculator(
             accountId = account.id,
             currentPrices = priceMap,
             valuationDate = today,
+            referencePrices = referencePrices,
         )
 
         val nameBySymbol = buildMap<String, String> {
@@ -287,8 +289,6 @@ internal class AccountDetailStateCalculator(
             allSplits = market.splits,
             transactions = ledger.transactions,
         )
-
-        val referencePrices = quoteMap.values.toReferencePrices()
 
         val adjustedSummaries = applyStockSplitUseCase.adjustHoldings(
             lots = openLongLots,

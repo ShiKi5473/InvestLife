@@ -30,6 +30,7 @@ import tw.com.investlife.domain.model.PledgeLoanType
 import tw.com.investlife.domain.model.PledgeRiskLevel
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.toReferencePrices
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.usecase.AccountLedgerData
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
@@ -719,11 +720,11 @@ class MarginMaintenanceAndStressTest {
                 stockName = "台積電",
                 tradeType = TradeType.BUY_CASH,
                 shares = BigDecimal("1000"),
-                price = BigDecimal("47"),
+                price = BigDecimal("66"),
                 date = LocalDate.of(2026, 4, 20),
             ),
         )
-        val splits = listOf(StockSplit(1L, "2330", LocalDate.of(2026, 5, 4), BigDecimal("4"), BigDecimal.ONE))
+        val splits = listOf(StockSplit(1L, "2330", LocalDate.of(2026, 5, 4), BigDecimal("24"), BigDecimal.ONE))
         val account = accountRepo.getAccountById(accId)!!
         val ledgerData = AccountLedgerData(
             cashFlows = emptyList(),
@@ -733,14 +734,32 @@ class MarginMaintenanceAndStressTest {
             splits = splits,
         )
         val price = BigDecimal("45")
-        val baseMetrics = calculateMetrics.calculate(account, ledgerData, mapOf("2330" to price), valuationDate, AppPreferences())
+        val quote = StockQuote(
+            "2330", "台積電", "TSE", price, price, BigDecimal.ZERO, BigDecimal.ZERO, quoteDate = valuationDate,
+        )
+        val baseMetrics = calculateMetrics.calculate(
+            account = account,
+            data = ledgerData,
+            currentPrices = mapOf("2330" to price),
+            valuationDate = valuationDate,
+            referencePrices = listOf(quote).toReferencePrices(),
+        )
         assertEquals(0, BigDecimal("45000").compareTo(baseMetrics.stockMarketValue))
+        // 沒有行情日期的報價可能是分割前的價格，和庫存頁一樣不用來判斷
+        val undated = calculateMetrics.calculate(
+            account = account,
+            data = ledgerData,
+            currentPrices = mapOf("2330" to price),
+            valuationDate = valuationDate,
+            referencePrices = listOf(quote.copy(quoteDate = null)).toReferencePrices(),
+        )
+        assertEquals(0, BigDecimal("1080000").compareTo(undated.stockMarketValue))
 
         val report = stressTestUseCase(
             asOfDate = valuationDate,
             accounts = listOf(StressTestAccountInput(account, ledgerData, baseMetrics)),
             pledgeInputs = emptyList(),
-            quotesBySymbol = mapOf("2330" to StockQuote("2330", "台積電", "TSE", price, price, BigDecimal.ZERO, BigDecimal.ZERO)),
+            quotesBySymbol = mapOf("2330" to quote),
             allSplits = splits,
         )
         // 1000 股 × 45 元 × 40%

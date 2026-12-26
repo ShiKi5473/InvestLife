@@ -2,6 +2,7 @@ package tw.com.investlife.data.history
 
 import kotlinx.coroutines.flow.first
 import tw.com.investlife.domain.model.DailySnapshot
+import tw.com.investlife.domain.model.toReferencePrices
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.DailySnapshotRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
@@ -25,15 +26,16 @@ internal suspend fun writeLiveDailySnapshots(
         .filter { !it.initialDate.isAfter(valuationDate) }
     if (accounts.isEmpty()) return false
 
-    val latestPrices = stockQuoteRepository.observeAllQuotes()
-        .first()
-        .associate { it.symbol.trim().uppercase() to it.lastPrice }
+    val quotes = stockQuoteRepository.observeAllQuotes().first()
+    val latestPrices = quotes.associate { it.symbol.trim().uppercase() to it.lastPrice }
+    val referencePrices = quotes.toReferencePrices()
 
     val snapshots = accounts.map { account ->
         val metrics = calculateAccountMetricsUseCase(
             accountId = account.id,
             currentPrices = latestPrices,
             valuationDate = valuationDate,
+            referencePrices = referencePrices,
         )
         DailySnapshot(
             date = valuationDate,

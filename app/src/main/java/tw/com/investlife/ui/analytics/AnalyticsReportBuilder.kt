@@ -326,6 +326,7 @@ class AnalyticsReportBuilder @Inject constructor(
                     currentPrices = prices,
                     valuationDate = today,
                     prefs = market.prefs,
+                    referencePrices = referencePrices,
                 )
             }
         }

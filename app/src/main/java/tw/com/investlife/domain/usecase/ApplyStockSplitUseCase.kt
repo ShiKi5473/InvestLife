@@ -387,7 +387,7 @@ class ApplyStockSplitUseCase @Inject constructor() {
                 } +
                     listOfNotNull(
                         pendingTrade?.let { PricePoint(it.date, it.price, Long.MAX_VALUE - 1) },
-                        referencePrice?.let { (date, price) -> PricePoint(date, price, Long.MAX_VALUE) },
+                        referencePrice?.let { (date, price) -> PricePoint(date, price, Long.MAX_VALUE, isQuote = true) },
                     )
                 )
                 .filter { it.price.signum() > 0 }
@@ -415,7 +415,9 @@ class ApplyStockSplitUseCase @Inject constructor() {
                 factor = factor.multiply(split.ratio, FinancialConstants.DIVISION_CONTEXT)
                 val reference = firstPriceAfter[index] ?: return@forEachIndexed
                 val change = reference.price.divide(tradePrice, FinancialConstants.DIVISION_CONTEXT)
-                val days = ChronoUnit.DAYS.between(tradeDate, reference.date)
+                val elapsedDays = ChronoUnit.DAYS.between(tradeDate, reference.date)
+                // 報價的日期每天往後，若採用三個月內的寬鬆標準，滿三個月那天股數會突然改變
+                val days = if (reference.isQuote) elapsedDays.coerceAtLeast(SHORT_TERM_DAYS + 1) else elapsedDays
                 val move = timesApart(change)
                 // 有多次分割時，取漲跌最小的那一種單位
                 if (isRecordedAfterSplit(change, factor, days) && (closestMove?.let { move < it } != false)) {
@@ -448,7 +450,7 @@ class ApplyStockSplitUseCase @Inject constructor() {
             unitDates: Map<Long, LocalDate>,
         ): BigDecimal = sharesOnDate(trade.shares, trade.date, unitDates[trade.id], splits)
 
-        private data class PricePoint(val date: LocalDate, val price: BigDecimal, val order: Long)
+        private data class PricePoint(val date: LocalDate, val price: BigDecimal, val order: Long, val isQuote: Boolean = false)
 
         /** @param change 分割後的成交價 ÷ 這筆的成交價 */
         private fun isRecordedAfterSplit(change: BigDecimal, factor: BigDecimal, days: Long): Boolean {
