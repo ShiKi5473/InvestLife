@@ -20,6 +20,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+import java.util.concurrent.Executor
 import kotlin.coroutines.resume
 
 private const val SUPPORT_CHECK_TIMEOUT_MILLIS = 5_000L
@@ -76,9 +77,21 @@ internal fun resolveTaiwanMandarinSupport(
     return support(OnDeviceSpeechAvailability.UNKNOWN)
 }
 
+/** 已知按下麥克風也不能用的原因；狀態不明時回傳 null，讓使用者實際試用 */
+internal fun OnDeviceSpeechAvailability.knownProblem(): SpeechProblem? = when (this) {
+    OnDeviceSpeechAvailability.LANGUAGE_NOT_INSTALLED -> SpeechProblem.LANGUAGE_MISSING
+    OnDeviceSpeechAvailability.DOWNLOADING -> SpeechProblem.LANGUAGE_DOWNLOADING
+    OnDeviceSpeechAvailability.UNAVAILABLE -> SpeechProblem.NO_RECOGNIZER
+    OnDeviceSpeechAvailability.CHECKING,
+    OnDeviceSpeechAvailability.AVAILABLE,
+    OnDeviceSpeechAvailability.UNKNOWN,
+    -> null
+}
+
 enum class SpeechProblem {
     NO_SPEECH,
     LANGUAGE_MISSING,
+    LANGUAGE_DOWNLOADING,
     PERMISSION_DENIED,
     BUSY,
     NO_RECOGNIZER,
@@ -103,33 +116,82 @@ internal fun speechProblemOf(errorCode: Int): SpeechProblem = when (errorCode) {
     else -> SpeechProblem.OTHER
 }
 
-/** 只建立裝置端辨識器，絕不退回雲端語音辨識 */
-private fun createRecognizerOrNull(context: Context): SpeechRecognizer? = runCatching {
-    if (SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-        SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-    } else {
-        null
-    }
-}.getOrNull()
-
 private fun recognizeIntent(languageTag: String) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
     putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
     putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
 }
 
+/**
+ * 一個畫面共用的裝置端辨識器，絕不退回雲端語音辨識。
+ *
+ * 檢查、下載與聆聽都要用同一個：Android 16 的 [SpeechRecognizer.destroy] 會延後執行，
+ * 銷毀後馬上建立新的，系統會把新的連線一起中斷（錯誤 11）。
+ */
+internal class OnDeviceRecognizer(private val context: Context) {
+    private var instance: SpeechRecognizer? = null
+
+    /** 目前的聆聽；沒有在聆聽時，連線錯誤交給 [onIdleError] */
+    var session: RecognitionListener? = null
+    var onIdleError: (() -> Unit)? = null
+
+    val mainExecutor: Executor get() = ContextCompat.getMainExecutor(context)
+
+    fun getOrCreate(): SpeechRecognizer? = instance ?: runCatching {
+        if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) return null
+        // 連線失敗時系統不會套用之後才更換的監聽器，因此只設定一次，再轉交給目前的聆聽
+        SpeechRecognizer.createOnDeviceSpeechRecognizer(context).also { it.setRecognitionListener(Dispatcher()) }
+    }.getOrNull().also { instance = it }
+
+    fun release() {
+        session = null
+        instance?.let { recognizer -> runCatching { recognizer.destroy() } }
+        instance = null
+    }
+
+    private inner class Dispatcher : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {
+            session?.onReadyForSpeech(params)
+        }
+
+        override fun onEndOfSpeech() {
+            session?.onEndOfSpeech()
+        }
+
+        override fun onError(error: Int) {
+            session?.onError(error) ?: onIdleError?.invoke()
+        }
+
+        override fun onResults(results: Bundle?) {
+            session?.onResults(results)
+        }
+
+        override fun onPartialResults(partialResults: Bundle?) {
+            session?.onPartialResults(partialResults)
+        }
+
+        override fun onBeginningOfSpeech() = Unit
+
+        override fun onRmsChanged(rmsdB: Float) = Unit
+
+        override fun onBufferReceived(buffer: ByteArray?) = Unit
+
+        override fun onEvent(eventType: Int, params: Bundle?) = Unit
+    }
+}
+
 /** 查詢手機是否已下載台灣中文的離線語音；手機沒有回應時回傳 [OnDeviceSpeechAvailability.UNKNOWN] */
-suspend fun queryTaiwanMandarinSupport(context: Context): OnDeviceSpeechSupport =
+internal suspend fun queryTaiwanMandarinSupport(recognizer: OnDeviceRecognizer): OnDeviceSpeechSupport =
     withContext(Dispatchers.Main.immediate) {
         val unknown = OnDeviceSpeechSupport(OnDeviceSpeechAvailability.UNKNOWN)
-        val recognizer = createRecognizerOrNull(context)
+        val instance = recognizer.getOrCreate()
             ?: return@withContext OnDeviceSpeechSupport(OnDeviceSpeechAvailability.UNAVAILABLE)
         try {
             withTimeoutOrNull(SUPPORT_CHECK_TIMEOUT_MILLIS) {
                 suspendCancellableCoroutine { continuation ->
-                    recognizer.checkRecognitionSupport(
+                    instance.checkRecognitionSupport(
                         recognizeIntent(TAIWAN_MANDARIN_TAGS.first()),
-                        ContextCompat.getMainExecutor(context),
+                        recognizer.mainExecutor,
                         object : RecognitionSupportCallback {
                             override fun onSupportResult(recognitionSupport: RecognitionSupport) {
                                 if (!continuation.isActive) return
@@ -153,8 +215,6 @@ suspend fun queryTaiwanMandarinSupport(context: Context): OnDeviceSpeechSupport 
             throw e
         } catch (_: Exception) {
             unknown
-        } finally {
-            runCatching { recognizer.destroy() }
         }
     }
 
@@ -167,115 +227,138 @@ sealed interface SpeechModelDownload {
     data object Failed : SpeechModelDownload
 }
 
-/** 請系統下載台灣中文的離線語音 */
-fun downloadTaiwanMandarin(context: Context, languageTag: String): Flow<SpeechModelDownload> = callbackFlow {
-    val recognizer = createRecognizerOrNull(context)
-    if (recognizer == null) {
-        trySend(SpeechModelDownload.Failed)
-        close()
-        return@callbackFlow
-    }
-    val intent = recognizeIntent(languageTag)
-
+/** 請系統下載台灣中文的離線語音；手機不認得第一個語言代碼時改用下一個 */
+internal fun downloadTaiwanMandarin(
+    recognizer: OnDeviceRecognizer,
+    languageTags: List<String>,
+): Flow<SpeechModelDownload> = callbackFlow {
     fun finish(result: SpeechModelDownload) {
         trySend(result)
         close()
     }
-    trySend(SpeechModelDownload.InProgress(percent = null))
-    runCatching {
-        recognizer.triggerModelDownload(
-            intent,
-            ContextCompat.getMainExecutor(context),
-            object : ModelDownloadListener {
-                override fun onProgress(completedPercent: Int) {
-                    trySend(SpeechModelDownload.InProgress(completedPercent.coerceIn(0, 100)))
-                }
 
-                override fun onSuccess() = finish(SpeechModelDownload.Completed)
+    fun request(tags: List<String>) {
+        val instance = recognizer.getOrCreate() ?: return finish(SpeechModelDownload.Failed)
+        val intent = recognizeIntent(tags.first())
+        val listener = object : ModelDownloadListener {
+            override fun onProgress(completedPercent: Int) {
+                trySend(SpeechModelDownload.InProgress(completedPercent.coerceIn(0, 100)))
+            }
 
-                override fun onScheduled() = finish(SpeechModelDownload.Scheduled)
+            override fun onSuccess() = finish(SpeechModelDownload.Completed)
 
-                override fun onError(error: Int) {
-                    if (error != SpeechRecognizer.ERROR_CANNOT_LISTEN_TO_DOWNLOAD_EVENTS) {
-                        finish(SpeechModelDownload.Failed)
-                        return
-                    }
+            override fun onScheduled() = finish(SpeechModelDownload.Scheduled)
+
+            override fun onError(error: Int) {
+                when {
                     // 不支援回報進度的手機，改用不回報進度的方式下載
-                    val requested = runCatching { recognizer.triggerModelDownload(intent) }.isSuccess
-                    finish(if (requested) SpeechModelDownload.Scheduled else SpeechModelDownload.Failed)
+                    error == SpeechRecognizer.ERROR_CANNOT_LISTEN_TO_DOWNLOAD_EVENTS -> {
+                        val requested = runCatching { instance.triggerModelDownload(intent) }.isSuccess
+                        finish(if (requested) SpeechModelDownload.Scheduled else SpeechModelDownload.Failed)
+                    }
+                    speechProblemOf(error) == SpeechProblem.LANGUAGE_MISSING && tags.size > 1 -> request(tags.drop(1))
+                    else -> finish(SpeechModelDownload.Failed)
                 }
-            },
-        )
-    }.onFailure { finish(SpeechModelDownload.Failed) }
-    awaitClose { runCatching { recognizer.destroy() } }
+            }
+        }
+        runCatching { instance.triggerModelDownload(intent, recognizer.mainExecutor, listener) }
+            .onFailure { finish(SpeechModelDownload.Failed) }
+    }
+
+    trySend(SpeechModelDownload.InProgress(percent = null))
+    // 連不上語音服務時，系統只會通知辨識監聽器，不會通知下載監聽器
+    recognizer.onIdleError = { finish(SpeechModelDownload.Failed) }
+    request(languageTags)
+    awaitClose { recognizer.onIdleError = null }
 }.flowOn(Dispatchers.Main.immediate)
 
-/**
- * 僅使用 [SpeechRecognizer.createOnDeviceSpeechRecognizer] 的端側語音辨識會話控制器。
- */
-class OnDeviceSpeechSession(
-    private val context: Context,
-    private val onPartialText: (String) -> Unit,
-    private val onFinalText: (String) -> Unit,
+/** 使用共用的 [OnDeviceRecognizer] 聆聽，一次只有一個進行中 */
+internal class OnDeviceSpeechSession(
+    private val recognizer: OnDeviceRecognizer,
     private val onListeningChanged: (Boolean) -> Unit,
     private val onProblem: (SpeechProblem, errorCode: Int) -> Unit,
 ) {
-    private var recognizer: SpeechRecognizer? = null
-    private var isDestroyed = false
+    private var stopRequested = false
 
     /** 依序嘗試 [languageTags]，手機不認得第一個代碼時改用下一個 */
-    fun startListening(languageTags: List<String>) {
-        if (isDestroyed) return
-        stopAndDestroyInternal()
-        val instance = createRecognizerOrNull(context)
+    fun start(languageTags: List<String>, onPartialText: (String) -> Unit, onFinalText: (String) -> Unit) {
+        val instance = recognizer.getOrCreate()
         if (instance == null) {
-            onListeningChanged(false)
-            onProblem(SpeechProblem.NO_RECOGNIZER, SpeechRecognizer.ERROR_CLIENT)
+            fail(SpeechProblem.NO_RECOGNIZER, SpeechRecognizer.ERROR_CLIENT)
             return
         }
-        recognizer = instance
-        instance.setRecognitionListener(Listener(instance, remainingTags = languageTags.drop(1)))
+        val replacesUnfinished = recognizer.session != null
+        stopRequested = false
+        recognizer.session = Listener(languageTags.drop(1), replacesUnfinished, onPartialText, onFinalText)
         val intent = recognizeIntent(languageTags.first()).apply {
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
         runCatching {
             onListeningChanged(true)
+            if (replacesUnfinished) instance.cancel()
             instance.startListening(intent)
-        }.onFailure {
-            onListeningChanged(false)
-            stopAndDestroyInternal()
-            onProblem(SpeechProblem.OTHER, SpeechRecognizer.ERROR_CLIENT)
-        }
+        }.onFailure { fail(SpeechProblem.OTHER, SpeechRecognizer.ERROR_CLIENT) }
     }
 
-    fun stopListening() {
-        runCatching { recognizer?.stopListening() }
+    fun stop() {
+        stopRequested = true
+        runCatching { recognizer.getOrCreate()?.stopListening() }
         onListeningChanged(false)
     }
 
-    fun destroy() {
-        isDestroyed = true
-        stopAndDestroyInternal()
+    private fun fail(problem: SpeechProblem, errorCode: Int) {
+        recognizer.session = null
+        // 原因不明的錯誤可能是連線已失效，下次重新建立
+        if (problem == SpeechProblem.OTHER) recognizer.release()
+        onListeningChanged(false)
+        onProblem(problem, errorCode)
     }
 
-    private fun stopAndDestroyInternal() {
-        recognizer?.let { rec ->
-            runCatching { rec.cancel() }
-            runCatching { rec.destroy() }
-        }
-        recognizer = null
-    }
-
+    /** @property ignoreUntilReady 前一次聆聽還沒結束就重新開始，準備好之前收到的結果屬於前一次 */
     private inner class Listener(
-        private val owner: SpeechRecognizer,
         private val remainingTags: List<String>,
+        private var ignoreUntilReady: Boolean,
+        private val onPartialText: (String) -> Unit,
+        private val onFinalText: (String) -> Unit,
     ) : RecognitionListener {
-        /** 換語言代碼重試後，忽略前一個辨識器晚到的回報 */
-        private val isCurrent: Boolean get() = !isDestroyed && recognizer === owner
 
         override fun onReadyForSpeech(params: Bundle?) {
-            if (isCurrent) onListeningChanged(true)
+            ignoreUntilReady = false
+            if (!stopRequested) onListeningChanged(true)
+        }
+
+        override fun onEndOfSpeech() {
+            if (!ignoreUntilReady) onListeningChanged(false)
+        }
+
+        override fun onError(error: Int) {
+            val problem = speechProblemOf(error)
+            when {
+                ignoreUntilReady && problem == SpeechProblem.NO_SPEECH -> Unit
+                problem == SpeechProblem.LANGUAGE_MISSING && remainingTags.isNotEmpty() && !stopRequested -> {
+                    recognizer.session = null
+                    start(remainingTags, onPartialText, onFinalText)
+                }
+                else -> fail(problem, error)
+            }
+        }
+
+        override fun onResults(results: Bundle?) {
+            if (ignoreUntilReady) return
+            val text = results.firstText()
+            if (text.isEmpty()) {
+                fail(SpeechProblem.NO_SPEECH, SpeechRecognizer.ERROR_NO_MATCH)
+                return
+            }
+            recognizer.session = null
+            onListeningChanged(false)
+            onFinalText(text)
+        }
+
+        override fun onPartialResults(partialResults: Bundle?) {
+            val text = partialResults.firstText()
+            if (!ignoreUntilReady && text.isNotEmpty()) onPartialText(text)
         }
 
         override fun onBeginningOfSpeech() = Unit
@@ -283,37 +366,6 @@ class OnDeviceSpeechSession(
         override fun onRmsChanged(rmsdB: Float) = Unit
 
         override fun onBufferReceived(buffer: ByteArray?) = Unit
-
-        override fun onEndOfSpeech() {
-            if (isCurrent) onListeningChanged(false)
-        }
-
-        override fun onError(error: Int) {
-            if (!isCurrent) return
-            val problem = speechProblemOf(error)
-            if (problem == SpeechProblem.LANGUAGE_MISSING && remainingTags.isNotEmpty()) {
-                startListening(remainingTags)
-                return
-            }
-            onListeningChanged(false)
-            onProblem(problem, error)
-        }
-
-        override fun onResults(results: Bundle?) {
-            if (!isCurrent) return
-            onListeningChanged(false)
-            val text = results.firstText()
-            if (text.isNotEmpty()) {
-                onFinalText(text)
-            } else {
-                onProblem(SpeechProblem.NO_SPEECH, SpeechRecognizer.ERROR_NO_MATCH)
-            }
-        }
-
-        override fun onPartialResults(partialResults: Bundle?) {
-            val text = partialResults.firstText()
-            if (isCurrent && text.isNotEmpty()) onPartialText(text)
-        }
 
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
 

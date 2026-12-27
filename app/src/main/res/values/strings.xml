@@ -1022,7 +1022,7 @@
     <string name="quick_entry_mic_start_desc">用說的輸入</string>
     <string name="quick_entry_mic_stop_desc">停止語音輸入</string>
     <string name="quick_entry_listening_hint">正在聆聽…</string>
-    <string name="quick_entry_voice_error_format">離線語音辨識發生問題（代碼 %d），可改用鍵盤上的麥克風輸入</string>
+    <string name="quick_entry_voice_error_format">離線語音辨識發生問題（代碼 %d），請再試一次；也可改用鍵盤上的麥克風，但可能會連網辨識</string>
     <string name="quick_entry_voice_no_match">未辨識到清晰語音，請再試一次</string>
     <string name="quick_entry_preview_title">解析預覽</string>
     <string name="quick_entry_badge_ready">可帶入</string>
@@ -1055,13 +1055,14 @@
     <string name="settings_voice_installed_languages_format">手機已下載的離線語音：%s</string>
     <string name="settings_voice_offline_pack_desc">語音記帳只用手機內的離線辨識，聲音不會傳到網路。手機語言設為繁體中文，不代表已下載離線語音包。</string>
     <string name="voice_language_missing">手機還沒有離線中文語音包，下載後就能用說的記帳</string>
+    <string name="voice_language_downloading">手機正在下載離線中文語音，完成後就能用說的記帳</string>
     <string name="voice_download_button">下載離線中文語音</string>
     <string name="voice_download_started">正在下載離線中文語音…</string>
     <string name="voice_download_progress_format">正在下載離線中文語音…%d%%</string>
-    <string name="voice_download_scheduled">已請手機下載離線中文語音，完成後再按一次麥克風</string>
-    <string name="voice_download_completed">離線中文語音已下載完成，請再按一次麥克風</string>
-    <string name="voice_download_failed">離線中文語音下載失敗，請確認網路後再試，或改用鍵盤上的麥克風輸入</string>
-    <string name="voice_no_recognizer">這支手機沒有提供離線語音辨識，可改用鍵盤上的麥克風輸入</string>
+    <string name="voice_download_scheduled">已請手機下載離線中文語音，完成後就能用說的記帳</string>
+    <string name="voice_download_completed">離線中文語音已下載完成，可以用說的記帳了</string>
+    <string name="voice_download_failed">離線中文語音下載失敗，請確認網路後再試</string>
+    <string name="voice_no_recognizer">這支手機沒有提供離線語音辨識；可改用鍵盤上的麥克風，但可能會連網辨識</string>
     <string name="voice_busy">語音辨識正在使用中，請稍後再試</string>
     <string name="voice_permission_denied">需要麥克風權限才能用說的記帳</string>
     <string name="voice_open_app_settings">開啟 App 設定</string>

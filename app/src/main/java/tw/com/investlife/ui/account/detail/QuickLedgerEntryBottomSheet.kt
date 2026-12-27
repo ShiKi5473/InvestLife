@@ -32,7 +32,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,9 +61,8 @@ import tw.com.investlife.ui.components.AppBottomSheet
 import tw.com.investlife.ui.components.BadgeTone
 import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.ProfitLossBadge
-import tw.com.investlife.ui.input.OnDeviceSpeechAvailability
-import tw.com.investlife.ui.input.OnDeviceSpeechSession
 import tw.com.investlife.ui.input.OnDeviceSpeechState
+import tw.com.investlife.ui.input.SpeechFailure
 import tw.com.investlife.ui.input.SpeechModelDownload
 import tw.com.investlife.ui.input.SpeechProblem
 import tw.com.investlife.ui.input.rememberOnDeviceSpeechState
@@ -127,17 +125,18 @@ sealed interface QuickEntryTarget {
     data class CashFlow(val draft: LedgerDraft.CashFlowDraft) : QuickEntryTarget
 }
 
-private data class SpeechFailure(val problem: SpeechProblem, val errorCode: Int = 0)
-
 /** 說明語音不能用的原因；能在 App 內解決的（下載語音包、開啟權限）附上按鈕 */
 @Composable
 private fun SpeechFailureHint(failure: SpeechFailure, speech: OnDeviceSpeechState) {
     val context = LocalContext.current
+    val download = speech.download
     val canDownload = failure.problem == SpeechProblem.LANGUAGE_MISSING &&
-        (speech.download == null || speech.download == SpeechModelDownload.Failed)
+        download !is SpeechModelDownload.InProgress && download != SpeechModelDownload.Completed
     val text = when (failure.problem) {
-        SpeechProblem.LANGUAGE_MISSING -> speechDownloadMessage(speech.download)
+        SpeechProblem.LANGUAGE_MISSING -> speechDownloadMessage(download)
             ?: stringResource(R.string.voice_language_missing)
+        SpeechProblem.LANGUAGE_DOWNLOADING -> speechDownloadMessage(download as? SpeechModelDownload.InProgress)
+            ?: stringResource(R.string.voice_language_downloading)
         SpeechProblem.PERMISSION_DENIED -> stringResource(R.string.voice_permission_denied)
         SpeechProblem.NO_RECOGNIZER -> stringResource(R.string.voice_no_recognizer)
         SpeechProblem.BUSY -> stringResource(R.string.voice_busy)
@@ -185,8 +184,6 @@ fun QuickLedgerEntryBottomSheet(
     var lastLoggedInput by remember { mutableStateOf<String?>(null) }
 
     val speech = rememberOnDeviceSpeechState()
-    var isListening by remember { mutableStateOf(false) }
-    var speechFailure by remember { mutableStateOf<SpeechFailure?>(null) }
 
     val catalog = remember(stockDirectory) {
         if (stockDirectory.isEmpty()) {
@@ -254,73 +251,22 @@ fun QuickLedgerEntryBottomSheet(
         }
     }
 
-    val speechSession = remember(context) {
-        OnDeviceSpeechSession(
-            context = context,
-            onPartialText = { partial ->
-                speechFailure = null
-                inputText = partial
-            },
-            onFinalText = { finalText ->
-                speechFailure = null
-                inputText = finalText
-                val voiceParsed = LedgerIntentParser.parse(input = finalText, catalog = catalog)
-                logFailureIfNeeded(voiceParsed)
-            },
-            onListeningChanged = { listening ->
-                isListening = listening
-            },
-            onProblem = { problem, errorCode -> speechFailure = SpeechFailure(problem, errorCode) },
-        )
-    }
-
-    DisposableEffect(speechSession) {
-        onDispose {
-            speechSession.destroy()
-        }
-    }
+    fun startListening() = speech.startListening(
+        onPartialText = { inputText = it },
+        onFinalText = { finalText ->
+            inputText = finalText
+            logFailureIfNeeded(LedgerIntentParser.parse(input = finalText, catalog = catalog))
+        },
+    )
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) {
-            speechFailure = null
-            speechSession.startListening(speech.support.languageTags)
-        } else {
-            speechFailure = SpeechFailure(SpeechProblem.PERMISSION_DENIED)
-            isListening = false
-        }
-    }
+    ) { granted -> if (granted) startListening() else speech.onPermissionDenied() }
 
-    fun onMicClick() {
-        if (isListening) {
-            speechSession.stopListening()
-            return
-        }
-        // 已知不能用時說明原因，並重新檢查一次（語音包可能剛下載完）
-        val knownProblem = when (speech.support.availability) {
-            OnDeviceSpeechAvailability.LANGUAGE_NOT_INSTALLED,
-            OnDeviceSpeechAvailability.DOWNLOADING,
-            -> SpeechProblem.LANGUAGE_MISSING
-
-            OnDeviceSpeechAvailability.UNAVAILABLE -> SpeechProblem.NO_RECOGNIZER
-            OnDeviceSpeechAvailability.CHECKING,
-            OnDeviceSpeechAvailability.AVAILABLE,
-            OnDeviceSpeechAvailability.UNKNOWN,
-            -> null
-        }
-        speechFailure = knownProblem?.let { SpeechFailure(it) }
-        if (knownProblem != null) {
-            speech.refresh()
-            return
-        }
+    fun onMicClick() = speech.onMicrophoneTap {
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            speechSession.startListening(speech.support.languageTags)
-        } else {
-            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-        }
+        if (granted) startListening() else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
     AppBottomSheet(
@@ -335,7 +281,7 @@ fun QuickLedgerEntryBottomSheet(
             value = inputText,
             onValueChange = {
                 inputText = it
-                speechFailure = null
+                speech.clearFailure()
             },
             label = { Text(stringResource(R.string.quick_entry_input_label)) },
             placeholder = { Text(stringResource(R.string.quick_entry_input_placeholder)) },
@@ -355,7 +301,7 @@ fun QuickLedgerEntryBottomSheet(
                         IconButton(
                             onClick = {
                                 inputText = ""
-                                speechFailure = null
+                                speech.clearFailure()
                             },
                         ) {
                             Icon(
@@ -366,11 +312,11 @@ fun QuickLedgerEntryBottomSheet(
                     }
                     IconButton(onClick = ::onMicClick) {
                         Icon(
-                            imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                            imageVector = if (speech.isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
                             contentDescription = stringResource(
-                                if (isListening) R.string.quick_entry_mic_stop_desc else R.string.quick_entry_mic_start_desc,
+                                if (speech.isListening) R.string.quick_entry_mic_stop_desc else R.string.quick_entry_mic_start_desc,
                             ),
-                            tint = if (isListening) colors.danger else colors.brandAccent,
+                            tint = if (speech.isListening) colors.danger else colors.brandAccent,
                         )
                     }
                 }
@@ -378,14 +324,16 @@ fun QuickLedgerEntryBottomSheet(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        if (isListening) {
+        if (speech.isListening || speech.isPreparing) {
             Text(
-                text = stringResource(R.string.quick_entry_listening_hint),
+                text = stringResource(
+                    if (speech.isListening) R.string.quick_entry_listening_hint else R.string.settings_voice_status_checking,
+                ),
                 style = InvestLifeTheme.financialTypography.secondaryLabel,
                 color = colors.brandAccent,
             )
         }
-        speechFailure?.let { SpeechFailureHint(failure = it, speech = speech) }
+        speech.failure?.let { SpeechFailureHint(failure = it, speech = speech) }
 
         if (inputText.isNotBlank()) {
             MetricCard(
