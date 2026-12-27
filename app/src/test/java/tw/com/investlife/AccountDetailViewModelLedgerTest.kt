@@ -13,6 +13,7 @@ import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.usecase.AllocateDividendUseCase
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
@@ -93,7 +94,7 @@ class AccountDetailViewModelLedgerTest {
             ),
         )
 
-        fun viewModel(accountId: Long) = AccountDetailViewModel(
+        fun viewModel(accountId: Long, quotes: StockQuoteRepository = quoteRepo) = AccountDetailViewModel(
             ledgerRepository = FakeLedgerRepository(store),
             accountIdForTest = accountId,
             accountRepository = accountRepo,
@@ -103,7 +104,7 @@ class AccountDetailViewModelLedgerTest {
             tradeLotMatchRepository = matchRepo,
             dividendRepository = dividendRepo,
             stockSplitRepository = splitRepo,
-            stockQuoteRepository = quoteRepo,
+            stockQuoteRepository = quotes,
             userPreferencesRepository = prefsRepo,
             pledgeRepository = pledgeRepo,
             transactionRunner = txRunner,
@@ -279,6 +280,34 @@ class AccountDetailViewModelLedgerTest {
         assertEquals(0, saved.realizedPnl?.compareTo(preview.realizedPnl))
         assertEquals(0, saved.netAmount.compareTo(preview.netAmount))
         assertTrue("第一批成本 100、賣 120 應獲利", checkNotNull(saved.realizedPnl) > BigDecimal("1800"))
+    }
+
+    /** 交易已經記好，若因報價寫入失敗而留在表單，使用者會再記一次 */
+    @Test
+    fun savedTrade_closesFormEvenIfDefaultQuoteCannotBeStored() = runTest {
+        val env = TestEnv()
+        val quotes = object : StockQuoteRepository by env.quoteRepo {
+            override suspend fun upsertQuotes(quotes: List<StockQuote>) = error("database or disk is full")
+        }
+        val viewModel = env.viewModel(env.createAccount(), quotes).also(mainDispatcherRule::track)
+        var closedCount = 0
+        fun buy(date: LocalDate) = viewModel.executeTrade(
+            stockSymbol = "0050",
+            stockName = "元大台灣50",
+            tradeType = TradeType.DAY_TRADE_BUY_FIRST,
+            shares = BigDecimal("100"),
+            price = BigDecimal("180"),
+            date = date,
+            onSuccess = { closedCount++ },
+        )
+        buy(LocalDate.of(2026, 3, 3))
+        advanceUntilIdle()
+        // 補登在當沖交易之前，走整段重算
+        buy(LocalDate.of(2026, 3, 2))
+        advanceUntilIdle()
+
+        assertEquals(2, closedCount)
+        assertEquals(2, env.store.transactions.size)
     }
 
     @Test

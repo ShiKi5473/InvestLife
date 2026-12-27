@@ -691,20 +691,12 @@ class AccountDetailViewModel private constructor(
                     val preview = replayPositionTradesUseCase.previewBackdatedTrade(request)
                     if (preview.affectedClosings.isEmpty() && preview.baselineDiscrepancies.isEmpty()) {
                         replayPositionTradesUseCase.commitBackdatedTrade(request)
-                        ensureStockQuoteCachedUseCase(
-                            stockSymbol = stockSymbol,
-                            stockName = stockName,
-                            price = price,
-                        )
+                        cacheDefaultQuote(request)
                         onSuccess()
                     } else {
                         pendingReplayCommitAction = {
                             replayPositionTradesUseCase.commitBackdatedTrade(request)
-                            ensureStockQuoteCachedUseCase(
-                                stockSymbol = stockSymbol,
-                                stockName = stockName,
-                                price = price,
-                            )
+                            cacheDefaultQuote(request)
                             onSuccess()
                         }
                         _pendingTradeReplay.value = PendingTradeReplayUiModel(preview = preview)
@@ -712,16 +704,22 @@ class AccountDetailViewModel private constructor(
                     return@launchCatching
                 }
                 executeTradeUseCase(request)
-                // 若尚無該股報價快取，寫入成交價作為預設即時價基準，並保留上市／上櫃市場別
-                ensureStockQuoteCachedUseCase(
-                    stockSymbol = stockSymbol,
-                    stockName = stockName,
-                    price = price,
-                )
+                cacheDefaultQuote(request)
                 onSuccess()
             } finally {
                 onComplete()
             }
+        }
+    }
+
+    /** 尚無報價時以成交價代替。交易已經寫入，這一步失敗不可回報記帳失敗，否則使用者會再記一次。 */
+    private suspend fun cacheDefaultQuote(request: ExecuteTradeRequest) {
+        runSuspendCatching {
+            ensureStockQuoteCachedUseCase(
+                stockSymbol = request.stockSymbol,
+                stockName = request.stockName,
+                price = request.price,
+            )
         }
     }
 
