@@ -12,6 +12,7 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
+import kotlin.math.absoluteValue
 
 /**
  * 平倉試算（純函式，不存取資料庫）：批次沖銷、融資償還與利息、融券退還與借券費、證交稅與已實現損益。
@@ -406,6 +407,8 @@ class CloseTradeCalculator(
             compareByDescending<InventoryLot> { tradeType.isDayTrade && it.buyDate == tradeDate }
                 .thenBy { it.buyDate }
                 .thenBy { it.customSortOrder }
-                .thenBy { it.id }
+                // 重算時新批次的暫時編號是 -1、-2…，要排在同日既有批次之後，和寫入後的順序一致
+                .thenBy { it.id <= 0L }
+                .thenBy { it.id.absoluteValue }
     }
 }

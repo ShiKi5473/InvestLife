@@ -256,6 +256,24 @@ class ReplayPositionTradesUseCaseTest {
     }
 
     @Test
+    fun backdatedBuy_onSameDayAsExistingBuy_isClosedAfterIt() = runTest {
+        val h = Harness().open()
+        val first = h.trade(TradeType.BUY_CASH, 100, "100", day = 0)
+        val sell = h.trade(TradeType.SELL_CASH, 100, "120", day = 10)
+        // 同一天後來又補登兩筆，賣出仍應沖銷最早記錄的那一筆
+        h.replay.commitBackdatedTrade(h.req(TradeType.BUY_CASH, 100, "110", day = 0))
+        h.replay.commitBackdatedTrade(h.req(TradeType.BUY_CASH, 100, "115", day = 0))
+
+        fun closedBy(closing: Transaction) = h.store.matches.values.filter { it.closeTxId == closing.id }
+            .map { h.store.transactions.getValue(it.openTxId).price.toPlainString() }
+        assertEquals(listOf("100"), closedBy(sell))
+        assertEquals(first.id, h.store.matches.values.single().openTxId)
+        assertEquals(sell.realizedPnl, h.store.transactions.getValue(sell.id).realizedPnl)
+        // 之後再賣，依記錄順序沖銷下一筆
+        assertEquals(listOf("110"), closedBy(h.trade(TradeType.SELL_CASH, 100, "120", day = 11)))
+    }
+
+    @Test
     fun previewBackdatedClose_matchesWhatIsSaved() = runTest {
         val h = Harness().open()
         h.trade(TradeType.BUY_CASH, 1000, "100", day = 0)
