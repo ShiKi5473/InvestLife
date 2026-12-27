@@ -109,7 +109,7 @@ class DeleteTradeUseCase @Inject constructor(
                 .isNotEmpty()
 
     private suspend fun deleteDirectly(transactionId: Long) {
-        val deletedDate = transactionRunner {
+        transactionRunner {
             val transaction = getTransaction(transactionId)
             val restoredLots = restoredLotsAfterDeleting(transaction)
             // 定期定額產生的交易改記為略過，之後不會再補記同一期
@@ -117,9 +117,8 @@ class DeleteTradeUseCase @Inject constructor(
             // 開倉批次或平倉配對會隨交易一起刪除
             transactionRepository.deleteById(transaction.id)
             inventoryLotRepository.updateLots(restoredLots)
-            transaction.date
+            snapshotInvalidator.markDirty(transaction.date)
         }
-        snapshotInvalidator.markDirty(deletedDate)
     }
 
     private suspend fun getTransaction(id: Long): Transaction =

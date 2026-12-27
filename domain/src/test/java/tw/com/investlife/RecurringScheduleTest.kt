@@ -27,7 +27,9 @@ import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.WeekendOnlyTradingCalendar
+import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
 import tw.com.investlife.domain.repository.RecurringNotificationDispatcher
+import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.StockPriceHistoryRepository
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
@@ -217,6 +219,8 @@ class RecurringScheduleTest {
         assertEquals(2, firstRun.creditPaymentsCreated)
         assertEquals(2, env.creditRepo.getPaymentsByLoan(10L).size)
         assertEquals(2, env.notifications.creditNotices.size)
+        // 還款與「過去的市值要重算」必須一起存檔，中途中斷才不會只留下還款
+        assertEquals(listOf(LocalDate.of(2026, 2, 5) to true), env.dirtyMarks)
 
         val secondRun = env.processor.processDue(today = today, isPostClose = false, nowMillis = 2000L)
         assertEquals(0, secondRun.createdOccurrences)
@@ -801,6 +805,9 @@ class RecurringScheduleTest {
         wrapPriceHistory: (StockPriceHistoryRepository) -> StockPriceHistoryRepository = { it },
     ) {
         val store = InMemoryLedgerStore()
+
+        /** 標記過去市值要重算的日期，以及當時是否還在寫入帳務的交易內 */
+        val dirtyMarks = mutableListOf<Pair<LocalDate, Boolean>>()
         val txRunner = FakeDatabaseTransactionRunner(store)
         val accountRepo = FakeAccountRepository(store)
         val cashFlowRepo = FakeCashFlowRepository(store)
@@ -861,6 +868,11 @@ class RecurringScheduleTest {
             executeTradeUseCase = executeTradeUseCase,
             ensureStockQuoteCachedUseCase = EnsureStockQuoteCachedUseCase(quoteRepo),
             transactionRunner = txRunner,
+            snapshotInvalidator = object : SnapshotInvalidator by NoOpSnapshotInvalidator {
+                override suspend fun markDirty(fromDate: LocalDate) {
+                    dirtyMarks += fromDate to store.isInTransaction
+                }
+            },
             notificationDispatcher = notifications,
         )
     }

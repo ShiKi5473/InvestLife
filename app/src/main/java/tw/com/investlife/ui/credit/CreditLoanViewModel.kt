@@ -190,19 +190,19 @@ class CreditLoanViewModel @Inject constructor(
                 }
             }
 
+            val affectsAccount = loan.depositAccountId != null || existing?.depositAccountId != null
             transactionRunner {
                 creditLoanRepository.saveLoanWithTiers(loan, normalizedTiers)
+                if (affectsAccount) {
+                    val earliest = listOfNotNull(
+                        existing?.startDate,
+                        loan.startDate,
+                        existingPayments.minOfOrNull { it.paidDate },
+                    ).minOrNull() ?: loan.startDate
+                    snapshotInvalidator.markDirty(earliest)
+                }
             }
-
-            if (loan.depositAccountId != null || existing?.depositAccountId != null) {
-                val earliest = listOfNotNull(
-                    existing?.startDate,
-                    loan.startDate,
-                    existingPayments.minOfOrNull { it.paidDate },
-                ).minOrNull() ?: loan.startDate
-                snapshotInvalidator.markDirty(earliest)
-                snapshotRebuildScheduler.scheduleDebounced()
-            }
+            if (affectsAccount) snapshotRebuildScheduler.scheduleDebounced()
             onSuccess()
 
             // 原撥入帳戶刪除時還款會改列外部資金；改指定新帳戶後，撥款會計入該帳戶但這些還款不會扣款
@@ -246,14 +246,13 @@ class CreditLoanViewModel @Inject constructor(
             val previousPayment = if (payment.id > 0L) creditLoanRepository.getPaymentById(payment.id) else null
             transactionRunner {
                 creditLoanRepository.upsertPayment(payment)
+                if (loan.depositAccountId != null) {
+                    val dirtyDate = listOfNotNull(previousPayment?.paidDate, payment.paidDate).minOrNull()
+                        ?: payment.paidDate
+                    snapshotInvalidator.markDirty(dirtyDate)
+                }
             }
-
-            if (loan.depositAccountId != null) {
-                val dirtyDate = listOfNotNull(previousPayment?.paidDate, payment.paidDate).minOrNull()
-                    ?: payment.paidDate
-                snapshotInvalidator.markDirty(dirtyDate)
-                snapshotRebuildScheduler.scheduleDebounced()
-            }
+            if (loan.depositAccountId != null) snapshotRebuildScheduler.scheduleDebounced()
             onSuccess()
         }
     }

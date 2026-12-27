@@ -5,6 +5,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -19,6 +20,7 @@ import tw.com.investlife.domain.model.CreditLoanRateTier
 import tw.com.investlife.domain.model.IncomeCoverageBasis
 import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
 import tw.com.investlife.domain.repository.NoOpSnapshotRebuildScheduler
+import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.usecase.CreditLoanScheduleCalculator
 import tw.com.investlife.domain.usecase.CreditLoanSchedulePeriod
 import tw.com.investlife.domain.usecase.DeleteCreditLoanUseCase
@@ -366,25 +368,59 @@ class CreditLoanPrepaymentTest {
         val creditRepo = FakeCreditLoanRepository()
         creditRepo.saveLoanWithTiers(loan, tiers)
         creditRepo.upsertPayment(prepayment(LocalDate.of(2026, 1, 5)))
-        val store = InMemoryLedgerStore()
-        val runner = FakeDatabaseTransactionRunner(store)
-        val recurringRepo = FakeRecurringScheduleRepository()
-        val viewModel = CreditLoanViewModel(
-            ledgerRepository = FakeLedgerRepository(store, creditRepo, recurringRepo),
-            creditLoanRepository = creditRepo,
-            scheduleCalculator = calculator,
-            transactionRunner = runner,
-            snapshotInvalidator = NoOpSnapshotInvalidator,
-            snapshotRebuildScheduler = NoOpSnapshotRebuildScheduler,
-            recurringScheduleRepository = recurringRepo,
-            deleteCreditLoanUseCase = DeleteCreditLoanUseCase(creditRepo, recurringRepo, runner),
-        ).also(mainDispatcherRule::track)
+        val viewModel = viewModel(InMemoryLedgerStore(), creditRepo)
 
         val card = viewModel.uiState.first { !it.isLoading }.loans.single()
         viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
 
         assertEquals(1, card.nextPeriod?.periodNo)
         assertAmounts(principal = "20062", interest = "1500", card.nextPeriod!!)
+    }
+
+    /** 還款與「過去的市值要重算」一起存檔；分開存時若後者失敗，使用者會重複記一筆還款 */
+    @Test
+    fun savedPayment_marksPastValuesInSameTransaction() = runTest(mainDispatcherRule.dispatcher) {
+        val creditRepo = FakeCreditLoanRepository()
+        creditRepo.saveLoanWithTiers(loan.copy(depositAccountId = 1L), tiers)
+        val store = InMemoryLedgerStore()
+        val marks = mutableListOf<Pair<LocalDate, Boolean>>()
+        val viewModel = viewModel(
+            store = store,
+            creditRepo = creditRepo,
+            invalidator = object : SnapshotInvalidator by NoOpSnapshotInvalidator {
+                override suspend fun markDirty(fromDate: LocalDate) {
+                    marks += fromDate to store.isInTransaction
+                }
+            },
+        )
+        var closedCount = 0
+        viewModel.savePayment(payment(schedule.first())) { closedCount++ }
+        viewModel.saveLoan(loan.copy(depositAccountId = 1L), tiers) { closedCount++ }
+        advanceUntilIdle()
+        viewModel.saveLoan(loan.copy(depositAccountId = 1L), tiers) { closedCount++ }
+        advanceUntilIdle()
+
+        assertEquals(2, closedCount)
+        assertEquals(listOf(LocalDate.of(2026, 2, 5) to true, LocalDate.of(2026, 1, 5) to true), marks)
+    }
+
+    private fun viewModel(
+        store: InMemoryLedgerStore,
+        creditRepo: FakeCreditLoanRepository,
+        invalidator: SnapshotInvalidator = NoOpSnapshotInvalidator,
+    ): CreditLoanViewModel {
+        val runner = FakeDatabaseTransactionRunner(store)
+        val recurringRepo = FakeRecurringScheduleRepository()
+        return CreditLoanViewModel(
+            ledgerRepository = FakeLedgerRepository(store, creditRepo, recurringRepo),
+            creditLoanRepository = creditRepo,
+            scheduleCalculator = calculator,
+            transactionRunner = runner,
+            snapshotInvalidator = invalidator,
+            snapshotRebuildScheduler = NoOpSnapshotRebuildScheduler,
+            recurringScheduleRepository = recurringRepo,
+            deleteCreditLoanUseCase = DeleteCreditLoanUseCase(creditRepo, recurringRepo, runner),
+        ).also(mainDispatcherRule::track)
     }
 
     private fun prepayment(date: LocalDate, principal: String = "600000") =

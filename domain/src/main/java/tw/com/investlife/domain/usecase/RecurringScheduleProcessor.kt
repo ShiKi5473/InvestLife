@@ -218,12 +218,10 @@ class RecurringScheduleProcessor @Inject constructor(
             if (maxDue != null && (schedule.lastProcessedDate == null || maxDue.isAfter(schedule.lastProcessedDate))) {
                 recurringScheduleRepository.updateLastProcessedDate(schedule.id, maxDue)
             }
+            earliestDirtyDate?.let { snapshotInvalidator.markDirty(it) }
         }
 
-        earliestDirtyDate?.let { dirtyDate ->
-            snapshotInvalidator.markDirty(dirtyDate)
-            snapshotRebuildScheduler.scheduleDebounced()
-        }
+        if (earliestDirtyDate != null) snapshotRebuildScheduler.scheduleDebounced()
         notifications.forEach { dispatch -> dispatch() }
 
         return RecurringProcessSummary(

@@ -69,7 +69,7 @@ class ManagePledgeLoanUseCase @Inject constructor(
         val annualRateDecimal = annualRatePercent.divide(FinancialConstants.HUNDRED, 6, RoundingMode.HALF_UP)
         val shouldMarkDirty = existingLoanId == null && initialDrawAmount != null && initialDrawAmount.signum() > 0
 
-        val savedLoanId = transactionRunner {
+        return transactionRunner {
             val existing = existingLoanId?.let { pledgeRepository.getLoanById(it) }
             if (existingLoanId == null &&
                 initialCollateral != null &&
@@ -124,22 +124,18 @@ class ManagePledgeLoanUseCase @Inject constructor(
                         affectsAccountCash = initialDrawAffectsCash,
                     ),
                 )
+                snapshotInvalidator.markDirty(startDate)
             }
             loanId
         }
-        if (shouldMarkDirty) {
-            snapshotInvalidator.markDirty(startDate)
-        }
-        return savedLoanId
     }
 
     suspend fun deleteLoan(loanId: Long) {
-        val earliestDate = transactionRunner {
-            val earliest = pledgeRepository.getEarliestEventDateByLoan(loanId)
+        transactionRunner {
+            val earliestDate = pledgeRepository.getEarliestEventDateByLoan(loanId)
             pledgeRepository.deleteLoanById(loanId)
-            earliest
+            earliestDate?.let { snapshotInvalidator.markDirty(it) }
         }
-        earliestDate?.let { snapshotInvalidator.markDirty(it) }
     }
 
     suspend fun setLoanStatus(loan: PledgeLoan, status: PledgeLoanStatus) {
@@ -175,17 +171,16 @@ class ManagePledgeLoanUseCase @Inject constructor(
                     affectsAccountCash = affectsAccountCash,
                 ),
             )
+            snapshotInvalidator.markDirty(date)
         }
-        snapshotInvalidator.markDirty(date)
     }
 
     suspend fun deleteEvent(eventId: Long) {
-        val deletedDate = transactionRunner {
+        transactionRunner {
             val existing = pledgeRepository.getEventById(eventId)
             pledgeRepository.deleteEventById(eventId)
-            existing?.date
+            existing?.let { snapshotInvalidator.markDirty(it.date) }
         }
-        deletedDate?.let { snapshotInvalidator.markDirty(it) }
     }
 
     suspend fun addCollateral(

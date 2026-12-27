@@ -85,6 +85,8 @@ class InMemoryLedgerStore {
     private val mutableChanges = MutableStateFlow(0)
     private var openTransactions = 0
 
+    val isInTransaction: Boolean get() = openTransactions > 0
+
     /** 與資料庫相同：交易途中的變動，等整筆交易完成才通知一次 */
     val changes: Flow<Int> = mutableChanges
 

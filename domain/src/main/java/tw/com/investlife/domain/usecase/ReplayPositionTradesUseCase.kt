@@ -152,7 +152,7 @@ class ReplayPositionTradesUseCase @Inject constructor(
 
     suspend fun commitBackdatedTrade(request: ExecuteTradeRequest): Transaction {
         validateNewTrade(request)
-        val (savedTx, earliestDate) = transactionRunner {
+        return transactionRunner {
             val ctx = loadContext(request.accountId, request.stockSymbol)
             val tempId = PositionReplayCalculator.NEW_TX_TEMP_ID
             val candidateTx = Transaction(
@@ -223,12 +223,9 @@ class ReplayPositionTradesUseCase @Inject constructor(
             tradeLotMatchRepository.deleteByAccountAndSymbol(ctx.account.id, ctx.symbol)
             tradeLotMatchRepository.insertAll(finalMatches)
 
-            val affectedDates = changedExistingTxs.map { it.date }
-            val earliest = (listOf(request.date) + affectedDates).min()
-            replayedTarget.copy(id = realTxId) to earliest
+            snapshotInvalidator.markDirty((listOf(request.date) + changedExistingTxs.map { it.date }).min())
+            replayedTarget.copy(id = realTxId)
         }
-        snapshotInvalidator.markDirty(earliestDate)
-        return savedTx
     }
 
     suspend fun previewEditTrade(request: EditTradeRequest): TradeReplayPreview {
@@ -280,7 +277,7 @@ class ReplayPositionTradesUseCase @Inject constructor(
 
     suspend fun commitEditTrade(request: EditTradeRequest): Transaction {
         validateEditRequest(request)
-        val (savedTx, earliestDate) = transactionRunner {
+        return transactionRunner {
             val existing = transactionRepository.getByIds(listOf(request.transactionId)).firstOrNull()
                 ?: throw TradeNotDeletableException("找不到要修改的交易")
             ensureEditable(existing)
@@ -289,7 +286,7 @@ class ReplayPositionTradesUseCase @Inject constructor(
                 val updated = existing.copy(note = request.note.trim())
                 transactionRepository.updateAll(listOf(updated))
                 // 僅改備註不影響數值或快照，不標記快照失效
-                return@transactionRunner updated to null
+                return@transactionRunner updated
             }
 
             val ctx = loadContext(existing.accountId, existing.stockSymbol)
@@ -305,14 +302,9 @@ class ReplayPositionTradesUseCase @Inject constructor(
             ).mutated
 
             val changedTxs = persistReplay(ctx, mutated)
-            val replayedTarget = mutated.transactions.single { it.id == existing.id }
-            val earliest = (listOf(existing.date, request.date) + changedTxs.map { it.date }).min()
-            replayedTarget to earliest
+            snapshotInvalidator.markDirty((listOf(existing.date, request.date) + changedTxs.map { it.date }).min())
+            mutated.transactions.single { it.id == existing.id }
         }
-        if (earliestDate != null) {
-            snapshotInvalidator.markDirty(earliestDate)
-        }
-        return savedTx
     }
 
     /** 預覽刪除一筆交易後，同一檔股票其他平倉的損益變化。刪除後股數不足時拋出例外。 */
@@ -336,7 +328,7 @@ class ReplayPositionTradesUseCase @Inject constructor(
     }
 
     suspend fun commitDeleteTrade(transactionId: Long) {
-        val earliestDate = transactionRunner {
+        transactionRunner {
             val existing = getDeletable(transactionId)
             val ctx = loadContext(existing.accountId, existing.stockSymbol)
             val mutated = computeAfterDeleting(ctx, existing)
@@ -344,9 +336,8 @@ class ReplayPositionTradesUseCase @Inject constructor(
             recurringScheduleRepository.skipOccurrenceOfTrade(existing.id)
             transactionRepository.deleteById(existing.id)
             val changedTxs = persistReplay(ctx, mutated)
-            (listOf(existing.date) + changedTxs.map { it.date }).min()
+            snapshotInvalidator.markDirty((listOf(existing.date) + changedTxs.map { it.date }).min())
         }
-        snapshotInvalidator.markDirty(earliestDate)
     }
 
     private suspend fun getDeletable(transactionId: Long): Transaction {
