@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.update
 import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.PledgeRiskLevel
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.PledgeRepository
 import tw.com.investlife.domain.repository.StockQuoteRepository
@@ -29,7 +30,6 @@ import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.domain.usecase.CalculatePledgeStatusUseCase
 import tw.com.investlife.domain.usecase.PledgeLoanStatusSummary
 import tw.com.investlife.util.runSuspendCatching
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -99,7 +99,7 @@ class PledgeOverviewViewModel @Inject constructor(
             marketDataFlow,
         ) { data, market ->
             runSuspendCatching {
-                val today = LocalDate.now(WorkScheduler.TAIPEI_ZONE)
+                val today = LocalDate.now(TAIPEI_ZONE)
                 val quotesBySymbol = market.quotes.associateBy { it.symbol.trim().uppercase() }
                 val colsByLoan = data.collaterals.groupBy { it.loanId }
                 val eventsByLoan = data.events.groupBy { it.loanId }

@@ -4,11 +4,11 @@ import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.CancellationException
 import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CashFlowType
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.repository.CashFlowRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
 import tw.com.investlife.domain.repository.SnapshotInvalidator
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.time.LocalDate
 import javax.inject.Inject
@@ -183,7 +183,7 @@ class RecordCashFlowUseCase private constructor(
 
                 CashFlowInputMode.WITHDRAW_PROFIT_FIRST -> {
                     val recomputedProfit = lookupWithdrawableProfit?.let { lookup ->
-                        val asOf = if (date.isAfter(LocalDate.now(WorkScheduler.TAIPEI_ZONE))) date else LocalDate.now(WorkScheduler.TAIPEI_ZONE)
+                        val asOf = if (date.isAfter(LocalDate.now(TAIPEI_ZONE))) date else LocalDate.now(TAIPEI_ZONE)
                         lookup(accountId, asOf)
                     }
                     val availableProfit = (recomputedProfit ?: currentWithdrawableProfit).max(BigDecimal.ZERO)

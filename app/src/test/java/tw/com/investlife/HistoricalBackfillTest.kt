@@ -31,6 +31,7 @@ import tw.com.investlife.domain.model.PledgeLoanEventType
 import tw.com.investlife.domain.model.PledgeLoanType
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
@@ -46,7 +47,6 @@ import tw.com.investlife.ui.analytics.HistoryBackfillPhase
 import tw.com.investlife.ui.analytics.HistoryBackfillUiState
 import tw.com.investlife.ui.analytics.SymbolBackfillProgress
 import tw.com.investlife.worker.HistoricalBackfillWorker
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.YearMonth
@@ -418,7 +418,7 @@ class HistoricalBackfillTest {
     @Test
     fun needsFetch_refetchesOnlyIncompleteMonthsAfterCooldown() {
         val month = YearMonth.of(2026, 11)
-        val monthEnd = month.plusMonths(1).atDay(1).atStartOfDay(WorkScheduler.TAIPEI_ZONE).toInstant().toEpochMilli()
+        val monthEnd = month.plusMonths(1).atDay(1).atStartOfDay(TAIPEI_ZONE).toInstant().toEpochMilli()
         val hour = 60 * 60 * 1000L
 
         assertTrue(HistoricalMarketValueBackfillService.needsFetch(null, month, monthEnd))
@@ -540,7 +540,7 @@ class HistoricalBackfillTest {
 
     @Test
     fun estimateProgress_emptyOrFutureOnlyTransactions_returnsZero() {
-        val now = ZonedDateTime.of(2025, 1, 15, 12, 0, 0, 0, WorkScheduler.TAIPEI_ZONE)
+        val now = ZonedDateTime.of(2025, 1, 15, 12, 0, 0, 0, TAIPEI_ZONE)
         assertEquals(
             HistoricalMarketValueBackfillService.EstimatedProgress(0, 0),
             HistoricalMarketValueBackfillService.estimateProgress(emptyList(), emptyList(), emptyMap(), now),
@@ -554,7 +554,7 @@ class HistoricalBackfillTest {
 
     @Test
     fun estimateProgress_countsCompletedAndPendingMonthsAcrossHeldAndSoldSymbols() {
-        val now = ZonedDateTime.of(2025, 1, 15, 12, 0, 0, 0, WorkScheduler.TAIPEI_ZONE)
+        val now = ZonedDateTime.of(2025, 1, 15, 12, 0, 0, 0, TAIPEI_ZONE)
         val nowMillis = now.toInstant().toEpochMilli()
         val hourMs = 60 * 60 * 1000L
 
@@ -620,7 +620,7 @@ class HistoricalBackfillTest {
             ),
         )
 
-        val dec20 = ZonedDateTime.of(2024, 12, 20, 15, 0, 0, 0, WorkScheduler.TAIPEI_ZONE).toInstant().toEpochMilli()
+        val dec20 = ZonedDateTime.of(2024, 12, 20, 15, 0, 0, 0, TAIPEI_ZONE).toInstant().toEpochMilli()
         val fetchLog = mapOf(
             // 2330 持有至今（到 endDate 2025-01-14）共需 4 個月：10、11、12、1
             ("2330" to YearMonth.of(2024, 10)) to nowMillis, // 月底後下載 -> 完成
@@ -740,7 +740,7 @@ class HistoricalBackfillTest {
                     buyDate = LocalDate.of(2024, 11, 1),
                 ),
             )
-            val now = ZonedDateTime.of(2025, 1, 10, 12, 0, 0, 0, WorkScheduler.TAIPEI_ZONE)
+            val now = ZonedDateTime.of(2025, 1, 10, 12, 0, 0, 0, TAIPEI_ZONE)
             priceHistoryRepo.markFetched("2330", YearMonth.of(2024, 11), now.toInstant().toEpochMilli())
             priceHistoryRepo.upsertCloses(listOf(HistoricalClose("2330", LocalDate.of(2024, 11, 4), BigDecimal("1000"))))
 
@@ -857,7 +857,7 @@ class HistoricalBackfillTest {
         env.trade("6472", TradeType.SELL_CASH, LocalDate.of(2021, 6, 30))
         val month = YearMonth.of(2021, 6)
         env.priceHistoryRepo.markFetched("6472", month, millisOf(LocalDate.of(2026, 12, 1)))
-        val now = ZonedDateTime.of(2026, 12, 28, 12, 0, 0, 0, WorkScheduler.TAIPEI_ZONE)
+        val now = ZonedDateTime.of(2026, 12, 28, 12, 0, 0, 0, TAIPEI_ZONE)
 
         assertEquals(0, env.service.estimateProgress(now).completedMonths)
         assertTrue(env.service.run(now).isComplete)
@@ -965,7 +965,7 @@ class HistoricalBackfillTest {
     )
 
     private fun millisOf(date: LocalDate): Long =
-        date.atStartOfDay(WorkScheduler.TAIPEI_ZONE).toInstant().toEpochMilli()
+        date.atStartOfDay(TAIPEI_ZONE).toInstant().toEpochMilli()
 
     private fun ledger(
         transactions: List<Transaction> = listOf(buy, sell),

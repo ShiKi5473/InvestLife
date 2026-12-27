@@ -36,9 +36,11 @@ import tw.com.investlife.domain.model.RecurringFrequencyType
 import tw.com.investlife.domain.model.RecurringSchedule
 import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.model.StockQuote
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.model.UserMetadataOverride
+import tw.com.investlife.domain.model.resolveValuationTradingDate
 import tw.com.investlife.domain.repository.DirtyMark
 import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.SnapshotInvalidator
@@ -231,7 +233,7 @@ class StaticBundleSyncAndCalendarTest {
             ),
         )
 
-        suspend fun sync() = service.sync(ZonedDateTime.of(2026, 12, 3, 19, 30, 0, 0, WorkScheduler.TAIPEI_ZONE))
+        suspend fun sync() = service.sync(ZonedDateTime.of(2026, 12, 3, 19, 30, 0, 0, TAIPEI_ZONE))
     }
 
     @Test
@@ -460,7 +462,7 @@ class StaticBundleSyncAndCalendarTest {
             testBaseUrl = "https://example.test/bundle",
         )
 
-        val now = ZonedDateTime.of(2026, 12, 1, 19, 30, 0, 0, WorkScheduler.TAIPEI_ZONE)
+        val now = ZonedDateTime.of(2026, 12, 1, 19, 30, 0, 0, TAIPEI_ZONE)
         val first = service.sync(now)
         assertTrue(first.success)
         assertEquals(3, first.updatedFiles)
@@ -530,7 +532,7 @@ class StaticBundleSyncAndCalendarTest {
             testBaseUrl = "https://example.test/bundle",
         )
 
-        val result = service.sync(ZonedDateTime.of(2026, 12, 1, 19, 30, 0, 0, WorkScheduler.TAIPEI_ZONE))
+        val result = service.sync(ZonedDateTime.of(2026, 12, 1, 19, 30, 0, 0, TAIPEI_ZONE))
         assertFalse(result.success)
         assertEquals(BundleSyncFailure.SOURCE_NOT_READY, result.failure)
         assertTrue(priceHistoryRepo.closes.isEmpty())
@@ -556,16 +558,16 @@ class StaticBundleSyncAndCalendarTest {
         assertTrue(calendar.isTradingDay(LocalDate.of(2027, 1, 1))) // 2027 無日曆 -> 平日視為可交易日
 
         // WorkScheduler 應跳過休市日
-        val dec24Afternoon = ZonedDateTime.of(2026, 12, 24, 15, 0, 0, 0, WorkScheduler.TAIPEI_ZONE)
-        val dec28At1430 = ZonedDateTime.of(2026, 12, 28, 14, 30, 0, 0, WorkScheduler.TAIPEI_ZONE)
+        val dec24Afternoon = ZonedDateTime.of(2026, 12, 24, 15, 0, 0, 0, TAIPEI_ZONE)
+        val dec28At1430 = ZonedDateTime.of(2026, 12, 28, 14, 30, 0, 0, TAIPEI_ZONE)
         assertEquals(
             Duration.between(dec24Afternoon, dec28At1430),
             WorkScheduler.computeDelayUntil(LocalTime.of(14, 30), dec24Afternoon, skipWeekends = true, calendar = calendar),
         )
         assertEquals(
             LocalDate.of(2026, 12, 24),
-            WorkScheduler.resolveValuationTradingDate(
-                now = ZonedDateTime.of(2026, 12, 28, 10, 0, 0, 0, WorkScheduler.TAIPEI_ZONE),
+            resolveValuationTradingDate(
+                now = ZonedDateTime.of(2026, 12, 28, 10, 0, 0, 0, TAIPEI_ZONE),
                 calendar = calendar,
             ),
         )
@@ -574,14 +576,14 @@ class StaticBundleSyncAndCalendarTest {
         assertFalse(
             StaticBundleSyncService.isBundleStale(
                 latestEodDate = LocalDate.of(2026, 12, 24),
-                now = ZonedDateTime.of(2026, 12, 28, 19, 30, 0, 0, WorkScheduler.TAIPEI_ZONE),
+                now = ZonedDateTime.of(2026, 12, 28, 19, 30, 0, 0, TAIPEI_ZONE),
                 calendar = calendar,
             ),
         )
         assertTrue(
             StaticBundleSyncService.isBundleStale(
                 latestEodDate = LocalDate.of(2026, 12, 24),
-                now = ZonedDateTime.of(2026, 12, 30, 19, 30, 0, 0, WorkScheduler.TAIPEI_ZONE),
+                now = ZonedDateTime.of(2026, 12, 30, 19, 30, 0, 0, TAIPEI_ZONE),
                 calendar = calendar,
             ),
         )
@@ -669,7 +671,7 @@ class StaticBundleSyncAndCalendarTest {
             userPreferencesRepository = prefsRepo,
         )
 
-        val intradayNow = ZonedDateTime.of(2026, 12, 1, 10, 0, 0, 0, WorkScheduler.TAIPEI_ZONE)
+        val intradayNow = ZonedDateTime.of(2026, 12, 1, 10, 0, 0, 0, TAIPEI_ZONE)
         val updated = service.refreshQuotesSmartly(force = false, now = intradayNow)
         assertEquals(0, updated)
         assertTrue(requestedHosts.isNotEmpty())

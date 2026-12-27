@@ -12,8 +12,8 @@ import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.PledgeRiskLevel
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.repository.PledgeRepository
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -57,7 +57,7 @@ class CalculatePledgeStatusUseCase @Inject constructor() {
         events: List<PledgeLoanEvent>,
         quotesBySymbol: Map<String, StockQuote>,
         allSplits: List<StockSplit>,
-        asOfDate: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
+        asOfDate: LocalDate = LocalDate.now(TAIPEI_ZONE),
         allowZeroPrice: Boolean = false,
     ): PledgeLoanStatusSummary {
         val eligibleEvents = events.filter { !it.date.isAfter(asOfDate) }

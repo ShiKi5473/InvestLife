@@ -33,12 +33,15 @@ import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.HistoricalClose
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.StockQuote
+import tw.com.investlife.domain.model.TAIPEI_ZONE
+import tw.com.investlife.domain.model.resolveValuationTradingDate
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.DailySnapshotRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.InventoryLotRepository
 import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
 import tw.com.investlife.domain.repository.PledgeRepository
+import tw.com.investlife.domain.repository.PledgeRiskNotificationDispatcher
 import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.SnapshotRebuildScheduler
 import tw.com.investlife.domain.repository.StockPriceHistoryRepository
@@ -49,8 +52,6 @@ import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.util.runSuspendCatching
-import tw.com.investlife.worker.PledgeRiskNotifier
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.DayOfWeek
@@ -170,7 +171,7 @@ class TwseClosingSyncService private constructor(
         pledgeRepository: PledgeRepository,
         applyStockSplitUseCase: ApplyStockSplitUseCase,
         calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
-        pledgeRiskNotifier: PledgeRiskNotifier,
+        pledgeRiskNotifier: PledgeRiskNotificationDispatcher,
         stockPriceHistoryRepository: StockPriceHistoryRepository,
         transactionRepository: TransactionRepository,
         snapshotInvalidator: SnapshotInvalidator,
@@ -262,7 +263,7 @@ class TwseClosingSyncService private constructor(
      */
     suspend fun refreshQuotesSmartly(
         force: Boolean = false,
-        now: ZonedDateTime = ZonedDateTime.now(WorkScheduler.TAIPEI_ZONE),
+        now: ZonedDateTime = ZonedDateTime.now(TAIPEI_ZONE),
     ): Int = withContext(Dispatchers.IO) {
         syncMutex.withLock {
             try {
@@ -370,7 +371,7 @@ class TwseClosingSyncService private constructor(
         // 每日工作的重試次數有限；較晚才公布的收盤價要在這裡存下，隔天來源就只剩新的資料
         persistOfficialCloses(
             outcome = outcome,
-            today = Instant.ofEpochMilli(nowMillis).atZone(WorkScheduler.TAIPEI_ZONE).toLocalDate(),
+            today = Instant.ofEpochMilli(nowMillis).atZone(TAIPEI_ZONE).toLocalDate(),
             heldSymbols = collectTrackedSymbols(),
             otherSymbols = emptyList(),
             accountRepository = accountRepository,
@@ -392,9 +393,9 @@ class TwseClosingSyncService private constructor(
 
     /** [additionalSymbols]：未持有但仍需要當日收盤價的標的，例如自動定期定額首次買進的股票 */
     suspend fun syncClosingPricesAndWriteSnapshots(
-        valuationDate: LocalDate = WorkScheduler.resolveValuationTradingDate(),
+        valuationDate: LocalDate = resolveValuationTradingDate(),
         isFinalAttempt: Boolean = false,
-        today: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
+        today: LocalDate = LocalDate.now(TAIPEI_ZONE),
         additionalSymbols: Collection<String> = emptyList(),
     ): Int = withContext(Dispatchers.IO) {
         val outcome = syncMutex.withLock {
@@ -496,7 +497,7 @@ class TwseClosingSyncService private constructor(
 
         val updatedMap = linkedMapOf<String, StockQuote>()
         val nowMillis = now.toInstant().toEpochMilli()
-        val today = now.withZoneSameInstant(WorkScheduler.TAIPEI_ZONE).toLocalDate()
+        val today = now.withZoneSameInstant(TAIPEI_ZONE).toLocalDate()
 
         // 1. 主源：TWSE MIS 批次查詢（每批最多 25 檔）
         symbols.chunked(MIS_BATCH_SIZE).forEach { batch ->
@@ -656,7 +657,7 @@ class TwseClosingSyncService private constructor(
                     dividendYieldPercent = existing?.dividendYieldPercent ?: BigDecimal.ZERO,
                     updatedAtEpochMillis = updatedAt,
                     quoteDate = meta["regularMarketTime"]?.jsonPrimitive?.longOrNull
-                        ?.let { Instant.ofEpochSecond(it).atZone(WorkScheduler.TAIPEI_ZONE).toLocalDate() }
+                        ?.let { Instant.ofEpochSecond(it).atZone(TAIPEI_ZONE).toLocalDate() }
                         ?: today,
                 )
             }.getOrNull()
@@ -926,7 +927,7 @@ class TwseClosingSyncService private constructor(
         }
 
         fun isTaiwanMarketIntraday(now: ZonedDateTime): Boolean {
-            val zoned = now.withZoneSameInstant(WorkScheduler.TAIPEI_ZONE)
+            val zoned = now.withZoneSameInstant(TAIPEI_ZONE)
             val dow = zoned.dayOfWeek
             if (dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY) return false
             val t = zoned.toLocalTime()
@@ -934,7 +935,7 @@ class TwseClosingSyncService private constructor(
         }
 
         fun isPostClosePreOfficialWindow(now: ZonedDateTime): Boolean {
-            val zoned = now.withZoneSameInstant(WorkScheduler.TAIPEI_ZONE)
+            val zoned = now.withZoneSameInstant(TAIPEI_ZONE)
             val dow = zoned.dayOfWeek
             if (dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY) return false
             val t = zoned.toLocalTime()
@@ -947,13 +948,13 @@ class TwseClosingSyncService private constructor(
         private fun closingReleaseEpochMillis(tradingDate: LocalDate): Long =
             tradingDate
                 .atTime(OFFICIAL_CLOSING_RELEASE)
-                .atZone(WorkScheduler.TAIPEI_ZONE)
+                .atZone(TAIPEI_ZONE)
                 .toInstant()
                 .toEpochMilli()
 
         /** 依時間推算應已公布收盤價的最近平日；國定假日不在此判斷 */
         internal fun latestExpectedClosingDate(now: ZonedDateTime): LocalDate {
-            val zoned = now.withZoneSameInstant(WorkScheduler.TAIPEI_ZONE)
+            val zoned = now.withZoneSameInstant(TAIPEI_ZONE)
             var candidateDate = zoned.toLocalDate()
             if (candidateDate.dayOfWeek in setOf(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY) &&
                 zoned.toLocalTime().isBefore(OFFICIAL_CLOSING_RELEASE)

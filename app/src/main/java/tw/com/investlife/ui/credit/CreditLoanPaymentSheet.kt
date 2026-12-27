@@ -29,13 +29,13 @@ import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
 import tw.com.investlife.domain.model.CreditLoanFundSource
 import tw.com.investlife.domain.model.CreditLoanPayment
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.ui.components.AppBottomSheet
 import tw.com.investlife.ui.components.LocalDatePickerDialog
 import tw.com.investlife.ui.components.SHORT_PRIVACY_MASK
 import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.toDecimalInputOrNull
-import tw.com.investlife.worker.WorkScheduler
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -55,7 +55,7 @@ internal fun CreditLoanPaymentSheet(
     val canUseAccountCash = loan.depositAccountId != null
 
     var paidDate by rememberSaveable(editingPayment, card.loan.id) {
-        mutableStateOf(editingPayment?.paidDate ?: nextPeriod?.dueDate ?: LocalDate.now(WorkScheduler.TAIPEI_ZONE))
+        mutableStateOf(editingPayment?.paidDate ?: nextPeriod?.dueDate ?: LocalDate.now(TAIPEI_ZONE))
     }
     var periodNoText by rememberSaveable(editingPayment, card.loan.id) {
         mutableStateOf((editingPayment?.periodNo ?: nextPeriod?.periodNo)?.toString().orEmpty())

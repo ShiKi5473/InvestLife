@@ -32,6 +32,7 @@ import tw.com.investlife.domain.repository.FailedParseLogRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
 import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.PledgeRepository
+import tw.com.investlife.domain.repository.PledgeRiskNotificationDispatcher
 import tw.com.investlife.domain.repository.RecurringNotificationDispatcher
 import tw.com.investlife.domain.repository.RecurringScheduleRepository
 import tw.com.investlife.domain.repository.SnapshotInvalidator
@@ -42,6 +43,7 @@ import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TradeLotMatchRepository
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
+import tw.com.investlife.worker.PledgeRiskNotifier
 import tw.com.investlife.worker.RecurringNotifier
 import tw.com.investlife.worker.WorkManagerSnapshotRebuildScheduler
 import javax.inject.Singleton
@@ -133,6 +135,12 @@ abstract class RepositoryModule {
     abstract fun bindRecurringNotificationDispatcher(
         impl: RecurringNotifier,
     ): RecurringNotificationDispatcher
+
+    @Binds
+    @Singleton
+    abstract fun bindPledgeRiskNotificationDispatcher(
+        impl: PledgeRiskNotifier,
+    ): PledgeRiskNotificationDispatcher
 
     @Binds
     @Singleton

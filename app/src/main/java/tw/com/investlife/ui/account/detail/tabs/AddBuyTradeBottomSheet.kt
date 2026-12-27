@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
 import tw.com.investlife.domain.model.LedgerDraft
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.TwStockCatalog
 import tw.com.investlife.domain.usecase.StockSymbolClassifier
@@ -65,7 +66,6 @@ import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.components.formatShares
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.toDecimalInputOrNull
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -133,7 +133,7 @@ fun AddBuyTradeBottomSheet(
         mutableStateOf<String?>(resolvedInitialSymbol.takeIf { it.isNotBlank() })
     }
     var noteInput by remember { mutableStateOf(initialDraft?.note.orEmpty()) }
-    val today = remember { LocalDate.now(WorkScheduler.TAIPEI_ZONE) }
+    val today = remember { LocalDate.now(TAIPEI_ZONE) }
     // 草稿沒有日期時留空讓使用者選，不直接用今天
     var pickedDate by remember { mutableStateOf(if (initialDraft != null) initialDraft.date else today) }
     val date = pickedDate ?: today

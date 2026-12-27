@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
 import tw.com.investlife.domain.analytics.AnalyticsSeriesPoint
 import tw.com.investlife.domain.analytics.DailyValuePoint
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.ui.analytics.charts.AnalyticsAreaLineChart
 import tw.com.investlife.ui.components.DropdownChip
 import tw.com.investlife.ui.components.DropdownOption
@@ -36,7 +37,6 @@ import tw.com.investlife.ui.components.OverflowMenuItem
 import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.RecordRow
 import tw.com.investlife.ui.theme.InvestLifeTheme
-import tw.com.investlife.worker.WorkScheduler
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -104,7 +104,7 @@ internal fun LazyListScope.dailyMarketValueItems(
     firstTransactionDate: LocalDate?,
     backfillState: HistoryBackfillUiState,
     onStartBackfill: () -> Unit,
-    today: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
+    today: LocalDate = LocalDate.now(TAIPEI_ZONE),
 ) {
     val rangePoints = state.range.days
         ?.let { days -> points.filter { it.date.isAfter(today.minusDays(days)) } }

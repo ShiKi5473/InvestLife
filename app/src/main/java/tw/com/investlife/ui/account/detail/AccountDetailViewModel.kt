@@ -50,6 +50,7 @@ import tw.com.investlife.domain.model.RecurringOccurrenceStatus
 import tw.com.investlife.domain.model.RecurringSchedule
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
@@ -102,7 +103,6 @@ import tw.com.investlife.domain.usecase.TradeCostBreakdown
 import tw.com.investlife.ui.navigation.AppDestination
 import tw.com.investlife.util.launchCatching
 import tw.com.investlife.util.runSuspendCatching
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -667,7 +667,7 @@ class AccountDetailViewModel private constructor(
         tradeType: TradeType,
         shares: BigDecimal,
         price: BigDecimal,
-        tradeDate: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
+        tradeDate: LocalDate = LocalDate.now(TAIPEI_ZONE),
     ): TradeCostBreakdown? {
         val account = uiState.value.account ?: return null
         if (shares <= BigDecimal.ZERO || price <= BigDecimal.ZERO) return null
@@ -898,7 +898,7 @@ class AccountDetailViewModel private constructor(
             // 既有報價若是今天的，手動修正也屬於今天，並保留原寫入時間以免被當成官方收盤價；
             // 否則無從得知價格日期，不沿用舊日期
             val todayQuote = stockQuoteRepository.getQuoteBySymbol(normalizedSymbol)
-                ?.takeIf { it.quoteDate == LocalDate.now(WorkScheduler.TAIPEI_ZONE) }
+                ?.takeIf { it.quoteDate == LocalDate.now(TAIPEI_ZONE) }
             stockQuoteRepository.upsertQuotes(
                 listOf(
                     StockQuote(
@@ -1077,7 +1077,7 @@ class AccountDetailViewModel private constructor(
 
     fun releasePledgeCollateral(
         collateral: PledgeCollateral,
-        releasedDate: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
+        releasedDate: LocalDate = LocalDate.now(TAIPEI_ZONE),
     ) {
         launchCatching("解除質押失敗") {
             managePledgeLoanUseCase.releaseCollateral(collateral, releasedDate)

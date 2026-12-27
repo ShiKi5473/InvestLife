@@ -5,8 +5,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import tw.com.investlife.domain.input.LedgerIntentParser
 import tw.com.investlife.domain.model.LedgerDraft
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.ui.account.editor.AccountEditorUiState
-import tw.com.investlife.worker.WorkScheduler
 import java.io.File
 import java.time.LocalDate
 import java.util.TimeZone
@@ -24,7 +24,7 @@ class TaipeiTodayTest {
         // 這兩個時區與台北合起來，任何時刻都至少有一個日期不同
         listOf("Etc/GMT+12", "Etc/GMT-14").forEach { zoneId ->
             TimeZone.setDefault(TimeZone.getTimeZone(zoneId))
-            val today = LocalDate.now(WorkScheduler.TAIPEI_ZONE)
+            val today = LocalDate.now(TAIPEI_ZONE)
 
             assertEquals(zoneId, today, AccountEditorUiState().initialDate)
             val draft = LedgerIntentParser.parse("存入 5000").draft as LedgerDraft.CashFlowDraft
@@ -39,6 +39,6 @@ class TaipeiTodayTest {
             .map { it.name }
             .toList()
 
-        assertEquals("請改用 LocalDate.now(WorkScheduler.TAIPEI_ZONE)", emptyList<String>(), offenders)
+        assertEquals("請改用 LocalDate.now(TAIPEI_ZONE)", emptyList<String>(), offenders)
     }
 }

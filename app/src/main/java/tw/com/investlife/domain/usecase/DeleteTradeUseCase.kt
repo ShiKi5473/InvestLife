@@ -3,6 +3,7 @@ package tw.com.investlife.domain.usecase
 import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
@@ -169,7 +170,7 @@ class DeleteTradeUseCase @Inject constructor(
         lot: InventoryLot,
         records: PositionRecords,
     ) {
-        val today = LocalDate.now(RecurringScheduleProcessor.TAIPEI_ZONE)
+        val today = LocalDate.now(TAIPEI_ZONE)
         val splits = records.splits.filter { !it.effectiveDate.isAfter(today) }
         val pledgedShares = pledgeRepository
             .getActiveAccountCollateralsForSymbol(opening.accountId, opening.stockSymbol.trim().uppercase())

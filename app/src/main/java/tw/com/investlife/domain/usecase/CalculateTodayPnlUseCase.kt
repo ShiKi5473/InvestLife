@@ -5,6 +5,7 @@ import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
 import java.math.BigDecimal
@@ -81,7 +82,7 @@ class CalculateTodayPnlUseCase @Inject constructor(
         // 手動輸入的報價沒有 quoteDate，改以寫入時間（台北時區）判斷是否過期，避免漲跌每天重複計算
         val effectiveQuoteDate = quote.quoteDate ?: quote.updatedAtEpochMillis
             .takeIf { it > 0L }
-            ?.let { Instant.ofEpochMilli(it).atZone(RecurringScheduleProcessor.TAIPEI_ZONE).toLocalDate() }
+            ?.let { Instant.ofEpochMilli(it).atZone(TAIPEI_ZONE).toLocalDate() }
         val staleDate = effectiveQuoteDate?.takeIf { it.isBefore(marketDate) }
         val lastPrice = if (staleDate == null) {
             quote.lastPrice

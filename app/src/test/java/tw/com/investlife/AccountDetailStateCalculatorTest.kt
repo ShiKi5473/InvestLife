@@ -20,6 +20,7 @@ import tw.com.investlife.domain.model.PledgeCollateralSource
 import tw.com.investlife.domain.model.PledgeLoanType
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.usecase.AllocateDividendUseCase
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
@@ -49,7 +50,6 @@ import tw.com.investlife.ui.account.detail.HoldingSortField
 import tw.com.investlife.ui.account.detail.MarketAndConfigBundle
 import tw.com.investlife.ui.account.detail.RealizedSortOption
 import tw.com.investlife.ui.account.detail.SortDirection
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.time.LocalDate
 
@@ -368,7 +368,7 @@ class AccountDetailStateCalculatorTest {
     @Test
     fun accountDetailViewModel_tabSortFilterPrivacyAndError_doNotTriggerHeavyRecompute() = runTest {
         val env = TestEnv()
-        val accountId = env.seedRichAccount(LocalDate.now(WorkScheduler.TAIPEI_ZONE))
+        val accountId = env.seedRichAccount(LocalDate.now(TAIPEI_ZONE))
         val vm = env.viewModel(accountId).also(mainDispatcherRule::track)
         val collector = launch { vm.uiState.collect {} }
         try {

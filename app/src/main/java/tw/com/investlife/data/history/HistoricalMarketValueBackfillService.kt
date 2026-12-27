@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.withLock
 import tw.com.investlife.domain.analytics.HistoricalSnapshotBuilder
 import tw.com.investlife.domain.model.HistoricalClose
 import tw.com.investlife.domain.model.InventoryLot
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.DailySnapshotRepository
@@ -20,7 +21,6 @@ import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.util.runSuspendCatching
-import tw.com.investlife.worker.WorkScheduler
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZonedDateTime
@@ -87,7 +87,7 @@ class HistoricalMarketValueBackfillService @Inject constructor(
     )
 
     suspend fun estimateProgress(
-        now: ZonedDateTime = ZonedDateTime.now(WorkScheduler.TAIPEI_ZONE),
+        now: ZonedDateTime = ZonedDateTime.now(TAIPEI_ZONE),
     ): EstimatedProgress {
         val transactions = transactionRepository.observeAll().first()
         if (transactions.isEmpty()) return EstimatedProgress(0, 0)
@@ -102,7 +102,7 @@ class HistoricalMarketValueBackfillService @Inject constructor(
     }
 
     suspend fun run(
-        now: ZonedDateTime = ZonedDateTime.now(WorkScheduler.TAIPEI_ZONE),
+        now: ZonedDateTime = ZonedDateTime.now(TAIPEI_ZONE),
         timeBudgetMillis: Long = DEFAULT_TIME_BUDGET_MS,
         onProgress: suspend (Progress) -> Unit = {},
     ): Outcome = mutex.withLock {
@@ -350,7 +350,7 @@ class HistoricalMarketValueBackfillService @Inject constructor(
         internal fun needsFetch(lastFetchedMillis: Long?, month: YearMonth, nowMillis: Long): Boolean {
             if (lastFetchedMillis == null) return true
             val monthCompleteMillis = month.plusMonths(1).atDay(1)
-                .atStartOfDay(WorkScheduler.TAIPEI_ZONE).toInstant().toEpochMilli()
+                .atStartOfDay(TAIPEI_ZONE).toInstant().toEpochMilli()
             if (lastFetchedMillis >= monthCompleteMillis) return false
             return nowMillis - lastFetchedMillis > REFETCH_INCOMPLETE_AFTER_MS
         }

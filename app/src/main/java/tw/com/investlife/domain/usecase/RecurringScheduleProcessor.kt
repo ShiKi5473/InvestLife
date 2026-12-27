@@ -12,6 +12,7 @@ import tw.com.investlife.domain.model.RecurringOccurrenceStatus
 import tw.com.investlife.domain.model.RecurringSchedule
 import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.model.StockQuote
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.CreditLoanRepository
@@ -30,7 +31,6 @@ import tw.com.investlife.domain.repository.UserPreferencesRepository
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.ZoneId
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -491,10 +491,8 @@ class RecurringScheduleProcessor @Inject constructor(
         data object Failed : AutoDcaResult
     }
 
-    companion object {
-        val TAIPEI_ZONE: ZoneId = ZoneId.of("Asia/Taipei")
-
+    private companion object {
         /** 此時間後不再抓取盤中報價，當日價格只會來自官方收盤資料 */
-        private val OFFICIAL_CLOSE_RELEASE: LocalTime = LocalTime.of(14, 15)
+        val OFFICIAL_CLOSE_RELEASE: LocalTime = LocalTime.of(14, 15)
     }
 }

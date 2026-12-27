@@ -71,7 +71,9 @@ class InvestLifeApplication : Application(), Configuration.Provider {
         super.onCreate()
         onDeviceLlmLifecycleManager.registerWith(this)
         applicationScope.launch {
-            autoImportStartupRunner.importPendingExternalBackupIfPresent()
+            if (autoImportStartupRunner.importPendingExternalBackupIfPresent()) {
+                workScheduler.triggerImmediateClosingSync()
+            }
             runSuspendCatching { recurringScheduleProcessor.processDue(isPostClose = false) }
             if (snapshotInvalidator.peek() != null) {
                 snapshotRebuildScheduler.scheduleImmediate(keepExisting = true)

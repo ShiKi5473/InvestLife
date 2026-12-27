@@ -16,6 +16,7 @@ import tw.com.investlife.domain.model.PledgeLoan
 import tw.com.investlife.domain.model.PledgeLoanEvent
 import tw.com.investlife.domain.model.PledgeLoanEventType
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.repository.AccountRepository
@@ -28,7 +29,6 @@ import tw.com.investlife.domain.repository.PledgeRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -73,7 +73,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
     suspend operator fun invoke(
         accountId: Long,
         currentPrices: Map<String, BigDecimal>,
-        valuationDate: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
+        valuationDate: LocalDate = LocalDate.now(TAIPEI_ZONE),
         referencePrices: Map<String, Pair<LocalDate, BigDecimal>> = emptyMap(),
     ): AccountMetrics {
         val account = accountRepository.getAccountById(accountId)
@@ -89,7 +89,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
     suspend fun invokeOrNull(
         accountId: Long,
         currentPrices: Map<String, BigDecimal>,
-        valuationDate: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
+        valuationDate: LocalDate = LocalDate.now(TAIPEI_ZONE),
         referencePrices: Map<String, Pair<LocalDate, BigDecimal>> = emptyMap(),
     ): AccountMetrics? {
         val account = accountRepository.getAccountById(accountId) ?: return null
@@ -141,7 +141,7 @@ class CalculateAccountMetricsUseCase @Inject constructor(
         account: Account,
         data: AccountLedgerData,
         currentPrices: Map<String, BigDecimal>,
-        valuationDate: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
+        valuationDate: LocalDate = LocalDate.now(TAIPEI_ZONE),
         prefs: AppPreferences = AppPreferences(),
         computeXirr: Boolean = false,
         allowZeroQuoteInMaintenance: Boolean = false,

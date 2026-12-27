@@ -12,13 +12,13 @@ import tw.com.investlife.domain.model.HistoricalClose
 import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateTodayPnlUseCase
 import tw.com.investlife.domain.usecase.StockSymbolClassifier
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -202,7 +202,7 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
         cashFlows: List<CashFlow>,
         accountMetricsList: List<AccountMetrics>,
         period: AnalyticsPeriod,
-        today: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
+        today: LocalDate = LocalDate.now(TAIPEI_ZONE),
         transactions: List<Transaction> = emptyList(),
         /** 沒有撥入任何帳戶的信貸；只在檢視全部帳戶時計入，與首頁總資產一致 */
         unassignedCreditLoanOutstanding: BigDecimal = BigDecimal.ZERO,
@@ -389,7 +389,7 @@ class PortfolioAnalyticsCalculator @Inject constructor() {
         selectedTrendSymbol: String?,
         trendPeriod: AnalyticsPeriod,
         donutDimension: DonutDimension,
-        today: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
+        today: LocalDate = LocalDate.now(TAIPEI_ZONE),
         // 單一股票／目前持有的歷史市值以逐日收盤價重算；未提供時該期缺價改以成本估值
         allLots: List<InventoryLot> = emptyList(),
         splits: List<StockSplit> = emptyList(),

@@ -22,6 +22,7 @@ import tw.com.investlife.domain.model.CreditLoanRateTier
 import tw.com.investlife.domain.model.CreditLoanStatus
 import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.RecurringScheduleType
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.CreditLoanRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
@@ -34,7 +35,6 @@ import tw.com.investlife.domain.usecase.CreditLoanSchedulePeriod
 import tw.com.investlife.domain.usecase.DeleteCreditLoanUseCase
 import tw.com.investlife.domain.usecase.LiabilityMath
 import tw.com.investlife.domain.usecase.PrepaymentSimulation
-import tw.com.investlife.domain.usecase.RecurringScheduleProcessor
 import tw.com.investlife.util.launchCatching
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -96,7 +96,7 @@ class CreditLoanViewModel @Inject constructor(
         dataFlow,
         errorState,
     ) { data, err ->
-        val today = LocalDate.now(RecurringScheduleProcessor.TAIPEI_ZONE)
+        val today = LocalDate.now(TAIPEI_ZONE)
         val accountMap = data.accounts.associateBy { it.id }
         val tiersByLoan = data.tiers.groupBy { it.loanId }
         val paymentsByLoan = data.payments.groupBy { it.loanId }

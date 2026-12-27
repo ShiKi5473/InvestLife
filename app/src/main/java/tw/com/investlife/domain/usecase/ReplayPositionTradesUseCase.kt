@@ -6,6 +6,7 @@ import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.PledgeCollateral
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
@@ -21,7 +22,6 @@ import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TradeLotMatchRepository
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.time.LocalDate
 import javax.inject.Inject
@@ -464,7 +464,7 @@ class ReplayPositionTradesUseCase @Inject constructor(
             .filter { it.stockSymbol.trim().equals(normSymbol, ignoreCase = true) }
         val splits = stockSplitRepository.getSplitsForSymbolUpTo(normSymbol, LocalDate.MAX)
         val collaterals = pledgeRepository.getActiveAccountCollateralsForSymbol(accountId, normSymbol)
-        val today = LocalDate.now(WorkScheduler.TAIPEI_ZONE)
+        val today = LocalDate.now(TAIPEI_ZONE)
         return ReplayContext(
             account = account,
             symbol = normSymbol,
@@ -636,7 +636,7 @@ class ReplayPositionTradesUseCase @Inject constructor(
         require(request.shares > BigDecimal.ZERO) { "交易股數必須大於 0" }
         require(request.price > BigDecimal.ZERO) { "成交價格必須大於 0" }
         require(request.stockSymbol.isNotBlank()) { "股票代號不可為空" }
-        require(!request.date.isAfter(LocalDate.now(WorkScheduler.TAIPEI_ZONE))) {
+        require(!request.date.isAfter(LocalDate.now(TAIPEI_ZONE))) {
             "${request.stockSymbol} 的成交日期 ${request.date} 晚於今天，請修改日期"
         }
     }
@@ -645,7 +645,7 @@ class ReplayPositionTradesUseCase @Inject constructor(
         require(request.tradeType != TradeType.STOCK_DIVIDEND) { "股票股利請到「股利發放」分頁修改" }
         require(request.shares > BigDecimal.ZERO) { "交易股數必須大於 0" }
         require(request.price > BigDecimal.ZERO) { "成交價格必須大於 0" }
-        require(!request.date.isAfter(LocalDate.now(WorkScheduler.TAIPEI_ZONE))) {
+        require(!request.date.isAfter(LocalDate.now(TAIPEI_ZONE))) {
             "成交日期 ${request.date} 晚於今天，請修改日期"
         }
     }

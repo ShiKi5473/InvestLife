@@ -52,9 +52,9 @@ import tw.com.investlife.domain.model.RecurringFrequencyType
 import tw.com.investlife.domain.model.RecurringHolidayPolicy
 import tw.com.investlife.domain.model.RecurringSchedule
 import tw.com.investlife.domain.model.RecurringScheduleType
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TwStockCatalog
 import tw.com.investlife.domain.usecase.RecurringScheduleCalculator
-import tw.com.investlife.domain.usecase.RecurringScheduleProcessor
 import tw.com.investlife.ui.account.detail.StockSuggestionUiModel
 import tw.com.investlife.ui.components.AppBottomSheet
 import tw.com.investlife.ui.components.LocalDatePickerDialog
@@ -163,7 +163,7 @@ internal fun RecurringScheduleEditorSheet(
     var executionMode by remember {
         mutableStateOf(initialSchedule?.executionMode ?: RecurringExecutionMode.PENDING_CONFIRMATION)
     }
-    var startDate by remember { mutableStateOf(initialSchedule?.startDate ?: LocalDate.now(RecurringScheduleProcessor.TAIPEI_ZONE)) }
+    var startDate by remember { mutableStateOf(initialSchedule?.startDate ?: LocalDate.now(TAIPEI_ZONE)) }
     var endDate by remember { mutableStateOf(initialSchedule?.endDate) }
     var showStartDatePicker by remember { mutableStateOf(false) }
     var showEndDatePicker by remember { mutableStateOf(false) }
@@ -612,7 +612,7 @@ internal fun RecurringScheduleEditorSheet(
             }
         }
 
-        if (initialSchedule == null && startDate.isBefore(LocalDate.now(RecurringScheduleProcessor.TAIPEI_ZONE))) {
+        if (initialSchedule == null && startDate.isBefore(LocalDate.now(TAIPEI_ZONE))) {
             Text(
                 text = stringResource(R.string.recurring_past_start_hint),
                 style = InvestLifeTheme.financialTypography.secondaryLabel,

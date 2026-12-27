@@ -5,6 +5,7 @@ import org.junit.Test
 import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
@@ -285,7 +286,7 @@ class HomeTodayPnlTest {
     fun manualQuoteWithoutQuoteDate_countsOnlyOnEntryDay() {
         val buy = tx(1L, TradeType.BUY_CASH, "1000", "100", yesterday)
         val day1Millis = yesterday.atTime(10, 0)
-            .atZone(tw.com.investlife.domain.usecase.RecurringScheduleProcessor.TAIPEI_ZONE)
+            .atZone(TAIPEI_ZONE)
             .toInstant()
             .toEpochMilli()
         val manualQuote = quote(date = null).copy(updatedAtEpochMillis = day1Millis)

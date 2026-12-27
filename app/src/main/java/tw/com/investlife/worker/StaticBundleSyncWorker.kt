@@ -9,7 +9,9 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import tw.com.investlife.data.remote.StaticBundleSyncService
 import tw.com.investlife.data.remote.TwseClosingSyncService
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradingCalendar
+import tw.com.investlife.domain.model.resolveValuationTradingDate
 import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.domain.usecase.RecurringScheduleProcessor
@@ -63,8 +65,8 @@ class StaticBundleSyncWorker @AssistedInject constructor(
     }
 
     private suspend fun catchUpClosingSync(calendar: TradingCalendar) {
-        val today = LocalDate.now(WorkScheduler.TAIPEI_ZONE)
-        if (WorkScheduler.resolveValuationTradingDate(calendar = calendar) != today) return
+        val today = LocalDate.now(TAIPEI_ZONE)
+        if (resolveValuationTradingDate(calendar = calendar) != today) return
         val dcaSymbols = recurringScheduleProcessor.getDueAutoDcaSymbols(today)
         if (closingSyncService.writeMissingSnapshots(today, dcaSymbols)) {
             recurringScheduleProcessor.processDue(today = today, isPostClose = true)

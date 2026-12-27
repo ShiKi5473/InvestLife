@@ -17,6 +17,7 @@ import tw.com.investlife.domain.model.PledgeLoan
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.PledgeLoanType
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
@@ -25,7 +26,6 @@ import tw.com.investlife.domain.usecase.ExecuteTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
 import tw.com.investlife.domain.usecase.InsufficientInventoryException
 import tw.com.investlife.domain.usecase.LotAllocation
-import tw.com.investlife.domain.usecase.RecurringScheduleProcessor
 import tw.com.investlife.domain.usecase.toWholeShareAllocations
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -156,7 +156,7 @@ class ExecuteTradeUseCaseTest {
 
     @Test
     fun tradeDatedAfterToday_isRejectedWithoutTouchingInventory() = runTest {
-        val today = LocalDate.now(RecurringScheduleProcessor.TAIPEI_ZONE)
+        val today = LocalDate.now(TAIPEI_ZONE)
         executeTrade(request(TradeType.BUY_CASH, "1000", "100", today.minusDays(3)))
 
         listOf(TradeType.SELL_CASH, TradeType.BUY_CASH).forEach { type ->

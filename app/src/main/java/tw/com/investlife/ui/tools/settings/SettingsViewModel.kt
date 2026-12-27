@@ -34,6 +34,7 @@ import tw.com.investlife.domain.ai.OnDeviceModelInfo
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.domain.model.HolidayTradingCalendar
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.ThemeMode
 import tw.com.investlife.domain.model.WeekendOnlyTradingCalendar
 import tw.com.investlife.domain.repository.AccountRepository
@@ -215,7 +216,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun defaultFailedParseLogFileName(): String {
-        val stamp = LocalDate.now(WorkScheduler.TAIPEI_ZONE).format(DateTimeFormatter.BASIC_ISO_DATE)
+        val stamp = LocalDate.now(TAIPEI_ZONE).format(DateTimeFormatter.BASIC_ISO_DATE)
         return "investlife_failed_parse_$stamp.jsonl"
     }
 

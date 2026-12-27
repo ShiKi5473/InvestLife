@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.LedgerDraft
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.usecase.DividendCalculationResult
 import tw.com.investlife.ui.account.detail.InventoryHoldingUiModel
 import tw.com.investlife.ui.components.AppBottomSheet
@@ -43,7 +44,6 @@ import tw.com.investlife.ui.components.PrivacyMaskableText
 import tw.com.investlife.ui.components.ProfitLossBadge
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.toDecimalInputOrNull
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -99,7 +99,7 @@ fun DividendEditorBottomSheet(
             when {
                 initialDividend != null -> initialDividend.exDate
                 initialDraft != null -> initialDraft.exDate
-                else -> LocalDate.now(WorkScheduler.TAIPEI_ZONE)
+                else -> LocalDate.now(TAIPEI_ZONE)
             },
         )
     }
@@ -463,7 +463,7 @@ fun DividendEditorBottomSheet(
     datePickerTarget?.let { target ->
         val initialDate = if (target == "EX") exDate else payDate
         LocalDatePickerDialog(
-            initialDate = initialDate ?: LocalDate.now(WorkScheduler.TAIPEI_ZONE),
+            initialDate = initialDate ?: LocalDate.now(TAIPEI_ZONE),
             onDismiss = { datePickerTarget = null },
             onConfirm = { picked ->
                 if (target == "EX") exDate = picked else pickedPayDate = picked

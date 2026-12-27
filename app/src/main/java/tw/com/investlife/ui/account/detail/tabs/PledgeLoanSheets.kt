@@ -51,6 +51,7 @@ import tw.com.investlife.domain.model.PledgeLoanEventType
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.PledgeLoanType
 import tw.com.investlife.domain.model.PledgeRiskLevel
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.ui.account.detail.PledgeLoanUiModel
 import tw.com.investlife.ui.account.detail.PledgeableHoldingOption
 import tw.com.investlife.ui.account.detail.StockSuggestionUiModel
@@ -69,7 +70,6 @@ import tw.com.investlife.ui.components.formatShares
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.ThousandsSeparatorVisualTransformation
 import tw.com.investlife.util.toDecimalInputOrNull
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -105,7 +105,7 @@ internal fun PledgeLoanDetailBottomSheet(
     // 新增事件表單狀態
     var eventType by remember { mutableStateOf(PledgeLoanEventType.DRAW) }
     var eventAmountInput by remember { mutableStateOf("") }
-    var eventDate by remember { mutableStateOf(LocalDate.now(WorkScheduler.TAIPEI_ZONE)) }
+    var eventDate by remember { mutableStateOf(LocalDate.now(TAIPEI_ZONE)) }
     var eventAffectsCash by remember { mutableStateOf(true) }
     var eventNote by remember { mutableStateOf("") }
     var showEventDatePicker by remember { mutableStateOf(false) }
@@ -117,7 +117,7 @@ internal fun PledgeLoanDetailBottomSheet(
     var colSymbol by remember { mutableStateOf(pledgeableHoldings.firstOrNull()?.stockSymbol.orEmpty()) }
     var colName by remember { mutableStateOf(pledgeableHoldings.firstOrNull()?.stockName.orEmpty()) }
     var colSharesInput by remember { mutableStateOf("") }
-    var colDate by remember { mutableStateOf(LocalDate.now(WorkScheduler.TAIPEI_ZONE)) }
+    var colDate by remember { mutableStateOf(LocalDate.now(TAIPEI_ZONE)) }
     var showColDatePicker by remember { mutableStateOf(false) }
     var isSubmittingCol by remember { mutableStateOf(false) }
 
@@ -725,7 +725,7 @@ fun PledgeLoanEditorBottomSheet(
     var callRatioInput by remember(initialLoan?.id) {
         mutableStateOf(initialLoan?.callRatio?.stripTrailingZeros()?.toPlainString() ?: "130")
     }
-    var startDate by remember(initialLoan?.id) { mutableStateOf(initialLoan?.startDate ?: LocalDate.now(WorkScheduler.TAIPEI_ZONE)) }
+    var startDate by remember(initialLoan?.id) { mutableStateOf(initialLoan?.startDate ?: LocalDate.now(TAIPEI_ZONE)) }
     var maturityDate by remember(initialLoan?.id) { mutableStateOf(initialLoan?.maturityDate) }
     var note by remember(initialLoan?.id) { mutableStateOf(initialLoan?.note.orEmpty()) }
 

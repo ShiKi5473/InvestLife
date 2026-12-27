@@ -6,6 +6,7 @@ import tw.com.investlife.domain.model.AdjustedInventoryLot
 import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
@@ -94,7 +95,7 @@ class ExecuteTradeUseCase @Inject constructor(
         require(request.price > BigDecimal.ZERO) { "成交價格必須大於 0" }
         require(request.stockSymbol.isNotBlank()) { "股票代號不可為空" }
         // 庫存股數立即變動，現金要到成交日才計入；未來的日期會讓中間這段時間的淨資產算錯
-        require(!request.date.isAfter(LocalDate.now(RecurringScheduleProcessor.TAIPEI_ZONE))) {
+        require(!request.date.isAfter(LocalDate.now(TAIPEI_ZONE))) {
             "${request.stockSymbol} 的成交日期 ${request.date} 晚於今天，請修改日期"
         }
 

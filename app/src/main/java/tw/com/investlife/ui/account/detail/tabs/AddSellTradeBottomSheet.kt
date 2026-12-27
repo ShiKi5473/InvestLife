@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import tw.com.investlife.R
 import tw.com.investlife.domain.model.LedgerDraft
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
@@ -51,7 +52,6 @@ import tw.com.investlife.ui.components.SHORT_PRIVACY_MASK
 import tw.com.investlife.ui.components.formatShares
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.toDecimalInputOrNull
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -148,7 +148,7 @@ fun AddSellTradeBottomSheet(
             }
         }
     }
-    val today = remember { LocalDate.now(WorkScheduler.TAIPEI_ZONE) }
+    val today = remember { LocalDate.now(TAIPEI_ZONE) }
     // 草稿沒有的欄位一律留空讓使用者補，不拿今天、最新價或全部庫存代替
     var pickedDate by remember { mutableStateOf(if (initialDraft != null) initialDraft.date else today) }
     val date = pickedDate ?: today

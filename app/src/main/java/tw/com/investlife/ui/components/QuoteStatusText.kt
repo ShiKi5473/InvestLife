@@ -5,8 +5,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.res.stringResource
 import tw.com.investlife.R
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.ui.theme.InvestLifeTheme
-import tw.com.investlife.worker.WorkScheduler
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -22,7 +22,7 @@ fun QuoteStatusText(isRefreshing: Boolean, updatedMillis: Long?, isIntraday: Boo
             stringResource(R.string.quote_updated_closing, quoteDate.format(dateFormatter))
         updatedMillis != null -> stringResource(
             if (isIntraday) R.string.quote_updated_intraday else R.string.quote_updated_closing,
-            Instant.ofEpochMilli(updatedMillis).atZone(WorkScheduler.TAIPEI_ZONE).format(timeFormatter),
+            Instant.ofEpochMilli(updatedMillis).atZone(TAIPEI_ZONE).format(timeFormatter),
         )
         else -> return
     }

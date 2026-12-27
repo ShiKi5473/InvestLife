@@ -11,12 +11,11 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import dagger.hilt.android.qualifiers.ApplicationContext
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradingCalendar
 import tw.com.investlife.domain.model.WeekendOnlyTradingCalendar
 import java.time.Duration
-import java.time.LocalDate
 import java.time.LocalTime
-import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -167,8 +166,6 @@ class WorkScheduler private constructor(
     )
 
     companion object {
-        val TAIPEI_ZONE: ZoneId = ZoneId.of("Asia/Taipei")
-
         internal fun computeDelayUntil(
             targetTime: LocalTime,
             now: ZonedDateTime = ZonedDateTime.now(TAIPEI_ZONE),
@@ -186,22 +183,6 @@ class WorkScheduler private constructor(
                 }
             }
             return Duration.between(taipeiNow, nextRun)
-        }
-
-        fun resolveValuationTradingDate(
-            now: ZonedDateTime = ZonedDateTime.now(TAIPEI_ZONE),
-            calendar: TradingCalendar = WeekendOnlyTradingCalendar,
-        ): LocalDate {
-            val taipeiNow = now.withZoneSameInstant(TAIPEI_ZONE)
-            var targetDate = if (taipeiNow.toLocalTime().isBefore(LocalTime.of(13, 30))) {
-                taipeiNow.toLocalDate().minusDays(1)
-            } else {
-                taipeiNow.toLocalDate()
-            }
-            while (!calendar.isTradingDay(targetDate)) {
-                targetDate = targetDate.minusDays(1)
-            }
-            return targetDate
         }
 
         const val DAILY_CLOSING_SYNC_WORK = "daily_closing_sync_1430"

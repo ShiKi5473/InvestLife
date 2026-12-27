@@ -15,12 +15,12 @@ import tw.com.investlife.data.remote.TwseMisResponseDto
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.DailySnapshot
 import tw.com.investlife.domain.model.StockQuote
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.repository.DirtyMark
 import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -30,11 +30,11 @@ class QuoteAutoRefreshTest {
 
     @Test
     fun intradayAndPostCloseWindows_resolveTaipeiHoursAndWeekendsCorrectly() {
-        val monday0900 = ZonedDateTime.of(LocalDateTime.of(2026, 11, 30, 9, 0), WorkScheduler.TAIPEI_ZONE)
-        val monday1335 = ZonedDateTime.of(LocalDateTime.of(2026, 11, 30, 13, 35), WorkScheduler.TAIPEI_ZONE)
-        val monday1400 = ZonedDateTime.of(LocalDateTime.of(2026, 11, 30, 14, 0), WorkScheduler.TAIPEI_ZONE)
-        val monday1415 = ZonedDateTime.of(LocalDateTime.of(2026, 11, 30, 14, 15), WorkScheduler.TAIPEI_ZONE)
-        val saturday1000 = ZonedDateTime.of(LocalDateTime.of(2026, 11, 28, 10, 0), WorkScheduler.TAIPEI_ZONE)
+        val monday0900 = ZonedDateTime.of(LocalDateTime.of(2026, 11, 30, 9, 0), TAIPEI_ZONE)
+        val monday1335 = ZonedDateTime.of(LocalDateTime.of(2026, 11, 30, 13, 35), TAIPEI_ZONE)
+        val monday1400 = ZonedDateTime.of(LocalDateTime.of(2026, 11, 30, 14, 0), TAIPEI_ZONE)
+        val monday1415 = ZonedDateTime.of(LocalDateTime.of(2026, 11, 30, 14, 15), TAIPEI_ZONE)
+        val saturday1000 = ZonedDateTime.of(LocalDateTime.of(2026, 11, 28, 10, 0), TAIPEI_ZONE)
 
         assertTrue(TwseClosingSyncService.isTaiwanMarketIntraday(monday0900))
         assertTrue(TwseClosingSyncService.isTaiwanMarketIntraday(monday1335))
@@ -47,15 +47,15 @@ class QuoteAutoRefreshTest {
 
     @Test
     fun latestExpectedClosingReleaseEpochMillis_picksPreviousTradingDayBefore1415() {
-        val monday1000 = ZonedDateTime.of(LocalDateTime.of(2026, 11, 30, 10, 0), WorkScheduler.TAIPEI_ZONE)
-        val friday1415 = ZonedDateTime.of(LocalDateTime.of(2026, 11, 27, 14, 15), WorkScheduler.TAIPEI_ZONE)
+        val monday1000 = ZonedDateTime.of(LocalDateTime.of(2026, 11, 30, 10, 0), TAIPEI_ZONE)
+        val friday1415 = ZonedDateTime.of(LocalDateTime.of(2026, 11, 27, 14, 15), TAIPEI_ZONE)
         assertEquals(
             friday1415.toInstant().toEpochMilli(),
             TwseClosingSyncService.latestExpectedClosingReleaseEpochMillis(monday1000),
         )
 
-        val monday1500 = ZonedDateTime.of(LocalDateTime.of(2026, 11, 30, 15, 0), WorkScheduler.TAIPEI_ZONE)
-        val monday1415 = ZonedDateTime.of(LocalDateTime.of(2026, 11, 30, 14, 15), WorkScheduler.TAIPEI_ZONE)
+        val monday1500 = ZonedDateTime.of(LocalDateTime.of(2026, 11, 30, 15, 0), TAIPEI_ZONE)
+        val monday1415 = ZonedDateTime.of(LocalDateTime.of(2026, 11, 30, 14, 15), TAIPEI_ZONE)
         assertEquals(
             monday1415.toInstant().toEpochMilli(),
             TwseClosingSyncService.latestExpectedClosingReleaseEpochMillis(monday1500),

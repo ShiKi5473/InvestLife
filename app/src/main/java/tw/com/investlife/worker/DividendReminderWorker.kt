@@ -9,6 +9,7 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.flow.first
 import tw.com.investlife.domain.model.Dividend
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradingCalendar
 import tw.com.investlife.domain.model.WeekendOnlyTradingCalendar
 import tw.com.investlife.domain.repository.DividendRepository
@@ -32,7 +33,7 @@ class DividendReminderWorker @AssistedInject constructor(
 
     override suspend fun doWork(): Result {
         val result = runSuspendCatching {
-            val today = LocalDate.now(WorkScheduler.TAIPEI_ZONE)
+            val today = LocalDate.now(TAIPEI_ZONE)
             buildReminders(
                 dividends = dividendRepository.observeAll().first(),
                 today = today,

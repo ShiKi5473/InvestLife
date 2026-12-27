@@ -20,6 +20,7 @@ import tw.com.investlife.domain.model.RecurringOccurrence
 import tw.com.investlife.domain.model.RecurringSchedule
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
@@ -37,7 +38,6 @@ import tw.com.investlife.domain.usecase.PendingDcaItem
 import tw.com.investlife.domain.usecase.RecurringScheduleCalculator
 import tw.com.investlife.domain.usecase.StockSymbolClassifier
 import tw.com.investlife.domain.usecase.SymbolTodayPnl
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -150,7 +150,7 @@ internal class AccountDetailStateCalculator(
         pledgeBundle: AccountPledgeBundle,
         recurringBundle: AccountRecurringBundle,
         baseDirectory: List<StockSuggestionUiModel>,
-        today: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
+        today: LocalDate = LocalDate.now(TAIPEI_ZONE),
     ): AccountDetailSnapshot {
         val account = ledger.account ?: return AccountDetailSnapshot(account = null, today = today)
 

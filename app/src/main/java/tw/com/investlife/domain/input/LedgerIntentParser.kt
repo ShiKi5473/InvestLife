@@ -2,9 +2,9 @@ package tw.com.investlife.domain.input
 
 import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.model.LedgerDraft
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.TwStockCatalog
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.DecimalFormat
@@ -92,7 +92,7 @@ object LedgerIntentParser {
     fun parse(
         input: String,
         catalog: List<StockLookupEntry> = defaultCatalog(),
-        today: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
+        today: LocalDate = LocalDate.now(TAIPEI_ZONE),
     ): ParseResult {
         val normalized = normalizeInput(input)
         if (normalized.isBlank()) {

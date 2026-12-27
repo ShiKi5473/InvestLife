@@ -8,6 +8,7 @@ import tw.com.investlife.domain.model.PledgeLoanEvent
 import tw.com.investlife.domain.model.PledgeLoanEventType
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.PledgeLoanType
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.InventoryLotRepository
@@ -16,7 +17,6 @@ import tw.com.investlife.domain.repository.PledgeRepository
 import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TransactionRepository
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -220,7 +220,7 @@ class ManagePledgeLoanUseCase @Inject constructor(
 
     suspend fun releaseCollateral(
         collateral: PledgeCollateral,
-        releasedDate: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
+        releasedDate: LocalDate = LocalDate.now(TAIPEI_ZONE),
     ) {
         val effectiveReleaseDate = if (releasedDate.isBefore(collateral.pledgedDate)) {
             collateral.pledgedDate

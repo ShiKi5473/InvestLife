@@ -6,7 +6,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import tw.com.investlife.BuildConfig
 import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.util.runSuspendCatching
-import tw.com.investlife.worker.WorkScheduler
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -21,23 +20,23 @@ class AutoImportStartupRunner @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val backupManager: BackupManager,
     private val userPreferencesRepository: UserPreferencesRepository,
-    private val workScheduler: WorkScheduler,
 ) {
-    suspend fun importPendingExternalBackupIfPresent() {
-        if (!BuildConfig.DEBUG) return
+    /** @return 是否匯入了備份 */
+    suspend fun importPendingExternalBackupIfPresent(): Boolean {
+        if (!BuildConfig.DEBUG) return false
 
-        val baseDir = context.getExternalFilesDir(null) ?: return
+        val baseDir = context.getExternalFilesDir(null) ?: return false
         val importFile = File(baseDir, PENDING_BACKUP_FILE_NAME)
-        if (!importFile.exists() || !importFile.isFile) return
+        if (!importFile.exists() || !importFile.isFile) return false
 
         val fileLastModified = importFile.lastModified()
         if (fileLastModified > 0L &&
             fileLastModified == userPreferencesRepository.getLastAutoImportedModifiedMillis()
         ) {
-            return
+            return false
         }
 
-        runSuspendCatching {
+        return runSuspendCatching {
             val rawJson = importFile.readText(Charsets.UTF_8)
             val validated = backupManager.validateBackupJson(rawJson).getOrThrow()
 
@@ -61,14 +60,13 @@ class AutoImportStartupRunner @Inject constructor(
                 Log.w(TAG, "已匯入備份檔，但無法更名或刪除暫存檔: ${importFile.absolutePath}")
             }
 
-            workScheduler.triggerImmediateClosingSync()
             Log.i(
                 TAG,
                 "自動匯入完成：${validated.accountCount} 帳戶 / ${validated.transactionCount} 筆交易 / ${validated.dividendCount} 筆股利",
             )
         }.onFailure { error ->
             Log.e(TAG, "自動匯入外部備份失敗，已略過不影響啟動", error)
-        }
+        }.isSuccess
     }
 
     companion object {

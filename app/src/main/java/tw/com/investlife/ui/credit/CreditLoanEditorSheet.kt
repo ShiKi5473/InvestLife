@@ -43,12 +43,12 @@ import tw.com.investlife.domain.model.CreditLoanPrepaymentMode
 import tw.com.investlife.domain.model.CreditLoanRateTier
 import tw.com.investlife.domain.model.CreditLoanStatus
 import tw.com.investlife.domain.model.FinancialConstants
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.ui.components.AppBottomSheet
 import tw.com.investlife.ui.components.LocalDatePickerDialog
 import tw.com.investlife.ui.components.SettingSwitchRow
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.toDecimalInputOrNull
-import tw.com.investlife.worker.WorkScheduler
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -87,7 +87,7 @@ internal fun CreditLoanEditorSheet(
         mutableStateOf(initialLoan?.feeDeductedFromProceeds ?: true)
     }
     var startDate by rememberSaveable(initialLoan) {
-        mutableStateOf(initialLoan?.startDate ?: LocalDate.now(WorkScheduler.TAIPEI_ZONE))
+        mutableStateOf(initialLoan?.startDate ?: LocalDate.now(TAIPEI_ZONE))
     }
     var lockInEndDate by rememberSaveable(initialLoan) {
         mutableStateOf(initialLoan?.lockInEndDate)

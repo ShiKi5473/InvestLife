@@ -11,6 +11,7 @@ import tw.com.investlife.domain.model.toReferencePrices
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
 import tw.com.investlife.domain.repository.PledgeRepository
+import tw.com.investlife.domain.repository.PledgeRiskNotificationDispatcher
 import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
@@ -38,8 +39,8 @@ class PledgeRiskNotifier @Inject constructor(
     private val calculatePledgeStatusUseCase: CalculatePledgeStatusUseCase,
     private val calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
     private val notificationPoster: NotificationPoster,
-) {
-    suspend fun checkAndNotify(asOfDate: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE)) {
+) : PledgeRiskNotificationDispatcher {
+    override suspend fun checkAndNotify(asOfDate: LocalDate) {
         runSuspendCatching {
             val activeLoans = pledgeRepository.getAllLoans()
                 .filter { it.status == PledgeLoanStatus.ACTIVE }

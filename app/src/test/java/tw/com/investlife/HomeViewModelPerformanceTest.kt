@@ -25,6 +25,7 @@ import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.PledgeLoanType
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.repository.CashFlowRepository
 import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
@@ -39,7 +40,6 @@ import tw.com.investlife.domain.usecase.ExecuteTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
 import tw.com.investlife.domain.usecase.RecordCashFlowUseCase
 import tw.com.investlife.ui.home.HomeViewModel
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.time.LocalDate
 
@@ -117,7 +117,7 @@ class HomeViewModelPerformanceTest {
             snapshotInvalidator = NoOpSnapshotInvalidator,
         )
 
-        val today = LocalDate.now(WorkScheduler.TAIPEI_ZONE)
+        val today = LocalDate.now(TAIPEI_ZONE)
         val dInit = today.minusDays(180)
         val acc1 = accountRepo.upsertAccount(
             Account(name = "現股主力戶", initialCapital = BigDecimal("1000000"), initialDate = dInit),

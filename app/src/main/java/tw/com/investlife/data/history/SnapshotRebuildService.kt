@@ -2,6 +2,7 @@ package tw.com.investlife.data.history
 
 import kotlinx.coroutines.flow.first
 import tw.com.investlife.domain.analytics.HistoricalSnapshotBuilder
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.CashFlowRepository
 import tw.com.investlife.domain.repository.CreditLoanRepository
@@ -18,7 +19,6 @@ import tw.com.investlife.domain.repository.StockSplitRepository
 import tw.com.investlife.domain.repository.TradeLotMatchRepository
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
-import tw.com.investlife.worker.WorkScheduler
 import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -63,7 +63,7 @@ class SnapshotRebuildService @Inject constructor(
     )
 
     suspend fun rebuildIfDirty(
-        today: LocalDate = LocalDate.now(WorkScheduler.TAIPEI_ZONE),
+        today: LocalDate = LocalDate.now(TAIPEI_ZONE),
     ): RebuildOutcome = snapshotWriteLock.withLock {
         val mark = snapshotInvalidator.peek() ?: return@withLock RebuildOutcome(0, 0, false)
         val yesterday = today.minusDays(1)

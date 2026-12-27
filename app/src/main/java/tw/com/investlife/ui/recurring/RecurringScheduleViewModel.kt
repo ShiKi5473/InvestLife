@@ -27,6 +27,7 @@ import tw.com.investlife.domain.model.RecurringOccurrenceStatus
 import tw.com.investlife.domain.model.RecurringSchedule
 import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.model.StockQuote
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TwStockCatalog
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.CreditLoanRepository
@@ -121,7 +122,7 @@ class RecurringScheduleViewModel @Inject constructor(
         marketBundleRepository.observeTradingCalendar(),
         errorState,
     ) { bundle, calendar, errorMsg ->
-        val today = LocalDate.now(RecurringScheduleProcessor.TAIPEI_ZONE)
+        val today = LocalDate.now(TAIPEI_ZONE)
         val accountsById = bundle.accounts.associateBy { it.id }
         val loansById = bundle.loans.associateBy { it.id }
         val quotesBySymbol = bundle.quotes.associateBy { it.symbol.trim().uppercase() }

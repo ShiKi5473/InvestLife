@@ -29,6 +29,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.usecase.EditTradeRequest
@@ -43,7 +44,6 @@ import tw.com.investlife.ui.components.formatFinancial
 import tw.com.investlife.ui.home.toDisplayLabel
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.toDecimalInputOrNull
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -69,7 +69,7 @@ internal fun EditTradeBottomSheet(
     onPreviewCost: (String, TradeType, BigDecimal, BigDecimal, LocalDate) -> TradeCostBreakdown?,
     onSubmitEdit: (EditTradeRequest, onSuccess: () -> Unit, onComplete: () -> Unit) -> Unit,
 ) {
-    val today = remember { LocalDate.now(WorkScheduler.TAIPEI_ZONE) }
+    val today = remember { LocalDate.now(TAIPEI_ZONE) }
     val dateFormatter = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current

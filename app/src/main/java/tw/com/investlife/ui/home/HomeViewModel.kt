@@ -32,6 +32,7 @@ import tw.com.investlife.domain.model.PledgeRiskLevel
 import tw.com.investlife.domain.model.RecurringOccurrence
 import tw.com.investlife.domain.model.RecurringSchedule
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.model.toReferencePrices
 import tw.com.investlife.domain.repository.AccountRepository
@@ -58,7 +59,6 @@ import tw.com.investlife.domain.usecase.LiabilityMath
 import tw.com.investlife.domain.usecase.PendingDcaItem
 import tw.com.investlife.domain.usecase.RecurringScheduleCalculator
 import tw.com.investlife.util.launchCatching
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -231,7 +231,7 @@ class HomeViewModel private constructor(
             .map { it.copy(privacyMaskEnabled = false) }
             .distinctUntilChanged(),
     ) { bundle, quotes, prefs ->
-        val today = LocalDate.now(WorkScheduler.TAIPEI_ZONE)
+        val today = LocalDate.now(TAIPEI_ZONE)
         val quoteMap = quotes.associateBy { it.symbol.trim().uppercase() }
         val currentPriceMap = quotes.associate { it.symbol.trim().uppercase() to it.lastPrice }
         val referencePrices = quotes.toReferencePrices()

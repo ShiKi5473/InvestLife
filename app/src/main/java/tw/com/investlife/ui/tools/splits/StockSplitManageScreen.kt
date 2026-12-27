@@ -65,6 +65,7 @@ import kotlinx.coroutines.flow.stateIn
 import tw.com.investlife.R
 import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.StockSplit
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
 import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.StockSplitRepository
@@ -78,7 +79,6 @@ import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.launchCatching
 import tw.com.investlife.util.toDecimalInputOrNull
-import tw.com.investlife.worker.WorkScheduler
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -381,7 +381,7 @@ fun StockSplitManageScreen(
         var isReverseSplitMode by remember { mutableStateOf(false) }
         var numerator by remember { mutableStateOf("4") }
         var denominator by remember { mutableStateOf("1") }
-        var effectiveDate by remember { mutableStateOf(LocalDate.now(WorkScheduler.TAIPEI_ZONE)) }
+        var effectiveDate by remember { mutableStateOf(LocalDate.now(TAIPEI_ZONE)) }
         var showDatePicker by remember { mutableStateOf(false) }
         var isSubmitting by remember { mutableStateOf(false) }
 

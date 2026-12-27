@@ -20,6 +20,7 @@ import tw.com.investlife.domain.model.MarketHoliday
 import tw.com.investlife.domain.model.MarketMetadata
 import tw.com.investlife.domain.model.RecurringExecutionMode
 import tw.com.investlife.domain.model.RecurringScheduleType
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradingCalendar
 import tw.com.investlife.domain.model.WeekendOnlyTradingCalendar
 import tw.com.investlife.domain.repository.DailySnapshotRepository
@@ -34,7 +35,6 @@ import tw.com.investlife.domain.repository.StockPriceHistoryRepository
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.util.runSuspendCatching
-import tw.com.investlife.worker.WorkScheduler
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.math.BigDecimal
@@ -216,7 +216,7 @@ class StaticBundleSyncService private constructor(
     }
 
     suspend fun sync(
-        now: ZonedDateTime = ZonedDateTime.now(WorkScheduler.TAIPEI_ZONE),
+        now: ZonedDateTime = ZonedDateTime.now(TAIPEI_ZONE),
     ): BundleSyncResult = syncMutex.withLock {
         val baseUrl = baseUrlProvider().trim().trimEnd('/')
         if (baseUrl.isEmpty()) {
@@ -574,11 +574,11 @@ class StaticBundleSyncService private constructor(
          */
         fun isBundleStale(
             latestEodDate: LocalDate?,
-            now: ZonedDateTime = ZonedDateTime.now(WorkScheduler.TAIPEI_ZONE),
+            now: ZonedDateTime = ZonedDateTime.now(TAIPEI_ZONE),
             calendar: TradingCalendar = WeekendOnlyTradingCalendar,
         ): Boolean {
             if (latestEodDate == null) return false
-            val taipeiNow = now.withZoneSameInstant(WorkScheduler.TAIPEI_ZONE)
+            val taipeiNow = now.withZoneSameInstant(TAIPEI_ZONE)
             var expectedLatest = if (taipeiNow.toLocalTime().isBefore(EOD_EXPECTED_READY_TIME)) {
                 taipeiNow.toLocalDate().minusDays(1)
             } else {
