@@ -11,7 +11,7 @@ plugins {
 }
 
 // 發佈新版時只需修改這裡，並推送同名標籤（例如 v1.1.0）；次版號與修訂號須小於 100
-val appVersionName = "1.4.0"
+val appVersionName = "1.4.1"
 val appVersionCode = appVersionName.split(".").map(String::toInt)
     .let { (major, minor, patch) -> major * 10_000 + minor * 100 + patch }
 
