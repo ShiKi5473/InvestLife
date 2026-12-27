@@ -29,10 +29,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import tw.com.investlife.R
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.time.Instant
 import java.time.YearMonth
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
@@ -229,7 +229,7 @@ private fun phaseText(state: HistoryBackfillUiState): String {
         HistoryBackfillPhase.REBUILDING -> stringResource(R.string.backfill_phase_rebuilding)
         HistoryBackfillPhase.WAITING_RETRY -> {
             val time = state.nextRunAtMillis?.let { millis ->
-                Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(timeFormatter)
+                Instant.ofEpochMilli(millis).atZone(TAIPEI_ZONE).format(timeFormatter)
             }
             when {
                 !state.waitingBecauseBlocked && time != null ->

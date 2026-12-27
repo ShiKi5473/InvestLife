@@ -38,9 +38,13 @@ class TaipeiTodayTest {
         val offenders = listOf("src/main/java", "../domain/src/main/java")
             .map { File(it).also { dir -> assertTrue("找不到 $dir", dir.isDirectory) } }
             .flatMap { it.walk() }
-            .filter { it.extension == "kt" && "LocalDate.now()" in it.readText() }
+            .filter { it.extension == "kt" && DEVICE_TIME_ZONE.containsMatchIn(it.readText()) }
             .map { it.name }
 
-        assertEquals("請改用 LocalDate.now(TAIPEI_ZONE)", emptyList<String>(), offenders)
+        assertEquals("日期與時間請指定 TAIPEI_ZONE", emptyList<String>(), offenders)
+    }
+
+    private companion object {
+        val DEVICE_TIME_ZONE = Regex("""\b(LocalDate|LocalDateTime|LocalTime|YearMonth|ZonedDateTime)\.now\(\)|ZoneId\.systemDefault\(\)""")
     }
 }

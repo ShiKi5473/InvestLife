@@ -22,6 +22,7 @@ import tw.com.investlife.data.local.dao.TransactionDao
 import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CreditLoanFundSource
 import tw.com.investlife.domain.model.RecurringScheduleType
+import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.util.toUserMessage
@@ -73,12 +74,12 @@ class BackupManager @Inject constructor(
         encodeDefaults = true
     }
 
-    fun defaultBackupFileName(now: LocalDateTime = LocalDateTime.now()): String {
+    fun defaultBackupFileName(now: LocalDateTime = LocalDateTime.now(TAIPEI_ZONE)): String {
         val stamp = now.format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmm"))
         return "twstock_backup_$stamp.json"
     }
 
-    suspend fun exportBackupJson(now: LocalDateTime = LocalDateTime.now()): String =
+    suspend fun exportBackupJson(now: LocalDateTime = LocalDateTime.now(TAIPEI_ZONE)): String =
         backupMutex.withLock {
             transactionRunner {
                 val prefsSnapshot = userPreferencesRepository.getSnapshot()
@@ -112,7 +113,7 @@ class BackupManager @Inject constructor(
         }
 
     /** 匯出後立即以還原時的規則檢查，避免要還原時才發現備份不能用 */
-    suspend fun exportVerifiedBackup(now: LocalDateTime = LocalDateTime.now()): BackupExport {
+    suspend fun exportVerifiedBackup(now: LocalDateTime = LocalDateTime.now(TAIPEI_ZONE)): BackupExport {
         val json = exportBackupJson(now)
         return BackupExport(
             json = json,
