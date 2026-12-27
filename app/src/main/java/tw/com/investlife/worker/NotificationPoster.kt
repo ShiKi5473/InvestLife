@@ -12,7 +12,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
-import tw.com.investlife.MainActivity
 import tw.com.investlife.R
 import java.math.BigDecimal
 import java.util.Locale
@@ -115,9 +114,8 @@ class NotificationPoster @Inject constructor(
     private fun openAppIntent(): PendingIntent = PendingIntent.getActivity(
         context,
         0,
-        Intent(context, MainActivity::class.java)
-            .setAction(Intent.ACTION_MAIN)
-            .addCategory(Intent.CATEGORY_LAUNCHER)
+        // 只取元件名稱：直接用 getLaunchIntentForPackage 會多帶 package，系統會視為不同的意圖而再開一個畫面
+        Intent.makeMainActivity(context.packageManager.getLaunchIntentForPackage(context.packageName)?.component)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         PendingIntent.FLAG_IMMUTABLE,
     )

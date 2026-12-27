@@ -90,8 +90,13 @@ android {
         }
     }
 
+    testOptions {
+        // Robolectric 需要資源與 assets，MigrationTest 從 assets 讀取各版本的資料庫結構
+        unitTests.isIncludeAndroidResources = true
+    }
+
     sourceSets {
-        getByName("androidTest").assets.srcDir("$projectDir/schemas")
+        getByName("debug").assets.directories.add("$projectDir/schemas")
     }
 }
 
@@ -161,13 +166,15 @@ dependencies {
     // Testing
     testImplementation(testFixtures(project(":domain")))
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.junit)
+    testImplementation(libs.room.testing)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.ktor.client.mock)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core) {
         exclude(group = "org.hamcrest", module = "hamcrest-library")
     }
-    androidTestImplementation(libs.room.testing)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.tooling)
