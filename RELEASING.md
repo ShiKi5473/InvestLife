@@ -1,6 +1,7 @@
 # 發佈新版本
 
-在 GitHub 上按發佈按鈕，或推送 `v1.2.3` 形式的標籤後，[release.yml](.github/workflows/release.yml) 會執行測試、建置已簽章的 APK，並建立 GitHub Release。
+在 GitHub 上按發佈按鈕，或推送 `v1.2.3` 形式的標籤後，[release.yml](.github/workflows/release.yml) 會建置已簽章的 APK，並建立 GitHub Release。
+同一個版本在 `main` 的 CI 已經通過時不再重跑測試，還沒通過則會先執行全部測試。
 手機上的 App 會從最新的 Release 取得更新。
 
 ## 每次發佈

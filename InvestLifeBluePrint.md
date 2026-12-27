@@ -1,8 +1,8 @@
 # InvestLife — 台股個人投資帳本與股票質押管理架構藍圖
 
-> 最後更新：2026-12-02  
+> 最後更新：2026-12-27  
 > 套件名稱：`tw.com.investlife` · Target / Compile / Min SDK：**API 36 (Android 16)**  
-> 資料庫版本：**Room `version = 10`**（`exportSchema = true`，Schema 位於 `app/schemas/`）  
+> 資料庫版本：**Room `version = 11`**（`exportSchema = true`，Schema 位於 `app/schemas/`）  
 > 備份格式：**JSON Schema v2**（向下相容 v1）
 
 ---
@@ -11,10 +11,10 @@
 
 | 類別 | 實際採用技術與版本 |
 |---|---|
-| 語言／建置 | Kotlin `2.2.10`、AGP `9.1.0`、KSP `2.2.10-2.0.2`、Gradle Kotlin DSL |
+| 語言／建置 | Kotlin `2.3.21`、AGP `9.1.0`、KSP `2.3.14`、Gradle Kotlin DSL |
 | UI 框架 | Jetpack Compose（`compose-bom:2026.06.01`）、Material 3、Material Icons Extended |
 | 導覽路由 | Navigation Compose `2.9.0`（Type-Safe `@Serializable AppDestination`） |
-| 依賴注入 | Hilt `2.59.2`（`hilt-navigation-compose`、`hilt-work` `1.2.0`） |
+| 依賴注入 | Hilt `2.60.1`（`hilt-navigation-compose`、`hilt-work` `1.2.0`） |
 | 本機資料庫 | Room `2.7.1`（SQLite、`exportSchema = true`、正式 `Migration` 嚴禁破壞性遷移） |
 | 偏好設定 | DataStore Preferences `1.1.7`（`UserPreferencesDataSource`） |
 | 網路／序列化 | **Ktor Client `3.3.0`（OkHttp engine）**＋ `kotlinx-serialization-json:1.9.0` |
@@ -22,7 +22,7 @@
 | 圖表繪製 | Vico `2.1.3`（`vico-core`、`compose`、`compose-m3`） |
 | 生物辨識鎖 | AndroidX Biometric `1.1.0`（`BIOMETRIC_STRONG or DEVICE_CREDENTIAL`） |
 | Release 壓縮 | `isMinifyEnabled = true`、`isShrinkResources = true`、`app/proguard-rules.pro` |
-| 測試 | JUnit `4.13.2`、Coroutines Test `1.10.1`、Room Testing（`MigrationTestHelper`） |
+| 測試 | JUnit `4.13.2`、Coroutines Test `1.10.1`、Robolectric `4.16`（資料庫升級與通知）、Room Testing（`MigrationTestHelper`）；執行方式見 [TESTING.md](TESTING.md) |
 
 ---
 
@@ -35,23 +35,55 @@
    - Room 透過 `RoomConverters` 將 `BigDecimal` 以 `toPlainString()` 存入 `TEXT` 欄位，確保毫釐不失真。
 3. **日期與列舉儲存**：`LocalDate` 以 `epochDay`（`Long`）儲存；Enum 以 `.name` 字串儲存（ProGuard 已保留 `domain.model.**`、`domain.analytics.**` 與序列化 DTO）。
 4. **多表原子寫入**：凡涉及跨表寫入或刪除（如下單撮合、配股寫入、盈餘優先拆筆提領、質押借款連同擔保品與初始撥款建立、備份還原），一律包在 `DatabaseTransactionRunner`（`RoomTransactionRunner`）之單一資料庫交易內執行。
-5. **資料庫遷移鐵律**：**絕對禁止使用 `fallbackToDestructiveMigration`**。每次升級 DB 版本都必須遞增 `@Database(version = ...)`、匯出新版本 `schemas/<v>.json`、撰寫具體 `Migration`（如 `Migrations.MIGRATION_2_3`）並通過 `MigrationTest` 驗證舊資料無損。注意：`v1 → v2` 沒有定義 `Migration`，因此不支援從 v1 升級；支援的正式遷移鏈自 **v2** 起（`2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10`），並由 `MigrationTest` 驗證單步與鏈式升級。
+5. **資料庫遷移鐵律**：**絕對禁止使用 `fallbackToDestructiveMigration`**。每次升級 DB 版本都必須遞增 `@Database(version = ...)`、匯出新版本 `schemas/<v>.json`、撰寫具體 `Migration`（如 `Migrations.MIGRATION_2_3`）並通過 `MigrationTest` 驗證舊資料無損。注意：`v1 → v2` 沒有定義 `Migration`，因此不支援從 v1 升級；支援的正式遷移鏈自 **v2** 起（`2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11`），並由 `MigrationTest` 驗證單步與鏈式升級。
 
 ---
 
-## 3. 分層目錄架構（`app/src/main/java/tw/com/investlife/`）
+## 3. 模組與分層目錄架構
+
+| 模組 | 內容 | 可以依賴 |
+|---|---|---|
+| `:domain` | 帳務規則、計算、資料模型與 Repository 介面。純 Kotlin，不依賴 Android，可單獨編譯與測試 | 只有 coroutines、serialization 與標註 |
+| `:app` | 畫面、資料庫、網路、背景工作與依賴注入 | `:domain` |
+| `build-logic` | 建置外掛：只跑受影響的測試（`testAffected`） | — |
+
+`:app` 內的依賴方向為 `ui` → `worker` → `data` → `domain`，不可反向，由 `LayerDependencyTest` 檢查；
+需要反向呼叫時，在 `domain/repository` 定義介面（例如 `PledgeRiskNotificationDispatcher`）。
+依賴方向一旦打破，測試會連帶用到整個 App，`testAffected` 就無法只挑少數測試。
+
+`domain/src/main/java/tw/com/investlife/`：
+
+```text
+├── domain/
+│   ├── model/                     # Account, AccountMetrics, CashFlow, Transaction, InventoryLot, TradeLotMatch, Dividend,
+│   │                              # StockSplit, StockQuote, DailySnapshot, AppPreferences, FinancialConstants, PledgeModels,
+│   │                              # CreditLoan, RecurringSchedule, TradingCalendar, TaipeiTime（台北時區與估值日）
+│   ├── repository/                # 純介面定義（含 DatabaseTransactionRunner 與通知介面）
+│   ├── math/                      # BigDecimalMath（防溢位 expOrNull/powOrNull）、XirrCalculator
+│   ├── usecase/                   # 交易、費用稅負、股利分配/健保、配股、分割、質押、信貸、定期排程、帳務指標
+│   ├── analytics/                 # PortfolioAnalyticsCalculator（持股走勢含日/月/季/年）、HoldingHistory（逐日持股/成本/收盤價還原）、HistoricalSnapshotBuilder、PortfolioDiagnosticsUseCase
+│   ├── input/                     # 快速記帳的文字解析（LedgerIntentParser）
+│   ├── ocr/                       # 對帳單截圖的解析與匯入
+│   ├── ai/                        # 裝置端模型的介面、草稿轉換與數字核對
+│   └── update/AppUpdate.kt
+└── util/CoroutineExt.kt           # CancellationException 安全透傳、launchCatching、runSuspendCatching
+```
+
+測試共用的假 Repository 放在 `domain/src/testFixtures/`，兩個模組的測試都能使用。
+
+`app/src/main/java/tw/com/investlife/`：
 
 ```text
 ├── InvestLifeApplication.kt       # Hilt + HiltWorkerFactory 入口
 ├── MainActivity.kt                # Fail-closed 生物辨識鎖、多工毛玻璃隱私遮罩、Edge-to-Edge
 ├── di/
-│   ├── DatabaseModule.kt          # Room DB（invest_life.db + MIGRATION_2_3..MIGRATION_9_10）與 15 個 DAO
+│   ├── DatabaseModule.kt          # Room DB（invest_life.db + MIGRATION_2_3..MIGRATION_10_11）與 15 個 DAO
 │   ├── DataStoreModule.kt         # Preferences DataStore 與 UserPreferencesRepository
 │   ├── NetworkModule.kt           # Ktor HttpClient (OkHttp) + kotlinx.serialization Json
 │   └── RepositoryModule.kt        # 介面與 Repository 實作 + DatabaseTransactionRunner 綁定
 ├── data/
 │   ├── local/
-│   │   ├── InvestLifeDatabase.kt  # version = 10，共 25 張 Entity 資料表
+│   │   ├── InvestLifeDatabase.kt  # version = 11，共 25 張 Entity 資料表
 │   │   ├── RoomTransactionRunner.kt
 │   │   ├── converter/RoomConverters.kt
 │   │   ├── migration/Migrations.kt
@@ -64,23 +96,16 @@
 │   ├── backup/                    # BackupModels / BackupManager (v2，含逐日收盤價與下載紀錄) / AutoImportStartupRunner
 │   ├── history/                   # HistoricalPriceParser（證交所／櫃買月資料）、HistoricalMarketValueBackfillService（歷史市值回補）
 │   └── update/                    # GitHubReleaseService、AppUpdateManager、ApkVerifier（App 內更新，發佈流程見 RELEASING.md）
-├── domain/
-│   ├── model/                     # Account, AccountMetrics, CashFlow, Transaction, InventoryLot,
-│   │                              # TradeLotMatch, Dividend, StockSplit, StockQuote, DailySnapshot,
-│   │                              # AppPreferences, FinancialConstants, PledgeModels, TwStockCatalog
-│   ├── repository/                # 純介面定義（含 DatabaseTransactionRunner）
-│   ├── math/                      # BigDecimalMath（防溢位 expOrNull/powOrNull）、XirrCalculator
-│   ├── usecase/                   # 交易、費用稅負、股利分配/健保、配股、分割、質押、帳務指標
-│   └── analytics/                 # PortfolioAnalyticsCalculator（持股走勢含日/月/季/年）、HoldingHistory（逐日持股/成本/收盤價還原）、HistoricalSnapshotBuilder、PortfolioDiagnosticsUseCase
 ├── security/
 │   └── BiometricLockManager.kt    # 指紋 + 裝置 PIN 驗證
 ├── worker/
+│   ├── NotificationPoster.kt      # 通知頻道與發送
 │   ├── WorkScheduler.kt           # 台北時區 14:30 收盤同步與 08:30 股利提醒自我續排
 │   ├── DailyClosingSyncWorker.kt  # QuoteSyncFailedException 指數退避重試
 │   ├── DividendReminderWorker.kt  # 當日／明日除權息與今日入帳通知
 │   ├── PledgeRiskNotifier.kt      # 盤後維持率 WARNING/CALL 與 7 天內到期提醒
 │   └── HistoricalBackfillWorker.kt # 歷史市值回補背景工作與 HistoricalBackfillScheduler（KEEP、線性退避續傳）
-├── util/CoroutineExt.kt           # CancellationException 安全透傳、launchCatching、runSuspendCatching
+├── util/DecimalInputUtils.kt
 └── ui/
     ├── navigation/AppDestination.kt
     ├── main/                      # MainAppShell、MainViewModel
@@ -90,6 +115,7 @@
     │   └── detail/                # AccountDetailScreen / ViewModel / Models（5 大分頁）
     │       └── tabs/              # Funds / Inventory / Realized / Dividend / Pledge
     ├── pledge/                    # PledgeOverviewScreen / PledgeOverviewViewModel（跨帳戶彙總）
+    ├── input/                     # 裝置端語音辨識（OnDeviceSpeechController，只用離線語音包）
     ├── recurring/                 # RecurringScheduleScreen / ViewModel（共用定期排程管理）
     ├── analytics/                 # AnalyticsScreen / ViewModel / UiState + charts (Vico / Donut)
     ├── tools/SideToolsScreens.kt  # SettingsScreen / ProfitCalculatorScreen / StockSplitManageScreen
@@ -99,13 +125,13 @@
 
 ---
 
-## 4. 資料庫模型（Room v10，共 25 張資料表）
+## 4. 資料庫模型（Room v11，共 25 張資料表）
 
 | 資料表 | Entity 類別 | 說明與關鍵欄位 |
 |---|---|---|
 | `accounts` | `AccountEntity` | 證券帳戶（`initialCapital`、`feeDiscount`、整股/零股低消、`marginRate`、`shortRate`、`shortFeeRate`、`marginLoanRatio` 預設 `0.6`、`shortDepositRatio` 預設 `0.9`、`includeInSummary`） |
 | `cash_flows` | `CashFlowEntity` | 本金存入、回補提領、盈餘提領、本金提領；`groupId` 支援「盈餘優先提領」拆筆同組連動刪除 |
-| `transactions` | `TransactionEntity` | 現股／融資／融券／當沖／配股交易紀錄；含 `borrowFee`、`interest`、`leverageAmount` |
+| `transactions` | `TransactionEntity` | 現股／融資／融券／當沖／配股交易紀錄；含 `borrowFee`、`interest`、`leverageAmount`；v11 起 `isManualLotSelection`（`true` 手動指定批次、`false` 先進先出、`NULL` 舊紀錄或開倉） |
 | `inventory_lots` | `InventoryLotEntity` | 未平倉（多方與融券先賣／空方）批次與 `customSortOrder` |
 | `trade_lot_matches` | `TradeLotMatchEntity` | 賣出或回補沖銷時產生之逐筆批次配對損益明細 |
 | `dividends` | `DividendEntity` | 除權息紀錄（現金／股票股利、二代健保、匯費）；`stockDividendTxId` 關聯 0 成本配股交易與批次 |
