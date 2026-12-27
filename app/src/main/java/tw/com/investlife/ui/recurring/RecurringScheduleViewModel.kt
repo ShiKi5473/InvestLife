@@ -9,6 +9,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withContext
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.CreditLoan
 import tw.com.investlife.domain.model.CreditLoanFundSource
@@ -267,7 +269,8 @@ class RecurringScheduleViewModel @Inject constructor(
         viewModelScope.launchCatching(
             onError = { e -> errorState.value = "排程已儲存，但到期的項目沒有處理完成：${e.toUserMessage("請稍後再試")}" },
         ) {
-            recurringScheduleProcessor.processDue(isPostClose = false)
+            // 存檔後立刻返回上一頁也要處理完，否則到期的還款要等下次開啟 App 才會記帳
+            withContext(NonCancellable) { recurringScheduleProcessor.processDue(isPostClose = false) }
         }
     }
 

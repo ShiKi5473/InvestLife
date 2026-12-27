@@ -1,10 +1,14 @@
 package tw.com.investlife
 
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -13,6 +17,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.RecurringFrequencyType
+import tw.com.investlife.domain.model.RecurringHolidayPolicy
+import tw.com.investlife.domain.model.RecurringOccurrenceStatus
 import tw.com.investlife.domain.model.RecurringSchedule
 import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.model.TAIPEI_ZONE
@@ -93,6 +99,30 @@ class RecurringScheduleViewModelTest {
             "排程已儲存，但到期的項目沒有處理完成：請稍後再試（disk I/O error）",
             viewModel.uiState.first { it.errorMessage != null }.errorMessage,
         )
+    }
+
+    @Test
+    fun leavingScreenRightAfterSave_stillProcessesDueItems() = runTest(mainDispatcherRule.dispatcher) {
+        val today = LocalDate.now(TAIPEI_ZONE)
+        val calendarReady = CompletableDeferred<Unit>()
+        val bundles = FakeMarketBundleRepository()
+        val viewModel = viewModel(
+            object : MarketBundleRepository by bundles {
+                override suspend fun loadTradingCalendar(): TradingCalendar {
+                    calendarReady.await()
+                    return bundles.loadTradingCalendar()
+                }
+            },
+        )
+        viewModel.saveSchedule(
+            dca.copy(daysSpec = today.dayOfMonth.toString(), holidayPolicy = RecurringHolidayPolicy.CALENDAR_DAY),
+        )
+        runCurrent()
+        viewModel.viewModelScope.cancel()
+        calendarReady.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(RecurringOccurrenceStatus.PENDING, schedules.getOccurrence(1L, today)?.status)
     }
 
     private suspend fun viewModel(
