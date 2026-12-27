@@ -103,6 +103,7 @@ class OnDeviceSpeechStateTest {
 
         assertFalse(state.isListening)
         assertEquals("zh-TW", requestedLanguage())
+        assertNull(state.failure)
     }
 
     /** 停止後馬上再按一次，前一次晚到的結果不可以算在這一次 */
@@ -154,6 +155,18 @@ class OnDeviceSpeechStateTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(70))
 
         assertEquals(SpeechModelDownload.Failed, state.download)
+    }
+
+    /** 有些手機下載時完全不回報進度，不可以誤報失敗 */
+    @Test
+    fun downloadWithoutProgressEvents_isNotReportedAsFailedWhenThePhoneStillAnswers() {
+        reportSupport { addSupportedOnDeviceLanguage("cmn-Hant-TW") }
+        state.startDownload()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(61))
+        phone.triggerSupportResult(support { addSupportedOnDeviceLanguage("cmn-Hant-TW") })
+        idle()
+
+        assertEquals(SpeechModelDownload.Scheduled, state.download)
     }
 
     private fun tapMicrophone() {

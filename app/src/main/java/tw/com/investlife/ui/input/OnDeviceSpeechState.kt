@@ -78,6 +78,8 @@ class OnDeviceSpeechState internal constructor(context: Context, private val sco
 
     fun startListening(onPartialText: (String) -> Unit, onFinalText: (String) -> Unit) {
         failure = null
+        // 實際辨識的結果比先前回報的下載完成更準
+        if (download == SpeechModelDownload.Completed) download = null
         session.start(support.languageTags, onPartialText, onFinalText)
     }
 
@@ -116,7 +118,10 @@ class OnDeviceSpeechState internal constructor(context: Context, private val sco
         support = queryTaiwanMandarinSupport(recognizer)
         return when (support.availability) {
             OnDeviceSpeechAvailability.AVAILABLE -> SpeechModelDownload.Completed
-            OnDeviceSpeechAvailability.DOWNLOADING -> SpeechModelDownload.Scheduled
+            // 有回應但還沒下載完，可能只是手機不回報進度
+            OnDeviceSpeechAvailability.DOWNLOADING,
+            OnDeviceSpeechAvailability.LANGUAGE_NOT_INSTALLED,
+            -> SpeechModelDownload.Scheduled
             else -> SpeechModelDownload.Failed
         }
     }

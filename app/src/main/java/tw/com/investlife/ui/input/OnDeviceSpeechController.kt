@@ -154,6 +154,10 @@ internal class OnDeviceRecognizer(private val context: Context) {
             session?.onReadyForSpeech(params)
         }
 
+        override fun onBeginningOfSpeech() {
+            session?.onBeginningOfSpeech()
+        }
+
         override fun onEndOfSpeech() {
             session?.onEndOfSpeech()
         }
@@ -169,8 +173,6 @@ internal class OnDeviceRecognizer(private val context: Context) {
         override fun onPartialResults(partialResults: Bundle?) {
             session?.onPartialResults(partialResults)
         }
-
-        override fun onBeginningOfSpeech() = Unit
 
         override fun onRmsChanged(rmsdB: Float) = Unit
 
@@ -309,8 +311,8 @@ internal class OnDeviceSpeechSession(
 
     private fun fail(problem: SpeechProblem, errorCode: Int) {
         recognizer.session = null
-        // 原因不明的錯誤可能是連線已失效，下次重新建立
-        if (problem == SpeechProblem.OTHER) recognizer.release()
+        // 可能是連線已失效，下次重新建立
+        if (problem == SpeechProblem.OTHER || problem == SpeechProblem.BUSY) recognizer.release()
         onListeningChanged(false)
         onProblem(problem, errorCode)
     }
@@ -336,9 +338,10 @@ internal class OnDeviceSpeechSession(
             val problem = speechProblemOf(error)
             when {
                 ignoreUntilReady && problem == SpeechProblem.NO_SPEECH -> Unit
-                problem == SpeechProblem.LANGUAGE_MISSING && remainingTags.isNotEmpty() && !stopRequested -> {
+                problem == SpeechProblem.LANGUAGE_MISSING && remainingTags.isNotEmpty() -> {
                     recognizer.session = null
-                    start(remainingTags, onPartialText, onFinalText)
+                    // 還有其他代碼可試，已經按停止時不必當成錯誤
+                    if (!stopRequested) start(remainingTags, onPartialText, onFinalText)
                 }
                 else -> fail(problem, error)
             }
@@ -361,7 +364,10 @@ internal class OnDeviceSpeechSession(
             if (!ignoreUntilReady && text.isNotEmpty()) onPartialText(text)
         }
 
-        override fun onBeginningOfSpeech() = Unit
+        /** 有些語音服務不會通知已準備好 */
+        override fun onBeginningOfSpeech() {
+            ignoreUntilReady = false
+        }
 
         override fun onRmsChanged(rmsdB: Float) = Unit
 
