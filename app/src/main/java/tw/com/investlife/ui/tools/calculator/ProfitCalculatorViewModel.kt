@@ -124,14 +124,14 @@ class ProfitCalculatorViewModel @Inject constructor(
                     account = selectedAccount,
                     stockSymbol = input.symbolInput,
                     tradeType = TradeType.BUY_CASH,
-                    shares = shares!!,
-                    price = buyPrice!!,
+                    shares = shares,
+                    price = buyPrice,
                     feeRoundingMode = prefs.feeRoundingMode,
                 )
             } else {
                 costCalculator(
-                    shares = shares!!,
-                    price = buyPrice!!,
+                    shares = shares,
+                    price = buyPrice,
                     tradeType = TradeType.BUY_CASH,
                     feeDiscount = discount!!,
                     feeRoundingMode = prefs.feeRoundingMode,
@@ -148,14 +148,14 @@ class ProfitCalculatorViewModel @Inject constructor(
                     account = selectedAccount,
                     stockSymbol = input.symbolInput,
                     tradeType = TradeType.SELL_CASH,
-                    shares = shares!!,
-                    price = sellPrice!!,
+                    shares = shares,
+                    price = sellPrice,
                     feeRoundingMode = prefs.feeRoundingMode,
                 )
             } else {
                 costCalculator(
-                    shares = shares!!,
-                    price = sellPrice!!,
+                    shares = shares,
+                    price = sellPrice,
                     tradeType = TradeType.SELL_CASH,
                     feeDiscount = discount!!,
                     feeRoundingMode = prefs.feeRoundingMode,
