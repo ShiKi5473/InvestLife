@@ -23,7 +23,7 @@ interface DailySnapshotDao {
     @Upsert
     suspend fun upsert(snapshot: DailySnapshotEntity)
 
-    @Upsert
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(snapshots: List<DailySnapshotEntity>)
 
     @Query("SELECT MAX(date) FROM daily_snapshots")

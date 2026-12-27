@@ -1,11 +1,12 @@
 package tw.com.investlife.data.local.dao
 
 import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
-import androidx.room.Upsert
+import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
 import tw.com.investlife.data.local.entity.StockQuoteCacheEntity
-import java.time.LocalDate
 
 data class SymbolMarketRow(
     val symbol: String,
@@ -47,7 +48,7 @@ interface StockQuoteCacheDao {
     @Query("SELECT * FROM stock_quote_cache WHERE quoteDate IS NULL OR CAST(dividendYieldPercent AS REAL) > 0 ORDER BY symbol ASC")
     suspend fun getManualQuotes(): List<StockQuoteCacheEntity>
 
-    @Upsert
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertQuotes(quotes: List<StockQuoteCacheEntity>)
 
     @Query(

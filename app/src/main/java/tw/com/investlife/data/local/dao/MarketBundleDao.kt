@@ -1,8 +1,11 @@
 package tw.com.investlife.data.local.dao
 
 import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Upsert
+import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
 import tw.com.investlife.data.local.entity.BundleFileStateEntity
 import tw.com.investlife.data.local.entity.EtfSectorWeightEntity
@@ -10,7 +13,6 @@ import tw.com.investlife.data.local.entity.EtfTopHoldingEntity
 import tw.com.investlife.data.local.entity.MarketHolidayEntity
 import tw.com.investlife.data.local.entity.MarketMetadataEntity
 import tw.com.investlife.data.local.entity.UserMetadataOverrideEntity
-import java.time.LocalDate
 
 @Dao
 interface MarketBundleDao {
@@ -26,7 +28,7 @@ interface MarketBundleDao {
     @Query("SELECT * FROM market_metadata WHERE symbol IN (:symbols)")
     suspend fun getMetadataBySymbols(symbols: List<String>): List<MarketMetadataEntity>
 
-    @Upsert
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMetadata(items: List<MarketMetadataEntity>)
 
     @Query("DELETE FROM market_metadata")
@@ -35,7 +37,7 @@ interface MarketBundleDao {
     @Query("SELECT * FROM etf_sector_weights ORDER BY etfSymbol ASC, sector ASC")
     suspend fun getAllSectorWeights(): List<EtfSectorWeightEntity>
 
-    @Upsert
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSectorWeights(items: List<EtfSectorWeightEntity>)
 
     @Query("DELETE FROM etf_sector_weights")
@@ -44,7 +46,7 @@ interface MarketBundleDao {
     @Query("SELECT * FROM etf_top_holdings ORDER BY etfSymbol ASC, holdingSymbol ASC")
     suspend fun getAllTopHoldings(): List<EtfTopHoldingEntity>
 
-    @Upsert
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTopHoldings(items: List<EtfTopHoldingEntity>)
 
     @Query("DELETE FROM etf_top_holdings")
@@ -71,7 +73,7 @@ interface MarketBundleDao {
     @Query("SELECT * FROM market_holidays ORDER BY date ASC")
     fun observeAllHolidays(): Flow<List<MarketHolidayEntity>>
 
-    @Upsert
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertHolidays(items: List<MarketHolidayEntity>)
 
     @Query("DELETE FROM market_holidays WHERE date BETWEEN :from AND :to")
