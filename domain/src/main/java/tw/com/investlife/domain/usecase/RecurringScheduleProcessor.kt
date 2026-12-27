@@ -6,6 +6,7 @@ import kotlinx.coroutines.sync.withLock
 import tw.com.investlife.domain.model.CreditLoanFundSource
 import tw.com.investlife.domain.model.CreditLoanPayment
 import tw.com.investlife.domain.model.CreditLoanStatus
+import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.domain.model.RecurringExecutionMode
 import tw.com.investlife.domain.model.RecurringOccurrence
 import tw.com.investlife.domain.model.RecurringOccurrenceStatus
@@ -14,6 +15,7 @@ import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.TradeType
+import tw.com.investlife.domain.model.TradingCalendar
 import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.CreditLoanRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
@@ -28,6 +30,7 @@ import tw.com.investlife.domain.repository.SnapshotRebuildScheduler
 import tw.com.investlife.domain.repository.StockPriceHistoryRepository
 import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
+import tw.com.investlife.util.runSuspendCatching
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.LocalTime
@@ -104,102 +107,126 @@ class RecurringScheduleProcessor @Inject constructor(
         val calendar = marketBundleRepository.loadTradingCalendar()
         val prefs = userPreferencesRepository.getSnapshot()
 
+        val summaries = mutableListOf<RecurringProcessSummary>()
+        var firstFailure: Throwable? = null
+        for (schedule in enabledSchedules) {
+            // 一筆排程出錯不影響其他排程；全部處理完再回報，讓背景工作稍後重試
+            runSuspendCatching { processSchedule(schedule, today, isPostClose, nowMillis, calendar, prefs.feeRoundingMode) }
+                .onSuccess(summaries::add)
+                .onFailure { if (firstFailure == null) firstFailure = it }
+        }
+        firstFailure?.let { throw it }
+
+        RecurringProcessSummary(
+            createdOccurrences = summaries.sumOf { it.createdOccurrences },
+            creditPaymentsCreated = summaries.sumOf { it.creditPaymentsCreated },
+            dcaAutoExecuted = summaries.sumOf { it.dcaAutoExecuted },
+            dcaInsufficientCash = summaries.sumOf { it.dcaInsufficientCash },
+        )
+    }
+
+    private suspend fun processSchedule(
+        schedule: RecurringSchedule,
+        today: LocalDate,
+        isPostClose: Boolean,
+        nowMillis: Long,
+        calendar: TradingCalendar,
+        feeRoundingMode: FeeRoundingMode,
+    ): RecurringProcessSummary {
         var createdOccurrences = 0
         var creditPaymentsCreated = 0
         var dcaAutoExecuted = 0
         var dcaInsufficientCash = 0
 
-        for (schedule in enabledSchedules) {
-            val fromDate = schedule.lastProcessedDate?.plusDays(1) ?: schedule.startDate
-            val dueInstances = scheduleCalculator.expandDueDates(
-                schedule = schedule,
-                fromDate = fromDate,
-                today = today,
-                calendar = calendar,
-            )
+        val fromDate = schedule.lastProcessedDate?.plusDays(1) ?: schedule.startDate
+        val dueInstances = scheduleCalculator.expandDueDates(
+            schedule = schedule,
+            fromDate = fromDate,
+            today = today,
+            calendar = calendar,
+        )
 
-            val notifications = mutableListOf<() -> Unit>()
-            var earliestDirtyDate: LocalDate? = null
+        val notifications = mutableListOf<() -> Unit>()
+        var earliestDirtyDate: LocalDate? = null
 
-            transactionRunner {
-                // 讀取清單後，使用者可能已刪除帳戶或信貸而連帶刪除此排程
-                if (recurringScheduleRepository.getScheduleById(schedule.id) == null) return@transactionRunner
+        transactionRunner {
+            // 讀取清單後，使用者可能已刪除帳戶或信貸而連帶刪除此排程
+            if (recurringScheduleRepository.getScheduleById(schedule.id) == null) return@transactionRunner
 
-                for (due in dueInstances) {
-                    val inserted = recurringScheduleRepository.insertOccurrenceIgnore(
-                        RecurringOccurrence(
-                            scheduleId = schedule.id,
-                            dueDate = due.dueDate,
-                            scheduledFor = due.scheduledFor,
-                            status = RecurringOccurrenceStatus.PENDING,
-                            resultRefId = null,
-                            calendarConfirmed = due.calendarConfirmed,
-                            createdAt = nowMillis,
-                        ),
-                    )
-                    if (!inserted) continue
-                    createdOccurrences++
-
-                    if (schedule.scheduleType == RecurringScheduleType.CREDIT_LOAN_REPAYMENT) {
-                        val outcome = processCreditLoanRepaymentOccurrence(
-                            schedule = schedule,
-                            dueDate = due.dueDate,
-                            scheduledFor = due.scheduledFor,
-                        )
-                        if (outcome.createdPayment) {
-                            creditPaymentsCreated++
-                            outcome.dirtyDate?.let { d ->
-                                earliestDirtyDate = earliestDirtyDate?.let { minOf(it, d) } ?: d
-                            }
-                            outcome.notification?.let(notifications::add)
-                        }
-                    }
-                }
-
-                if (schedule.scheduleType == RecurringScheduleType.STOCK_DCA &&
-                    schedule.executionMode == RecurringExecutionMode.AUTO_EXECUTE &&
-                    isPostClose
-                ) {
-                    val pendingAuto = recurringScheduleRepository.getPendingOccurrencesForScheduleUpTo(
+            for (due in dueInstances) {
+                val inserted = recurringScheduleRepository.insertOccurrenceIgnore(
+                    RecurringOccurrence(
                         scheduleId = schedule.id,
-                        today = today,
+                        dueDate = due.dueDate,
+                        scheduledFor = due.scheduledFor,
+                        status = RecurringOccurrenceStatus.PENDING,
+                        resultRefId = null,
+                        calendarConfirmed = due.calendarConfirmed,
+                        createdAt = nowMillis,
+                    ),
+                )
+                if (!inserted) continue
+                createdOccurrences++
+
+                if (schedule.scheduleType == RecurringScheduleType.CREDIT_LOAN_REPAYMENT) {
+                    val outcome = processCreditLoanRepaymentOccurrence(
+                        schedule = schedule,
+                        dueDate = due.dueDate,
+                        scheduledFor = due.scheduledFor,
                     )
-                    for (occ in pendingAuto) {
-                        when (
-                            val dcaOutcome = processAutoStockDcaOccurrence(
-                                schedule = schedule,
-                                occurrence = occ,
-                                prefsFeeRounding = prefs.feeRoundingMode,
-                            )
-                        ) {
-                            is AutoDcaResult.Executed -> {
-                                dcaAutoExecuted++
-                                notifications += dcaOutcome.notification
-                            }
-                            is AutoDcaResult.InsufficientCash -> {
-                                dcaInsufficientCash++
-                                notifications += dcaOutcome.notification
-                            }
-                            is AutoDcaResult.BudgetTooSmall -> notifications += dcaOutcome.notification
-                            AutoDcaResult.DeferredNoPrice, AutoDcaResult.Failed -> Unit
+                    if (outcome.createdPayment) {
+                        creditPaymentsCreated++
+                        outcome.dirtyDate?.let { d ->
+                            earliestDirtyDate = earliestDirtyDate?.let { minOf(it, d) } ?: d
                         }
+                        outcome.notification?.let(notifications::add)
                     }
                 }
+            }
 
-                val maxDue = dueInstances.maxOfOrNull { it.dueDate }
-                if (maxDue != null && (schedule.lastProcessedDate == null || maxDue.isAfter(schedule.lastProcessedDate))) {
-                    recurringScheduleRepository.updateLastProcessedDate(schedule.id, maxDue)
+            if (schedule.scheduleType == RecurringScheduleType.STOCK_DCA &&
+                schedule.executionMode == RecurringExecutionMode.AUTO_EXECUTE &&
+                isPostClose
+            ) {
+                val pendingAuto = recurringScheduleRepository.getPendingOccurrencesForScheduleUpTo(
+                    scheduleId = schedule.id,
+                    today = today,
+                )
+                for (occ in pendingAuto) {
+                    when (
+                        val dcaOutcome = processAutoStockDcaOccurrence(
+                            schedule = schedule,
+                            occurrence = occ,
+                            prefsFeeRounding = feeRoundingMode,
+                        )
+                    ) {
+                        is AutoDcaResult.Executed -> {
+                            dcaAutoExecuted++
+                            notifications += dcaOutcome.notification
+                        }
+                        is AutoDcaResult.InsufficientCash -> {
+                            dcaInsufficientCash++
+                            notifications += dcaOutcome.notification
+                        }
+                        is AutoDcaResult.BudgetTooSmall -> notifications += dcaOutcome.notification
+                        AutoDcaResult.DeferredNoPrice, AutoDcaResult.Failed -> Unit
+                    }
                 }
             }
 
-            earliestDirtyDate?.let { dirtyDate ->
-                snapshotInvalidator.markDirty(dirtyDate)
-                snapshotRebuildScheduler.scheduleDebounced()
+            val maxDue = dueInstances.maxOfOrNull { it.dueDate }
+            if (maxDue != null && (schedule.lastProcessedDate == null || maxDue.isAfter(schedule.lastProcessedDate))) {
+                recurringScheduleRepository.updateLastProcessedDate(schedule.id, maxDue)
             }
-            notifications.forEach { dispatch -> dispatch() }
         }
 
-        RecurringProcessSummary(
+        earliestDirtyDate?.let { dirtyDate ->
+            snapshotInvalidator.markDirty(dirtyDate)
+            snapshotRebuildScheduler.scheduleDebounced()
+        }
+        notifications.forEach { dispatch -> dispatch() }
+
+        return RecurringProcessSummary(
             createdOccurrences = createdOccurrences,
             creditPaymentsCreated = creditPaymentsCreated,
             dcaAutoExecuted = dcaAutoExecuted,
@@ -339,7 +366,7 @@ class RecurringScheduleProcessor @Inject constructor(
     private suspend fun processAutoStockDcaOccurrence(
         schedule: RecurringSchedule,
         occurrence: RecurringOccurrence,
-        prefsFeeRounding: tw.com.investlife.domain.model.FeeRoundingMode,
+        prefsFeeRounding: FeeRoundingMode,
     ): AutoDcaResult {
         val account = accountRepository.getAccountById(schedule.targetId)
         val symbol = schedule.stockSymbol?.trim()?.uppercase().orEmpty()

@@ -231,7 +231,7 @@ class RecurringScheduleViewModel @Inject constructor(
         schedule: RecurringSchedule,
         onSuccess: () -> Unit = {},
     ) {
-        // 儲存後會接著補處理到期的期別，期間再按一次不可重複建立
+        // 儲存期間再按一次不可重複建立
         if (saveJob?.isActive == true) return
         saveJob = launchCatching {
             validateSchedule(schedule)
@@ -250,19 +250,24 @@ class RecurringScheduleViewModel @Inject constructor(
                 )
             }
             recurringScheduleProcessor.saveSchedule(normalized)
-            if (normalized.isEnabled) {
-                recurringScheduleProcessor.processDue(isPostClose = false)
-            }
+            // 已經存檔就要關閉表單；補處理失敗時若留在表單，再按一次儲存會多建一筆排程
             onSuccess()
+            if (normalized.isEnabled) processDueInBackground()
         }
     }
 
     fun toggleEnabled(scheduleId: Long, isEnabled: Boolean) {
         launchCatching {
             recurringScheduleProcessor.setScheduleEnabled(scheduleId, isEnabled)
-            if (isEnabled) {
-                recurringScheduleProcessor.processDue(isPostClose = false)
-            }
+            if (isEnabled) processDueInBackground()
+        }
+    }
+
+    private fun processDueInBackground() {
+        viewModelScope.launchCatching(
+            onError = { e -> errorState.value = "排程已儲存，但到期的項目沒有處理完成：${e.toUserMessage("請稍後再試")}" },
+        ) {
+            recurringScheduleProcessor.processDue(isPostClose = false)
         }
     }
 

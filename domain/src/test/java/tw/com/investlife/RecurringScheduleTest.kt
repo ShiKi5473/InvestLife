@@ -1,7 +1,5 @@
 package tw.com.investlife
 
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,21 +8,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import tw.com.investlife.domain.model.Account
-import tw.com.investlife.domain.model.BundleFileState
 import tw.com.investlife.domain.model.CashFlow
 import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.model.CreditLoan
 import tw.com.investlife.domain.model.CreditLoanFundSource
 import tw.com.investlife.domain.model.CreditLoanPayment
 import tw.com.investlife.domain.model.CreditLoanRateTier
-import tw.com.investlife.domain.model.EtfSectorWeight
-import tw.com.investlife.domain.model.EtfTopHolding
 import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.domain.model.HistoricalClose
 import tw.com.investlife.domain.model.HolidayTradingCalendar
 import tw.com.investlife.domain.model.LedgerDraft
-import tw.com.investlife.domain.model.MarketHoliday
-import tw.com.investlife.domain.model.MarketMetadata
 import tw.com.investlife.domain.model.RecurringExecutionMode
 import tw.com.investlife.domain.model.RecurringFrequencyType
 import tw.com.investlife.domain.model.RecurringHolidayPolicy
@@ -33,11 +26,9 @@ import tw.com.investlife.domain.model.RecurringSchedule
 import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.TradeType
-import tw.com.investlife.domain.model.TradingCalendar
-import tw.com.investlife.domain.model.UserMetadataOverride
 import tw.com.investlife.domain.model.WeekendOnlyTradingCalendar
-import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.RecurringNotificationDispatcher
+import tw.com.investlife.domain.repository.StockPriceHistoryRepository
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
 import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
@@ -532,6 +523,52 @@ class RecurringScheduleTest {
     }
 
     @Test
+    fun processor_oneFailingSchedule_doesNotBlockOthersAndIsRetried() = runTest {
+        val today = LocalDate.of(2026, 4, 6)
+        var isBroken = true
+        val env = TestRecurringEnv(
+            wrapPriceHistory = { repo ->
+                object : StockPriceHistoryRepository by repo {
+                    override suspend fun getCloses(symbols: Collection<String>, from: LocalDate, to: LocalDate) =
+                        if (isBroken && "0050" in symbols) error("讀取股價失敗") else repo.getCloses(symbols, from, to)
+                }
+            },
+        )
+        env.accountRepo.upsertAccount(
+            Account(id = 1L, name = "交割戶", initialCapital = BigDecimal("100000"), initialDate = LocalDate.of(2026, 1, 1)),
+        )
+        listOf("0050", "006208").forEachIndexed { index, symbol ->
+            env.priceHistoryRepo.upsertCloses(listOf(HistoricalClose(symbol, today, BigDecimal("100"))))
+            env.recurringRepo.upsertSchedule(
+                RecurringSchedule(
+                    id = index + 1L,
+                    scheduleType = RecurringScheduleType.STOCK_DCA,
+                    targetId = 1L,
+                    stockSymbol = symbol,
+                    shares = BigDecimal("50"),
+                    frequencyType = RecurringFrequencyType.MONTHLY_DAYS,
+                    daysSpec = "6",
+                    holidayPolicy = RecurringHolidayPolicy.CALENDAR_DAY,
+                    executionMode = RecurringExecutionMode.AUTO_EXECUTE,
+                    startDate = LocalDate.of(2026, 4, 1),
+                ),
+            )
+        }
+        fun boughtSymbols() = env.store.transactions.values.map { it.stockSymbol }
+
+        // 第一筆讀不到股價，第二筆仍要買進；錯誤要回報，背景工作才會重試
+        val error = runCatching { env.processor.processDue(today = today, isPostClose = true) }.exceptionOrNull()
+        assertEquals("讀取股價失敗", error?.message)
+        assertEquals(listOf("006208"), boughtSymbols())
+
+        // 重試只補第一筆，不重複買進第二筆
+        isBroken = false
+        val retried = env.processor.processDue(today = today, isPostClose = true)
+        assertEquals(1, retried.dcaAutoExecuted)
+        assertEquals(listOf("006208", "0050"), boughtSymbols())
+    }
+
+    @Test
     fun processor_autoExecuteDca_handlesPreCloseInsufficientCashAndSuccess() = runTest {
         val today = LocalDate.of(2026, 4, 6)
         val env = TestRecurringEnv(holidays = emptySet())
@@ -759,34 +796,9 @@ class RecurringScheduleTest {
         }
     }
 
-    private class FakeCalendarBundleRepo(
-        private val holidayDates: Set<LocalDate>,
-    ) : MarketBundleRepository {
-        override suspend fun getAllMetadata(): List<MarketMetadata> = emptyList()
-        override suspend fun getMetadataBySymbols(symbols: Collection<String>): List<MarketMetadata> = emptyList()
-        override suspend fun replaceAllMetadata(
-            metadata: List<MarketMetadata>,
-            sectorWeights: List<EtfSectorWeight>,
-            topHoldings: List<EtfTopHolding>,
-        ) = Unit
-        override suspend fun getAllSectorWeights(): List<EtfSectorWeight> = emptyList()
-        override suspend fun getAllTopHoldings(): List<EtfTopHolding> = emptyList()
-        override suspend fun getAllUserOverrides(): List<UserMetadataOverride> = emptyList()
-        override suspend fun upsertUserOverride(override: UserMetadataOverride) = Unit
-        override suspend fun deleteUserOverride(symbol: String) = Unit
-        override suspend fun getAllHolidays(): List<MarketHoliday> =
-            holidayDates.map { MarketHoliday(date = it, name = "Holiday") }
-        override fun observeAllHolidays(): Flow<List<MarketHoliday>> =
-            MutableStateFlow(holidayDates.map { MarketHoliday(date = it, name = "Holiday") })
-        override suspend fun replaceHolidays(year: Int, holidays: List<MarketHoliday>) = Unit
-        override suspend fun getAllFileStates(): Map<String, BundleFileState> = emptyMap()
-        override suspend fun upsertFileState(state: BundleFileState) = Unit
-        override suspend fun loadTradingCalendar(): TradingCalendar =
-            if (holidayDates.isEmpty()) HolidayTradingCalendar(emptySet()) else HolidayTradingCalendar(holidayDates)
-    }
-
     private class TestRecurringEnv(
         holidays: Set<LocalDate> = emptySet(),
+        wrapPriceHistory: (StockPriceHistoryRepository) -> StockPriceHistoryRepository = { it },
     ) {
         val store = InMemoryLedgerStore()
         val txRunner = FakeDatabaseTransactionRunner(store)
@@ -803,7 +815,7 @@ class RecurringScheduleTest {
         val priceHistoryRepo = FakeStockPriceHistoryRepository()
         val quoteRepo = FakeStockQuoteRepository()
         val prefsRepo = FakeUserPreferencesRepository()
-        val bundleRepo = FakeCalendarBundleRepo(holidays)
+        val bundleRepo = FakeMarketBundleRepository(holidays)
         val notifications = RecordingNotifier()
 
         val costCalculator = CalculateTradeCostUseCase()
@@ -839,7 +851,7 @@ class RecurringScheduleTest {
             creditLoanRepository = creditRepo,
             accountRepository = accountRepo,
             marketBundleRepository = bundleRepo,
-            stockPriceHistoryRepository = priceHistoryRepo,
+            stockPriceHistoryRepository = wrapPriceHistory(priceHistoryRepo),
             stockQuoteRepository = quoteRepo,
             userPreferencesRepository = prefsRepo,
             scheduleCalculator = RecurringScheduleCalculator(),
