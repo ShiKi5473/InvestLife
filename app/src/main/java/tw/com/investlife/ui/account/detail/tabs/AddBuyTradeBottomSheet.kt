@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -138,7 +139,7 @@ fun AddBuyTradeBottomSheet(
     var pickedDate by remember { mutableStateOf(if (initialDraft != null) initialDraft.date else today) }
     val date = pickedDate ?: today
     var showDatePicker by remember { mutableStateOf(false) }
-    var savedCount by remember { mutableStateOf(0) }
+    var savedCount by remember { mutableIntStateOf(0) }
     var isSubmitting by remember { mutableStateOf(false) }
 
     fun applyStockSuggestion(item: StockSuggestionUiModel) {

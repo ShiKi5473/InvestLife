@@ -31,6 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -100,7 +101,7 @@ internal fun RecurringScheduleEditorSheet(
         mutableStateOf(initialSchedule?.scheduleType ?: defaultType)
     }
     var selectedLoanId by remember {
-        mutableStateOf(
+        mutableLongStateOf(
             initialSchedule?.takeIf { it.scheduleType == RecurringScheduleType.CREDIT_LOAN_REPAYMENT }?.targetId
                 ?: defaultTargetId.takeIf { it > 0L && creditLoans.any { l -> l.id == it } }
                 ?: creditLoans.firstOrNull()?.id
@@ -108,7 +109,7 @@ internal fun RecurringScheduleEditorSheet(
         )
     }
     var selectedAccountId by remember {
-        mutableStateOf(
+        mutableLongStateOf(
             initialSchedule?.takeIf { it.scheduleType == RecurringScheduleType.STOCK_DCA }?.targetId
                 ?: defaultTargetId.takeIf { it > 0L && accounts.any { a -> a.id == it } }
                 ?: accounts.firstOrNull()?.id
