@@ -1188,10 +1188,10 @@ class AccountDetailViewModel private constructor(
         viewModelScope.launchCatching(onError = {}) {
             val prefs = userPreferencesRepository.getSnapshot()
             if (!prefs.failedParseLogEnabled) return@launchCatching
-            val detectedKind = when (result.draft) {
-                is LedgerDraft.TradeDraft -> "TRADE:${result.draft.tradeType?.name ?: "UNKNOWN"}"
+            val detectedKind = when (val draft = result.draft) {
+                is LedgerDraft.TradeDraft -> "TRADE:${draft.tradeType?.name ?: "UNKNOWN"}"
                 is LedgerDraft.DividendDraft -> "DIVIDEND"
-                is LedgerDraft.CashFlowDraft -> "CASH_FLOW:${result.draft.type?.name ?: "UNKNOWN"}"
+                is LedgerDraft.CashFlowDraft -> "CASH_FLOW:${draft.type?.name ?: "UNKNOWN"}"
                 null -> null
             }
             val entry = FailedParseLogEntry(

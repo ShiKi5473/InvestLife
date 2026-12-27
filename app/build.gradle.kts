@@ -100,6 +100,8 @@ room {
 }
 
 dependencies {
+    implementation(project(":domain"))
+
     // Core & Lifecycle
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
@@ -157,6 +159,7 @@ dependencies {
     implementation(libs.mlkit.text.recognition.chinese)
 
     // Testing
+    testImplementation(testFixtures(project(":domain")))
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.ktor.client.mock)

@@ -220,9 +220,9 @@ class OnDeviceLlmBenchmarkService internal constructor(
                 when {
                     d.stockSymbol != spec.expectedSymbol -> "代號 ${d.stockSymbol} != ${spec.expectedSymbol}"
                     d.tradeType != spec.expectedTradeType -> "類型 ${d.tradeType} != ${spec.expectedTradeType}"
-                    d.shares == null || d.shares.compareTo(spec.expectedQuantityOrAmount) != 0 ->
+                    d.shares?.compareTo(spec.expectedQuantityOrAmount) != 0 ->
                         "股數 ${d.shares?.toPlainString()} != ${spec.expectedQuantityOrAmount.toPlainString()}"
-                    spec.expectedPrice != null && (d.price == null || d.price.compareTo(spec.expectedPrice) != 0) ->
+                    spec.expectedPrice != null && d.price?.compareTo(spec.expectedPrice) != 0 ->
                         "價格 ${d.price?.toPlainString()} != ${spec.expectedPrice.toPlainString()}"
                     d.date != spec.expectedDate -> "日期 ${d.date} != ${spec.expectedDate}"
                     else -> null
@@ -233,7 +233,7 @@ class OnDeviceLlmBenchmarkService internal constructor(
                 val d = item as? LedgerDraft.CashFlowDraft ?: return "非 CASH_FLOW 草稿"
                 when {
                     d.type != spec.expectedCashFlowType -> "類型 ${d.type} != ${spec.expectedCashFlowType}"
-                    d.amount == null || d.amount.compareTo(spec.expectedQuantityOrAmount) != 0 ->
+                    d.amount?.compareTo(spec.expectedQuantityOrAmount) != 0 ->
                         "金額 ${d.amount?.toPlainString()} != ${spec.expectedQuantityOrAmount.toPlainString()}"
                     d.date != spec.expectedDate -> "日期 ${d.date} != ${spec.expectedDate}"
                     else -> null

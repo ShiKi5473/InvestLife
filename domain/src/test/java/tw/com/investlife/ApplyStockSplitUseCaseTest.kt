@@ -14,21 +14,6 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
 
-/** 建立批次的現股買進交易 */
-internal fun openingTransaction(lot: InventoryLot): Transaction = Transaction(
-    id = lot.buyTxId,
-    accountId = lot.accountId,
-    stockSymbol = lot.stockSymbol,
-    stockName = lot.stockSymbol,
-    tradeType = TradeType.BUY_CASH,
-    shares = lot.originalShares,
-    price = lot.unitCost,
-    fee = BigDecimal.ZERO,
-    tax = BigDecimal.ZERO,
-    netAmount = lot.originalShares.multiply(lot.unitCost),
-    date = lot.buyDate,
-)
-
 class ApplyStockSplitUseCaseTest {
 
     private val useCase = ApplyStockSplitUseCase()

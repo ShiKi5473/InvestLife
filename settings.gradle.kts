@@ -24,4 +24,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "Invest Life"
 include(":app")
+include(":domain")
  

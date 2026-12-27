@@ -201,11 +201,11 @@ fun StatementImportBottomSheet(
         }
 
         state.outcome?.let { outcome ->
-            if (outcome.rejectedReason != null) {
-                val rejectedText = if (outcome.rejectedReason == LlmLedgerDraftMapper.REJECTION_DAY_TRADE_SHORT_SELL) {
+            outcome.rejectedReason?.let { rejectedReason ->
+                val rejectedText = if (rejectedReason == LlmLedgerDraftMapper.REJECTION_DAY_TRADE_SHORT_SELL) {
                     stringResource(R.string.statement_import_rejected_day_trade_short_sell)
                 } else {
-                    outcome.rejectedReason
+                    rejectedReason
                 }
                 Text(
                     text = rejectedText,

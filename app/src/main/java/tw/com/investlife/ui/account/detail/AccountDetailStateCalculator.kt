@@ -260,7 +260,7 @@ internal class AccountDetailStateCalculator(
                     col.source == PledgeCollateralSource.ACCOUNT_INVENTORY &&
                     (col.sourceAccountId == null || col.sourceAccountId == account.id) &&
                     !col.pledgedDate.isAfter(today) &&
-                    (col.releasedDate == null || col.releasedDate.isAfter(today))
+                    col.releasedDate?.isAfter(today) != false
             }
             .groupBy { it.stockSymbol.trim().uppercase() }
             .mapValues { (sym, cols) ->

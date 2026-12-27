@@ -225,6 +225,6 @@ class PledgeOverviewViewModel @Inject constructor(
     companion object {
         internal fun isAlertSummary(summary: PledgeLoanStatusSummary): Boolean =
             summary.riskLevel != PledgeRiskLevel.SAFE ||
-                (summary.daysToMaturity != null && summary.daysToMaturity <= 7L)
+                summary.daysToMaturity?.let { it <= 7L } == true
     }
 }

@@ -434,15 +434,13 @@ private fun findingDescription(finding: DiagnosticFinding, coverageBasis: Income
                 finding.count ?: 0,
             )
         DiagnosticCode.EXPOSURE_MULTIPLIER ->
-            if (finding.value == null) {
-                stringResource(R.string.health_exposure_multiplier_invalid_nav_desc)
-            } else {
+            finding.value?.let { multiplier ->
                 stringResource(
                     R.string.health_exposure_multiplier_desc,
-                    finding.value.formatFinancial(scale = 2),
+                    multiplier.formatFinancial(scale = 2),
                     finding.threshold?.formatFinancial(scale = 1).orEmpty(),
                 )
-            }
+            } ?: stringResource(R.string.health_exposure_multiplier_invalid_nav_desc)
         DiagnosticCode.SECTOR_CONCENTRATION ->
             stringResource(R.string.health_sector_concentration_desc, subject, value, threshold)
         DiagnosticCode.OVERLAP_EXPOSURE ->

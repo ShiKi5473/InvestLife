@@ -2,6 +2,7 @@ package tw.com.investlife
 
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import tw.com.investlife.domain.input.LedgerIntentParser
 import tw.com.investlife.domain.model.LedgerDraft
@@ -34,10 +35,11 @@ class TaipeiTodayTest {
 
     @Test
     fun sources_neverUseDeviceTimeZoneForToday() {
-        val offenders = File("src/main/java").walk()
+        val offenders = listOf("src/main/java", "../domain/src/main/java")
+            .map { File(it).also { dir -> assertTrue("找不到 $dir", dir.isDirectory) } }
+            .flatMap { it.walk() }
             .filter { it.extension == "kt" && "LocalDate.now()" in it.readText() }
             .map { it.name }
-            .toList()
 
         assertEquals("請改用 LocalDate.now(TAIPEI_ZONE)", emptyList<String>(), offenders)
     }
