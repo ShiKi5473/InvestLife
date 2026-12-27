@@ -379,7 +379,7 @@ class CreditLoanPrepaymentTest {
 
     /** 還款與「過去的市值要重算」一起存檔；分開存時若後者失敗，使用者會重複記一筆還款 */
     @Test
-    fun savedPayment_marksPastValuesInSameTransaction() = runTest(mainDispatcherRule.dispatcher) {
+    fun savingAndDeleting_marksPastValuesInSameTransaction() = runTest(mainDispatcherRule.dispatcher) {
         val creditRepo = FakeCreditLoanRepository()
         creditRepo.saveLoanWithTiers(loan.copy(depositAccountId = 1L), tiers)
         val store = InMemoryLedgerStore()
@@ -400,8 +400,14 @@ class CreditLoanPrepaymentTest {
         viewModel.saveLoan(loan.copy(depositAccountId = 1L), tiers) { closedCount++ }
         advanceUntilIdle()
 
+        viewModel.deletePayment(creditRepo.getPaymentsByLoan(loan.id).single().id)
+        advanceUntilIdle()
+        viewModel.deleteLoan(loan.id)
+        advanceUntilIdle()
+
         assertEquals(2, closedCount)
-        assertEquals(listOf(LocalDate.of(2026, 2, 5) to true, LocalDate.of(2026, 1, 5) to true), marks)
+        val (paymentDate, loanDate) = LocalDate.of(2026, 2, 5) to LocalDate.of(2026, 1, 5)
+        assertEquals(listOf(paymentDate, loanDate, paymentDate, loanDate).map { it to true }, marks)
     }
 
     private fun viewModel(

@@ -216,11 +216,11 @@ class CreditLoanViewModel @Inject constructor(
     fun deleteLoan(loanId: Long) {
         viewModelScope.launchCatching(onError = { errorState.value = it.toUserMessage("操作失敗，請稍後再試") }) {
             val existing = creditLoanRepository.getLoanById(loanId) ?: return@launchCatching
-            deleteCreditLoanUseCase(loanId)
-            if (existing.depositAccountId != null) {
-                snapshotInvalidator.markDirty(existing.startDate)
-                snapshotRebuildScheduler.scheduleDebounced()
+            transactionRunner {
+                deleteCreditLoanUseCase(loanId)
+                if (existing.depositAccountId != null) snapshotInvalidator.markDirty(existing.startDate)
             }
+            if (existing.depositAccountId != null) snapshotRebuildScheduler.scheduleDebounced()
         }
     }
 
@@ -263,11 +263,9 @@ class CreditLoanViewModel @Inject constructor(
             val loan = creditLoanRepository.getLoanById(payment.loanId)
             transactionRunner {
                 creditLoanRepository.deletePaymentById(paymentId)
+                if (loan?.depositAccountId != null) snapshotInvalidator.markDirty(payment.paidDate)
             }
-            if (loan?.depositAccountId != null) {
-                snapshotInvalidator.markDirty(payment.paidDate)
-                snapshotRebuildScheduler.scheduleDebounced()
-            }
+            if (loan?.depositAccountId != null) snapshotRebuildScheduler.scheduleDebounced()
         }
     }
 

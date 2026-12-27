@@ -167,6 +167,9 @@ class StockSplitManageViewModel @Inject constructor(
 
         launchCatching {
             try {
+                transactionRepository.getEarliestDateForSymbol(normSymbol)?.let {
+                    snapshotInvalidator.markDirty(it)
+                }
                 splitRepository.upsert(
                     StockSplit(
                         stockSymbol = normSymbol,
@@ -175,9 +178,6 @@ class StockSplitManageViewModel @Inject constructor(
                         denominator = denominator,
                     ),
                 )
-                transactionRepository.getEarliestDateForSymbol(normSymbol)?.let {
-                    snapshotInvalidator.markDirty(it)
-                }
                 val latestClose = currentState.latestCloseDateBySymbol[normSymbol]
                 val kindLabel = if (numerator > denominator) "正向分割" else "反分割／減資"
                 statusMessage.value = if (latestClose != null && !latestClose.isBefore(date)) {
@@ -195,12 +195,12 @@ class StockSplitManageViewModel @Inject constructor(
     fun deleteSplit(id: Long) {
         launchCatching {
             val existing = splitRepository.getById(id)
-            splitRepository.deleteById(id)
             if (existing != null) {
                 transactionRepository.getEarliestDateForSymbol(existing.stockSymbol)?.let {
                     snapshotInvalidator.markDirty(it)
                 }
             }
+            splitRepository.deleteById(id)
             statusMessage.value = "已刪除分割／反分割紀錄"
         }
     }

@@ -501,9 +501,11 @@ class AccountDetailViewModel private constructor(
 
     fun deleteCashFlow(id: Long) {
         launchCatching("刪除資金紀錄失敗") {
-            val earliest = cashFlowRepository.getEarliestDateInGroupOf(id)
-            cashFlowRepository.deleteGroupOf(id)
-            earliest?.let { snapshotInvalidator.markDirty(it) }
+            transactionRunner {
+                val earliest = cashFlowRepository.getEarliestDateInGroupOf(id)
+                cashFlowRepository.deleteGroupOf(id)
+                earliest?.let { snapshotInvalidator.markDirty(it) }
+            }
         }
     }
 
