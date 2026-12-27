@@ -23,6 +23,7 @@ import org.gradle.kotlin.dsl.create
 import org.gradle.kotlin.dsl.newInstance
 import org.gradle.kotlin.dsl.register
 import java.io.File
+import java.io.Serializable
 import javax.inject.Inject
 
 /**
@@ -43,9 +44,27 @@ class AffectedTestsPlugin : Plugin<Project> {
             projectRoot.set(rootDir)
             testClassesDirs.from(fullTests.map { it.testClassesDirs })
             classpath.from(fullTests.map { it.classpath })
-            javaVersion.set(fullTests.map { it.javaVersion.majorVersion })
+            launchOptions.set(fullTests.map { listOf(it.javaVersion.majorVersion) + it.allJvmArgs })
             watched.set(extension.watched)
             fingerprints.set(fingerprintsFile)
+        }
+        val runsDir = layout.buildDirectory.dir("affected-tests/runs")
+        val record = tasks.register<RecordPassedTestsTask>("recordPassedTests") {
+            runs.set(runsDir)
+            passed.set(passedFile)
+        }
+        val hasTestsOption = gradle.startParameter.taskRequests.any { request -> request.args.any { it.startsWith("--tests") } }
+
+        /** [beforeRun] 在判斷是否只跑部分方法之後才執行 */
+        fun recordResults(test: Test, beforeRun: Test.() -> Unit = {}) {
+            val run = TestRunFiles(runsDir.get().asFile.resolve(test.name), fingerprintsFile.get().asFile, hasTestsOption)
+            test.dependsOn(fingerprint)
+            test.finalizedBy(record)
+            test.doFirst {
+                run.start(test)
+                test.beforeRun()
+            }
+            test.doLast { run.complete() }
         }
 
         val affected = tasks.register<Test>("testAffected") {
@@ -56,9 +75,9 @@ class AffectedTestsPlugin : Plugin<Project> {
             classpath = full.classpath
             systemProperties(full.systemProperties)
             jvmArgs(full.jvmArgs.orEmpty())
+            jvmArgumentProviders.addAll(full.jvmArgumentProviders)
             maxParallelForks = full.maxParallelForks
             maxHeapSize = full.maxHeapSize
-            dependsOn(fingerprint)
             outputs.upToDateWhen { false }
             outputs.doNotCacheIf("執行哪些測試取決於上次通過的結果") { true }
             val fingerprints = fingerprintsFile.get().asFile
@@ -68,28 +87,19 @@ class AffectedTestsPlugin : Plugin<Project> {
                 logger.lifecycle("$path：需要執行 ${selected.size}／${all.size} 個測試類別" + selected.joinToString("") { "\n  $it" })
                 selected.isNotEmpty()
             }
-            doFirst {
-                PassedTests(passedFile).notYetPassed(fingerprints.readFingerprintLines())
-                    .forEach { filter.includeTestsMatching(it) }
+            recordResults(this) {
+                PassedTests(passedFile).notYetPassed(fingerprints.readFingerprintLines()).forEach {
+                    filter.includeTestsMatching(it)
+                    filter.includeTestsMatching("$it\$*")
+                }
             }
         }
-        val runsDir = layout.buildDirectory.dir("affected-tests/runs")
-        val record = tasks.register<RecordPassedTestsTask>("recordPassedTests") {
-            runs.set(runsDir)
-            passed.set(passedFile)
-        }
-        // 只跑部分方法時，不可以把整個類別記為通過
-        val wholeClasses = gradle.startParameter.taskRequests.none { request -> request.args.any { it.startsWith("--tests") } }
         tasks.withType(Test::class.java).configureEach {
             if (name == extension.fullTestTask.orNull) {
                 // Gradle 判斷能否沿用上次結果時，也要考慮這些檔案
                 inputs.files(extension.watched.map { all -> all.map { it.files } })
                     .withPropertyName("watchedFiles").withPathSensitivity(PathSensitivity.RELATIVE)
-            }
-            if (wholeClasses && (name == "testAffected" || name == extension.fullTestTask.orNull)) {
-                dependsOn(fingerprint)
-                finalizedBy(record)
-                markRun(this, runsDir.get().asFile.resolve(name), fingerprintsFile.get().asFile)
+                recordResults(this)
             }
         }
         tasks.register("testAll") {
@@ -99,16 +109,21 @@ class AffectedTestsPlugin : Plugin<Project> {
         }
         affected.configure { mustRunAfter(fullTests) }
     }
+}
 
-    private fun markRun(test: Test, run: File, fingerprints: File) {
-        val xmlDir = test.reports.junitXml.outputLocation
-        test.doFirst {
-            // 避免把先前留下的結果當成這次通過
-            xmlDir.get().asFile.deleteRecursively()
-            TestRun(run).start(fingerprints, xmlDir.get().asFile)
-        }
-        test.doLast { TestRun(run).complete() }
+private class TestRunFiles(private val dir: File, private val fingerprints: File, private val hasTestsOption: Boolean) : Serializable {
+
+    fun start(test: Test) {
+        val xmlDir = test.reports.junitXml.outputLocation.get().asFile
+        // 避免把先前留下的結果當成這次的
+        xmlDir.deleteRecursively()
+        if (test.dryRun.get()) return TestRun(dir).discard()
+        // IDE 可能不經過命令列的 --tests，直接設定要跑的方法
+        val patterns = test.filter.includePatterns + test.filter.excludePatterns + test.includes + test.excludes
+        TestRun(dir).start(fingerprints, xmlDir, isPartial = hasTestsOption || patterns.isNotEmpty())
     }
+
+    fun complete() = TestRun(dir).complete()
 }
 
 abstract class AffectedTestsExtension @Inject constructor(private val objects: ObjectFactory) {
@@ -148,7 +163,7 @@ abstract class FingerprintTestsTask : DefaultTask() {
     abstract val classpath: ConfigurableFileCollection
 
     @get:Input
-    abstract val javaVersion: Property<String>
+    abstract val launchOptions: ListProperty<String>
 
     @get:Nested
     abstract val watched: ListProperty<Watch>
@@ -160,7 +175,7 @@ abstract class FingerprintTestsTask : DefaultTask() {
     fun compute() {
         val watchedFiles = watched.get().map { WatchedFiles(it.marker.get(), it.files.files) }
         fingerprints.get().asFile.writeFingerprintLines(
-            TestFingerprints(projectRoot.get(), watchedFiles).compute(testClassesDirs.files, classpath.files, javaVersion.get()),
+            TestFingerprints(projectRoot.get(), watchedFiles).compute(testClassesDirs.files, classpath.files, launchOptions.get()),
         )
     }
 }
@@ -176,7 +191,7 @@ abstract class RecordPassedTestsTask : DefaultTask() {
     @TaskAction
     fun record() {
         runs.get().asFile.listFiles().orEmpty().forEach { dir ->
-            PassedTests(passed.get().asFile).record(TestRun(dir).takePassed())
+            PassedTests(passed.get().asFile).update(TestRun(dir).takeResults())
         }
     }
 }

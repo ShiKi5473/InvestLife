@@ -13,9 +13,11 @@ internal class PassedTests(private val file: File) {
     fun notYetPassed(fingerprints: Map<String, String>): Set<String> =
         fingerprints.filterTo(sortedMapOf()) { (test, fingerprint) -> fingerprint !in passed[test].orEmpty() }.keys
 
-    fun record(fingerprints: Map<String, String>) {
-        fingerprints.forEach { (test, fingerprint) ->
-            passed[test] = (listOf(fingerprint) + passed[test].orEmpty()).distinct().take(KEPT_PER_TEST)
+    /** 沒有通過的類別要撤銷紀錄，即使程式沒有改變，之前也通過過 */
+    fun update(results: List<TestResult>) {
+        results.forEach { (test, fingerprint, hasPassed) ->
+            val others = passed[test].orEmpty() - fingerprint
+            passed[test] = if (hasPassed) (listOf(fingerprint) + others).take(KEPT_PER_TEST) else others
         }
         file.writeFingerprintLines(passed.mapValues { (_, values) -> values.joinToString(",") })
     }
@@ -25,6 +27,8 @@ internal class PassedTests(private val file: File) {
     }
 }
 
+internal data class TestResult(val test: String, val fingerprint: String, val hasPassed: Boolean)
+
 internal fun File.readFingerprintLines(): Map<String, String> =
     if (exists()) readLines().filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') } else emptyMap()
 
@@ -33,34 +37,58 @@ internal fun File.writeFingerprintLines(values: Map<String, String>) {
     writeText(values.entries.joinToString("") { (key, value) -> "$key=$value\n" })
 }
 
-/** 一次測試執行的紀錄，讓測試失敗時也能記下其他通過的類別 */
+/** 一次測試執行的紀錄。在測試結束後才讀取結果，測試失敗時也能記下其他類別 */
 internal class TestRun(private val dir: File) {
     private val started = dir.resolve("started.txt")
     private val completed = dir.resolve("completed.txt")
+    private val partial = dir.resolve("partial.txt")
     private val resultsPath = dir.resolve("results.txt")
 
-    fun start(fingerprints: File, xmlDir: File) {
-        dir.deleteRecursively()
+    /** @param isPartial 只跑部分方法，通過也不代表整個類別通過 */
+    fun start(fingerprints: File, xmlDir: File, isPartial: Boolean) {
+        discard()
         fingerprints.copyTo(started)
         resultsPath.writeText(xmlDir.path)
+        if (isPartial) partial.writeText("")
     }
 
-    fun complete() = completed.writeText("")
+    fun complete() {
+        if (started.exists()) completed.writeText("")
+    }
 
-    /** 取出這次通過的類別與指紋；同一次執行只能取一次 */
-    fun takePassed(): Map<String, String> {
-        if (!started.exists()) return emptyMap()
-        val passedByClass = readResults(File(resultsPath.readText()))
-        // 沒有失敗的測試卻沒有正常結束，代表執行中斷，結果不完整
-        val interrupted = !completed.exists() && passedByClass.values.all { it }
-        val fingerprints = started.readFingerprintLines()
+    fun discard() {
         dir.deleteRecursively()
-        return if (interrupted) emptyMap() else fingerprints.filterKeys { passedByClass[it] == true }
     }
 
-    private fun readResults(xmlDir: File): Map<String, Boolean> =
-        xmlDir.listFiles { file -> file.extension == "xml" }.orEmpty().associate { file ->
+    /** 取出這次執行過的類別；同一次執行只能取一次 */
+    fun takeResults(): List<TestResult> {
+        if (!started.exists()) return emptyList()
+        val fingerprints = started.readFingerprintLines()
+        // 巢狀的測試類別各有一份結果，全部通過才算
+        val suites = readSuites(File(resultsPath.readText())).groupBy { it.name.substringBefore('$') }
+        val hasFailures = suites.values.flatten().any { it.hasFailures }
+        val isCompleted = completed.exists()
+        val isPartial = partial.exists()
+        discard()
+        return fingerprints.mapNotNull { (test, fingerprint) ->
+            val ofTest = suites[test] ?: return@mapNotNull null
+            val hasPassed = when {
+                isPartial || ofTest.any { it.hasFailures } -> false
+                isCompleted -> true
+                // 執行到一半中斷：沒有任何失敗代表程序異常結束，略過的方法則可能是還沒輪到
+                else -> hasFailures && ofTest.none { it.hasSkipped }
+            }
+            // 只跑部分方法時，失敗才有意義
+            if (isPartial && ofTest.none { it.hasFailures }) null else TestResult(test, fingerprint, hasPassed)
+        }
+    }
+
+    private class Suite(val name: String, val hasFailures: Boolean, val hasSkipped: Boolean)
+
+    private fun readSuites(xmlDir: File): List<Suite> =
+        xmlDir.listFiles { file -> file.extension == "xml" }.orEmpty().map { file ->
             val suite = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file).documentElement
-            suite.getAttribute("name") to (suite.getAttribute("failures") == "0" && suite.getAttribute("errors") == "0")
+            fun isNonZero(attribute: String) = suite.getAttribute(attribute) != "0"
+            Suite(suite.getAttribute("name"), isNonZero("failures") || isNonZero("errors"), isNonZero("skipped"))
         }
 }

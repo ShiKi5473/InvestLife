@@ -27,6 +27,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       all: ${{ steps.scope.outputs.all }}
+      android_test: ${{ steps.scope.outputs.android_test }}
       build: ${{ steps.scope.outputs.build }}
       lint: ${{ steps.scope.outputs.lint }}
       release: ${{ steps.scope.outputs.release }}
@@ -52,7 +53,8 @@ jobs:
             id: test
             run: true
             tasks: >-
-              ${{ needs.scope.outputs.all == 'true' && 'testAll :app:assembleDebugAndroidTest' || 'testAffected' }}
+              ${{ needs.scope.outputs.all == 'true' && ':domain:test --rerun :app:testDebugUnitTest --rerun' || 'testAffected' }}
+              ${{ needs.scope.outputs.android_test == 'true' && ':app:assembleDebugAndroidTest' || '' }}
               ${{ needs.scope.outputs.build == 'true' && ':build-logic:test' || '' }}
           - name: Lint
             id: lint

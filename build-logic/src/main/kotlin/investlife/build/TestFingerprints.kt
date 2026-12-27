@@ -20,24 +20,28 @@ internal class TestFingerprints(private val projectRoot: File, private val watch
         val classes = sortedMapOf<String, ByteArray>()
         val mentions = mutableSetOf<String>()
         val markers = mutableSetOf<String>()
-        val superNames = mutableSetOf<String>()
-        var hasTests = false
     }
 
+    private class Declaration(val superName: String?, val hasTests: Boolean, val isAbstract: Boolean)
+
     private val nodes = mutableMapOf<String, Node>()
+    private val declarations = mutableMapOf<String, Declaration>()
     private val resources = sortedMapOf<String, ByteArray>()
     private val environment = MessageDigest.getInstance("SHA-256")
 
-    /** @return 測試類別完整名稱對應的指紋 */
-    fun compute(testClassesDirs: Collection<File>, classpath: Collection<File>, javaVersion: String): Map<String, String> {
-        environment.update(javaVersion.toByteArray())
+    /**
+     * @param launchOptions Java 版本與 JVM 參數，改變時全部重跑
+     * @return 最外層測試類別的完整名稱對應的指紋
+     */
+    fun compute(testClassesDirs: Collection<File>, classpath: Collection<File>, launchOptions: List<String>): Map<String, String> {
+        launchOptions.forEach { environment.update("$it\n".toByteArray()) }
         val classFiles = linkedMapOf<String, ByteArray>()
         (testClassesDirs + classpath).distinct().filter { it.exists() }.forEach { entry ->
             if (entry.startsWith(projectRoot)) readProjectOutput(entry, classFiles) else addLibrary(entry)
         }
-        val testNames = testClassesDirs.flatMap { dir ->
-            dir.walk().filter { it.extension == "class" }.map { it.relativeTo(dir).invariantSeparatorsPath.nodeName() }
-        }.toSortedSet()
+        val testClasses = testClassesDirs.flatMap { dir ->
+            dir.walk().filter { it.extension == "class" }.map { it.relativeTo(dir).invariantSeparatorsPath.removeSuffix(".class") }
+        }
 
         val markers = watched.map { it.marker } + resources.keys.map { it.substringAfterLast('/') }
         classFiles.forEach { (path, bytes) -> addClass(path, bytes, markers) }
@@ -50,7 +54,7 @@ internal class TestFingerprints(private val projectRoot: File, private val watch
         }
         val shared = environment.digest()
 
-        return testNames.filter(::isTest).associate { test ->
+        return testClasses.filter(::isRunnableTest).mapTo(sortedSetOf()) { it.nodeName() }.associate { test ->
             val digest = MessageDigest.getInstance("SHA-256")
             digest.update(shared)
             val used = reachableFrom(test)
@@ -107,14 +111,14 @@ internal class TestFingerprints(private val projectRoot: File, private val watch
         node.classes[path] = classFile.hash
         node.mentions += classFile.mentionedNames().map { it.nodeName() }
         node.markers += markers.filter { marker -> classFile.strings.any { marker in it } }
-        classFile.superName?.let { node.superNames += it.nodeName() }
-        node.hasTests = node.hasTests || TEST_ANNOTATION in classFile.strings
+        declarations[path.removeSuffix(".class")] =
+            Declaration(classFile.superName, hasTests = TEST_ANNOTATION in classFile.strings, classFile.isAbstract)
     }
 
-    private fun isTest(name: String): Boolean {
-        val node = nodes[name] ?: return false
-        return node.hasTests || node.superNames.any { it != name && isTest(it) }
-    }
+    /** 測試方法可以寫在抽象的父類別，由子類別執行 */
+    private fun isRunnableTest(name: String): Boolean =
+        declarations[name]?.isAbstract == false &&
+            generateSequence(declarations[name]) { declarations[it.superName] }.any { it.hasTests }
 
     private fun reachableFrom(start: String): Set<String> {
         val seen = sortedSetOf(start)

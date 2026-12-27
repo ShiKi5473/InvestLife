@@ -73,12 +73,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
-          passed=$(gh api "$runs?head_sha=$GITHUB_SHA&branch=main&status=success" --jq .total_count) || passed=0
+          passed=$(gh api "$runs?head_sha=$GITHUB_SHA&branch=main&event=push&status=success" --jq .total_count) || passed=0
           echo "這個版本在 main 通過的 CI 次數：$passed"
-          echo "passed=$passed" >> "$GITHUB_OUTPUT"
+          if [ "$passed" -gt 0 ]; then echo "passed=true" >> "$GITHUB_OUTPUT"; fi
 
       - name: 執行全部測試（CI 已通過則略過）
-        if: steps.ci.outputs.passed == '0'
+        if: steps.ci.outputs.passed != 'true'
         run: bash ./gradlew testAll --console=plain
 
       - name: 建置已簽章的 APK

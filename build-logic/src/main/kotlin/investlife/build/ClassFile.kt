@@ -8,6 +8,7 @@ import java.security.MessageDigest
 internal class ClassFile(bytes: ByteArray) {
     val strings: List<String>
     val superName: String?
+    val isAbstract: Boolean
     val hash: ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
 
     init {
@@ -31,7 +32,8 @@ internal class ClassFile(bytes: ByteArray) {
             }
             index++
         }
-        input.skipNBytes(4)
+        isAbstract = input.readUnsignedShort() and ACC_ABSTRACT != 0
+        input.skipNBytes(2)
         superName = utf8[classNameIndex[input.readUnsignedShort()]]
         strings = utf8.filterNotNull()
     }
@@ -51,6 +53,7 @@ internal class ClassFile(bytes: ByteArray) {
 
     private companion object {
         const val MAGIC = 0xCAFEBABE.toInt()
+        const val ACC_ABSTRACT = 0x0400
         val NAME = Regex("""[\w$./-]+""")
     }
 }

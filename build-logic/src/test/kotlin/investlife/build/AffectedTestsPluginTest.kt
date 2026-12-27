@@ -79,10 +79,67 @@ class AffectedTestsPluginTest {
         assertEquals(setOf("LabelTest"), runAffected())
     }
 
+    /** 結果取決於無法得知的東西時（例如日期），失敗要撤銷先前的通過 */
     @Test
-    fun fullRunCounts_butRunningSingleMethodDoesNot() {
-        gradle("test", "--tests", "*LabelTest.works").build()
+    fun failureRevokesAnEarlierPassOfTheSameCode() {
+        writeTest("LabelTest", "assertFalse(new java.io.File(\"broken\").exists());")
+        runAffected()
+        write("broken", "")
+        gradle("test", "--rerun").buildAndFail()
+
+        assertEquals(setOf("LabelTest"), runAffected(expectFailure = true))
+        root.resolve("broken").delete()
+        assertEquals(setOf("LabelTest"), runAffected())
+    }
+
+    @Test
+    fun runsThatSkipMethods_areNotRecordedAsPassed() {
+        write("src/main/java/sample/Label.java", "package sample; public class Label { public static String text() { return \"\"; } }")
+        gradle("test", "--test-dry-run").build()
+        gradle("test", "--tests", "*LabelTest.alsoWorks").build()
+        val build = root.resolve("build.gradle").readText()
+        root.resolve("build.gradle").writeText("$build\ntest { filter { includeTestsMatching '*LabelTest.alsoWorks' } }")
+        gradle("test").build()
+        root.resolve("build.gradle").writeText(build)
+
+        assertEquals(ALL, runAffected(expectFailure = true))
+    }
+
+    @Test
+    fun changedJvmOptions_runEverything() {
+        runAffected()
+        root.resolve("build.gradle").appendText("\ntest { systemProperty 'mode', 'x' }")
         assertEquals(ALL, runAffected())
+    }
+
+    @Test
+    fun nestedAndInheritedTests_areRunAndRecorded() {
+        write(
+            "src/test/java/sample/BaseTest.java",
+            "package sample; public abstract class BaseTest { @org.junit.Test public void inherited() { } }",
+        )
+        write("src/test/java/sample/ChildTest.java", "package sample; public class ChildTest extends BaseTest { }")
+        write(
+            "src/test/java/sample/OuterTest.java",
+            """
+            package sample;
+            public class OuterTest {
+                public static class Inner { @org.junit.Test public void nested() { org.junit.Assert.assertEquals(1, Label.text().length()); } }
+            }
+            """,
+        )
+        val all = ALL + "ChildTest" + "OuterTest"
+        assertEquals(all, runAffected(total = 6))
+        assertEquals(emptySet<String>(), runAffected(total = 6))
+
+        write("src/main/java/sample/Label.java", "package sample; public class Label { public static String text() { return \"\"; } }")
+        assertEquals(setOf("LabelTest", "OuterTest"), runAffected(expectFailure = true, total = 6))
+        assertEquals(setOf("LabelTest", "OuterTest"), runAffected(expectFailure = true, total = 6))
+    }
+
+    @Test
+    fun fullRunCounts_soNothingIsLeftToRun() {
+        runAffected()
 
         write("src/main/java/sample/Label.java", "package sample; public class Label { public static String text() { return \"b\"; } }")
         gradle("testAll").build()
@@ -90,15 +147,15 @@ class AffectedTestsPluginTest {
     }
 
     /** @return 這次實際執行的測試類別 */
-    private fun runAffected(expectFailure: Boolean = false): Set<String> {
+    private fun runAffected(expectFailure: Boolean = false, total: Int = ALL.size): Set<String> {
         val results = root.resolve("build/test-results/testAffected")
         results.deleteRecursively()
         val runner = gradle("testAffected")
         val result = if (expectFailure) runner.buildAndFail() else runner.build()
         val ran = results.listFiles { file -> file.extension == "xml" }.orEmpty()
-            .mapTo(mutableSetOf()) { it.name.removePrefix("TEST-sample.").removeSuffix(".xml") }
+            .mapTo(mutableSetOf()) { it.name.removePrefix("TEST-sample.").removeSuffix(".xml").substringBefore('$') }
         assertEquals(ran.isEmpty(), result.task(":testAffected")?.outcome == TaskOutcome.SKIPPED)
-        assertTrue(result.output, "需要執行 ${ran.size}／${ALL.size} 個測試類別" in result.output)
+        assertTrue(result.output, "需要執行 ${ran.size}／$total 個測試類別" in result.output)
         return ran
     }
 

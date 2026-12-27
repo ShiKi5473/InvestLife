@@ -111,7 +111,12 @@ affectedTests {
     watch("src/main/java", "src/main/java", "../domain/src/main/java")
     watch("androidx/room/testing/MigrationTestHelper", "schemas")
     // 以 Robolectric 執行的測試會讀取真正的資源
-    watch("androidx/test/ext/junit/runners/AndroidJUnit4", "src/main/res", "src/main/AndroidManifest.xml", "src/main/assets")
+    watch(
+        "androidx/test/ext/junit/runners/AndroidJUnit4",
+        "src/main/res", "src/main/AndroidManifest.xml", "src/main/assets", "src/debug", "build.gradle.kts",
+    )
+    // SnapshotParityTest 可用自己手機的備份對帳
+    watch("INVESTLIFE_BACKUP_JSON", listOfNotNull(providers.environmentVariable("INVESTLIFE_BACKUP_JSON").orNull))
 }
 
 dependencies {
