@@ -324,7 +324,7 @@ class SettingsViewModel @Inject constructor(
                 }.onSuccess { validated ->
                     backupCoordinator.setPendingRestoreBackup(validated)
                 }.onFailure { e ->
-                    _statusMessage.value = "備份檔驗證失敗：${e.toUserMessage("檔案內容不正確")}"
+                    _statusMessage.value = "備份檔驗證失敗：${e.toUserMessage("無法讀取檔案")}"
                 }
             } finally {
                 _isBusy.value = false

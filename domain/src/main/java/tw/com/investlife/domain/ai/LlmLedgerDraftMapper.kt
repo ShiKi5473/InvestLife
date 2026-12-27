@@ -220,8 +220,9 @@ object LlmLedgerDraftMapper {
 
         val dto = runCatching {
             json.decodeFromString(LlmLedgerResponseDto.serializer(), jsonPayload)
-        }.getOrElse { e ->
-            return LlmLedgerMapResult.ParseError("JSON 解析失敗：${e.message}")
+        }.getOrElse {
+            // 例外訊息會夾帶模型輸出，也就是使用者輸入的內容，不顯示
+            return LlmLedgerMapResult.ParseError("模型回覆的格式不正確")
         }
 
         val status = dto.status.trim().uppercase()

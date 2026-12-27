@@ -9,6 +9,7 @@ import java.io.IOException
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.time.DateTimeException
 
 private const val MAX_CAUSE_DEPTH = 5
 private const val MAX_DETAIL_LENGTH = 80
@@ -26,10 +27,11 @@ fun Throwable.toUserMessage(fallback: String): String {
     return causes.firstNotNullOfOrNull { it.knownProblem() } ?: "$fallback（${technicalDetail()}）"
 }
 
-/** 解析錯誤與檔案錯誤的訊息會夾帶檔案內容或檔名，裡面有中文也不是寫給使用者看的 */
-private fun Throwable.isWrittenByApp(): Boolean =
-    this !is SerializationException && this !is IOException && this !is SQLException &&
-        message?.contains(CHINESE) == true
+/** 解析與檔案錯誤的訊息會夾帶原始內容或檔名，裡面有中文也不是寫給使用者看的 */
+private fun Throwable.isWrittenByApp(): Boolean = when (this) {
+    is SerializationException, is DateTimeException, is NumberFormatException, is IOException, is SQLException -> false
+    else -> message?.contains(CHINESE) == true
+}
 
 private fun Throwable.knownProblem(): String? = when {
     this is SQLiteFullException || message?.contains("ENOSPC") == true -> "手機儲存空間不足，請清出空間後再試一次"

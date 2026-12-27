@@ -7,6 +7,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import tw.com.investlife.domain.usecase.InsufficientInventoryException
@@ -16,6 +17,7 @@ import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.time.LocalDate
 
 @RunWith(AndroidJUnit4::class)
 class UserMessageTest {
@@ -55,6 +57,14 @@ class UserMessageTest {
         val message = error.toUserMessage("操作失敗")
         assertEquals("檔案內容無法讀取，可能選錯檔案，或檔案已經損壞", message)
         assertFalse("我的帳戶" in message)
+    }
+
+    @Test
+    fun systemErrorsQuotingChineseInput_areNotTreatedAsAppMessages() {
+        val badDate = runCatching { LocalDate.parse("2026年1月5日") }.exceptionOrNull()!!
+        assertTrue(badDate.toUserMessage("日期不正確").startsWith("日期不正確（"))
+        val badNumber = runCatching { "一千".toLong() }.exceptionOrNull()!!
+        assertTrue(badNumber.toUserMessage("金額不正確").startsWith("金額不正確（"))
     }
 
     @Test
