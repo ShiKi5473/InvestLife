@@ -16,7 +16,6 @@ import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.ui.account.detail.SellableHoldingOption
 import tw.com.investlife.ui.account.detail.isOpenTradeSheetType
 import tw.com.investlife.ui.account.detail.resolveTradeDraftForAccount
-import tw.com.investlife.ui.input.isZhTwLocaleTag
 import java.math.BigDecimal
 import java.time.LocalDate
 
@@ -148,12 +147,6 @@ class LedgerIntentParserTest {
         assertFalse(isOpenTradeSheetType(TradeType.SELL_MARGIN))
         assertFalse(isOpenTradeSheetType(TradeType.BUY_SHORT))
         assertFalse(isOpenTradeSheetType(TradeType.DAY_TRADE_BUY_FIRST))
-
-        assertTrue(isZhTwLocaleTag("zh-TW"))
-        assertTrue(isZhTwLocaleTag("zh_tw"))
-        assertTrue(isZhTwLocaleTag("zh-Hant-TW"))
-        assertFalse(isZhTwLocaleTag("zh-CN"))
-        assertFalse(isZhTwLocaleTag("en-US"))
     }
 
     private fun assertBigDecimal(expected: String, actual: BigDecimal?) {

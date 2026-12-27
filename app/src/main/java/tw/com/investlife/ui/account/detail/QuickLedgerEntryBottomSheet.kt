@@ -1,8 +1,11 @@
 package tw.com.investlife.ui.account.detail
 
 import android.Manifest
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
-import android.speech.SpeechRecognizer
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -60,7 +64,11 @@ import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.ProfitLossBadge
 import tw.com.investlife.ui.input.OnDeviceSpeechAvailability
 import tw.com.investlife.ui.input.OnDeviceSpeechSession
-import tw.com.investlife.ui.input.checkOnDeviceZhTwSupport
+import tw.com.investlife.ui.input.OnDeviceSpeechState
+import tw.com.investlife.ui.input.SpeechModelDownload
+import tw.com.investlife.ui.input.SpeechProblem
+import tw.com.investlife.ui.input.rememberOnDeviceSpeechState
+import tw.com.investlife.ui.input.speechDownloadMessage
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import java.time.format.DateTimeFormatter
 
@@ -119,6 +127,44 @@ sealed interface QuickEntryTarget {
     data class CashFlow(val draft: LedgerDraft.CashFlowDraft) : QuickEntryTarget
 }
 
+private data class SpeechFailure(val problem: SpeechProblem, val errorCode: Int = 0)
+
+/** 說明語音不能用的原因；能在 App 內解決的（下載語音包、開啟權限）附上按鈕 */
+@Composable
+private fun SpeechFailureHint(failure: SpeechFailure, speech: OnDeviceSpeechState) {
+    val context = LocalContext.current
+    val canDownload = failure.problem == SpeechProblem.LANGUAGE_MISSING &&
+        (speech.download == null || speech.download == SpeechModelDownload.Failed)
+    val text = when (failure.problem) {
+        SpeechProblem.LANGUAGE_MISSING -> speechDownloadMessage(speech.download)
+            ?: stringResource(R.string.voice_language_missing)
+        SpeechProblem.PERMISSION_DENIED -> stringResource(R.string.voice_permission_denied)
+        SpeechProblem.NO_RECOGNIZER -> stringResource(R.string.voice_no_recognizer)
+        SpeechProblem.BUSY -> stringResource(R.string.voice_busy)
+        SpeechProblem.NO_SPEECH -> stringResource(R.string.quick_entry_voice_no_match)
+        SpeechProblem.OTHER -> stringResource(R.string.quick_entry_voice_error_format, failure.errorCode)
+    }
+    Column {
+        Text(
+            text = text,
+            style = InvestLifeTheme.financialTypography.secondaryLabel,
+            color = InvestLifeTheme.colors.warning,
+        )
+        if (canDownload) {
+            TextButton(onClick = speech::startDownload) { Text(stringResource(R.string.voice_download_button)) }
+        }
+        if (failure.problem == SpeechProblem.PERMISSION_DENIED) {
+            TextButton(onClick = { context.openAppSettings() }) { Text(stringResource(R.string.voice_open_app_settings)) }
+        }
+    }
+}
+
+private fun Context.openAppSettings() {
+    runCatching {
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun QuickLedgerEntryBottomSheet(
@@ -138,10 +184,9 @@ fun QuickLedgerEntryBottomSheet(
     var selectedAmbiguityChoice by remember { mutableStateOf<StockLookupEntry?>(null) }
     var lastLoggedInput by remember { mutableStateOf<String?>(null) }
 
-    var speechAvailability by remember { mutableStateOf(OnDeviceSpeechAvailability.CHECKING) }
-    var micPermissionDenied by remember { mutableStateOf(false) }
+    val speech = rememberOnDeviceSpeechState()
     var isListening by remember { mutableStateOf(false) }
-    var speechErrorText by remember { mutableStateOf<String?>(null) }
+    var speechFailure by remember { mutableStateOf<SpeechFailure?>(null) }
 
     val catalog = remember(stockDirectory) {
         if (stockDirectory.isEmpty()) {
@@ -209,24 +254,15 @@ fun QuickLedgerEntryBottomSheet(
         }
     }
 
-    LaunchedEffect(Unit) {
-        checkOnDeviceZhTwSupport(context) { availability ->
-            speechAvailability = availability
-        }
-    }
-
-    val voiceErrorMsg = stringResource(R.string.quick_entry_voice_error)
-    val voiceNoMatchMsg = stringResource(R.string.quick_entry_voice_no_match)
-
-    val speechSession = remember(context, voiceErrorMsg, voiceNoMatchMsg) {
+    val speechSession = remember(context) {
         OnDeviceSpeechSession(
             context = context,
             onPartialText = { partial ->
-                speechErrorText = null
+                speechFailure = null
                 inputText = partial
             },
             onFinalText = { finalText ->
-                speechErrorText = null
+                speechFailure = null
                 inputText = finalText
                 val voiceParsed = LedgerIntentParser.parse(input = finalText, catalog = catalog)
                 logFailureIfNeeded(voiceParsed)
@@ -234,16 +270,7 @@ fun QuickLedgerEntryBottomSheet(
             onListeningChanged = { listening ->
                 isListening = listening
             },
-            onError = { errorCode ->
-                speechErrorText = if (
-                    errorCode != SpeechRecognizer.ERROR_NO_MATCH &&
-                    errorCode != SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                ) {
-                    voiceErrorMsg
-                } else {
-                    voiceNoMatchMsg
-                }
-            },
+            onProblem = { problem, errorCode -> speechFailure = SpeechFailure(problem, errorCode) },
         )
     }
 
@@ -257,16 +284,44 @@ fun QuickLedgerEntryBottomSheet(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) {
-            micPermissionDenied = false
-            speechErrorText = null
-            speechSession.startListening()
+            speechFailure = null
+            speechSession.startListening(speech.support.languageTags)
         } else {
-            micPermissionDenied = true
+            speechFailure = SpeechFailure(SpeechProblem.PERMISSION_DENIED)
             isListening = false
         }
     }
 
-    val showMicButton = speechAvailability == OnDeviceSpeechAvailability.AVAILABLE && !micPermissionDenied
+    fun onMicClick() {
+        if (isListening) {
+            speechSession.stopListening()
+            return
+        }
+        // 已知不能用時說明原因，並重新檢查一次（語音包可能剛下載完）
+        val knownProblem = when (speech.support.availability) {
+            OnDeviceSpeechAvailability.LANGUAGE_NOT_INSTALLED,
+            OnDeviceSpeechAvailability.DOWNLOADING,
+            -> SpeechProblem.LANGUAGE_MISSING
+
+            OnDeviceSpeechAvailability.UNAVAILABLE -> SpeechProblem.NO_RECOGNIZER
+            OnDeviceSpeechAvailability.CHECKING,
+            OnDeviceSpeechAvailability.AVAILABLE,
+            OnDeviceSpeechAvailability.UNKNOWN,
+            -> null
+        }
+        speechFailure = knownProblem?.let { SpeechFailure(it) }
+        if (knownProblem != null) {
+            speech.refresh()
+            return
+        }
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            speechSession.startListening(speech.support.languageTags)
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     AppBottomSheet(
         onDismissRequest = {
@@ -280,7 +335,7 @@ fun QuickLedgerEntryBottomSheet(
             value = inputText,
             onValueChange = {
                 inputText = it
-                speechErrorText = null
+                speechFailure = null
             },
             label = { Text(stringResource(R.string.quick_entry_input_label)) },
             placeholder = { Text(stringResource(R.string.quick_entry_input_placeholder)) },
@@ -300,7 +355,7 @@ fun QuickLedgerEntryBottomSheet(
                         IconButton(
                             onClick = {
                                 inputText = ""
-                                speechErrorText = null
+                                speechFailure = null
                             },
                         ) {
                             Icon(
@@ -309,33 +364,14 @@ fun QuickLedgerEntryBottomSheet(
                             )
                         }
                     }
-                    if (showMicButton) {
-                        IconButton(
-                            onClick = {
-                                if (isListening) {
-                                    speechSession.stopListening()
-                                } else {
-                                    val granted = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.RECORD_AUDIO,
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (granted) {
-                                        speechErrorText = null
-                                        speechSession.startListening()
-                                    } else {
-                                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                    }
-                                }
-                            },
-                        ) {
-                            Icon(
-                                imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                                contentDescription = stringResource(
-                                    if (isListening) R.string.quick_entry_mic_stop_desc else R.string.quick_entry_mic_start_desc,
-                                ),
-                                tint = if (isListening) colors.danger else colors.brandAccent,
-                            )
-                        }
+                    IconButton(onClick = ::onMicClick) {
+                        Icon(
+                            imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                            contentDescription = stringResource(
+                                if (isListening) R.string.quick_entry_mic_stop_desc else R.string.quick_entry_mic_start_desc,
+                            ),
+                            tint = if (isListening) colors.danger else colors.brandAccent,
+                        )
                     }
                 }
             },
@@ -349,13 +385,7 @@ fun QuickLedgerEntryBottomSheet(
                 color = colors.brandAccent,
             )
         }
-        speechErrorText?.let { err ->
-            Text(
-                text = err,
-                style = InvestLifeTheme.financialTypography.secondaryLabel,
-                color = colors.warning,
-            )
-        }
+        speechFailure?.let { SpeechFailureHint(failure = it, speech = speech) }
 
         if (inputText.isNotBlank()) {
             MetricCard(

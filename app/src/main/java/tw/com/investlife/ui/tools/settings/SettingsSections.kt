@@ -42,7 +42,9 @@ import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.components.SettingActionRow
 import tw.com.investlife.ui.components.SettingSwitchRow
 import tw.com.investlife.ui.input.OnDeviceSpeechAvailability
-import tw.com.investlife.ui.input.checkOnDeviceZhTwSupport
+import tw.com.investlife.ui.input.SpeechModelDownload
+import tw.com.investlife.ui.input.rememberOnDeviceSpeechState
+import tw.com.investlife.ui.input.speechDownloadMessage
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.ui.update.updateFailureMessage
 import java.time.format.DateTimeFormatter
@@ -407,26 +409,40 @@ internal fun MaintenanceSection(prefs: AppPreferences, isBusy: Boolean, viewMode
 internal fun VoiceSection(prefs: AppPreferences, isBusy: Boolean, viewModel: SettingsViewModel) {
     val context = LocalContext.current
     val failedParseLogCount by viewModel.failedParseLogCount.collectAsStateWithLifecycle()
-    var speechAvailability by remember { mutableStateOf(OnDeviceSpeechAvailability.CHECKING) }
-    LifecycleResumeEffect(Unit) {
-        checkOnDeviceZhTwSupport(context) { speechAvailability = it }
-        onPauseOrDispose { }
-    }
+    val speech = rememberOnDeviceSpeechState()
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain"),
     ) { uri -> uri?.let { viewModel.exportFailedParseLogToUri(context.contentResolver, it) } }
-    val voiceStatusText = when (speechAvailability) {
+    val voiceStatusText = when (speech.support.availability) {
         OnDeviceSpeechAvailability.CHECKING ->
             stringResource(R.string.settings_voice_status_checking)
         OnDeviceSpeechAvailability.AVAILABLE ->
             stringResource(R.string.settings_voice_status_ready)
         OnDeviceSpeechAvailability.LANGUAGE_NOT_INSTALLED ->
             stringResource(R.string.settings_voice_status_not_installed)
+        OnDeviceSpeechAvailability.DOWNLOADING ->
+            stringResource(R.string.settings_voice_status_downloading)
+        OnDeviceSpeechAvailability.UNKNOWN ->
+            stringResource(R.string.settings_voice_status_unknown)
         OnDeviceSpeechAvailability.UNAVAILABLE ->
             stringResource(R.string.settings_voice_status_unavailable)
     }
 
+    val canDownload = speech.support.availability == OnDeviceSpeechAvailability.LANGUAGE_NOT_INSTALLED ||
+        speech.support.availability == OnDeviceSpeechAvailability.UNKNOWN
+    val installedLanguages = speech.support.installedLanguages.joinToString("、")
+
     CollapsibleCard(title = stringResource(R.string.settings_card_quick_entry_voice), summary = voiceStatusText) {
+        if (canDownload) {
+            SettingActionRow(
+                title = stringResource(R.string.settings_voice_download_title),
+                subtitle = speechDownloadMessage(speech.download)
+                    ?: installedLanguages.takeIf { it.isNotEmpty() }
+                        ?.let { stringResource(R.string.settings_voice_installed_languages_format, it) },
+                enabled = speech.download !is SpeechModelDownload.InProgress,
+                onClick = speech::startDownload,
+            )
+        }
         SettingActionRow(
             title = stringResource(R.string.settings_voice_open_language_settings),
             subtitle = stringResource(R.string.settings_voice_offline_pack_desc),
