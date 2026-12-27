@@ -1,25 +1,47 @@
 name: CI
 
-# 每次推送分支與外部 PR 時執行測試、Lint，並確認 release 版可以建置（不簽章、不發佈）
+# main：測試、Lint、Release 建置全部執行。
+# 其他分支與外部 PR：只執行受修改影響的測試與檢查；要全部執行時，在 Actions 頁面對該分支按 Run workflow
 on:
   push:
     branches: ["**"]
     paths-ignore: ["**.md"]
   pull_request:
     paths-ignore: ["**.md"]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # main 的結果會決定發佈時要不要重跑測試，不可中途取消
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  scope:
+    name: 判斷檢查範圍
+    # 同一個 repo 的 PR 已由 push 觸發，不重複執行
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      all: ${{ steps.scope.outputs.all }}
+      build: ${{ steps.scope.outputs.build }}
+      lint: ${{ steps.scope.outputs.lint }}
+      release: ${{ steps.scope.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - id: scope
+        run: bash .github/scripts/ci-scope.sh >> "$GITHUB_OUTPUT"
+
   check:
     name: ${{ matrix.name }}
-    # 同一個 repo 的 PR 已由 push 觸發，不重複執行
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    needs: scope
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -27,22 +49,73 @@ jobs:
       matrix:
         include:
           - name: 測試
-            tasks: ":app:testDebugUnitTest :app:assembleDebugAndroidTest"
+            id: test
+            run: true
+            tasks: >-
+              ${{ needs.scope.outputs.all == 'true' && 'testAll :app:assembleDebugAndroidTest' || 'testAffected' }}
+              ${{ needs.scope.outputs.build == 'true' && ':build-logic:test' || '' }}
           - name: Lint
+            id: lint
+            run: ${{ needs.scope.outputs.lint == 'true' }}
             tasks: ":app:lintDebug"
           - name: Release 建置
+            id: release
+            run: ${{ needs.scope.outputs.release == 'true' }}
             tasks: ":app:assembleRelease"
     steps:
+      - name: 這次修改不影響此項目
+        if: ${{ !matrix.run }}
+        run: echo "略過 ${{ matrix.name }}，併入 main 時會執行"
+
       - uses: actions/checkout@v7
+        if: ${{ matrix.run }}
         with:
           persist-credentials: false
 
       - uses: actions/setup-java@v6
+        if: ${{ matrix.run }}
         with:
           # 與 gradle/gradle-daemon-jvm.properties 要求的廠商一致，否則 Gradle 會再下載一份 JDK
           distribution: jetbrains
           java-version: 21
-          cache: gradle
+
+      # 只由 main 儲存，各分支沿用 main 最近一次的下載與編譯結果
+      - name: 還原 Gradle 快取
+        if: ${{ matrix.run }}
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.m2/repository/org/robolectric
+          key: gradle-${{ matrix.id }}-${{ github.sha }}
+          restore-keys: gradle-${{ matrix.id }}-
+
+      - name: 還原先前通過的測試紀錄
+        if: ${{ matrix.id == 'test' }}
+        uses: actions/cache/restore@v6
+        with:
+          path: .gradle/affected-tests
+          key: passed-tests-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: passed-tests-
 
       - name: 執行 ${{ matrix.name }}
-        run: bash ./gradlew ${{ matrix.tasks }} --console=plain
+        if: ${{ matrix.run }}
+        run: bash ./gradlew ${{ matrix.tasks }} --continue --console=plain
+
+      - name: 儲存通過的測試紀錄
+        if: ${{ matrix.id == 'test' && !cancelled() }}
+        uses: actions/cache/save@v6
+        with:
+          path: .gradle/affected-tests
+          key: passed-tests-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: 儲存 Gradle 快取
+        if: ${{ matrix.run && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.m2/repository/org/robolectric
+          key: gradle-${{ matrix.id }}-${{ github.sha }}

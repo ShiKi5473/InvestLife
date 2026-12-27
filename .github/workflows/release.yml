@@ -16,6 +16,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: write
+      # 查詢同一個 commit 的 CI 結果
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -65,8 +67,19 @@ jobs:
           distribution: jetbrains
           java-version: 21
 
-      - name: 執行測試
-        run: bash ./gradlew :app:testDebugUnitTest --console=plain
+      - name: 確認 main 的 CI 是否已通過
+        id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
+          passed=$(gh api "$runs?head_sha=$GITHUB_SHA&branch=main&status=success" --jq .total_count) || passed=0
+          echo "這個版本在 main 通過的 CI 次數：$passed"
+          echo "passed=$passed" >> "$GITHUB_OUTPUT"
+
+      - name: 執行全部測試（CI 已通過則略過）
+        if: steps.ci.outputs.passed == '0'
+        run: bash ./gradlew testAll --console=plain
 
       - name: 建置已簽章的 APK
         env:
@@ -76,7 +89,8 @@ jobs:
           # keytool 產生的 PKCS12 金鑰庫，金鑰密碼一律與金鑰庫密碼相同
           INVESTLIFE_KEY_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
         run: |
-          bash ./gradlew :app:assembleRelease --console=plain
+          # 設定快取會把環境變數寫入磁碟，有金鑰密碼時不使用
+          bash ./gradlew :app:assembleRelease --no-configuration-cache --console=plain
           apk="$RUNNER_TEMP/InvestLife-$VERSION.apk"
           cp app/build/outputs/apk/release/app-release.apk "$apk"
           "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs "$apk"
