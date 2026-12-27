@@ -24,6 +24,7 @@ import tw.com.investlife.domain.model.CreditLoanFundSource
 import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.UserPreferencesRepository
+import tw.com.investlife.util.toUserMessage
 import java.math.BigDecimal
 import java.time.LocalDateTime
 import java.time.YearMonth
@@ -115,7 +116,7 @@ class BackupManager @Inject constructor(
         val json = exportBackupJson(now)
         return BackupExport(
             json = json,
-            verificationError = validateBackupJson(json).exceptionOrNull()?.let { it.message ?: it.toString() },
+            verificationError = validateBackupJson(json).exceptionOrNull()?.let { it.toUserMessage("備份內容不正確") },
         )
     }
 
@@ -496,7 +497,7 @@ class BackupManager @Inject constructor(
                     prefs.diagnosticThresholds?.toDomain()
                         ?.takeIf { it.isValid() }
                         ?.let { userPreferencesRepository.setDiagnosticThresholds(it) }
-                }.exceptionOrNull()?.let { it.message ?: "設定寫入失敗" }
+                }.exceptionOrNull()?.let { it.toUserMessage("設定寫入失敗") }
             }
             BackupRestoreResult(preferencesError = prefsError)
         }

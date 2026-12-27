@@ -18,6 +18,7 @@ import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.ui.navigation.AppDestination
 import tw.com.investlife.util.launchCatching
 import tw.com.investlife.util.toDecimalInputOrNull
+import tw.com.investlife.util.toUserMessage
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -85,7 +86,7 @@ class AccountEditorViewModel private constructor(
                         isLoading = false,
                         loadFailed = true,
                         canSave = false,
-                        errorMessage = e.message ?: "載入帳戶資料失敗",
+                        errorMessage = e.toUserMessage("載入帳戶資料失敗"),
                     )
                 }
             },
@@ -212,7 +213,7 @@ class AccountEditorViewModel private constructor(
                     it.copy(
                         isLoading = false,
                         isSaving = false,
-                        errorMessage = e.message ?: fallbackMessage,
+                        errorMessage = e.toUserMessage(fallbackMessage),
                     )
                 }
             },

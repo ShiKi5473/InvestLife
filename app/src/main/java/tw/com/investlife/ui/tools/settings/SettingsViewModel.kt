@@ -44,6 +44,7 @@ import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.util.runSuspendCatching
+import tw.com.investlife.util.toUserMessage
 import tw.com.investlife.worker.HistoricalBackfillScheduler
 import tw.com.investlife.worker.SnapshotRebuildWorker
 import tw.com.investlife.worker.WorkManagerSnapshotRebuildScheduler
@@ -233,7 +234,7 @@ class SettingsViewModel @Inject constructor(
                 }.onFailure { e ->
                     _statusMessage.value = context.getString(
                         R.string.settings_failed_parse_export_failed_format,
-                        e.message ?: "未知錯誤",
+                        e.toUserMessage("未知錯誤"),
                     )
                 }
             } finally {
@@ -323,7 +324,7 @@ class SettingsViewModel @Inject constructor(
                 }.onSuccess { validated ->
                     backupCoordinator.setPendingRestoreBackup(validated)
                 }.onFailure { e ->
-                    _statusMessage.value = "備份檔驗證失敗：${e.message}"
+                    _statusMessage.value = "備份檔驗證失敗：${e.toUserMessage("檔案內容不正確")}"
                 }
             } finally {
                 _isBusy.value = false
@@ -425,7 +426,7 @@ class SettingsViewModel @Inject constructor(
                 }.onFailure { err ->
                     _statusMessage.value = context.getString(
                         R.string.settings_ai_import_failed_format,
-                        err.message ?: "未知錯誤",
+                        err.toUserMessage("未知錯誤"),
                     )
                 }
             } finally {
@@ -447,7 +448,7 @@ class SettingsViewModel @Inject constructor(
                 }.onFailure { err ->
                     _statusMessage.value = context.getString(
                         R.string.settings_ai_load_failed_format,
-                        err.message ?: "未知錯誤",
+                        err.toUserMessage("未知錯誤"),
                     )
                 }
             } finally {
@@ -510,7 +511,7 @@ class SettingsViewModel @Inject constructor(
                 }.onFailure { err ->
                     _statusMessage.value = context.getString(
                         R.string.settings_ai_benchmark_failed_format,
-                        err.message ?: "未知錯誤",
+                        err.toUserMessage("未知錯誤"),
                     )
                 }
             } finally {

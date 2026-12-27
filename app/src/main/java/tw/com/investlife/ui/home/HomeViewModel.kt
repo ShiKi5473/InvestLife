@@ -42,6 +42,7 @@ import tw.com.investlife.domain.usecase.LiabilityMath
 import tw.com.investlife.domain.usecase.PendingDcaItem
 import tw.com.investlife.domain.usecase.RecurringScheduleCalculator
 import tw.com.investlife.util.launchCatching
+import tw.com.investlife.util.toUserMessage
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -438,7 +439,7 @@ class HomeViewModel private constructor(
         emit(
             HomeUiState(
                 isLoading = false,
-                errorMessage = e.message ?: "載入首頁資料時發生錯誤",
+                errorMessage = e.toUserMessage("載入首頁資料時發生錯誤"),
             ),
         )
     }.stateIn(
@@ -507,7 +508,7 @@ class HomeViewModel private constructor(
 
     private fun launchCatching(block: suspend () -> Unit) {
         viewModelScope.launchCatching(
-            onError = { e -> actionErrorState.value = e.message ?: "操作失敗，請稍後再試" },
+            onError = { e -> actionErrorState.value = e.toUserMessage("操作失敗，請稍後再試") },
         ) {
             block()
         }

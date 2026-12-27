@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import tw.com.investlife.R
 import tw.com.investlife.util.runSuspendCatching
+import tw.com.investlife.util.toUserMessage
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -110,7 +111,7 @@ class BackupOperationCoordinator private constructor(
                     }
                 }.onFailure { e ->
                     if (isNew) deleteFile()
-                    reportExportProblem(formatExportFailed(e.message ?: "未知錯誤"))
+                    reportExportProblem(formatExportFailed(e.toUserMessage("未知錯誤")))
                 }
             } finally {
                 _isBusy.value = false
@@ -134,7 +135,7 @@ class BackupOperationCoordinator private constructor(
                         "帳本已還原（${validated.accountCount} 個帳戶、${validated.transactionCount} 筆交易），但部分設定套用失敗：${result.preferencesError}"
                     }
                 }.onFailure { e ->
-                    _statusMessage.value = "還原失敗（已回滾）：${e.message}"
+                    _statusMessage.value = "還原失敗，原本的資料沒有變動：${e.toUserMessage("未知錯誤")}"
                 }
             } finally {
                 _isBusy.value = false
@@ -152,7 +153,7 @@ class BackupOperationCoordinator private constructor(
                 }.onSuccess {
                     _statusMessage.value = "已清除所有帳戶與交易資料"
                 }.onFailure { e ->
-                    _statusMessage.value = "清除失敗：${e.message}"
+                    _statusMessage.value = "清除失敗，資料沒有變動：${e.toUserMessage("未知錯誤")}"
                 }
             } finally {
                 _isBusy.value = false

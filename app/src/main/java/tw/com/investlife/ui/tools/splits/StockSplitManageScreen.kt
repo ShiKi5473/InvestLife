@@ -79,6 +79,7 @@ import tw.com.investlife.ui.components.MetricCard
 import tw.com.investlife.ui.theme.InvestLifeTheme
 import tw.com.investlife.util.launchCatching
 import tw.com.investlife.util.toDecimalInputOrNull
+import tw.com.investlife.util.toUserMessage
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -123,7 +124,7 @@ class StockSplitManageViewModel @Inject constructor(
     }.flowOn(Dispatchers.Default)
         .catch { e ->
             if (e is CancellationException) throw e
-            emit(StockSplitManageUiState(errorMessage = e.message ?: "載入分割資料失敗"))
+            emit(StockSplitManageUiState(errorMessage = e.toUserMessage("載入分割資料失敗")))
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000L),
@@ -214,7 +215,7 @@ class StockSplitManageViewModel @Inject constructor(
 
     private fun launchCatching(block: suspend () -> Unit) {
         viewModelScope.launchCatching(
-            onError = { e -> errorMessage.value = e.message ?: "操作失敗" },
+            onError = { e -> errorMessage.value = e.toUserMessage("操作失敗，請稍後再試") },
         ) {
             block()
         }

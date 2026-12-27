@@ -89,6 +89,7 @@ import tw.com.investlife.domain.usecase.TradeCostBreakdown
 import tw.com.investlife.ui.navigation.AppDestination
 import tw.com.investlife.util.launchCatching
 import tw.com.investlife.util.runSuspendCatching
+import tw.com.investlife.util.toUserMessage
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -405,7 +406,7 @@ class AccountDetailViewModel private constructor(
             emit(
                 AccountDetailUiState(
                     isLoading = false,
-                    errorMessage = e.message ?: "載入帳戶資料失敗",
+                    errorMessage = e.toUserMessage("載入帳戶資料失敗"),
                 ),
             )
         }.stateIn(
@@ -1008,7 +1009,7 @@ class AccountDetailViewModel private constructor(
             onError = { err ->
                 _statementImportState.value = _statementImportState.value.copy(
                     isScanning = false,
-                    errorMessage = err.message ?: "截圖 OCR 辨識失敗",
+                    errorMessage = err.toUserMessage("截圖辨識失敗"),
                 )
             },
         ) {
@@ -1060,7 +1061,7 @@ class AccountDetailViewModel private constructor(
             onError = { err ->
                 _statementImportState.value = _statementImportState.value.copy(
                     isImporting = false,
-                    errorMessage = err.message ?: "批次匯入失敗",
+                    errorMessage = err.toUserMessage("批次匯入失敗"),
                 )
             },
         ) {
@@ -1136,7 +1137,7 @@ class AccountDetailViewModel private constructor(
         block: suspend () -> Unit,
     ) {
         viewModelScope.launchCatching(
-            onError = { e -> errorState.value = e.message ?: fallbackMessage },
+            onError = { e -> errorState.value = e.toUserMessage(fallbackMessage) },
         ) {
             block()
         }

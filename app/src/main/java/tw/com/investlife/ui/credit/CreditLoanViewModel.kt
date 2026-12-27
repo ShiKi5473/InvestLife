@@ -35,6 +35,7 @@ import tw.com.investlife.domain.usecase.DeleteCreditLoanUseCase
 import tw.com.investlife.domain.usecase.LiabilityMath
 import tw.com.investlife.domain.usecase.PrepaymentSimulation
 import tw.com.investlife.util.launchCatching
+import tw.com.investlife.util.toUserMessage
 import java.math.BigDecimal
 import java.time.LocalDate
 import javax.inject.Inject
@@ -130,7 +131,7 @@ class CreditLoanViewModel @Inject constructor(
     }.flowOn(Dispatchers.Default)
         .catch { e ->
             if (e is CancellationException) throw e
-            emit(CreditLoanUiState(isLoading = false, errorMessage = e.message))
+            emit(CreditLoanUiState(isLoading = false, errorMessage = e.toUserMessage("載入信貸資料失敗")))
         }
         .stateIn(
             scope = viewModelScope,
@@ -144,7 +145,7 @@ class CreditLoanViewModel @Inject constructor(
         onSuccess: () -> Unit = {},
     ) {
         if (saveJob?.isActive == true) return
-        saveJob = viewModelScope.launchCatching(onError = { errorState.value = it.message }) {
+        saveJob = viewModelScope.launchCatching(onError = { errorState.value = it.toUserMessage("操作失敗，請稍後再試") }) {
             require(loan.name.isNotBlank()) { "請輸入貸款名稱" }
             require(loan.bank.isNotBlank()) { "請輸入銀行名稱" }
             require(loan.principal.signum() > 0) { "核貸本金必須大於 0" }
@@ -213,7 +214,7 @@ class CreditLoanViewModel @Inject constructor(
     }
 
     fun deleteLoan(loanId: Long) {
-        viewModelScope.launchCatching(onError = { errorState.value = it.message }) {
+        viewModelScope.launchCatching(onError = { errorState.value = it.toUserMessage("操作失敗，請稍後再試") }) {
             val existing = creditLoanRepository.getLoanById(loanId) ?: return@launchCatching
             deleteCreditLoanUseCase(loanId)
             if (existing.depositAccountId != null) {
@@ -228,7 +229,7 @@ class CreditLoanViewModel @Inject constructor(
         onSuccess: () -> Unit = {},
     ) {
         if (saveJob?.isActive == true) return
-        saveJob = viewModelScope.launchCatching(onError = { errorState.value = it.message }) {
+        saveJob = viewModelScope.launchCatching(onError = { errorState.value = it.toUserMessage("操作失敗，請稍後再試") }) {
             val loan = creditLoanRepository.getLoanById(payment.loanId)
                 ?: throw IllegalArgumentException("找不到對應的信用貸款")
             require(payment.principal.signum() >= 0) { "還款本金不可為負數" }
@@ -258,7 +259,7 @@ class CreditLoanViewModel @Inject constructor(
     }
 
     fun deletePayment(paymentId: Long) {
-        viewModelScope.launchCatching(onError = { errorState.value = it.message }) {
+        viewModelScope.launchCatching(onError = { errorState.value = it.toUserMessage("操作失敗，請稍後再試") }) {
             val payment = creditLoanRepository.getPaymentById(paymentId) ?: return@launchCatching
             val loan = creditLoanRepository.getLoanById(payment.loanId)
             transactionRunner {

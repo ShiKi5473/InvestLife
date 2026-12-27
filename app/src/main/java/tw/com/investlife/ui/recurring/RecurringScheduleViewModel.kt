@@ -42,6 +42,7 @@ import tw.com.investlife.domain.usecase.StockSymbolClassifier
 import tw.com.investlife.ui.account.detail.StockSuggestionUiModel
 import tw.com.investlife.ui.navigation.AppDestination
 import tw.com.investlife.util.launchCatching
+import tw.com.investlife.util.toUserMessage
 import java.math.BigDecimal
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -213,7 +214,7 @@ class RecurringScheduleViewModel @Inject constructor(
                     isLoading = false,
                     initialFilterType = initialType,
                     initialTargetId = routeArgs.initialTargetId,
-                    errorMessage = e.message ?: "載入定期排程失敗",
+                    errorMessage = e.toUserMessage("載入定期排程失敗"),
                 ),
             )
         }.stateIn(
@@ -348,7 +349,7 @@ class RecurringScheduleViewModel @Inject constructor(
     }
 
     private fun launchCatching(block: suspend () -> Unit): Job = viewModelScope.launchCatching(
-        onError = { e -> errorState.value = e.message ?: "操作失敗，請稍後再試" },
+        onError = { e -> errorState.value = e.toUserMessage("操作失敗，請稍後再試") },
     ) {
         block()
     }

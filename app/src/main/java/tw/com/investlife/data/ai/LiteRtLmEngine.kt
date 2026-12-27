@@ -29,6 +29,7 @@ import tw.com.investlife.domain.ai.LlmGenerationResult
 import tw.com.investlife.domain.ai.LlmResponseFormat
 import tw.com.investlife.domain.ai.OnDeviceLlmEngine
 import tw.com.investlife.util.runSuspendCatching
+import tw.com.investlife.util.toUserMessage
 import java.io.File
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -96,7 +97,7 @@ class LiteRtLmEngine @Inject constructor(
         }.onFailure { err ->
             closeEngineLocked()
             _state.value = LlmEngineState.Error(
-                message = err.message ?: "模型載入失敗",
+                message = err.toUserMessage("模型載入失敗"),
                 modelName = modelName,
             )
         }
