@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.map
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.CashFlow
+import tw.com.investlife.domain.model.CreditLoan
+import tw.com.investlife.domain.model.CreditLoanPayment
 import tw.com.investlife.domain.model.DailySnapshot
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.FeeRoundingMode
@@ -17,6 +19,7 @@ import tw.com.investlife.domain.model.PledgeCollateralSource
 import tw.com.investlife.domain.model.PledgeLoan
 import tw.com.investlife.domain.model.PledgeLoanEvent
 import tw.com.investlife.domain.model.PledgeLoanStatus
+import tw.com.investlife.domain.model.RecurringSchedule
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.ThemeMode
@@ -217,7 +220,7 @@ class FakeLedgerRepository(
         recurringScheduleRepository.observePendingOccurrences(),
     ) { _, (creditLoans, creditRateTiers, creditPayments), schedules, pendingOccurrences ->
         Ledger(
-            accounts = store.accounts.values.toList(),
+            accounts = store.accounts.values.sortedWith(compareBy({ it.sortOrder }, { it.id })),
             cashFlows = store.cashFlows.values.sortedWith(compareBy({ it.date }, { it.id })),
             transactions = store.transactions.values.sortedWith(compareBy<Transaction>({ it.date }, { it.id }).reversed()),
             openLots = store.lots.values.filter { it.remainingShares > BigDecimal.ZERO }
@@ -229,11 +232,11 @@ class FakeLedgerRepository(
             pledgeCollaterals = store.pledgeCollaterals.values
                 .sortedWith(compareBy<PledgeCollateral>({ it.pledgedDate }, { it.id }).reversed()),
             pledgeEvents = store.pledgeEvents.values.sortedWith(compareBy<PledgeLoanEvent>({ it.date }, { it.id }).reversed()),
-            creditLoans = creditLoans,
+            creditLoans = creditLoans.sortedWith(compareBy<CreditLoan>({ it.startDate }, { it.id }).reversed()),
             creditRateTiers = creditRateTiers,
-            creditPayments = creditPayments,
-            recurringSchedules = schedules,
-            pendingOccurrences = pendingOccurrences,
+            creditPayments = creditPayments.sortedWith(compareBy<CreditLoanPayment>({ it.paidDate }, { it.id }).reversed()),
+            recurringSchedules = schedules.sortedWith(compareBy<RecurringSchedule>({ it.isEnabled }, { it.id }).reversed()),
+            pendingOccurrences = pendingOccurrences.sortedWith(compareBy({ it.scheduledFor }, { it.scheduleId })),
         )
     }
 }
@@ -552,13 +555,11 @@ class FakeDailySnapshotRepository(private val store: InMemoryLedgerStore) : Dail
     override suspend fun upsert(snapshot: DailySnapshot) {
         store.snapshots[snapshot.date to snapshot.accountId] = snapshot
         flow.value = store.snapshots.values.toList()
-        store.notifyChanged()
     }
 
     override suspend fun upsertAll(snapshots: List<DailySnapshot>) {
         snapshots.forEach { store.snapshots[it.date to it.accountId] = it }
         flow.value = store.snapshots.values.toList()
-        store.notifyChanged()
     }
 
     override suspend fun getAll(): List<DailySnapshot> = store.snapshots.values.sortedBy { it.date }
@@ -575,14 +576,12 @@ class FakeDailySnapshotRepository(private val store: InMemoryLedgerStore) : Dail
     override suspend fun deleteByAccountBefore(accountId: Long, beforeDate: LocalDate) {
         store.snapshots.entries.removeAll { it.key.second == accountId && it.key.first.isBefore(beforeDate) }
         flow.value = store.snapshots.values.toList()
-        store.notifyChanged()
     }
 
     override suspend fun replaceEstimated(snapshots: List<DailySnapshot>) {
         store.snapshots.entries.removeAll { it.value.isEstimated }
         snapshots.forEach { store.snapshots[it.date to it.accountId] = it.copy(isEstimated = true) }
         flow.value = store.snapshots.values.toList()
-        store.notifyChanged()
     }
 }
 

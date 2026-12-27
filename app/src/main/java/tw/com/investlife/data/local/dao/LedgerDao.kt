@@ -18,7 +18,7 @@ import tw.com.investlife.data.local.entity.StockSplitEntity
 import tw.com.investlife.data.local.entity.TradeLotMatchEntity
 import tw.com.investlife.data.local.entity.TransactionEntity
 
-/** 供 LedgerRepositoryImpl 在同一個唯讀交易內依序讀取；suspend 函式會換執行緒而離開交易，所以這裡不用。 */
+/** 供 LedgerRepositoryImpl 在同一個唯讀交易內依序讀取；用一般函式，確保每次查詢都在開啟交易的那條執行緒上。 */
 @Dao
 interface LedgerDao {
     @Query("SELECT * FROM accounts ORDER BY sortOrder ASC, id ASC")

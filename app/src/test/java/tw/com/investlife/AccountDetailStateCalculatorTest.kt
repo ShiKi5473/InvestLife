@@ -14,10 +14,17 @@ import org.junit.Test
 import tw.com.investlife.data.remote.QuoteRefreshState
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AppPreferences
+import tw.com.investlife.domain.model.CreditLoan
+import tw.com.investlife.domain.model.CreditLoanFundSource
+import tw.com.investlife.domain.model.CreditLoanPayment
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.PledgeCollateral
 import tw.com.investlife.domain.model.PledgeCollateralSource
 import tw.com.investlife.domain.model.PledgeLoanType
+import tw.com.investlife.domain.model.RecurringFrequencyType
+import tw.com.investlife.domain.model.RecurringOccurrence
+import tw.com.investlife.domain.model.RecurringSchedule
+import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TAIPEI_ZONE
@@ -33,6 +40,7 @@ import tw.com.investlife.domain.usecase.CashFlowInputMode
 import tw.com.investlife.domain.usecase.ExecuteTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
 import tw.com.investlife.domain.usecase.ManagePledgeLoanUseCase
+import tw.com.investlife.domain.usecase.PendingDcaItem
 import tw.com.investlife.domain.usecase.RecordCashFlowUseCase
 import tw.com.investlife.domain.usecase.RecordStockDividendUseCase
 import tw.com.investlife.domain.usecase.RecurringScheduleCalculator
@@ -336,6 +344,70 @@ class AccountDetailStateCalculatorTest {
             isUserRefreshing = false,
         )
         assertEquals(listOf("2330"), threeMonths.inventoryTab.holdings.map { it.stockSymbol })
+    }
+
+    /** 撥入本帳戶的信貸會增加現金、從交割戶還款會減少現金；其他帳戶的信貸與排程不可算進來 */
+    @Test
+    fun calculator_countsOnlyThisAccountsCreditLoansAndPendingPurchases() = runTest {
+        val env = TestEnv()
+        val today = LocalDate.of(2026, 12, 20)
+        val accountId = env.seedRichAccount(today)
+        val otherAccountId = env.accountRepo.upsertAccount(
+            Account(name = "另一個帳戶", initialCapital = BigDecimal("1000"), initialDate = today.minusMonths(6)),
+        )
+        val creditLoans = FakeCreditLoanRepository()
+        val schedules = FakeRecurringScheduleRepository()
+        val ledgerRepository = FakeLedgerRepository(env.store, creditLoans, schedules)
+        suspend fun snapshot() = env.calculator.buildSnapshot(
+            ledger = ledgerRepository.observe().first().ofAccount(accountId),
+            quotes = env.quoteRepo.observeAllQuotes().first(),
+            prefs = AppPreferences(),
+            today = today,
+        )
+        val before = snapshot()
+
+        listOf(accountId to "300000", otherAccountId to "70000").forEach { (depositAccountId, principal) ->
+            val loanId = creditLoans.saveLoanWithTiers(
+                CreditLoan(
+                    name = "信貸",
+                    bank = "銀行",
+                    principal = BigDecimal(principal),
+                    startDate = today.minusDays(40),
+                    termMonths = 12,
+                    paymentDay = 15,
+                    depositAccountId = depositAccountId,
+                ),
+                emptyList(),
+            )
+            creditLoans.upsertPayment(
+                CreditLoanPayment(
+                    loanId = loanId,
+                    paidDate = today.minusDays(5),
+                    principal = BigDecimal("10000"),
+                    interest = BigDecimal("500"),
+                    fundSource = CreditLoanFundSource.ACCOUNT_CASH,
+                ),
+            )
+            val scheduleId = schedules.upsertSchedule(
+                RecurringSchedule(
+                    scheduleType = RecurringScheduleType.STOCK_DCA,
+                    targetId = depositAccountId,
+                    stockSymbol = "0050",
+                    shares = BigDecimal("10"),
+                    frequencyType = RecurringFrequencyType.MONTHLY_DAYS,
+                    daysSpec = "18",
+                    startDate = today.minusMonths(1),
+                ),
+            )
+            schedules.insertOccurrenceIgnore(
+                RecurringOccurrence(scheduleId = scheduleId, dueDate = today.minusDays(2), scheduledFor = today.minusDays(2)),
+            )
+        }
+        val after = snapshot()
+
+        assertEquals(0, BigDecimal("289500").compareTo(after.cashBalance - before.cashBalance))
+        assertEquals(emptyList<PendingDcaItem>(), before.pendingDcaItems)
+        assertEquals(listOf(accountId), after.pendingDcaItems.map { it.accountId })
     }
 
     @Test

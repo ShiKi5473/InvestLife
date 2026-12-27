@@ -91,7 +91,7 @@
 │   │   ├── entity/                # 25 個 Room Entity
 │   │   └── dao/                   # 15 個 DAO
 │   ├── mapper/LedgerMappers.kt    # Entity <-> Domain 雙向映射
-│   ├── repository/                # 16 個 RepositoryImpl；畫面要用到多張帳本資料表時，一律從 LedgerRepository 一次取得，不可分開觀察
+│   ├── repository/                # 16 個 RepositoryImpl；畫面用多張帳本資料表計算金額時，從 LedgerRepository 一次取得，不可分開觀察
 │   ├── remote/                    # TwseClosingSyncService（TWSE + TPEx OpenAPI 同步；14:30 收盤同步時將持股當日收盤價寫入 stock_price_history）
 │   ├── backup/                    # BackupModels / BackupManager (v2，含逐日收盤價與下載紀錄) / AutoImportStartupRunner
 │   ├── history/                   # HistoricalPriceParser（證交所／櫃買月資料）、HistoricalMarketValueBackfillService（歷史市值回補）

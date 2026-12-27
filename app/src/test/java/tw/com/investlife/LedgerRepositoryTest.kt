@@ -4,7 +4,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -59,13 +59,13 @@ class LedgerRepositoryTest {
     /** 每次交易都同時新增一個帳戶與一筆資金異動，任何時候讀到的兩者數量都必須相同 */
     @Test
     fun concurrentTransactions_areNeverSeenHalfDone() = runBlocking {
-        val seen = mutableListOf<Ledger>()
+        val seen = CopyOnWriteArrayList<Ledger>()
         val collector = launch(Dispatchers.Default) { ledger.observe().collect { seen += it } }
         withTimeout(30_000) {
             repeat(200) { addAccountWithCashFlow("帳戶$it") }
             while (seen.lastOrNull()?.accounts?.size != 200) delay(10)
         }
-        collector.cancel()
+        collector.cancelAndJoin()
 
         assertTrue("應該在寫入途中讀過幾次，實際 ${seen.size} 次", seen.size > 3)
         assertEquals(emptyList<Ledger>(), seen.filter { it.accounts.size != it.cashFlows.size })
