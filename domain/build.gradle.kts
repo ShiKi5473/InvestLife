@@ -6,6 +6,7 @@ plugins {
     `java-test-fixtures`
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.serialization)
+    id("investlife.affected-tests")
 }
 
 java {
@@ -19,6 +20,10 @@ kotlin {
         // 只能使用 Android 也有的 Java 17 API
         freeCompilerArgs.add("-Xjdk-release=17")
     }
+}
+
+affectedTests {
+    fullTestTask = "test"
 }
 
 dependencies {

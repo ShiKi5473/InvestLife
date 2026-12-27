@@ -7,6 +7,7 @@ plugins {
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt.android)
     alias(libs.plugins.room)
+    id("investlife.affected-tests")
 }
 
 // 發佈新版時只需修改這裡，並推送同名標籤（例如 v1.1.0）；次版號與修訂號須小於 100
@@ -102,6 +103,15 @@ android {
 
 room {
     schemaDirectory("$projectDir/schemas")
+}
+
+affectedTests {
+    fullTestTask = "testDebugUnitTest"
+    // 掃描原始碼的測試（TaipeiTodayTest）
+    watch("src/main/java", "src/main/java", "../domain/src/main/java")
+    watch("androidx/room/testing/MigrationTestHelper", "schemas")
+    // 以 Robolectric 執行的測試會讀取真正的資源
+    watch("androidx/test/ext/junit/runners/AndroidJUnit4", "src/main/res", "src/main/AndroidManifest.xml", "src/main/assets")
 }
 
 dependencies {
