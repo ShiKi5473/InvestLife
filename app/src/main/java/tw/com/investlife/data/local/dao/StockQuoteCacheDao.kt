@@ -4,9 +4,9 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
-import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
 import tw.com.investlife.data.local.entity.StockQuoteCacheEntity
+import java.time.LocalDate
 
 data class SymbolMarketRow(
     val symbol: String,

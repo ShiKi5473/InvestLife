@@ -26,14 +26,6 @@ class InventoryLotRepositoryImpl @Inject constructor(
                 .toList()
         }
 
-    override fun observeOpenLotsByAccount(accountId: Long): Flow<List<InventoryLot>> =
-        dao.observeByAccount(accountId).map { list ->
-            list.asSequence()
-                .map { it.toDomain() }
-                .filter { it.remainingShares > BigDecimal.ZERO }
-                .toList()
-        }
-
     override suspend fun getAllLots(): List<InventoryLot> =
         dao.getAll().map { it.toDomain() }
 

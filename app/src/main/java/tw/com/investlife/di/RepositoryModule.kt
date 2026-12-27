@@ -13,6 +13,7 @@ import tw.com.investlife.data.repository.CreditLoanRepositoryImpl
 import tw.com.investlife.data.repository.DailySnapshotRepositoryImpl
 import tw.com.investlife.data.repository.DividendRepositoryImpl
 import tw.com.investlife.data.repository.InventoryLotRepositoryImpl
+import tw.com.investlife.data.repository.LedgerRepositoryImpl
 import tw.com.investlife.data.repository.MarketBundleRepositoryImpl
 import tw.com.investlife.data.repository.PledgeRepositoryImpl
 import tw.com.investlife.data.repository.RecurringScheduleRepositoryImpl
@@ -30,6 +31,7 @@ import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.FailedParseLogRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.LedgerRepository
 import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.PledgeRepository
 import tw.com.investlife.domain.repository.PledgeRiskNotificationDispatcher
@@ -57,6 +59,12 @@ abstract class RepositoryModule {
     abstract fun bindUserPreferencesRepository(
         impl: UserPreferencesRepositoryImpl,
     ): UserPreferencesRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindLedgerRepository(
+        impl: LedgerRepositoryImpl,
+    ): LedgerRepository
 
     @Binds
     @Singleton

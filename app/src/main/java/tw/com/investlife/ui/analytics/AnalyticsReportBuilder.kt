@@ -29,25 +29,13 @@ import tw.com.investlife.domain.analytics.StressTestAccountInput
 import tw.com.investlife.domain.analytics.StressTestPledgeInput
 import tw.com.investlife.domain.analytics.UnifiedStressTestReport
 import tw.com.investlife.domain.analytics.UnifiedStressTestUseCase
-import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AdjustedHoldingSummary
 import tw.com.investlife.domain.model.AppPreferences
-import tw.com.investlife.domain.model.CashFlow
-import tw.com.investlife.domain.model.CreditLoan
-import tw.com.investlife.domain.model.CreditLoanPayment
-import tw.com.investlife.domain.model.CreditLoanRateTier
 import tw.com.investlife.domain.model.DailySnapshot
-import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.HistoricalClose
-import tw.com.investlife.domain.model.InventoryLot
-import tw.com.investlife.domain.model.PledgeCollateral
-import tw.com.investlife.domain.model.PledgeLoan
-import tw.com.investlife.domain.model.PledgeLoanEvent
+import tw.com.investlife.domain.model.Ledger
 import tw.com.investlife.domain.model.StockQuote
-import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TAIPEI_ZONE
-import tw.com.investlife.domain.model.TradeLotMatch
-import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.model.toReferencePrices
 import tw.com.investlife.domain.repository.MarketBundleRepository
 import tw.com.investlife.domain.repository.StockPriceHistoryRepository
@@ -63,36 +51,16 @@ import java.math.RoundingMode
 import java.time.LocalDate
 import javax.inject.Inject
 
-data class AnalyticsLedgerBundle(
-    val accounts: List<Account>,
-    val cashFlows: List<CashFlow>,
-    val transactions: List<Transaction>,
-    val openLots: List<InventoryLot>,
-    val matches: List<TradeLotMatch>,
-)
-
 data class AnalyticsMarketBundle(
-    val dividends: List<Dividend>,
-    val splits: List<StockSplit>,
     val snapshots: List<DailySnapshot>,
     val quotes: List<StockQuote>,
     val prefs: AppPreferences,
 )
 
-data class AnalyticsLoanBundle(
-    val pledgeLoans: List<PledgeLoan>,
-    val pledgeCollaterals: List<PledgeCollateral>,
-    val pledgeEvents: List<PledgeLoanEvent>,
-    val creditLoans: List<CreditLoan>,
-    val creditRateTiers: List<CreditLoanRateTier>,
-    val creditPayments: List<CreditLoanPayment>,
-)
-
 /** 分析頁需要的全部資料；任一項變動時會換成新的物件，以物件是否相同判斷要不要重算。 */
 class AnalyticsInputs(
-    val ledger: AnalyticsLedgerBundle,
+    val ledger: Ledger,
     val market: AnalyticsMarketBundle,
-    val loans: AnalyticsLoanBundle,
 )
 
 data class AnalyticsControls(
@@ -271,27 +239,27 @@ class AnalyticsReportBuilder @Inject constructor(
         private val today: LocalDate,
     ) {
         private val market = inputs.market
-        private val loans = inputs.loans
-        private val accounts = inputs.ledger.accounts.filter {
+        private val ledger = inputs.ledger
+        private val accounts = ledger.accounts.filter {
             if (accountId != null) it.id == accountId else it.includeInSummary
         }
         private val accountIds = accounts.map { it.id }.toSet()
-        private val cashFlows = inputs.ledger.cashFlows.filter { it.accountId in accountIds }
-        private val transactions = inputs.ledger.transactions.filter { it.accountId in accountIds }
-        private val openLots = inputs.ledger.openLots.filter { it.accountId in accountIds }
-        private val pledgeLoans = loans.pledgeLoans.filter { it.accountId in accountIds }
-        private val pledgeEventsByLoan = loans.pledgeEvents.groupBy { it.loanId }
-        private val pledgeCollateralsByLoan by lazy { loans.pledgeCollaterals.groupBy { it.loanId } }
+        private val cashFlows = ledger.cashFlows.filter { it.accountId in accountIds }
+        private val transactions = ledger.transactions.filter { it.accountId in accountIds }
+        private val openLots = ledger.openLots.filter { it.accountId in accountIds }
+        private val pledgeLoans = ledger.pledgeLoans.filter { it.accountId in accountIds }
+        private val pledgeEventsByLoan = ledger.pledgeEvents.groupBy { it.loanId }
+        private val pledgeCollateralsByLoan by lazy { ledger.pledgeCollaterals.groupBy { it.loanId } }
 
         /** 沒有撥入任何帳戶的信貸，只在檢視全部帳戶時計入 */
         private val unassignedCreditLoans =
-            if (accountId == null) loans.creditLoans.filter { it.depositAccountId == null } else emptyList()
+            if (accountId == null) ledger.creditLoans.filter { it.depositAccountId == null } else emptyList()
         private val unassignedCreditOutstanding = unassignedCreditOutstandingOn(today)
 
-        private val matches by lazy { inputs.ledger.matches.filter { it.accountId in accountIds } }
+        private val matches by lazy { ledger.matches.filter { it.accountId in accountIds } }
         private val snapshots by lazy { market.snapshots.filter { it.accountId in accountIds } }
         private val paidDividends by lazy {
-            market.dividends.filter { it.accountId in accountIds && !it.payDate.isAfter(today) }
+            ledger.dividends.filter { it.accountId in accountIds && !it.payDate.isAfter(today) }
         }
         private val quoteBySymbol by lazy { market.quotes.associateBy { it.symbol.trim().uppercase() } }
 
@@ -299,17 +267,17 @@ class AnalyticsReportBuilder @Inject constructor(
             val cashFlowsByAccount = cashFlows.groupBy { it.accountId }
             val transactionsByAccount = transactions.groupBy { it.accountId }
             val lotsByAccount = openLots.groupBy { it.accountId }
-            val dividendsByAccount = market.dividends.groupBy { it.accountId }
-            val creditPaymentsByLoan = loans.creditPayments.groupBy { it.loanId }
+            val dividendsByAccount = ledger.dividends.groupBy { it.accountId }
+            val creditPaymentsByLoan = ledger.creditPayments.groupBy { it.loanId }
             accounts.associate { account ->
                 val accountPledgeLoans = pledgeLoans.filter { it.accountId == account.id }
-                val accountCreditLoans = loans.creditLoans.filter { it.depositAccountId == account.id }
+                val accountCreditLoans = ledger.creditLoans.filter { it.depositAccountId == account.id }
                 account.id to AccountLedgerData(
                     cashFlows = cashFlowsByAccount[account.id].orEmpty(),
                     transactions = transactionsByAccount[account.id].orEmpty(),
                     openLots = lotsByAccount[account.id].orEmpty(),
                     dividends = dividendsByAccount[account.id].orEmpty(),
-                    splits = market.splits,
+                    splits = ledger.splits,
                     pledgeLoans = accountPledgeLoans,
                     pledgeEvents = accountPledgeLoans.flatMap { pledgeEventsByLoan[it.id].orEmpty() },
                     creditLoans = accountCreditLoans,
@@ -340,13 +308,13 @@ class AnalyticsReportBuilder @Inject constructor(
         private val longHoldings by lazy {
             applyStockSplitUseCase.adjustHoldings(
                 lots = longShortLots.first,
-                allSplits = market.splits,
+                allSplits = ledger.splits,
                 transactions = transactions,
                 asOfDate = today,
                 receivedDividendsBySymbol = allocateDividendUseCase(
                     dividends = paidDividends,
                     longOpenLots = longShortLots.first,
-                    allSplits = market.splits,
+                    allSplits = ledger.splits,
                     transactions = transactions,
                 ).inventoryPortionBySymbol,
                 adjustCostWithDividendInventory = market.prefs.adjustCostWithDividendInventory,
@@ -396,7 +364,7 @@ class AnalyticsReportBuilder @Inject constructor(
                 donutDimension = key.donutDimension,
                 today = today,
                 allLots = openLots,
-                splits = market.splits,
+                splits = ledger.splits,
                 historicalCloses = if (needsCloses) loadHistoricalCloses() else emptyList(),
                 profileResolver = loadProfileResolver(),
             )
@@ -411,7 +379,7 @@ class AnalyticsReportBuilder @Inject constructor(
                     collaterals = pledgeCollateralsByLoan[loan.id].orEmpty(),
                     events = pledgeEventsByLoan[loan.id].orEmpty(),
                     quotesBySymbol = quoteBySymbol,
-                    allSplits = market.splits,
+                    allSplits = ledger.splits,
                     asOfDate = today,
                 )
             },
@@ -422,9 +390,9 @@ class AnalyticsReportBuilder @Inject constructor(
             thresholds = market.prefs.diagnosticThresholds,
             positions = positions(),
             profileResolver = loadProfileResolver(),
-            creditLoans = loans.creditLoans,
-            creditRateTiers = loans.creditRateTiers,
-            creditPayments = loans.creditPayments,
+            creditLoans = ledger.creditLoans,
+            creditRateTiers = ledger.creditRateTiers,
+            creditPayments = ledger.creditPayments,
             incomeCoverageBasis = market.prefs.incomeCoverageBasis,
             includeUnassignedCreditLoans = accountId == null,
         ).also { facts = it }
@@ -450,7 +418,7 @@ class AnalyticsReportBuilder @Inject constructor(
                         )
                     },
                     quotesBySymbol = quoteBySymbol,
-                    allSplits = market.splits,
+                    allSplits = ledger.splits,
                     prefs = market.prefs,
                     profileResolver = loadProfileResolver(),
                     unassignedCreditLoanOutstanding = unassignedCreditOutstanding,
@@ -461,7 +429,7 @@ class AnalyticsReportBuilder @Inject constructor(
             }
 
         private fun unassignedCreditOutstandingOn(date: LocalDate): BigDecimal =
-            LiabilityMath.creditLoanOutstanding(unassignedCreditLoans, loans.creditPayments, date)
+            LiabilityMath.creditLoanOutstanding(unassignedCreditLoans, ledger.creditPayments, date)
 
         private fun positions(): List<PortfolioPosition> {
             val nameBySymbol = buildMap<String, String> {
@@ -482,7 +450,7 @@ class AnalyticsReportBuilder @Inject constructor(
             }
             val shortHoldings = applyStockSplitUseCase.adjustHoldings(
                 lots = longShortLots.second,
-                allSplits = market.splits,
+                allSplits = ledger.splits,
                 transactions = transactions,
                 asOfDate = today,
                 adjustCostWithDividendInventory = false,

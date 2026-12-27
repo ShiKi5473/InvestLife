@@ -15,13 +15,10 @@ interface CreditLoanRepository {
     suspend fun saveLoanWithTiers(loan: CreditLoan, tiers: List<CreditLoanRateTier>): Long
     suspend fun deleteLoanById(id: Long)
 
-    fun observeAllRateTiers(): Flow<List<CreditLoanRateTier>>
-    fun observeRateTiersByLoan(loanId: Long): Flow<List<CreditLoanRateTier>>
     suspend fun getAllRateTiers(): List<CreditLoanRateTier>
     suspend fun getRateTiersByLoan(loanId: Long): List<CreditLoanRateTier>
 
     fun observeAllPayments(): Flow<List<CreditLoanPayment>>
-    fun observePaymentsByLoan(loanId: Long): Flow<List<CreditLoanPayment>>
     suspend fun getAllPayments(): List<CreditLoanPayment>
     suspend fun getPaymentsByLoan(loanId: Long): List<CreditLoanPayment>
     suspend fun getPaymentById(id: Long): CreditLoanPayment?
@@ -38,13 +35,10 @@ object NoOpCreditLoanRepository : CreditLoanRepository {
     override suspend fun saveLoanWithTiers(loan: CreditLoan, tiers: List<CreditLoanRateTier>): Long = 0L
     override suspend fun deleteLoanById(id: Long) = Unit
 
-    override fun observeAllRateTiers(): Flow<List<CreditLoanRateTier>> = flowOf(emptyList())
-    override fun observeRateTiersByLoan(loanId: Long): Flow<List<CreditLoanRateTier>> = flowOf(emptyList())
     override suspend fun getAllRateTiers(): List<CreditLoanRateTier> = emptyList()
     override suspend fun getRateTiersByLoan(loanId: Long): List<CreditLoanRateTier> = emptyList()
 
     override fun observeAllPayments(): Flow<List<CreditLoanPayment>> = flowOf(emptyList())
-    override fun observePaymentsByLoan(loanId: Long): Flow<List<CreditLoanPayment>> = flowOf(emptyList())
     override suspend fun getAllPayments(): List<CreditLoanPayment> = emptyList()
     override suspend fun getPaymentsByLoan(loanId: Long): List<CreditLoanPayment> = emptyList()
     override suspend fun getPaymentById(id: Long): CreditLoanPayment? = null

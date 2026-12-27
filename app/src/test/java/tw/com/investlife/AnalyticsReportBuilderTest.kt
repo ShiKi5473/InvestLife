@@ -22,6 +22,7 @@ import tw.com.investlife.domain.model.AppPreferences
 import tw.com.investlife.domain.model.BundleFileState
 import tw.com.investlife.domain.model.EtfSectorWeight
 import tw.com.investlife.domain.model.EtfTopHolding
+import tw.com.investlife.domain.model.Ledger
 import tw.com.investlife.domain.model.MarketHoliday
 import tw.com.investlife.domain.model.MarketMetadata
 import tw.com.investlife.domain.model.UserMetadataOverride
@@ -33,8 +34,6 @@ import tw.com.investlife.domain.usecase.CalculatePledgeStatusUseCase
 import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
 import tw.com.investlife.ui.analytics.AnalyticsControls
 import tw.com.investlife.ui.analytics.AnalyticsInputs
-import tw.com.investlife.ui.analytics.AnalyticsLedgerBundle
-import tw.com.investlife.ui.analytics.AnalyticsLoanBundle
 import tw.com.investlife.ui.analytics.AnalyticsMarketBundle
 import tw.com.investlife.ui.analytics.AnalyticsMode
 import tw.com.investlife.ui.analytics.AnalyticsReportBuilder
@@ -89,27 +88,11 @@ class AnalyticsReportBuilderTest {
     }
 
     private fun sampleInputs(privacyMask: Boolean = false) = AnalyticsInputs(
-        ledger = AnalyticsLedgerBundle(
-            accounts = listOf(accountA, accountB),
-            cashFlows = emptyList(),
-            transactions = emptyList(),
-            openLots = emptyList(),
-            matches = emptyList(),
-        ),
+        ledger = Ledger(accounts = listOf(accountA, accountB)),
         market = AnalyticsMarketBundle(
-            dividends = emptyList(),
-            splits = emptyList(),
             snapshots = emptyList(),
             quotes = emptyList(),
             prefs = AppPreferences(privacyMaskEnabled = privacyMask),
-        ),
-        loans = AnalyticsLoanBundle(
-            pledgeLoans = emptyList(),
-            pledgeCollaterals = emptyList(),
-            pledgeEvents = emptyList(),
-            creditLoans = emptyList(),
-            creditRateTiers = emptyList(),
-            creditPayments = emptyList(),
         ),
     )
 

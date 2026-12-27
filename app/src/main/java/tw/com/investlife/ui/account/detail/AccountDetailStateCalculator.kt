@@ -10,14 +10,12 @@ import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.InventoryLot
-import tw.com.investlife.domain.model.PledgeCollateral
+import tw.com.investlife.domain.model.Ledger
 import tw.com.investlife.domain.model.PledgeCollateralSource
 import tw.com.investlife.domain.model.PledgeLoan
 import tw.com.investlife.domain.model.PledgeLoanEvent
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.PledgeRiskLevel
-import tw.com.investlife.domain.model.RecurringOccurrence
-import tw.com.investlife.domain.model.RecurringSchedule
 import tw.com.investlife.domain.model.StockQuote
 import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TAIPEI_ZONE
@@ -26,6 +24,7 @@ import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.model.TwStockCatalog
 import tw.com.investlife.domain.model.toReferencePrices
+import tw.com.investlife.domain.usecase.AccountLedgerData
 import tw.com.investlife.domain.usecase.AllocateDividendUseCase
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
 import tw.com.investlife.domain.usecase.CalculateAccountMetricsUseCase
@@ -51,32 +50,6 @@ internal data class DetailControlState(
     val holdingSortDirection: SortDirection = SortDirection.ASC,
     val realizedSort: RealizedSortOption = RealizedSortOption.LATEST_DESC,
     val dividendSort: DividendSortOption = DividendSortOption.PAY_DATE_DESC,
-)
-
-internal data class AccountLedgerBundle(
-    val account: Account?,
-    val cashFlows: List<CashFlow>,
-    val transactions: List<Transaction>,
-    val openLots: List<InventoryLot>,
-    val matches: List<TradeLotMatch>,
-)
-
-internal data class MarketAndConfigBundle(
-    val dividends: List<Dividend>,
-    val splits: List<StockSplit>,
-    val quotes: List<StockQuote>,
-    val prefs: AppPreferences,
-)
-
-internal data class AccountPledgeBundle(
-    val loans: List<PledgeLoan>,
-    val collaterals: List<PledgeCollateral>,
-    val events: List<PledgeLoanEvent>,
-)
-
-internal data class AccountRecurringBundle(
-    val schedules: List<RecurringSchedule>,
-    val pendingOccurrences: List<RecurringOccurrence>,
 )
 
 internal data class DetailLightState(
@@ -144,40 +117,49 @@ internal class AccountDetailStateCalculator(
     private val calculatePledgeStatusUseCase: CalculatePledgeStatusUseCase,
     private val recurringScheduleCalculator: RecurringScheduleCalculator,
 ) {
-    suspend fun buildSnapshot(
-        ledger: AccountLedgerBundle,
-        market: MarketAndConfigBundle,
-        pledgeBundle: AccountPledgeBundle,
-        recurringBundle: AccountRecurringBundle,
-        baseDirectory: List<StockSuggestionUiModel>,
+    fun buildSnapshot(
+        ledger: Ledger,
+        quotes: List<StockQuote>,
+        prefs: AppPreferences,
         today: LocalDate = LocalDate.now(TAIPEI_ZONE),
     ): AccountDetailSnapshot {
-        val account = ledger.account ?: return AccountDetailSnapshot(account = null, today = today)
+        val account = ledger.accounts.firstOrNull() ?: return AccountDetailSnapshot(account = null, today = today)
 
-        val quoteMap = market.quotes.associateBy { it.symbol }
-        val priceMap = market.quotes.associate { it.symbol to it.lastPrice }
-        val referencePrices = market.quotes.toReferencePrices()
-        val prefs = market.prefs
-        val quotesByNormalizedSymbol = market.quotes.associateBy { CalculateTodayPnlUseCase.normalize(it.symbol) }
+        val quoteMap = quotes.associateBy { it.symbol }
+        val priceMap = quotes.associate { it.symbol to it.lastPrice }
+        val referencePrices = quotes.toReferencePrices()
+        val quotesByNormalizedSymbol = quotes.associateBy { CalculateTodayPnlUseCase.normalize(it.symbol) }
         val todayPnlBySymbol = calculateTodayPnlUseCase(
             openLots = ledger.openLots,
             transactions = ledger.transactions,
-            splits = market.splits,
+            splits = ledger.splits,
             quotes = quotesByNormalizedSymbol,
             asOfDate = today,
         )
 
-        val metrics = calculateAccountMetricsUseCase(
-            accountId = account.id,
+        val metrics = calculateAccountMetricsUseCase.calculate(
+            account = account,
+            data = AccountLedgerData(
+                cashFlows = ledger.cashFlows,
+                transactions = ledger.transactions,
+                openLots = ledger.openLots,
+                dividends = ledger.dividends,
+                splits = ledger.splits,
+                pledgeLoans = ledger.pledgeLoans,
+                pledgeEvents = ledger.pledgeEvents,
+                creditLoans = ledger.creditLoans,
+                creditPayments = ledger.creditPayments,
+            ),
             currentPrices = priceMap,
             valuationDate = today,
+            prefs = prefs,
             referencePrices = referencePrices,
         )
 
         val nameBySymbol = buildMap<String, String> {
             ledger.transactions.forEach { put(it.stockSymbol, it.stockName) }
-            market.dividends.forEach { if (it.stockName.isNotBlank()) putIfAbsent(it.stockSymbol, it.stockName) }
-            market.quotes.forEach { if (it.name.isNotBlank()) putIfAbsent(it.symbol, it.name) }
+            ledger.dividends.forEach { if (it.stockName.isNotBlank()) putIfAbsent(it.stockSymbol, it.stockName) }
+            quotes.forEach { if (it.name.isNotBlank()) putIfAbsent(it.symbol, it.name) }
         }
         val accountSymbolNames = buildMap<String, String> {
             ledger.transactions.forEach { tx ->
@@ -188,7 +170,7 @@ internal class AccountDetailStateCalculator(
                     put(sym, candidate)
                 }
             }
-            market.dividends.forEach { div ->
+            ledger.dividends.forEach { div ->
                 val sym = div.stockSymbol.trim().uppercase()
                 if (sym.isEmpty()) return@forEach
                 val candidate = div.stockName.trim().ifBlank { quotesByNormalizedSymbol[sym]?.name.orEmpty() }
@@ -247,13 +229,13 @@ internal class AccountDetailStateCalculator(
             .subtract(metrics.loanInterestPaid.subtract(marginInterestPaid))
             .subtract(metrics.withdrawnProfit)
 
-        val activeLoanIds = pledgeBundle.loans
+        val activeLoanIds = ledger.pledgeLoans
             .asSequence()
             .filter { it.status == PledgeLoanStatus.ACTIVE }
             .map { it.id }
             .toSet()
-        val splitsBySymbolUpper = market.splits.groupBy { it.stockSymbol.trim().uppercase() }
-        val pledgedSharesBySymbol = pledgeBundle.collaterals
+        val splitsBySymbolUpper = ledger.splits.groupBy { it.stockSymbol.trim().uppercase() }
+        val pledgedSharesBySymbol = ledger.pledgeCollaterals
             .asSequence()
             .filter { col ->
                 col.loanId in activeLoanIds &&
@@ -277,7 +259,7 @@ internal class AccountDetailStateCalculator(
                 }
             }
 
-        val paidDividends = market.dividends.filter { !it.payDate.isAfter(today) }
+        val paidDividends = ledger.dividends.filter { !it.payDate.isAfter(today) }
         val txById = ledger.transactions.associateBy { it.id }
         val (openLongLots, openShortLots) = ApplyStockSplitUseCase.partitionLongShort(
             openLots = ledger.openLots,
@@ -286,13 +268,13 @@ internal class AccountDetailStateCalculator(
         val divAllocation = allocateDividendUseCase(
             dividends = paidDividends,
             longOpenLots = openLongLots,
-            allSplits = market.splits,
+            allSplits = ledger.splits,
             transactions = ledger.transactions,
         )
 
         val adjustedSummaries = applyStockSplitUseCase.adjustHoldings(
             lots = openLongLots,
-            allSplits = market.splits,
+            allSplits = ledger.splits,
             transactions = ledger.transactions,
             asOfDate = today,
             receivedDividendsBySymbol = divAllocation.inventoryPortionBySymbol,
@@ -301,7 +283,7 @@ internal class AccountDetailStateCalculator(
         )
         val adjustedShortSummaries = applyStockSplitUseCase.adjustHoldings(
             lots = openShortLots,
-            allSplits = market.splits,
+            allSplits = ledger.splits,
             transactions = ledger.transactions,
             asOfDate = today,
             adjustCostWithDividendInventory = false,
@@ -417,10 +399,10 @@ internal class AccountDetailStateCalculator(
             )
         }
 
-        val marketDate = CalculateTodayPnlUseCase.marketDate(market.quotes, today)
+        val marketDate = CalculateTodayPnlUseCase.marketDate(quotes, today)
         val accountPendingDcaItems = recurringScheduleCalculator.buildPendingDcaItems(
-            schedules = recurringBundle.schedules.filter { it.targetId == account.id },
-            occurrences = recurringBundle.pendingOccurrences,
+            schedules = ledger.recurringSchedules.filter { it.targetId == account.id },
+            occurrences = ledger.pendingOccurrences,
             accountsById = mapOf(account.id to account),
             quotesBySymbol = quotesByNormalizedSymbol,
             feeRoundingMode = prefs.feeRoundingMode,
@@ -430,7 +412,7 @@ internal class AccountDetailStateCalculator(
         val closeTxTypeById = ledger.transactions.associate { it.id to it.tradeType }
         val transactionsBySymbol = ledger.transactions.groupBy { it.stockSymbol }
         val openLotsBySymbol = ledger.openLots.groupBy { it.stockSymbol }
-        val splitsBySymbol = market.splits.groupBy { it.stockSymbol }
+        val splitsBySymbol = ledger.splits.groupBy { it.stockSymbol }
         val lotOriginTypeById = ledger.openLots.associate { lot ->
             lot.id to (txById[lot.buyTxId]?.tradeType ?: TradeType.BUY_CASH)
         }
@@ -461,7 +443,7 @@ internal class AccountDetailStateCalculator(
             }
             .sortedByDescending { it.latestTradeDate }
 
-        val allDividendItems = market.dividends.map { div ->
+        val allDividendItems = ledger.dividends.map { div ->
             val calc = calculateDividendNhiUseCase(
                 heldShares = div.heldShares,
                 cashPerShare = div.cashPerShare,
@@ -473,7 +455,12 @@ internal class AccountDetailStateCalculator(
         }
 
         val holdingBySymbol = rawHoldings.associateBy { it.stockSymbol.uppercase() }
-        val stockDirectory = baseDirectory.map { item ->
+        val stockDirectory = buildStockDirectory(
+            quotes = quotes,
+            ledgerNames = nameBySymbol,
+            holdingBySymbol = emptyMap(),
+            recentSymbolSet = recentTenStocks.map { it.symbol.uppercase() }.toSet(),
+        ).map { item ->
             val holding = holdingBySymbol[item.symbol]
             if (holding == null) {
                 item
@@ -485,10 +472,10 @@ internal class AccountDetailStateCalculator(
             }
         }
 
-        val collateralsByLoanId = pledgeBundle.collaterals.groupBy { it.loanId }
-        val eventsByLoanId = pledgeBundle.events.groupBy { it.loanId }
-        val upperQuoteMap = market.quotes.associateBy { it.symbol.trim().uppercase() }
-        val pledgeLoanUiModels = pledgeBundle.loans
+        val collateralsByLoanId = ledger.pledgeCollaterals.groupBy { it.loanId }
+        val eventsByLoanId = ledger.pledgeEvents.groupBy { it.loanId }
+        val upperQuoteMap = quotes.associateBy { it.symbol.trim().uppercase() }
+        val pledgeLoanUiModels = ledger.pledgeLoans
             .sortedWith(
                 compareBy<PledgeLoan> { it.status != PledgeLoanStatus.ACTIVE }
                     .thenByDescending { it.startDate }
@@ -503,7 +490,7 @@ internal class AccountDetailStateCalculator(
                     collaterals = loanCols,
                     events = loanEvents,
                     quotesBySymbol = upperQuoteMap,
-                    allSplits = market.splits,
+                    allSplits = ledger.splits,
                     asOfDate = today,
                 )
                 PledgeLoanUiModel(summary = summary, events = loanEvents)
@@ -554,7 +541,7 @@ internal class AccountDetailStateCalculator(
         }
         val spotCashSummaries = applyStockSplitUseCase.adjustHoldings(
             lots = spotCashLots,
-            allSplits = market.splits,
+            allSplits = ledger.splits,
             transactions = ledger.transactions,
             asOfDate = today,
             adjustCostWithDividendInventory = false,
@@ -600,7 +587,7 @@ internal class AccountDetailStateCalculator(
             paidDividends = paidDividends,
             soldPortionByDividendId = divAllocation.soldPortionByDividendId,
             openLongLots = openLongLots,
-            splits = market.splits,
+            splits = ledger.splits,
             transactions = ledger.transactions,
             allDividendItems = allDividendItems,
             sellableHoldings = sellableHoldings,
@@ -612,7 +599,7 @@ internal class AccountDetailStateCalculator(
             feeRoundingMode = prefs.feeRoundingMode,
             adjustCostWithDividendInventory = prefs.adjustCostWithDividendInventory,
             adjustCostWithDividendRealized = prefs.adjustCostWithDividendRealized,
-            fallbackQuoteUpdatedMillis = market.quotes.maxOfOrNull { it.updatedAtEpochMillis }?.takeIf { it > 0L },
+            fallbackQuoteUpdatedMillis = quotes.maxOfOrNull { it.updatedAtEpochMillis }?.takeIf { it > 0L },
         )
     }
 

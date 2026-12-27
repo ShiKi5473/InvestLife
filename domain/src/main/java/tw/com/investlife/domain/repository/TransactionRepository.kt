@@ -6,7 +6,6 @@ import java.time.LocalDate
 
 interface TransactionRepository {
     fun observeAll(): Flow<List<Transaction>>
-    fun observeRecent(limit: Int): Flow<List<Transaction>>
     fun observeByAccount(accountId: Long): Flow<List<Transaction>>
     suspend fun getByAccountUpTo(accountId: Long, upToDate: LocalDate): List<Transaction>
     suspend fun getByIds(ids: List<Long>): List<Transaction>

@@ -158,14 +158,9 @@ class HomeViewModelPerformanceTest {
 
         val refreshFlow = MutableStateFlow(QuoteRefreshState())
         val vm = HomeViewModel(
+            ledgerRepository = FakeLedgerRepository(store),
             accountRepository = accountRepo,
-            cashFlowRepository = cashFlowRepo,
-            transactionRepository = txRepo,
-            inventoryLotRepository = lotRepo,
-            dividendRepository = dividendRepo,
-            stockSplitRepository = splitRepo,
             stockQuoteRepository = quoteRepo,
-            pledgeRepository = pledgeRepo,
             userPreferencesRepository = prefsRepo,
             calculateAccountMetricsUseCase = calcMetrics,
             applyStockSplitUseCase = applySplit,

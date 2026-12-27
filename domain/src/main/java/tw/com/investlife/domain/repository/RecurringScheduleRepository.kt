@@ -17,7 +17,6 @@ interface RecurringScheduleRepository {
     suspend fun deleteScheduleById(id: Long)
 
     fun observeAllOccurrences(): Flow<List<RecurringOccurrence>>
-    fun observePendingOccurrences(): Flow<List<RecurringOccurrence>>
     suspend fun getAllOccurrences(): List<RecurringOccurrence>
     suspend fun getOccurrence(scheduleId: Long, dueDate: LocalDate): RecurringOccurrence?
     suspend fun getPendingOccurrencesForScheduleUpTo(
@@ -51,7 +50,6 @@ object NoOpRecurringScheduleRepository : RecurringScheduleRepository {
     override suspend fun deleteScheduleById(id: Long) = Unit
 
     override fun observeAllOccurrences(): Flow<List<RecurringOccurrence>> = flowOf(emptyList())
-    override fun observePendingOccurrences(): Flow<List<RecurringOccurrence>> = flowOf(emptyList())
     override suspend fun getAllOccurrences(): List<RecurringOccurrence> = emptyList()
     override suspend fun getOccurrence(scheduleId: Long, dueDate: LocalDate): RecurringOccurrence? = null
     override suspend fun getPendingOccurrencesForScheduleUpTo(

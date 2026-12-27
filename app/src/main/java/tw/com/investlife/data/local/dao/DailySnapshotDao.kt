@@ -17,9 +17,6 @@ interface DailySnapshotDao {
     @Query("SELECT * FROM daily_snapshots ORDER BY date ASC, accountId ASC")
     suspend fun getAll(): List<DailySnapshotEntity>
 
-    @Query("SELECT * FROM daily_snapshots WHERE accountId = :accountId ORDER BY date ASC")
-    fun observeByAccount(accountId: Long): Flow<List<DailySnapshotEntity>>
-
     @Upsert
     suspend fun upsert(snapshot: DailySnapshotEntity)
 

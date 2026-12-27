@@ -7,7 +7,6 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -22,11 +21,8 @@ import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.PledgeRiskLevel
 import tw.com.investlife.domain.model.TAIPEI_ZONE
-import tw.com.investlife.domain.repository.AccountRepository
-import tw.com.investlife.domain.repository.PledgeRepository
+import tw.com.investlife.domain.repository.LedgerRepository
 import tw.com.investlife.domain.repository.StockQuoteRepository
-import tw.com.investlife.domain.repository.StockSplitRepository
-import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.domain.usecase.CalculatePledgeStatusUseCase
 import tw.com.investlife.domain.usecase.PledgeLoanStatusSummary
 import tw.com.investlife.util.runSuspendCatching
@@ -49,7 +45,6 @@ data class AccountPledgeGroupUiModel(
 @Immutable
 data class PledgeOverviewUiState(
     val isLoading: Boolean = true,
-    val isPrivacyMode: Boolean = false,
     val totalOutstandingPrincipal: BigDecimal = BigDecimal.ZERO,
     val totalCollateralMarketValue: BigDecimal = BigDecimal.ZERO,
     val weightedMaintenanceRatioPercent: BigDecimal? = null,
@@ -63,11 +58,8 @@ data class PledgeOverviewUiState(
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class PledgeOverviewViewModel @Inject constructor(
-    accountRepository: AccountRepository,
-    pledgeRepository: PledgeRepository,
+    ledgerRepository: LedgerRepository,
     stockQuoteRepository: StockQuoteRepository,
-    stockSplitRepository: StockSplitRepository,
-    userPreferencesRepository: UserPreferencesRepository,
     private val calculatePledgeStatusUseCase: CalculatePledgeStatusUseCase,
 ) : ViewModel() {
 
@@ -77,35 +69,19 @@ class PledgeOverviewViewModel @Inject constructor(
         retryTrigger.update { it + 1 }
     }
 
-    private val pledgeDataFlow = combine(
-        accountRepository.observeAccounts(),
-        pledgeRepository.observeAllLoans(),
-        pledgeRepository.observeAllCollaterals(),
-        pledgeRepository.observeAllEvents(),
-    ) { accounts, loans, collaterals, events ->
-        PledgeDataBundle(accounts, loans, collaterals, events)
-    }
-
-    private val marketDataFlow = combine(
-        stockQuoteRepository.observeAllQuotes(),
-        stockSplitRepository.observeAllSplits(),
-    ) { quotes, splits ->
-        MarketDataBundle(quotes, splits, privacyMaskEnabled = false)
-    }
-
     val uiState: StateFlow<PledgeOverviewUiState> = retryTrigger.flatMapLatest {
         combine(
-            pledgeDataFlow,
-            marketDataFlow,
-        ) { data, market ->
+            ledgerRepository.observe(),
+            stockQuoteRepository.observeAllQuotes(),
+        ) { ledger, quotes ->
             runSuspendCatching {
                 val today = LocalDate.now(TAIPEI_ZONE)
-                val quotesBySymbol = market.quotes.associateBy { it.symbol.trim().uppercase() }
-                val colsByLoan = data.collaterals.groupBy { it.loanId }
-                val eventsByLoan = data.events.groupBy { it.loanId }
-                val accountMap = data.accounts.associateBy { it.id }
+                val quotesBySymbol = quotes.associateBy { it.symbol.trim().uppercase() }
+                val colsByLoan = ledger.pledgeCollaterals.groupBy { it.loanId }
+                val eventsByLoan = ledger.pledgeEvents.groupBy { it.loanId }
+                val accountMap = ledger.accounts.associateBy { it.id }
 
-                val summariesByAccount = data.loans
+                val summariesByAccount = ledger.pledgeLoans
                     .groupBy { it.accountId }
                     .mapNotNull { (accId, loans) ->
                         val accountName = accountMap[accId]?.name ?: return@mapNotNull null
@@ -121,7 +97,7 @@ class PledgeOverviewViewModel @Inject constructor(
                                     collaterals = colsByLoan[loan.id].orEmpty(),
                                     events = eventsByLoan[loan.id].orEmpty(),
                                     quotesBySymbol = quotesBySymbol,
-                                    allSplits = market.splits,
+                                    allSplits = ledger.splits,
                                     asOfDate = today,
                                 )
                             }
@@ -156,7 +132,6 @@ class PledgeOverviewViewModel @Inject constructor(
 
                 PledgeOverviewUiState(
                     isLoading = false,
-                    isPrivacyMode = market.privacyMaskEnabled,
                     totalOutstandingPrincipal = totalOutstanding,
                     totalCollateralMarketValue = totalCollateralMv,
                     weightedMaintenanceRatioPercent = weightedRatio,
@@ -208,19 +183,6 @@ class PledgeOverviewViewModel @Inject constructor(
         a == PledgeRiskLevel.WARNING || b == PledgeRiskLevel.WARNING -> PledgeRiskLevel.WARNING
         else -> PledgeRiskLevel.SAFE
     }
-
-    private data class PledgeDataBundle(
-        val accounts: List<tw.com.investlife.domain.model.Account>,
-        val loans: List<tw.com.investlife.domain.model.PledgeLoan>,
-        val collaterals: List<tw.com.investlife.domain.model.PledgeCollateral>,
-        val events: List<tw.com.investlife.domain.model.PledgeLoanEvent>,
-    )
-
-    private data class MarketDataBundle(
-        val quotes: List<tw.com.investlife.domain.model.StockQuote>,
-        val splits: List<tw.com.investlife.domain.model.StockSplit>,
-        val privacyMaskEnabled: Boolean,
-    )
 
     companion object {
         internal fun isAlertSummary(summary: PledgeLoanStatusSummary): Boolean =

@@ -931,7 +931,6 @@ private class FakeCashFlowDao : CashFlowDao {
     private val items = mutableListOf<CashFlowEntity>()
     override fun observeAll(): Flow<List<CashFlowEntity>> = MutableStateFlow(items.toList())
     override suspend fun getAll(): List<CashFlowEntity> = items.toList()
-    override fun observeByAccount(accountId: Long): Flow<List<CashFlowEntity>> = MutableStateFlow(emptyList())
     override suspend fun getByAccountUpTo(accountId: Long, upToDate: LocalDate): List<CashFlowEntity> = emptyList()
     override suspend fun insert(cashFlow: CashFlowEntity): Long { items.add(cashFlow); return cashFlow.id }
     override suspend fun insertAll(cashFlows: List<CashFlowEntity>) { items.addAll(cashFlows) }
@@ -952,7 +951,6 @@ private class FakeTransactionDao : TransactionDao {
     private val items = mutableListOf<TransactionEntity>()
     override fun observeAll(): Flow<List<TransactionEntity>> = MutableStateFlow(items.toList())
     override suspend fun getAll(): List<TransactionEntity> = items.toList()
-    override fun observeRecent(limit: Int): Flow<List<TransactionEntity>> = MutableStateFlow(emptyList())
     override fun observeByAccount(accountId: Long): Flow<List<TransactionEntity>> = MutableStateFlow(emptyList())
     override suspend fun getByAccountUpTo(accountId: Long, upToDate: LocalDate): List<TransactionEntity> = emptyList()
     override suspend fun getByIds(ids: List<Long>): List<TransactionEntity> = emptyList()
@@ -975,7 +973,6 @@ private class FakeInventoryLotDao : InventoryLotDao {
     private val items = mutableListOf<InventoryLotEntity>()
     override fun observeAll(): Flow<List<InventoryLotEntity>> = MutableStateFlow(items.toList())
     override suspend fun getAll(): List<InventoryLotEntity> = items.toList()
-    override fun observeByAccount(accountId: Long): Flow<List<InventoryLotEntity>> = MutableStateFlow(emptyList())
     override suspend fun getByAccountUpTo(accountId: Long, upToDate: LocalDate): List<InventoryLotEntity> = emptyList()
     override suspend fun getByAccountAndSymbol(accountId: Long, stockSymbol: String): List<InventoryLotEntity> = emptyList()
     override suspend fun getByIds(ids: List<Long>): List<InventoryLotEntity> = emptyList()
@@ -992,7 +989,6 @@ private class FakeTradeLotMatchDao : TradeLotMatchDao {
     private val items = mutableListOf<TradeLotMatchEntity>()
     override fun observeAll(): Flow<List<TradeLotMatchEntity>> = MutableStateFlow(items.toList())
     override suspend fun getAll(): List<TradeLotMatchEntity> = items.toList()
-    override fun observeByAccount(accountId: Long): Flow<List<TradeLotMatchEntity>> = MutableStateFlow(emptyList())
     override suspend fun getByAccount(accountId: Long): List<TradeLotMatchEntity> = items.filter { it.accountId == accountId }
     override suspend fun insertAll(matches: List<TradeLotMatchEntity>) { items.addAll(matches) }
     override suspend fun deleteByAccountAndSymbol(accountId: Long, normalizedSymbol: String) {
@@ -1031,7 +1027,6 @@ private class FakeDailySnapshotDao : DailySnapshotDao {
     private val items = mutableListOf<DailySnapshotEntity>()
     override fun observeAll(): Flow<List<DailySnapshotEntity>> = MutableStateFlow(items.toList())
     override suspend fun getAll(): List<DailySnapshotEntity> = items.toList()
-    override fun observeByAccount(accountId: Long): Flow<List<DailySnapshotEntity>> = MutableStateFlow(emptyList())
     override suspend fun upsert(snapshot: DailySnapshotEntity) { items.add(snapshot) }
     override suspend fun upsertAll(snapshots: List<DailySnapshotEntity>) { items.addAll(snapshots) }
     override suspend fun getLatestDate(): LocalDate? = items.maxOfOrNull { it.date }
@@ -1071,8 +1066,6 @@ private class FakePledgeDao : PledgeDao {
     private val events = mutableListOf<PledgeLoanEventEntity>()
 
     override fun observeAllLoans(): Flow<List<PledgeLoanEntity>> = MutableStateFlow(loans.toList())
-    override fun observeLoansByAccount(accountId: Long): Flow<List<PledgeLoanEntity>> =
-        MutableStateFlow(loans.filter { it.accountId == accountId })
     override suspend fun getAllLoans(): List<PledgeLoanEntity> = loans.toList()
     override suspend fun getLoansByAccount(accountId: Long): List<PledgeLoanEntity> =
         loans.filter { it.accountId == accountId }
@@ -1083,8 +1076,6 @@ private class FakePledgeDao : PledgeDao {
     override suspend fun deleteAllLoans() { loans.clear() }
 
     override fun observeAllCollaterals(): Flow<List<PledgeCollateralEntity>> = MutableStateFlow(collaterals.toList())
-    override fun observeCollateralsByLoan(loanId: Long): Flow<List<PledgeCollateralEntity>> =
-        MutableStateFlow(collaterals.filter { it.loanId == loanId })
     override suspend fun getAllCollaterals(): List<PledgeCollateralEntity> = collaterals.toList()
     override suspend fun getActiveAccountCollateralsForSymbol(
         accountId: Long,
@@ -1103,8 +1094,6 @@ private class FakePledgeDao : PledgeDao {
     override suspend fun deleteAllCollaterals() { collaterals.clear() }
 
     override fun observeAllEvents(): Flow<List<PledgeLoanEventEntity>> = MutableStateFlow(events.toList())
-    override fun observeEventsByLoan(loanId: Long): Flow<List<PledgeLoanEventEntity>> =
-        MutableStateFlow(events.filter { it.loanId == loanId })
     override suspend fun getAllEvents(): List<PledgeLoanEventEntity> = events.toList()
     override suspend fun getEventById(id: Long): PledgeLoanEventEntity? = events.firstOrNull { it.id == id }
     override suspend fun getEarliestEventDateByLoan(loanId: Long): LocalDate? =
@@ -1185,9 +1174,6 @@ private class FakeCreditLoanDao : CreditLoanDao {
     }
     override suspend fun deleteAllLoans() { loans.clear() }
 
-    override fun observeAllRateTiers(): Flow<List<CreditLoanRateTierEntity>> = MutableStateFlow(tiers.toList())
-    override fun observeRateTiersByLoan(loanId: Long): Flow<List<CreditLoanRateTierEntity>> =
-        MutableStateFlow(tiers.filter { it.loanId == loanId })
     override suspend fun getAllRateTiers(): List<CreditLoanRateTierEntity> = tiers.toList()
     override suspend fun getRateTiersByLoan(loanId: Long): List<CreditLoanRateTierEntity> =
         tiers.filter { it.loanId == loanId }
@@ -1196,8 +1182,6 @@ private class FakeCreditLoanDao : CreditLoanDao {
     override suspend fun deleteAllRateTiers() { tiers.clear() }
 
     override fun observeAllPayments(): Flow<List<CreditLoanPaymentEntity>> = MutableStateFlow(payments.toList())
-    override fun observePaymentsByLoan(loanId: Long): Flow<List<CreditLoanPaymentEntity>> =
-        MutableStateFlow(payments.filter { it.loanId == loanId })
     override suspend fun getAllPayments(): List<CreditLoanPaymentEntity> = payments.toList()
     override suspend fun getPaymentsByLoan(loanId: Long): List<CreditLoanPaymentEntity> =
         payments.filter { it.loanId == loanId }
@@ -1272,8 +1256,6 @@ private class FakeRecurringScheduleDao : RecurringScheduleDao {
     override suspend fun deleteAllSchedules() { schedules.clear() }
 
     override fun observeAllOccurrences(): Flow<List<RecurringOccurrenceEntity>> = MutableStateFlow(occurrences.toList())
-    override fun observePendingOccurrences(): Flow<List<RecurringOccurrenceEntity>> =
-        MutableStateFlow(occurrences.filter { it.status == RecurringOccurrenceStatus.PENDING })
     override suspend fun getAllOccurrences(): List<RecurringOccurrenceEntity> = occurrences.toList()
     override suspend fun getOccurrence(scheduleId: Long, dueDate: LocalDate): RecurringOccurrenceEntity? =
         occurrences.firstOrNull { it.scheduleId == scheduleId && it.dueDate == dueDate }

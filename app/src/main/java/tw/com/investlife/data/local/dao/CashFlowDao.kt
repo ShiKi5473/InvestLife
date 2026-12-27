@@ -17,9 +17,6 @@ interface CashFlowDao {
     @Query("SELECT * FROM cash_flows ORDER BY date ASC, id ASC")
     suspend fun getAll(): List<CashFlowEntity>
 
-    @Query("SELECT * FROM cash_flows WHERE accountId = :accountId ORDER BY date DESC, id DESC")
-    fun observeByAccount(accountId: Long): Flow<List<CashFlowEntity>>
-
     @Query("SELECT * FROM cash_flows WHERE accountId = :accountId AND date <= :upToDate ORDER BY date ASC, id ASC")
     suspend fun getByAccountUpTo(accountId: Long, upToDate: LocalDate): List<CashFlowEntity>
 

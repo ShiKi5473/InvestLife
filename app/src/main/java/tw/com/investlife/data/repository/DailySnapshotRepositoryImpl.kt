@@ -18,9 +18,6 @@ class DailySnapshotRepositoryImpl @Inject constructor(
     override fun observeAll(): Flow<List<DailySnapshot>> =
         dao.observeAll().map { list -> list.map { it.toDomain() } }
 
-    override fun observeByAccount(accountId: Long): Flow<List<DailySnapshot>> =
-        dao.observeByAccount(accountId).map { list -> list.map { it.toDomain() } }
-
     override suspend fun upsert(snapshot: DailySnapshot) =
         dao.upsert(snapshot.toEntity())
 

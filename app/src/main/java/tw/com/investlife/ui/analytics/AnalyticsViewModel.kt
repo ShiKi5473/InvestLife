@@ -22,27 +22,12 @@ import tw.com.investlife.domain.analytics.AnalyticsPeriod
 import tw.com.investlife.domain.analytics.DiagnosticThresholds
 import tw.com.investlife.domain.analytics.DonutDimension
 import tw.com.investlife.domain.analytics.HoldingTrendScope
-import tw.com.investlife.domain.model.CreditLoan
-import tw.com.investlife.domain.model.CreditLoanPayment
-import tw.com.investlife.domain.model.CreditLoanRateTier
 import tw.com.investlife.domain.model.IncomeCoverageBasis
-import tw.com.investlife.domain.model.PledgeCollateral
-import tw.com.investlife.domain.model.PledgeLoan
-import tw.com.investlife.domain.model.PledgeLoanEvent
-import tw.com.investlife.domain.repository.AccountRepository
-import tw.com.investlife.domain.repository.CashFlowRepository
-import tw.com.investlife.domain.repository.CreditLoanRepository
 import tw.com.investlife.domain.repository.DailySnapshotRepository
-import tw.com.investlife.domain.repository.DividendRepository
-import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.LedgerRepository
 import tw.com.investlife.domain.repository.MarketBundleRepository
-import tw.com.investlife.domain.repository.NoOpCreditLoanRepository
-import tw.com.investlife.domain.repository.PledgeRepository
 import tw.com.investlife.domain.repository.StockPriceHistoryRepository
 import tw.com.investlife.domain.repository.StockQuoteRepository
-import tw.com.investlife.domain.repository.StockSplitRepository
-import tw.com.investlife.domain.repository.TradeLotMatchRepository
-import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.util.runSuspendCatching
 import tw.com.investlife.worker.HistoricalBackfillScheduler
@@ -53,23 +38,15 @@ import javax.inject.Inject
 
 @HiltViewModel
 class AnalyticsViewModel @Inject constructor(
-    accountRepository: AccountRepository,
-    cashFlowRepository: CashFlowRepository,
-    transactionRepository: TransactionRepository,
-    inventoryLotRepository: InventoryLotRepository,
-    tradeLotMatchRepository: TradeLotMatchRepository,
-    dividendRepository: DividendRepository,
-    stockSplitRepository: StockSplitRepository,
+    ledgerRepository: LedgerRepository,
     dailySnapshotRepository: DailySnapshotRepository,
     stockQuoteRepository: StockQuoteRepository,
     private val userPreferencesRepository: UserPreferencesRepository,
-    pledgeRepository: PledgeRepository,
     reportBuilder: AnalyticsReportBuilder,
     private val historicalBackfillScheduler: HistoricalBackfillScheduler,
     private val historicalMarketValueBackfillService: HistoricalMarketValueBackfillService,
     stockPriceHistoryRepository: StockPriceHistoryRepository,
     marketBundleRepository: MarketBundleRepository,
-    creditLoanRepository: CreditLoanRepository = NoOpCreditLoanRepository,
 ) : ViewModel() {
 
     /** 歷史市值回補進度獨立成 StateFlow，避免每次進度更新都重算整份分析報表 */
@@ -101,45 +78,14 @@ class AnalyticsViewModel @Inject constructor(
     private val controls = MutableStateFlow(AnalyticsControls())
     private val retryTrigger = MutableStateFlow(0)
 
-    private val ledgerBundleFlow: Flow<AnalyticsLedgerBundle> = combine(
-        accountRepository.observeAccounts(),
-        cashFlowRepository.observeAll(),
-        transactionRepository.observeAll(),
-        inventoryLotRepository.observeAllOpenLots(),
-        tradeLotMatchRepository.observeAll(),
-    ) { accounts, cashFlows, txs, lots, matches ->
-        AnalyticsLedgerBundle(accounts, cashFlows, txs, lots, matches)
-    }
-
     private val marketBundleFlow: Flow<AnalyticsMarketBundle> = combine(
-        dividendRepository.observeAll(),
-        stockSplitRepository.observeAllSplits(),
         dailySnapshotRepository.observeAll(),
         stockQuoteRepository.observeAllQuotes(),
         userPreferencesRepository.preferencesFlow
             .map { it.copy(privacyMaskEnabled = false) }
             .distinctUntilChanged(),
-    ) { dividends, splits, snapshots, quotes, prefs ->
-        AnalyticsMarketBundle(dividends, splits, snapshots, quotes, prefs)
-    }
-
-    private val loanBundleFlow: Flow<AnalyticsLoanBundle> = combine(
-        pledgeRepository.observeAllLoans(),
-        pledgeRepository.observeAllCollaterals(),
-        pledgeRepository.observeAllEvents(),
-        creditLoanRepository.observeAllLoans(),
-        creditLoanRepository.observeAllRateTiers(),
-        creditLoanRepository.observeAllPayments(),
-    ) { values ->
-        @Suppress("UNCHECKED_CAST")
-        AnalyticsLoanBundle(
-            pledgeLoans = values[0] as List<PledgeLoan>,
-            pledgeCollaterals = values[1] as List<PledgeCollateral>,
-            pledgeEvents = values[2] as List<PledgeLoanEvent>,
-            creditLoans = values[3] as List<CreditLoan>,
-            creditRateTiers = values[4] as List<CreditLoanRateTier>,
-            creditPayments = values[5] as List<CreditLoanPayment>,
-        )
+    ) { snapshots, quotes, prefs ->
+        AnalyticsMarketBundle(snapshots, quotes, prefs)
     }
 
     private val marketRevisionFlow: Flow<Pair<Int, Long>> = combine(
@@ -148,12 +94,11 @@ class AnalyticsViewModel @Inject constructor(
     ) { closeCount, bundleRev -> closeCount to bundleRev }
 
     private val inputsFlow: Flow<AnalyticsInputs> = combine(
-        ledgerBundleFlow,
+        ledgerRepository.observe(),
         marketBundleFlow,
-        loanBundleFlow,
         marketRevisionFlow,
-    ) { ledger, market, loans, _ ->
-        AnalyticsInputs(ledger, market, loans)
+    ) { ledger, market, _ ->
+        AnalyticsInputs(ledger, market)
     }
 
     // 不加 onStart 重置，避免離開超過 5 秒回來時閃回資金分頁並重設門檻表單

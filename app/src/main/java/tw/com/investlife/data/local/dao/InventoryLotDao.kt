@@ -17,9 +17,6 @@ interface InventoryLotDao {
     @Query("SELECT * FROM inventory_lots ORDER BY buyDate ASC, customSortOrder ASC, id ASC")
     suspend fun getAll(): List<InventoryLotEntity>
 
-    @Query("SELECT * FROM inventory_lots WHERE accountId = :accountId ORDER BY customSortOrder ASC, buyDate ASC, id ASC")
-    fun observeByAccount(accountId: Long): Flow<List<InventoryLotEntity>>
-
     @Query("SELECT * FROM inventory_lots WHERE accountId = :accountId AND buyDate <= :upToDate ORDER BY customSortOrder ASC, buyDate ASC, id ASC")
     suspend fun getByAccountUpTo(accountId: Long, upToDate: LocalDate): List<InventoryLotEntity>
 

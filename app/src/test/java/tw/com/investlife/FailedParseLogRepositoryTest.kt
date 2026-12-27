@@ -169,6 +169,7 @@ class FailedParseLogRepositoryTest {
         }
 
         val vm = AccountDetailViewModel(
+            ledgerRepository = FakeLedgerRepository(store),
             accountIdForTest = 1L,
             accountRepository = accountRepo,
             cashFlowRepository = cashFlowRepo,

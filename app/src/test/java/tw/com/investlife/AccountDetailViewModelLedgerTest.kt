@@ -94,6 +94,7 @@ class AccountDetailViewModelLedgerTest {
         )
 
         fun viewModel(accountId: Long) = AccountDetailViewModel(
+            ledgerRepository = FakeLedgerRepository(store),
             accountIdForTest = accountId,
             accountRepository = accountRepo,
             cashFlowRepository = cashFlowRepo,
@@ -411,6 +412,7 @@ class AccountDetailViewModelLedgerTest {
         )
         val savedState = androidx.lifecycle.SavedStateHandle()
         val vm1 = AccountDetailViewModel(
+            ledgerRepository = FakeLedgerRepository(env.store),
             accountIdForTest = accountId,
             accountRepository = env.accountRepo,
             cashFlowRepository = env.cashFlowRepo,
@@ -449,6 +451,7 @@ class AccountDetailViewModelLedgerTest {
 
         // 重建 ViewModel（模擬行程被系統回收後回來），分頁應還原為 PLEDGE
         val vm2 = AccountDetailViewModel(
+            ledgerRepository = FakeLedgerRepository(env.store),
             accountIdForTest = accountId,
             accountRepository = env.accountRepo,
             cashFlowRepository = env.cashFlowRepo,

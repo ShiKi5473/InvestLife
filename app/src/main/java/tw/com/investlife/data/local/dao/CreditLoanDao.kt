@@ -39,12 +39,6 @@ interface CreditLoanDao {
     suspend fun deleteAllLoans()
 
     @Query("SELECT * FROM credit_loan_rate_tiers ORDER BY loanId ASC, fromPeriod ASC")
-    fun observeAllRateTiers(): Flow<List<CreditLoanRateTierEntity>>
-
-    @Query("SELECT * FROM credit_loan_rate_tiers WHERE loanId = :loanId ORDER BY fromPeriod ASC")
-    fun observeRateTiersByLoan(loanId: Long): Flow<List<CreditLoanRateTierEntity>>
-
-    @Query("SELECT * FROM credit_loan_rate_tiers ORDER BY loanId ASC, fromPeriod ASC")
     suspend fun getAllRateTiers(): List<CreditLoanRateTierEntity>
 
     @Query("SELECT * FROM credit_loan_rate_tiers WHERE loanId = :loanId ORDER BY fromPeriod ASC")
@@ -84,9 +78,6 @@ interface CreditLoanDao {
 
     @Query("SELECT * FROM credit_loan_payments ORDER BY paidDate DESC, id DESC")
     fun observeAllPayments(): Flow<List<CreditLoanPaymentEntity>>
-
-    @Query("SELECT * FROM credit_loan_payments WHERE loanId = :loanId ORDER BY paidDate DESC, id DESC")
-    fun observePaymentsByLoan(loanId: Long): Flow<List<CreditLoanPaymentEntity>>
 
     @Query("SELECT * FROM credit_loan_payments ORDER BY paidDate ASC, id ASC")
     suspend fun getAllPayments(): List<CreditLoanPaymentEntity>

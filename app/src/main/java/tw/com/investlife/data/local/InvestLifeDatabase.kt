@@ -10,6 +10,7 @@ import tw.com.investlife.data.local.dao.CreditLoanDao
 import tw.com.investlife.data.local.dao.DailySnapshotDao
 import tw.com.investlife.data.local.dao.DividendDao
 import tw.com.investlife.data.local.dao.InventoryLotDao
+import tw.com.investlife.data.local.dao.LedgerDao
 import tw.com.investlife.data.local.dao.MarketBundleDao
 import tw.com.investlife.data.local.dao.PledgeDao
 import tw.com.investlife.data.local.dao.RecurringScheduleDao
@@ -91,4 +92,5 @@ abstract class InvestLifeDatabase : RoomDatabase() {
     abstract fun marketBundleDao(): MarketBundleDao
     abstract fun creditLoanDao(): CreditLoanDao
     abstract fun recurringScheduleDao(): RecurringScheduleDao
+    abstract fun ledgerDao(): LedgerDao
 }

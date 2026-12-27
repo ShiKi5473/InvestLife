@@ -16,9 +16,6 @@ interface PledgeDao {
     @Query("SELECT * FROM pledge_loans ORDER BY startDate DESC, id DESC")
     fun observeAllLoans(): Flow<List<PledgeLoanEntity>>
 
-    @Query("SELECT * FROM pledge_loans WHERE accountId = :accountId ORDER BY startDate DESC, id DESC")
-    fun observeLoansByAccount(accountId: Long): Flow<List<PledgeLoanEntity>>
-
     @Query("SELECT * FROM pledge_loans ORDER BY id ASC")
     suspend fun getAllLoans(): List<PledgeLoanEntity>
 
@@ -42,9 +39,6 @@ interface PledgeDao {
 
     @Query("SELECT * FROM pledge_collaterals ORDER BY pledgedDate DESC, id DESC")
     fun observeAllCollaterals(): Flow<List<PledgeCollateralEntity>>
-
-    @Query("SELECT * FROM pledge_collaterals WHERE loanId = :loanId ORDER BY pledgedDate DESC, id DESC")
-    fun observeCollateralsByLoan(loanId: Long): Flow<List<PledgeCollateralEntity>>
 
     @Query("SELECT * FROM pledge_collaterals ORDER BY id ASC")
     suspend fun getAllCollaterals(): List<PledgeCollateralEntity>
@@ -73,9 +67,6 @@ interface PledgeDao {
 
     @Query("SELECT * FROM pledge_loan_events ORDER BY date DESC, id DESC")
     fun observeAllEvents(): Flow<List<PledgeLoanEventEntity>>
-
-    @Query("SELECT * FROM pledge_loan_events WHERE loanId = :loanId ORDER BY date DESC, id DESC")
-    fun observeEventsByLoan(loanId: Long): Flow<List<PledgeLoanEventEntity>>
 
     @Query("SELECT * FROM pledge_loan_events ORDER BY date ASC, id ASC")
     suspend fun getAllEvents(): List<PledgeLoanEventEntity>

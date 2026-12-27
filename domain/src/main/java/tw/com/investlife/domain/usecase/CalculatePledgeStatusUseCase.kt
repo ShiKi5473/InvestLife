@@ -178,14 +178,12 @@ class CalculatePledgeStatusUseCase @Inject constructor() {
 
 internal object NoOpPledgeRepository : PledgeRepository {
     override fun observeAllLoans(): Flow<List<PledgeLoan>> = emptyFlow()
-    override fun observeLoansByAccount(accountId: Long): Flow<List<PledgeLoan>> = emptyFlow()
     override suspend fun getAllLoans(): List<PledgeLoan> = emptyList()
     override suspend fun getLoansByAccount(accountId: Long): List<PledgeLoan> = emptyList()
     override suspend fun getLoanById(id: Long): PledgeLoan? = null
     override suspend fun upsertLoan(loan: PledgeLoan): Long = 0L
     override suspend fun deleteLoanById(id: Long) {}
     override fun observeAllCollaterals(): Flow<List<PledgeCollateral>> = emptyFlow()
-    override fun observeCollateralsByLoan(loanId: Long): Flow<List<PledgeCollateral>> = emptyFlow()
     override suspend fun getAllCollaterals(): List<PledgeCollateral> = emptyList()
     override suspend fun getActiveAccountCollateralsForSymbol(
         accountId: Long,
@@ -194,7 +192,6 @@ internal object NoOpPledgeRepository : PledgeRepository {
     override suspend fun upsertCollateral(collateral: PledgeCollateral): Long = 0L
     override suspend fun deleteCollateralById(id: Long) {}
     override fun observeAllEvents(): Flow<List<PledgeLoanEvent>> = emptyFlow()
-    override fun observeEventsByLoan(loanId: Long): Flow<List<PledgeLoanEvent>> = emptyFlow()
     override suspend fun getAllEvents(): List<PledgeLoanEvent> = emptyList()
     override suspend fun getEventById(id: Long): PledgeLoanEvent? = null
     override suspend fun getEarliestEventDateByLoan(loanId: Long): LocalDate? = null

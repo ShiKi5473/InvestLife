@@ -23,13 +23,12 @@ import tw.com.investlife.domain.model.CreditLoanStatus
 import tw.com.investlife.domain.model.FinancialConstants
 import tw.com.investlife.domain.model.RecurringScheduleType
 import tw.com.investlife.domain.model.TAIPEI_ZONE
-import tw.com.investlife.domain.repository.AccountRepository
 import tw.com.investlife.domain.repository.CreditLoanRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
+import tw.com.investlife.domain.repository.LedgerRepository
 import tw.com.investlife.domain.repository.RecurringScheduleRepository
 import tw.com.investlife.domain.repository.SnapshotInvalidator
 import tw.com.investlife.domain.repository.SnapshotRebuildScheduler
-import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.domain.usecase.CreditLoanScheduleCalculator
 import tw.com.investlife.domain.usecase.CreditLoanSchedulePeriod
 import tw.com.investlife.domain.usecase.DeleteCreditLoanUseCase
@@ -58,7 +57,6 @@ data class CreditLoanCardUiModel(
 @Immutable
 data class CreditLoanUiState(
     val isLoading: Boolean = true,
-    val isPrivacyMode: Boolean = false,
     val loans: List<CreditLoanCardUiModel> = emptyList(),
     val accounts: List<Account> = emptyList(),
     val totalOutstanding: BigDecimal = BigDecimal.ZERO,
@@ -67,9 +65,8 @@ data class CreditLoanUiState(
 
 @HiltViewModel
 class CreditLoanViewModel @Inject constructor(
+    ledgerRepository: LedgerRepository,
     private val creditLoanRepository: CreditLoanRepository,
-    private val accountRepository: AccountRepository,
-    private val userPreferencesRepository: UserPreferencesRepository,
     private val scheduleCalculator: CreditLoanScheduleCalculator,
     private val transactionRunner: DatabaseTransactionRunner,
     private val snapshotInvalidator: SnapshotInvalidator,
@@ -83,25 +80,16 @@ class CreditLoanViewModel @Inject constructor(
     /** 儲存完成前再按一次不可重複寫入 */
     private var saveJob: Job? = null
 
-    private val dataFlow = combine(
-        creditLoanRepository.observeAllLoans(),
-        creditLoanRepository.observeAllRateTiers(),
-        creditLoanRepository.observeAllPayments(),
-        accountRepository.observeAccounts(),
-    ) { loans, tiers, payments, accounts ->
-        DataSnapshot(loans, tiers, payments, accounts, isPrivacyMode = false)
-    }
-
     val uiState: StateFlow<CreditLoanUiState> = combine(
-        dataFlow,
+        ledgerRepository.observe(),
         errorState,
-    ) { data, err ->
+    ) { ledger, err ->
         val today = LocalDate.now(TAIPEI_ZONE)
-        val accountMap = data.accounts.associateBy { it.id }
-        val tiersByLoan = data.tiers.groupBy { it.loanId }
-        val paymentsByLoan = data.payments.groupBy { it.loanId }
+        val accountMap = ledger.accounts.associateBy { it.id }
+        val tiersByLoan = ledger.creditRateTiers.groupBy { it.loanId }
+        val paymentsByLoan = ledger.creditPayments.groupBy { it.loanId }
 
-        val cards = data.loans.map { loan ->
+        val cards = ledger.creditLoans.map { loan ->
             val loanTiers = tiersByLoan[loan.id].orEmpty().sortedBy { it.fromPeriod }
             val loanPayments = paymentsByLoan[loan.id].orEmpty()
                 .sortedWith(compareByDescending<CreditLoanPayment> { it.paidDate }.thenByDescending { it.id })
@@ -134,9 +122,8 @@ class CreditLoanViewModel @Inject constructor(
 
         CreditLoanUiState(
             isLoading = false,
-            isPrivacyMode = data.isPrivacyMode,
             loans = cards,
-            accounts = data.accounts,
+            accounts = ledger.accounts,
             totalOutstanding = cards.fold(BigDecimal.ZERO) { acc, card -> acc.add(card.outstandingPrincipal) },
             errorMessage = err,
         )
@@ -290,12 +277,4 @@ class CreditLoanViewModel @Inject constructor(
     fun clearError() {
         errorState.value = null
     }
-
-    private data class DataSnapshot(
-        val loans: List<CreditLoan>,
-        val tiers: List<CreditLoanRateTier>,
-        val payments: List<CreditLoanPayment>,
-        val accounts: List<Account>,
-        val isPrivacyMode: Boolean,
-    )
 }

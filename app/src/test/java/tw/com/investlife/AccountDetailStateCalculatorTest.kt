@@ -38,16 +38,13 @@ import tw.com.investlife.domain.usecase.RecordStockDividendUseCase
 import tw.com.investlife.domain.usecase.RecurringScheduleCalculator
 import tw.com.investlife.ui.account.detail.AccountDetailStateCalculator
 import tw.com.investlife.ui.account.detail.AccountDetailTab
+import tw.com.investlife.ui.account.detail.AccountDetailUiState
 import tw.com.investlife.ui.account.detail.AccountDetailViewModel
-import tw.com.investlife.ui.account.detail.AccountLedgerBundle
-import tw.com.investlife.ui.account.detail.AccountPledgeBundle
-import tw.com.investlife.ui.account.detail.AccountRecurringBundle
 import tw.com.investlife.ui.account.detail.CashFlowSortOption
 import tw.com.investlife.ui.account.detail.DateRangeFilter
 import tw.com.investlife.ui.account.detail.DetailControlState
 import tw.com.investlife.ui.account.detail.DividendSortOption
 import tw.com.investlife.ui.account.detail.HoldingSortField
-import tw.com.investlife.ui.account.detail.MarketAndConfigBundle
 import tw.com.investlife.ui.account.detail.RealizedSortOption
 import tw.com.investlife.ui.account.detail.SortDirection
 import java.math.BigDecimal
@@ -237,6 +234,7 @@ class AccountDetailStateCalculatorTest {
         }
 
         fun viewModel(accountId: Long, savedState: SavedStateHandle? = null) = AccountDetailViewModel(
+            ledgerRepository = FakeLedgerRepository(store),
             accountIdForTest = accountId,
             accountRepository = accountRepo,
             cashFlowRepository = cashFlowRepo,
@@ -267,35 +265,10 @@ class AccountDetailStateCalculatorTest {
         val env = TestEnv()
         val today = LocalDate.of(2026, 12, 20)
         val accountId = env.seedRichAccount(today)
-        val ledger = AccountLedgerBundle(
-            account = env.accountRepo.getAccountById(accountId),
-            cashFlows = env.store.cashFlows.values.toList(),
-            transactions = env.store.transactions.values.toList(),
-            openLots = env.store.lots.values.filter { it.remainingShares > BigDecimal.ZERO },
-            matches = env.store.matches.values.toList(),
-        )
-        val market = MarketAndConfigBundle(
-            dividends = env.store.dividends.values.toList(),
-            splits = env.store.splits.values.toList(),
+        val snapshot = env.calculator.buildSnapshot(
+            ledger = FakeLedgerRepository(env.store).observe().first().ofAccount(accountId),
             quotes = env.quoteRepo.observeAllQuotes().first(),
             prefs = AppPreferences(adjustCostWithDividendRealized = true, adjustCostWithDividendInventory = true),
-        )
-        val pledge = AccountPledgeBundle(
-            loans = env.store.pledgeLoans.values.toList(),
-            collaterals = env.store.pledgeCollaterals.values.toList(),
-            events = env.store.pledgeEvents.values.toList(),
-        )
-        val snapshot = env.calculator.buildSnapshot(
-            ledger = ledger,
-            market = market,
-            pledgeBundle = pledge,
-            recurringBundle = AccountRecurringBundle(emptyList(), emptyList()),
-            baseDirectory = AccountDetailStateCalculator.buildStockDirectory(
-                quotes = market.quotes,
-                ledgerNames = emptyMap(),
-                holdingBySymbol = emptyMap(),
-                recentSymbolSet = emptySet(),
-            ),
             today = today,
         )
 
@@ -408,4 +381,45 @@ class AccountDetailStateCalculatorTest {
             collector.cancel()
         }
     }
+
+    /** 賣出會同時改交易、批次與損益配對；畫面不可以先顯示現金已增加、持股卻還沒減少 */
+    @Test
+    fun sellingStock_updatesTheScreenOnceWithMatchingCashAndShares() = runTest {
+        val env = TestEnv()
+        val today = LocalDate.now(TAIPEI_ZONE)
+        val accountId = env.seedRichAccount(today)
+        val vm = env.viewModel(accountId).also(mainDispatcherRule::track)
+        val states = mutableListOf<AccountDetailUiState>()
+        val collector = launch { vm.uiState.collect { states += it } }
+        try {
+            val before = vm.uiState.first { !it.isLoading }
+            val recomputes = vm.heavyRecomputeCountForTest.get()
+            env.executeTrade(
+                ExecuteTradeRequest(
+                    accountId = accountId,
+                    stockSymbol = "2330",
+                    stockName = "台積電",
+                    tradeType = TradeType.SELL_CASH,
+                    shares = BigDecimal("100"),
+                    price = BigDecimal("600"),
+                    date = today,
+                ),
+            )
+            vm.uiState.first { it.fundsTab.cashBalance > before.fundsTab.cashBalance }
+            advanceUntilIdle()
+
+            assertEquals(1, vm.heavyRecomputeCountForTest.get() - recomputes)
+            val mixed = states.filter { !it.isLoading }.filter { state ->
+                val cashChanged = state.fundsTab.cashBalance.compareTo(before.fundsTab.cashBalance) != 0
+                val sharesChanged = state.sharesOf("2330").compareTo(before.sharesOf("2330")) != 0
+                cashChanged != sharesChanged
+            }
+            assertEquals(emptyList<AccountDetailUiState>(), mixed)
+        } finally {
+            collector.cancel()
+        }
+    }
+
+    private fun AccountDetailUiState.sharesOf(symbol: String): BigDecimal =
+        inventoryTab.holdings.single { it.stockSymbol == symbol }.shares
 }

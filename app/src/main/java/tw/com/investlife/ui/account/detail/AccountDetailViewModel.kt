@@ -28,30 +28,18 @@ import tw.com.investlife.data.remote.QuoteRefreshState
 import tw.com.investlife.data.remote.TwseClosingSyncService
 import tw.com.investlife.domain.input.ParseResult
 import tw.com.investlife.domain.input.StockLookupEntry
-import tw.com.investlife.domain.model.Account
-import tw.com.investlife.domain.model.AdjustedHoldingSummary
-import tw.com.investlife.domain.model.AppPreferences
-import tw.com.investlife.domain.model.CashFlow
-import tw.com.investlife.domain.model.CashFlowType
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.FinancialConstants
-import tw.com.investlife.domain.model.InventoryLot
 import tw.com.investlife.domain.model.LedgerDraft
 import tw.com.investlife.domain.model.PledgeCollateral
 import tw.com.investlife.domain.model.PledgeCollateralSource
 import tw.com.investlife.domain.model.PledgeLoan
-import tw.com.investlife.domain.model.PledgeLoanEvent
 import tw.com.investlife.domain.model.PledgeLoanEventType
 import tw.com.investlife.domain.model.PledgeLoanStatus
 import tw.com.investlife.domain.model.PledgeLoanType
-import tw.com.investlife.domain.model.PledgeRiskLevel
-import tw.com.investlife.domain.model.RecurringOccurrence
 import tw.com.investlife.domain.model.RecurringOccurrenceStatus
-import tw.com.investlife.domain.model.RecurringSchedule
 import tw.com.investlife.domain.model.StockQuote
-import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TAIPEI_ZONE
-import tw.com.investlife.domain.model.TradeLotMatch
 import tw.com.investlife.domain.model.TradeType
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.model.TwStockCatalog
@@ -64,6 +52,7 @@ import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.FailedParseLogEntry
 import tw.com.investlife.domain.repository.FailedParseLogRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.LedgerRepository
 import tw.com.investlife.domain.repository.NoOpFailedParseLogRepository
 import tw.com.investlife.domain.repository.NoOpRecurringScheduleRepository
 import tw.com.investlife.domain.repository.NoOpSnapshotInvalidator
@@ -84,21 +73,18 @@ import tw.com.investlife.domain.usecase.CalculateTodayPnlUseCase
 import tw.com.investlife.domain.usecase.CalculateTradeCostUseCase
 import tw.com.investlife.domain.usecase.CashFlowInputMode
 import tw.com.investlife.domain.usecase.CashFlowPreview
-import tw.com.investlife.domain.usecase.DividendCalculationResult
 import tw.com.investlife.domain.usecase.DeleteTradeUseCase
+import tw.com.investlife.domain.usecase.DividendCalculationResult
 import tw.com.investlife.domain.usecase.EditTradeRequest
-import tw.com.investlife.domain.usecase.InsufficientInventoryException
-import tw.com.investlife.domain.usecase.ReplayPositionTradesUseCase
 import tw.com.investlife.domain.usecase.EnsureStockQuoteCachedUseCase
 import tw.com.investlife.domain.usecase.ExecuteTradeRequest
 import tw.com.investlife.domain.usecase.ExecuteTradeUseCase
-import tw.com.investlife.domain.usecase.LiabilityMath
 import tw.com.investlife.domain.usecase.LotAllocation
 import tw.com.investlife.domain.usecase.ManagePledgeLoanUseCase
 import tw.com.investlife.domain.usecase.RecordCashFlowUseCase
 import tw.com.investlife.domain.usecase.RecordStockDividendUseCase
 import tw.com.investlife.domain.usecase.RecurringScheduleCalculator
-import tw.com.investlife.domain.usecase.StockSymbolClassifier
+import tw.com.investlife.domain.usecase.ReplayPositionTradesUseCase
 import tw.com.investlife.domain.usecase.TradeCostBreakdown
 import tw.com.investlife.ui.navigation.AppDestination
 import tw.com.investlife.util.launchCatching
@@ -116,6 +102,7 @@ class AccountDetailViewModel private constructor(
     initialTabName: String?,
     initialPendingDcaScheduleId: Long = -1L,
     initialPendingDcaDueEpochDay: Long = -1L,
+    ledgerRepository: LedgerRepository,
     private val accountRepository: AccountRepository,
     private val cashFlowRepository: CashFlowRepository,
     private val transactionRepository: TransactionRepository,
@@ -151,6 +138,7 @@ class AccountDetailViewModel private constructor(
     @Inject
     constructor(
         savedStateHandle: SavedStateHandle,
+        ledgerRepository: LedgerRepository,
         accountRepository: AccountRepository,
         cashFlowRepository: CashFlowRepository,
         transactionRepository: TransactionRepository,
@@ -188,6 +176,7 @@ class AccountDetailViewModel private constructor(
             ?: savedStateHandle.toRoute<AppDestination.AccountDetail>().initialTab,
         initialPendingDcaScheduleId = savedStateHandle.toRoute<AppDestination.AccountDetail>().pendingDcaScheduleId,
         initialPendingDcaDueEpochDay = savedStateHandle.toRoute<AppDestination.AccountDetail>().pendingDcaDueEpochDay,
+        ledgerRepository = ledgerRepository,
         accountRepository = accountRepository,
         cashFlowRepository = cashFlowRepository,
         transactionRepository = transactionRepository,
@@ -222,6 +211,7 @@ class AccountDetailViewModel private constructor(
 
     internal constructor(
         accountIdForTest: Long,
+        ledgerRepository: LedgerRepository,
         accountRepository: AccountRepository,
         cashFlowRepository: CashFlowRepository,
         transactionRepository: TransactionRepository,
@@ -251,6 +241,7 @@ class AccountDetailViewModel private constructor(
         savedStateHandle = savedStateHandleForTest,
         accountId = accountIdForTest,
         initialTabName = savedStateHandleForTest?.get<String>(KEY_SELECTED_TAB),
+        ledgerRepository = ledgerRepository,
         accountRepository = accountRepository,
         cashFlowRepository = cashFlowRepository,
         transactionRepository = transactionRepository,
@@ -367,78 +358,6 @@ class AccountDetailViewModel private constructor(
         }
     }
 
-    private val accountFlow: Flow<Account?> = accountRepository.observeAccounts().combine(
-        MutableStateFlow(accountId),
-    ) { list, id -> list.firstOrNull { it.id == id } }
-
-    private val ledgerBundleFlow: Flow<AccountLedgerBundle> = combine(
-        accountFlow,
-        cashFlowRepository.observeByAccount(accountId),
-        transactionRepository.observeByAccount(accountId),
-        inventoryLotRepository.observeOpenLotsByAccount(accountId),
-        tradeLotMatchRepository.observeByAccount(accountId),
-    ) { account, cashFlows, txs, openLots, matches ->
-        AccountLedgerBundle(
-            account = account,
-            cashFlows = cashFlows,
-            transactions = txs,
-            openLots = openLots,
-            matches = matches,
-        )
-    }
-
-    private val marketBundleFlow: Flow<MarketAndConfigBundle> = combine(
-        dividendRepository.observeByAccount(accountId),
-        stockSplitRepository.observeAllSplits(),
-        stockQuoteRepository.observeAllQuotes(),
-        userPreferencesRepository.preferencesFlow
-            .map { it.copy(privacyMaskEnabled = false) }
-            .distinctUntilChanged(),
-    ) { dividends, splits, quotes, prefs ->
-        MarketAndConfigBundle(
-            dividends = dividends,
-            splits = splits,
-            quotes = quotes,
-            prefs = prefs,
-        )
-    }
-
-    private val baseStockDirectoryFlow: Flow<List<StockSuggestionUiModel>> = combine(
-        stockQuoteRepository.observeAllQuotes(),
-        transactionRepository.observeByAccount(accountId),
-        dividendRepository.observeByAccount(accountId),
-    ) { quotes, txs, dividends ->
-        val nameBySymbol = buildMap<String, String> {
-            txs.forEach { put(it.stockSymbol, it.stockName) }
-            dividends.forEach { if (it.stockName.isNotBlank()) putIfAbsent(it.stockSymbol, it.stockName) }
-            quotes.forEach { if (it.name.isNotBlank()) putIfAbsent(it.symbol, it.name) }
-        }
-        val recentSymbolSet = txs
-            .sortedWith(compareByDescending<Transaction> { it.date }.thenByDescending { it.id })
-            .distinctBy { it.stockSymbol }
-            .take(10)
-            .map { it.stockSymbol.uppercase() }
-            .toSet()
-        AccountDetailStateCalculator.buildStockDirectory(
-            quotes = quotes,
-            ledgerNames = nameBySymbol,
-            holdingBySymbol = emptyMap(),
-            recentSymbolSet = recentSymbolSet,
-        )
-    }.distinctUntilChanged()
-
-    private val pledgeBundleFlow: Flow<AccountPledgeBundle> = combine(
-        pledgeRepository.observeLoansByAccount(accountId),
-        pledgeRepository.observeAllCollaterals(),
-        pledgeRepository.observeAllEvents(),
-    ) { loans, collaterals, events ->
-        AccountPledgeBundle(
-            loans = loans,
-            collaterals = collaterals,
-            events = events,
-        )
-    }
-
     private val lightStateFlow: Flow<DetailLightState> = combine(
         controlState,
         errorState,
@@ -455,29 +374,16 @@ class AccountDetailViewModel private constructor(
         )
     }
 
-    private val recurringBundleFlow: Flow<AccountRecurringBundle> =
-        combine(
-            recurringScheduleRepository.observeAllSchedules(),
-            recurringScheduleRepository.observePendingOccurrences(),
-        ) { schedules, pendingOccurrences ->
-            AccountRecurringBundle(schedules, pendingOccurrences)
-        }
-
     // 第一階段（重運算）：只在帳本、報價、配息、分割、質押、排程或非隱私偏好改變時重算
     private val heavySnapshotFlow: Flow<AccountDetailSnapshot> = combine(
-        ledgerBundleFlow,
-        marketBundleFlow,
-        combine(pledgeBundleFlow, recurringBundleFlow) { pledge, recurring -> pledge to recurring },
-        baseStockDirectoryFlow,
-    ) { ledger, market, (pledgeBundle, recurringBundle), baseDirectory ->
+        ledgerRepository.observe().map { it.ofAccount(accountId) }.distinctUntilChanged(),
+        stockQuoteRepository.observeAllQuotes(),
+        userPreferencesRepository.preferencesFlow
+            .map { it.copy(privacyMaskEnabled = false) }
+            .distinctUntilChanged(),
+    ) { ledger, quotes, prefs ->
         heavyRecomputeCountForTest.incrementAndGet()
-        stateCalculator.buildSnapshot(
-            ledger = ledger,
-            market = market,
-            pledgeBundle = pledgeBundle,
-            recurringBundle = recurringBundle,
-            baseDirectory = baseDirectory,
-        )
+        stateCalculator.buildSnapshot(ledger = ledger, quotes = quotes, prefs = prefs)
     }.flowOn(Dispatchers.Default)
 
     // 第二階段（輕投影）：切換分頁、排序、篩選、錯誤狀態、刷新狀態或消費自動開啟定期定額時僅重組 UI

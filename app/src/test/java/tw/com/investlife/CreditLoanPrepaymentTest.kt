@@ -370,9 +370,8 @@ class CreditLoanPrepaymentTest {
         val runner = FakeDatabaseTransactionRunner(store)
         val recurringRepo = FakeRecurringScheduleRepository()
         val viewModel = CreditLoanViewModel(
+            ledgerRepository = FakeLedgerRepository(store, creditRepo, recurringRepo),
             creditLoanRepository = creditRepo,
-            accountRepository = FakeAccountRepository(store),
-            userPreferencesRepository = FakeUserPreferencesRepository(),
             scheduleCalculator = calculator,
             transactionRunner = runner,
             snapshotInvalidator = NoOpSnapshotInvalidator,

@@ -43,9 +43,6 @@ class RecurringScheduleRepositoryImpl @Inject constructor(
     override fun observeAllOccurrences(): Flow<List<RecurringOccurrence>> =
         dao.observeAllOccurrences().map { list -> list.map { it.toDomain() } }
 
-    override fun observePendingOccurrences(): Flow<List<RecurringOccurrence>> =
-        dao.observePendingOccurrences().map { list -> list.map { it.toDomain() } }
-
     override suspend fun getAllOccurrences(): List<RecurringOccurrence> =
         dao.getAllOccurrences().map { it.toDomain() }
 

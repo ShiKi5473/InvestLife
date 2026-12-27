@@ -6,7 +6,6 @@ import java.time.LocalDate
 
 interface DailySnapshotRepository {
     fun observeAll(): Flow<List<DailySnapshot>>
-    fun observeByAccount(accountId: Long): Flow<List<DailySnapshot>>
     suspend fun upsert(snapshot: DailySnapshot)
     suspend fun upsertAll(snapshots: List<DailySnapshot>)
     suspend fun getAll(): List<DailySnapshot>

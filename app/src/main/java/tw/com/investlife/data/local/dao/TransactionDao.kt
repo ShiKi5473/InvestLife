@@ -17,9 +17,6 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions ORDER BY date ASC, id ASC")
     suspend fun getAll(): List<TransactionEntity>
 
-    @Query("SELECT * FROM transactions ORDER BY date DESC, id DESC LIMIT :limit")
-    fun observeRecent(limit: Int): Flow<List<TransactionEntity>>
-
     @Query("SELECT * FROM transactions WHERE accountId = :accountId ORDER BY date DESC, id DESC")
     fun observeByAccount(accountId: Long): Flow<List<TransactionEntity>>
 

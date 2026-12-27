@@ -5,10 +5,10 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Upsert
-import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
 import tw.com.investlife.data.local.entity.PriceHistoryFetchLogEntity
 import tw.com.investlife.data.local.entity.StockPriceHistoryEntity
+import java.time.LocalDate
 
 @Dao
 interface StockPriceHistoryDao {

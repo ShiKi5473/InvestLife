@@ -15,9 +15,6 @@ interface TradeLotMatchDao {
     @Query("SELECT * FROM trade_lot_matches ORDER BY closeDate ASC, id ASC")
     suspend fun getAll(): List<TradeLotMatchEntity>
 
-    @Query("SELECT * FROM trade_lot_matches WHERE accountId = :accountId ORDER BY closeDate DESC, id DESC")
-    fun observeByAccount(accountId: Long): Flow<List<TradeLotMatchEntity>>
-
     @Query("SELECT * FROM trade_lot_matches WHERE accountId = :accountId ORDER BY closeDate ASC, id ASC")
     suspend fun getByAccount(accountId: Long): List<TradeLotMatchEntity>
 

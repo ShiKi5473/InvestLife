@@ -20,33 +20,16 @@ import tw.com.investlife.data.remote.TwseClosingSyncService
 import tw.com.investlife.domain.math.DatedCashFlow
 import tw.com.investlife.domain.math.XirrCalculator
 import tw.com.investlife.domain.model.Account
-import tw.com.investlife.domain.model.CashFlow
-import tw.com.investlife.domain.model.CreditLoan
-import tw.com.investlife.domain.model.CreditLoanPayment
-import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.FinancialConstants
-import tw.com.investlife.domain.model.InventoryLot
-import tw.com.investlife.domain.model.PledgeLoan
-import tw.com.investlife.domain.model.PledgeLoanEvent
 import tw.com.investlife.domain.model.PledgeRiskLevel
-import tw.com.investlife.domain.model.RecurringOccurrence
-import tw.com.investlife.domain.model.RecurringSchedule
-import tw.com.investlife.domain.model.StockSplit
 import tw.com.investlife.domain.model.TAIPEI_ZONE
 import tw.com.investlife.domain.model.Transaction
 import tw.com.investlife.domain.model.toReferencePrices
 import tw.com.investlife.domain.repository.AccountRepository
-import tw.com.investlife.domain.repository.CashFlowRepository
-import tw.com.investlife.domain.repository.CreditLoanRepository
-import tw.com.investlife.domain.repository.DividendRepository
-import tw.com.investlife.domain.repository.InventoryLotRepository
-import tw.com.investlife.domain.repository.NoOpCreditLoanRepository
+import tw.com.investlife.domain.repository.LedgerRepository
 import tw.com.investlife.domain.repository.NoOpRecurringScheduleRepository
-import tw.com.investlife.domain.repository.PledgeRepository
 import tw.com.investlife.domain.repository.RecurringScheduleRepository
 import tw.com.investlife.domain.repository.StockQuoteRepository
-import tw.com.investlife.domain.repository.StockSplitRepository
-import tw.com.investlife.domain.repository.TransactionRepository
 import tw.com.investlife.domain.repository.UserPreferencesRepository
 import tw.com.investlife.domain.usecase.AccountLedgerData
 import tw.com.investlife.domain.usecase.ApplyStockSplitUseCase
@@ -69,20 +52,14 @@ import javax.inject.Inject
 @HiltViewModel
 class HomeViewModel private constructor(
     private val accountRepository: AccountRepository,
-    cashFlowRepository: CashFlowRepository,
-    transactionRepository: TransactionRepository,
-    inventoryLotRepository: InventoryLotRepository,
-    dividendRepository: DividendRepository,
-    stockSplitRepository: StockSplitRepository,
+    ledgerRepository: LedgerRepository,
     stockQuoteRepository: StockQuoteRepository,
-    pledgeRepository: PledgeRepository,
     private val userPreferencesRepository: UserPreferencesRepository,
     private val calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
     applyStockSplitUseCase: ApplyStockSplitUseCase,
     private val calculateDividendNhiUseCase: CalculateDividendNhiUseCase,
     private val twseClosingSyncService: TwseClosingSyncService?,
     refreshStateFlow: Flow<QuoteRefreshState>,
-    creditLoanRepository: CreditLoanRepository = NoOpCreditLoanRepository,
     private val recurringScheduleRepository: RecurringScheduleRepository = NoOpRecurringScheduleRepository,
     private val recurringScheduleCalculator: RecurringScheduleCalculator = RecurringScheduleCalculator(),
     private val deleteAccountUseCase: DeleteAccountUseCase,
@@ -91,14 +68,8 @@ class HomeViewModel private constructor(
     @Inject
     constructor(
         accountRepository: AccountRepository,
-        cashFlowRepository: CashFlowRepository,
-        transactionRepository: TransactionRepository,
-        inventoryLotRepository: InventoryLotRepository,
-        dividendRepository: DividendRepository,
-        stockSplitRepository: StockSplitRepository,
+        ledgerRepository: LedgerRepository,
         stockQuoteRepository: StockQuoteRepository,
-        pledgeRepository: PledgeRepository,
-        creditLoanRepository: CreditLoanRepository,
         recurringScheduleRepository: RecurringScheduleRepository,
         userPreferencesRepository: UserPreferencesRepository,
         calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
@@ -109,20 +80,14 @@ class HomeViewModel private constructor(
         deleteAccountUseCase: DeleteAccountUseCase,
     ) : this(
         accountRepository = accountRepository,
-        cashFlowRepository = cashFlowRepository,
-        transactionRepository = transactionRepository,
-        inventoryLotRepository = inventoryLotRepository,
-        dividendRepository = dividendRepository,
-        stockSplitRepository = stockSplitRepository,
+        ledgerRepository = ledgerRepository,
         stockQuoteRepository = stockQuoteRepository,
-        pledgeRepository = pledgeRepository,
         userPreferencesRepository = userPreferencesRepository,
         calculateAccountMetricsUseCase = calculateAccountMetricsUseCase,
         applyStockSplitUseCase = applyStockSplitUseCase,
         calculateDividendNhiUseCase = calculateDividendNhiUseCase,
         twseClosingSyncService = twseClosingSyncService,
         refreshStateFlow = twseClosingSyncService.refreshState,
-        creditLoanRepository = creditLoanRepository,
         recurringScheduleRepository = recurringScheduleRepository,
         recurringScheduleCalculator = recurringScheduleCalculator,
         deleteAccountUseCase = deleteAccountUseCase,
@@ -130,38 +95,26 @@ class HomeViewModel private constructor(
 
     internal constructor(
         accountRepository: AccountRepository,
-        cashFlowRepository: CashFlowRepository,
-        transactionRepository: TransactionRepository,
-        inventoryLotRepository: InventoryLotRepository,
-        dividendRepository: DividendRepository,
-        stockSplitRepository: StockSplitRepository,
+        ledgerRepository: LedgerRepository,
         stockQuoteRepository: StockQuoteRepository,
-        pledgeRepository: PledgeRepository,
         userPreferencesRepository: UserPreferencesRepository,
         calculateAccountMetricsUseCase: CalculateAccountMetricsUseCase,
         applyStockSplitUseCase: ApplyStockSplitUseCase,
         calculateDividendNhiUseCase: CalculateDividendNhiUseCase,
         refreshStateFlow: Flow<QuoteRefreshState> = MutableStateFlow(QuoteRefreshState()),
-        creditLoanRepository: CreditLoanRepository = NoOpCreditLoanRepository,
         recurringScheduleRepository: RecurringScheduleRepository = NoOpRecurringScheduleRepository,
         recurringScheduleCalculator: RecurringScheduleCalculator = RecurringScheduleCalculator(),
         deleteAccountUseCase: DeleteAccountUseCase,
     ) : this(
         accountRepository = accountRepository,
-        cashFlowRepository = cashFlowRepository,
-        transactionRepository = transactionRepository,
-        inventoryLotRepository = inventoryLotRepository,
-        dividendRepository = dividendRepository,
-        stockSplitRepository = stockSplitRepository,
+        ledgerRepository = ledgerRepository,
         stockQuoteRepository = stockQuoteRepository,
-        pledgeRepository = pledgeRepository,
         userPreferencesRepository = userPreferencesRepository,
         calculateAccountMetricsUseCase = calculateAccountMetricsUseCase,
         applyStockSplitUseCase = applyStockSplitUseCase,
         calculateDividendNhiUseCase = calculateDividendNhiUseCase,
         twseClosingSyncService = null,
         refreshStateFlow = refreshStateFlow,
-        creditLoanRepository = creditLoanRepository,
         recurringScheduleRepository = recurringScheduleRepository,
         recurringScheduleCalculator = recurringScheduleCalculator,
         deleteAccountUseCase = deleteAccountUseCase,
@@ -171,90 +124,38 @@ class HomeViewModel private constructor(
     private val actionErrorState = MutableStateFlow<String?>(null)
     private val isUserRefreshingState = MutableStateFlow(false)
 
-    private val baseDataFlow: Flow<HomeDataBundle> = combine(
-        combine(
-            accountRepository.observeAccounts(),
-            cashFlowRepository.observeAll(),
-            transactionRepository.observeAll(),
-        ) { accounts, cashFlows, transactions ->
-            Triple(accounts, cashFlows, transactions)
-        },
-        combine(
-            inventoryLotRepository.observeAllOpenLots(),
-            dividendRepository.observeAll(),
-            stockSplitRepository.observeAllSplits(),
-            pledgeRepository.observeAllLoans(),
-            pledgeRepository.observeAllEvents(),
-        ) { openLots, allDividends, allSplits, pledgeLoans, pledgeEvents ->
-            PledgeAndLotBundle(
-                openLots = openLots,
-                allDividends = allDividends,
-                allSplits = allSplits,
-                pledgeLoans = pledgeLoans,
-                pledgeEvents = pledgeEvents,
-            )
-        },
-        combine(
-            creditLoanRepository.observeAllLoans(),
-            creditLoanRepository.observeAllPayments(),
-        ) { creditLoans, creditPayments ->
-            creditLoans to creditPayments
-        },
-        combine(
-            recurringScheduleRepository.observeAllSchedules(),
-            recurringScheduleRepository.observePendingOccurrences(),
-        ) { schedules, pendingOccurrences ->
-            schedules to pendingOccurrences
-        },
-    ) { left, right, credit, recurring ->
-        HomeDataBundle(
-            accounts = left.first,
-            allCashFlows = left.second,
-            allTransactions = left.third,
-            openLots = right.openLots,
-            allDividends = right.allDividends,
-            allSplits = right.allSplits,
-            pledgeLoans = right.pledgeLoans,
-            pledgeEvents = right.pledgeEvents,
-            creditLoans = credit.first,
-            creditPayments = credit.second,
-            recurringSchedules = recurring.first,
-            pendingOccurrences = recurring.second,
-        )
-    }
-
     // 第一階段：只依賴帳本、報價與偏好設定（不含 privacyMaskEnabled，避免隱藏金額時重算整個首頁）
     private val portfolioStateFlow: Flow<HomePortfolioSnapshot> = combine(
-        baseDataFlow,
+        ledgerRepository.observe(),
         stockQuoteRepository.observeAllQuotes(),
         userPreferencesRepository.preferencesFlow
             .map { it.copy(privacyMaskEnabled = false) }
             .distinctUntilChanged(),
-    ) { bundle, quotes, prefs ->
+    ) { ledger, quotes, prefs ->
         val today = LocalDate.now(TAIPEI_ZONE)
         val quoteMap = quotes.associateBy { it.symbol.trim().uppercase() }
         val currentPriceMap = quotes.associate { it.symbol.trim().uppercase() to it.lastPrice }
         val referencePrices = quotes.toReferencePrices()
 
-        val cashFlowsByAccount = bundle.allCashFlows.groupBy { it.accountId }
-        val txsByAccount = bundle.allTransactions.groupBy { it.accountId }
-        val lotsByAccount = bundle.openLots.groupBy { it.accountId }
-        val dividendsByAccount = bundle.allDividends.groupBy { it.accountId }
-        val loansByAccount = bundle.pledgeLoans.groupBy { it.accountId }
-        val eventsByLoan = bundle.pledgeEvents.groupBy { it.loanId }
-        val creditLoansByAccount = bundle.creditLoans.filter { it.depositAccountId != null }.groupBy { it.depositAccountId!! }
-        val creditPaymentsByLoan = bundle.creditPayments.groupBy { it.loanId }
+        val cashFlowsByAccount = ledger.cashFlows.groupBy { it.accountId }
+        val txsByAccount = ledger.transactions.groupBy { it.accountId }
+        val lotsByAccount = ledger.openLots.groupBy { it.accountId }
+        val dividendsByAccount = ledger.dividends.groupBy { it.accountId }
+        val loansByAccount = ledger.pledgeLoans.groupBy { it.accountId }
+        val eventsByLoan = ledger.pledgeEvents.groupBy { it.loanId }
+        val creditLoansByAccount = ledger.creditLoans.filter { it.depositAccountId != null }.groupBy { it.depositAccountId!! }
+        val creditPaymentsByLoan = ledger.creditPayments.groupBy { it.loanId }
 
-        val todayPnlByAccount = bundle.accounts.associate { account ->
+        val todayPnlByAccount = ledger.accounts.associate { account ->
             account.id to calculateTodayPnlUseCase(
                 openLots = lotsByAccount[account.id].orEmpty(),
                 transactions = txsByAccount[account.id].orEmpty(),
-                splits = bundle.allSplits,
+                splits = ledger.splits,
                 quotes = quoteMap,
                 asOfDate = today,
             ).values
         }
-        val accountCards = bundle.accounts.map { account ->
+        val accountCards = ledger.accounts.map { account ->
             val accountLoans = loansByAccount[account.id].orEmpty()
             val accountEvents = accountLoans.flatMap { eventsByLoan[it.id].orEmpty() }
             val accountCreditLoans = creditLoansByAccount[account.id].orEmpty()
@@ -267,7 +168,7 @@ class HomeViewModel private constructor(
                     transactions = txsByAccount[account.id].orEmpty(),
                     openLots = accountLots,
                     dividends = dividendsByAccount[account.id].orEmpty(),
-                    splits = bundle.allSplits,
+                    splits = ledger.splits,
                     pledgeLoans = accountLoans,
                     pledgeEvents = accountEvents,
                     creditLoans = accountCreditLoans,
@@ -295,7 +196,7 @@ class HomeViewModel private constructor(
             acc.add(item.metrics.totalLiabilities)
         }
         // D4：未指定撥入帳戶之信貸僅於全資產層扣除淨資產並計入總負債，不影響投資組合報酬率
-        val unassignedCreditLoans = bundle.creditLoans.filter { it.depositAccountId == null }
+        val unassignedCreditLoans = ledger.creditLoans.filter { it.depositAccountId == null }
         val unassignedCreditPayments = unassignedCreditLoans.flatMap { creditPaymentsByLoan[it.id].orEmpty() }
         val unassignedCreditOutstanding = LiabilityMath.creditLoanOutstanding(
             loans = unassignedCreditLoans,
@@ -366,7 +267,7 @@ class HomeViewModel private constructor(
 
         // 本月預估股利（依除權息日或發放日落於當月）
         val currentMonth = YearMonth.from(today)
-        val monthlyDividends = bundle.allDividends.filter { div ->
+        val monthlyDividends = ledger.dividends.filter { div ->
             YearMonth.from(div.payDate) == currentMonth || YearMonth.from(div.exDate) == currentMonth
         }
         val estCashTotal = monthlyDividends.fold(BigDecimal.ZERO) { acc, div ->
@@ -417,18 +318,18 @@ class HomeViewModel private constructor(
             else -> HomeLiabilityRoute.None
         }
 
-        val accountsById = bundle.accounts.associateBy { it.id }
+        val accountsById = ledger.accounts.associateBy { it.id }
         val pendingDcaItems = recurringScheduleCalculator.buildPendingDcaItems(
-            schedules = bundle.recurringSchedules,
-            occurrences = bundle.pendingOccurrences,
+            schedules = ledger.recurringSchedules,
+            occurrences = ledger.pendingOccurrences,
             accountsById = accountsById,
             quotesBySymbol = quoteMap,
             feeRoundingMode = prefs.feeRoundingMode,
             today = today,
         )
 
-        val accountNameMap = bundle.accounts.associate { it.id to it.name }
-        val recentUi = bundle.allTransactions
+        val accountNameMap = ledger.accounts.associate { it.id to it.name }
+        val recentUi = ledger.transactions
             .sortedWith(compareByDescending<Transaction> { it.date }.thenByDescending { it.id })
             .take(5)
             .map { tx ->
@@ -611,29 +512,6 @@ class HomeViewModel private constructor(
             block()
         }
     }
-
-    private data class PledgeAndLotBundle(
-        val openLots: List<InventoryLot>,
-        val allDividends: List<Dividend>,
-        val allSplits: List<StockSplit>,
-        val pledgeLoans: List<PledgeLoan>,
-        val pledgeEvents: List<PledgeLoanEvent>,
-    )
-
-    private data class HomeDataBundle(
-        val accounts: List<Account>,
-        val allCashFlows: List<CashFlow>,
-        val allTransactions: List<Transaction>,
-        val openLots: List<InventoryLot>,
-        val allDividends: List<Dividend>,
-        val allSplits: List<StockSplit>,
-        val pledgeLoans: List<PledgeLoan>,
-        val pledgeEvents: List<PledgeLoanEvent>,
-        val creditLoans: List<CreditLoan>,
-        val creditPayments: List<CreditLoanPayment>,
-        val recurringSchedules: List<RecurringSchedule> = emptyList(),
-        val pendingOccurrences: List<RecurringOccurrence> = emptyList(),
-    )
 
     private data class HomePortfolioSnapshot(
         val summary: HomeSummaryUiModel,

@@ -43,9 +43,6 @@ interface RecurringScheduleDao {
     @Query("SELECT * FROM recurring_occurrences ORDER BY scheduledFor DESC, scheduleId ASC")
     fun observeAllOccurrences(): Flow<List<RecurringOccurrenceEntity>>
 
-    @Query("SELECT * FROM recurring_occurrences WHERE status = 'PENDING' ORDER BY scheduledFor ASC, scheduleId ASC")
-    fun observePendingOccurrences(): Flow<List<RecurringOccurrenceEntity>>
-
     @Query("SELECT * FROM recurring_occurrences ORDER BY scheduleId ASC, dueDate ASC")
     suspend fun getAllOccurrences(): List<RecurringOccurrenceEntity>
 

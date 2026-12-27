@@ -2,6 +2,7 @@ package tw.com.investlife
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import tw.com.investlife.domain.model.Account
 import tw.com.investlife.domain.model.AppPreferences
@@ -10,6 +11,7 @@ import tw.com.investlife.domain.model.DailySnapshot
 import tw.com.investlife.domain.model.Dividend
 import tw.com.investlife.domain.model.FeeRoundingMode
 import tw.com.investlife.domain.model.InventoryLot
+import tw.com.investlife.domain.model.Ledger
 import tw.com.investlife.domain.model.PledgeCollateral
 import tw.com.investlife.domain.model.PledgeCollateralSource
 import tw.com.investlife.domain.model.PledgeLoan
@@ -27,6 +29,7 @@ import tw.com.investlife.domain.repository.DailySnapshotRepository
 import tw.com.investlife.domain.repository.DatabaseTransactionRunner
 import tw.com.investlife.domain.repository.DividendRepository
 import tw.com.investlife.domain.repository.InventoryLotRepository
+import tw.com.investlife.domain.repository.LedgerRepository
 import tw.com.investlife.domain.repository.PledgeRepository
 import tw.com.investlife.domain.repository.StockQuoteRepository
 import tw.com.investlife.domain.repository.StockSplitRepository
@@ -75,6 +78,26 @@ class InMemoryLedgerStore {
     var nextPledgeLoanId = 1L
     var nextPledgeCollateralId = 1L
     var nextPledgeEventId = 1L
+
+    private val mutableChanges = MutableStateFlow(0)
+    private var openTransactions = 0
+
+    /** 與資料庫相同：交易途中的變動，等整筆交易完成才通知一次 */
+    val changes: Flow<Int> = mutableChanges
+
+    fun notifyChanged() {
+        if (openTransactions == 0) mutableChanges.value++
+    }
+
+    suspend fun <T> inTransaction(block: suspend () -> T): T {
+        openTransactions++
+        return try {
+            block()
+        } finally {
+            openTransactions--
+            notifyChanged()
+        }
+    }
 
     /** 供 CalculateAccountMetricsUseCase.calculate 使用的帳戶資料；信貸不在這個 store 內。 */
     fun ledgerData(accountId: Long): AccountLedgerData = AccountLedgerData(
@@ -165,12 +188,53 @@ class FakeDatabaseTransactionRunner(
 ) : DatabaseTransactionRunner {
     override suspend operator fun <T> invoke(block: suspend () -> T): T {
         val snap = store.snapshot()
-        return try {
-            block()
-        } catch (t: Throwable) {
-            store.restore(snap)
-            throw t
+        return store.inTransaction {
+            try {
+                block()
+            } catch (t: Throwable) {
+                store.restore(snap)
+                throw t
+            }
         }
+    }
+}
+
+/** 排序與 LedgerDao 相同 */
+class FakeLedgerRepository(
+    private val store: InMemoryLedgerStore,
+    private val creditLoanRepository: FakeCreditLoanRepository = FakeCreditLoanRepository(),
+    private val recurringScheduleRepository: FakeRecurringScheduleRepository = FakeRecurringScheduleRepository(),
+) : LedgerRepository {
+    override fun observe(): Flow<Ledger> = combine(
+        store.changes,
+        combine(
+            creditLoanRepository.observeAllLoans(),
+            creditLoanRepository.observeAllRateTiers(),
+            creditLoanRepository.observeAllPayments(),
+            ::Triple,
+        ),
+        recurringScheduleRepository.observeAllSchedules(),
+        recurringScheduleRepository.observePendingOccurrences(),
+    ) { _, (creditLoans, creditRateTiers, creditPayments), schedules, pendingOccurrences ->
+        Ledger(
+            accounts = store.accounts.values.toList(),
+            cashFlows = store.cashFlows.values.sortedWith(compareBy({ it.date }, { it.id })),
+            transactions = store.transactions.values.sortedWith(compareBy<Transaction>({ it.date }, { it.id }).reversed()),
+            openLots = store.lots.values.filter { it.remainingShares > BigDecimal.ZERO }
+                .sortedWith(compareBy({ it.buyDate }, { it.customSortOrder }, { it.id })),
+            matches = store.matches.values.sortedWith(compareBy<TradeLotMatch>({ it.closeDate }, { it.id }).reversed()),
+            dividends = store.dividends.values.sortedWith(compareBy<Dividend>({ it.payDate }, { it.id }).reversed()),
+            splits = store.splits.values.sortedWith(compareBy({ it.effectiveDate }, { it.id })),
+            pledgeLoans = store.pledgeLoans.values.sortedWith(compareBy<PledgeLoan>({ it.startDate }, { it.id }).reversed()),
+            pledgeCollaterals = store.pledgeCollaterals.values
+                .sortedWith(compareBy<PledgeCollateral>({ it.pledgedDate }, { it.id }).reversed()),
+            pledgeEvents = store.pledgeEvents.values.sortedWith(compareBy<PledgeLoanEvent>({ it.date }, { it.id }).reversed()),
+            creditLoans = creditLoans,
+            creditRateTiers = creditRateTiers,
+            creditPayments = creditPayments,
+            recurringSchedules = schedules,
+            pendingOccurrences = pendingOccurrences,
+        )
     }
 }
 
@@ -187,12 +251,14 @@ class FakeAccountRepository(private val store: InMemoryLedgerStore) : AccountRep
         val id = if (account.id == 0L) store.nextAccountId++ else account.id
         store.accounts[id] = account.copy(id = id)
         flow.value = store.accounts.values.toList()
+        store.notifyChanged()
         return id
     }
 
     override suspend fun deleteAccountById(accountId: Long) {
         store.accounts.remove(accountId)
         flow.value = store.accounts.values.toList()
+        store.notifyChanged()
     }
 }
 
@@ -200,9 +266,6 @@ class FakeCashFlowRepository(private val store: InMemoryLedgerStore) : CashFlowR
     private val flow = MutableStateFlow<List<CashFlow>>(emptyList())
 
     override fun observeAll(): Flow<List<CashFlow>> = flow
-
-    override fun observeByAccount(accountId: Long): Flow<List<CashFlow>> =
-        flow.map { list -> list.filter { it.accountId == accountId } }
 
     override suspend fun getByAccountUpTo(accountId: Long, upToDate: LocalDate): List<CashFlow> =
         store.cashFlows.values
@@ -213,12 +276,14 @@ class FakeCashFlowRepository(private val store: InMemoryLedgerStore) : CashFlowR
         val id = if (cashFlow.id == 0L) store.nextCashFlowId++ else cashFlow.id
         store.cashFlows[id] = cashFlow.copy(id = id)
         flow.value = store.cashFlows.values.toList()
+        store.notifyChanged()
         return id
     }
 
     override suspend fun updateGroupId(id: Long, groupId: Long) {
         store.cashFlows[id]?.let { store.cashFlows[id] = it.copy(groupId = groupId) }
         flow.value = store.cashFlows.values.toList()
+        store.notifyChanged()
     }
 
     override suspend fun getEarliestDateInGroupOf(id: Long): LocalDate? {
@@ -234,6 +299,7 @@ class FakeCashFlowRepository(private val store: InMemoryLedgerStore) : CashFlowR
     override suspend fun deleteById(id: Long) {
         store.cashFlows.remove(id)
         flow.value = store.cashFlows.values.toList()
+        store.notifyChanged()
     }
 
     override suspend fun deleteGroupOf(id: Long) {
@@ -244,6 +310,7 @@ class FakeCashFlowRepository(private val store: InMemoryLedgerStore) : CashFlowR
             store.cashFlows.remove(id)
         }
         flow.value = store.cashFlows.values.toList()
+        store.notifyChanged()
     }
 }
 
@@ -251,12 +318,6 @@ class FakeTransactionRepository(private val store: InMemoryLedgerStore) : Transa
     private val flow = MutableStateFlow<List<Transaction>>(emptyList())
 
     override fun observeAll(): Flow<List<Transaction>> = flow
-
-    override fun observeRecent(limit: Int): Flow<List<Transaction>> =
-        flow.map { list ->
-            list.sortedWith(compareByDescending<Transaction> { it.date }.thenByDescending { it.id })
-                .take(limit)
-        }
 
     override fun observeByAccount(accountId: Long): Flow<List<Transaction>> =
         flow.map { list -> list.filter { it.accountId == accountId } }
@@ -289,6 +350,7 @@ class FakeTransactionRepository(private val store: InMemoryLedgerStore) : Transa
         val id = if (transaction.id == 0L) store.nextTxId++ else transaction.id
         store.transactions[id] = transaction.copy(id = id)
         flow.value = store.transactions.values.toList()
+        store.notifyChanged()
         return id
     }
 
@@ -298,6 +360,7 @@ class FakeTransactionRepository(private val store: InMemoryLedgerStore) : Transa
             store.transactions[tx.id] = tx
         }
         flow.value = store.transactions.values.toList()
+        store.notifyChanged()
     }
 
     /** 與資料庫的外鍵相同：開倉批次與平倉配對會一起刪除 */
@@ -306,6 +369,7 @@ class FakeTransactionRepository(private val store: InMemoryLedgerStore) : Transa
         store.lots.values.removeAll { it.buyTxId == id }
         store.matches.values.removeAll { it.closeTxId == id }
         flow.value = store.transactions.values.toList()
+        store.notifyChanged()
     }
 }
 
@@ -314,11 +378,6 @@ class FakeInventoryLotRepository(private val store: InMemoryLedgerStore) : Inven
 
     override fun observeAllOpenLots(): Flow<List<InventoryLot>> =
         flow.map { list -> list.filter { it.remainingShares > BigDecimal.ZERO } }
-
-    override fun observeOpenLotsByAccount(accountId: Long): Flow<List<InventoryLot>> =
-        flow.map { list ->
-            list.filter { it.accountId == accountId && it.remainingShares > BigDecimal.ZERO }
-        }
 
     override suspend fun getAllLots(): List<InventoryLot> = store.lots.values
         .sortedWith(compareBy<InventoryLot> { it.buyDate }.thenBy { it.customSortOrder }.thenBy { it.id })
@@ -362,17 +421,20 @@ class FakeInventoryLotRepository(private val store: InMemoryLedgerStore) : Inven
         val id = if (lot.id == 0L) store.nextLotId++ else lot.id
         store.lots[id] = lot.copy(id = id)
         flow.value = store.lots.values.toList()
+        store.notifyChanged()
         return id
     }
 
     override suspend fun updateLots(lots: List<InventoryLot>) {
         lots.forEach { store.lots[it.id] = it }
         flow.value = store.lots.values.toList()
+        store.notifyChanged()
     }
 
     override suspend fun deleteByBuyTxId(buyTxId: Long) {
         store.lots.values.removeAll { it.buyTxId == buyTxId }
         flow.value = store.lots.values.toList()
+        store.notifyChanged()
     }
 
     override suspend fun updateSymbolSortOrders(
@@ -385,6 +447,7 @@ class FakeInventoryLotRepository(private val store: InMemoryLedgerStore) : Inven
             }
         }
         flow.value = store.lots.values.toList()
+        store.notifyChanged()
     }
 }
 
@@ -392,9 +455,6 @@ class FakeTradeLotMatchRepository(private val store: InMemoryLedgerStore) : Trad
     private val flow = MutableStateFlow<List<TradeLotMatch>>(emptyList())
 
     override fun observeAll(): Flow<List<TradeLotMatch>> = flow
-
-    override fun observeByAccount(accountId: Long): Flow<List<TradeLotMatch>> =
-        flow.map { list -> list.filter { it.accountId == accountId } }
 
     override suspend fun getByAccount(accountId: Long): List<TradeLotMatch> =
         store.matches.values.filter { it.accountId == accountId }
@@ -405,6 +465,7 @@ class FakeTradeLotMatchRepository(private val store: InMemoryLedgerStore) : Trad
             store.matches[id] = match.copy(id = id)
         }
         flow.value = store.matches.values.toList()
+        store.notifyChanged()
     }
 
     override suspend fun deleteByAccountAndSymbol(accountId: Long, stockSymbol: String) {
@@ -413,6 +474,7 @@ class FakeTradeLotMatchRepository(private val store: InMemoryLedgerStore) : Trad
             it.accountId == accountId && it.stockSymbol.trim().uppercase() == norm
         }
         flow.value = store.matches.values.toList()
+        store.notifyChanged()
     }
 }
 
@@ -437,12 +499,14 @@ class FakeDividendRepository(private val store: InMemoryLedgerStore) : DividendR
         val id = if (dividend.id == 0L) store.nextDividendId++ else dividend.id
         store.dividends[id] = dividend.copy(id = id)
         flow.value = store.dividends.values.toList()
+        store.notifyChanged()
         return id
     }
 
     override suspend fun deleteById(id: Long) {
         store.dividends.remove(id)
         flow.value = store.dividends.values.toList()
+        store.notifyChanged()
     }
 }
 
@@ -469,12 +533,14 @@ class FakeStockSplitRepository(private val store: InMemoryLedgerStore) : StockSp
         val id = if (split.id == 0L) store.nextSplitId++ else split.id
         store.splits[id] = split.copy(id = id)
         flow.value = store.splits.values.toList()
+        store.notifyChanged()
         return id
     }
 
     override suspend fun deleteById(id: Long) {
         store.splits.remove(id)
         flow.value = store.splits.values.toList()
+        store.notifyChanged()
     }
 }
 
@@ -483,17 +549,16 @@ class FakeDailySnapshotRepository(private val store: InMemoryLedgerStore) : Dail
 
     override fun observeAll(): Flow<List<DailySnapshot>> = flow
 
-    override fun observeByAccount(accountId: Long): Flow<List<DailySnapshot>> =
-        flow.map { list -> list.filter { it.accountId == accountId } }
-
     override suspend fun upsert(snapshot: DailySnapshot) {
         store.snapshots[snapshot.date to snapshot.accountId] = snapshot
         flow.value = store.snapshots.values.toList()
+        store.notifyChanged()
     }
 
     override suspend fun upsertAll(snapshots: List<DailySnapshot>) {
         snapshots.forEach { store.snapshots[it.date to it.accountId] = it }
         flow.value = store.snapshots.values.toList()
+        store.notifyChanged()
     }
 
     override suspend fun getAll(): List<DailySnapshot> = store.snapshots.values.sortedBy { it.date }
@@ -510,12 +575,14 @@ class FakeDailySnapshotRepository(private val store: InMemoryLedgerStore) : Dail
     override suspend fun deleteByAccountBefore(accountId: Long, beforeDate: LocalDate) {
         store.snapshots.entries.removeAll { it.key.second == accountId && it.key.first.isBefore(beforeDate) }
         flow.value = store.snapshots.values.toList()
+        store.notifyChanged()
     }
 
     override suspend fun replaceEstimated(snapshots: List<DailySnapshot>) {
         store.snapshots.entries.removeAll { it.value.isEstimated }
         snapshots.forEach { store.snapshots[it.date to it.accountId] = it.copy(isEstimated = true) }
         flow.value = store.snapshots.values.toList()
+        store.notifyChanged()
     }
 }
 
@@ -525,9 +592,6 @@ class FakePledgeRepository(private val store: InMemoryLedgerStore) : PledgeRepos
     private val eventsFlow = MutableStateFlow<List<PledgeLoanEvent>>(emptyList())
 
     override fun observeAllLoans(): Flow<List<PledgeLoan>> = loansFlow
-
-    override fun observeLoansByAccount(accountId: Long): Flow<List<PledgeLoan>> =
-        loansFlow.map { list -> list.filter { it.accountId == accountId } }
 
     override suspend fun getAllLoans(): List<PledgeLoan> = store.pledgeLoans.values.toList()
 
@@ -540,6 +604,7 @@ class FakePledgeRepository(private val store: InMemoryLedgerStore) : PledgeRepos
         val id = if (loan.id == 0L) store.nextPledgeLoanId++ else loan.id
         store.pledgeLoans[id] = loan.copy(id = id)
         loansFlow.value = store.pledgeLoans.values.toList()
+        store.notifyChanged()
         return id
     }
 
@@ -548,14 +613,14 @@ class FakePledgeRepository(private val store: InMemoryLedgerStore) : PledgeRepos
         store.pledgeCollaterals.entries.removeAll { it.value.loanId == id }
         store.pledgeEvents.entries.removeAll { it.value.loanId == id }
         loansFlow.value = store.pledgeLoans.values.toList()
+        store.notifyChanged()
         collateralsFlow.value = store.pledgeCollaterals.values.toList()
+        store.notifyChanged()
         eventsFlow.value = store.pledgeEvents.values.toList()
+        store.notifyChanged()
     }
 
     override fun observeAllCollaterals(): Flow<List<PledgeCollateral>> = collateralsFlow
-
-    override fun observeCollateralsByLoan(loanId: Long): Flow<List<PledgeCollateral>> =
-        collateralsFlow.map { list -> list.filter { it.loanId == loanId } }
 
     override suspend fun getAllCollaterals(): List<PledgeCollateral> = store.pledgeCollaterals.values.toList()
 
@@ -574,18 +639,17 @@ class FakePledgeRepository(private val store: InMemoryLedgerStore) : PledgeRepos
         val id = if (collateral.id == 0L) store.nextPledgeCollateralId++ else collateral.id
         store.pledgeCollaterals[id] = collateral.copy(id = id)
         collateralsFlow.value = store.pledgeCollaterals.values.toList()
+        store.notifyChanged()
         return id
     }
 
     override suspend fun deleteCollateralById(id: Long) {
         store.pledgeCollaterals.remove(id)
         collateralsFlow.value = store.pledgeCollaterals.values.toList()
+        store.notifyChanged()
     }
 
     override fun observeAllEvents(): Flow<List<PledgeLoanEvent>> = eventsFlow
-
-    override fun observeEventsByLoan(loanId: Long): Flow<List<PledgeLoanEvent>> =
-        eventsFlow.map { list -> list.filter { it.loanId == loanId } }
 
     override suspend fun getAllEvents(): List<PledgeLoanEvent> =
         store.pledgeEvents.values.sortedBy { it.date }
@@ -609,12 +673,14 @@ class FakePledgeRepository(private val store: InMemoryLedgerStore) : PledgeRepos
         val id = if (event.id == 0L) store.nextPledgeEventId++ else event.id
         store.pledgeEvents[id] = event.copy(id = id)
         eventsFlow.value = store.pledgeEvents.values.toList()
+        store.notifyChanged()
         return id
     }
 
     override suspend fun deleteEventById(id: Long) {
         store.pledgeEvents.remove(id)
         eventsFlow.value = store.pledgeEvents.values.toList()
+        store.notifyChanged()
     }
 }
 
@@ -868,17 +934,13 @@ class FakeCreditLoanRepository : tw.com.investlife.domain.repository.CreditLoanR
         emitAll()
     }
 
-    override fun observeAllRateTiers(): Flow<List<tw.com.investlife.domain.model.CreditLoanRateTier>> = tiersFlow
-    override fun observeRateTiersByLoan(loanId: Long): Flow<List<tw.com.investlife.domain.model.CreditLoanRateTier>> =
-        tiersFlow.map { list -> list.filter { it.loanId == loanId } }
+    fun observeAllRateTiers(): Flow<List<tw.com.investlife.domain.model.CreditLoanRateTier>> = tiersFlow
     override suspend fun getAllRateTiers(): List<tw.com.investlife.domain.model.CreditLoanRateTier> =
         tiers.toList()
     override suspend fun getRateTiersByLoan(loanId: Long): List<tw.com.investlife.domain.model.CreditLoanRateTier> =
         tiers.filter { it.loanId == loanId }.sortedBy { it.fromPeriod }
 
     override fun observeAllPayments(): Flow<List<tw.com.investlife.domain.model.CreditLoanPayment>> = paymentsFlow
-    override fun observePaymentsByLoan(loanId: Long): Flow<List<tw.com.investlife.domain.model.CreditLoanPayment>> =
-        paymentsFlow.map { list -> list.filter { it.loanId == loanId } }
     override suspend fun getAllPayments(): List<tw.com.investlife.domain.model.CreditLoanPayment> =
         payments.values.toList()
     override suspend fun getPaymentsByLoan(loanId: Long): List<tw.com.investlife.domain.model.CreditLoanPayment> =
@@ -950,7 +1012,7 @@ class FakeRecurringScheduleRepository : tw.com.investlife.domain.repository.Recu
 
     override fun observeAllOccurrences(): Flow<List<tw.com.investlife.domain.model.RecurringOccurrence>> = occurrencesFlow
 
-    override fun observePendingOccurrences(): Flow<List<tw.com.investlife.domain.model.RecurringOccurrence>> =
+    fun observePendingOccurrences(): Flow<List<tw.com.investlife.domain.model.RecurringOccurrence>> =
         occurrencesFlow.map { list ->
             list.filter { it.status == tw.com.investlife.domain.model.RecurringOccurrenceStatus.PENDING }
         }

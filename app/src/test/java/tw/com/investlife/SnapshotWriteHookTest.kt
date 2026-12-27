@@ -210,6 +210,7 @@ class SnapshotWriteHookTest {
         val cf2Id = cashFlowRepo.insert(CashFlow(accountId = accountId, type = CashFlowType.WITHDRAW_CAPITAL, amount = BigDecimal("2000"), date = LocalDate.of(2026, 4, 8), groupId = 100L))
 
         val detailVm = AccountDetailViewModel(
+            ledgerRepository = FakeLedgerRepository(store),
             accountIdForTest = accountId,
             accountRepository = accountRepo,
             cashFlowRepository = cashFlowRepo,

@@ -20,9 +20,6 @@ class PledgeRepositoryImpl @Inject constructor(
     override fun observeAllLoans(): Flow<List<PledgeLoan>> =
         dao.observeAllLoans().map { list -> list.map { it.toDomain() } }
 
-    override fun observeLoansByAccount(accountId: Long): Flow<List<PledgeLoan>> =
-        dao.observeLoansByAccount(accountId).map { list -> list.map { it.toDomain() } }
-
     override suspend fun getAllLoans(): List<PledgeLoan> =
         dao.getAllLoans().map { it.toDomain() }
 
@@ -41,9 +38,6 @@ class PledgeRepositoryImpl @Inject constructor(
     override fun observeAllCollaterals(): Flow<List<PledgeCollateral>> =
         dao.observeAllCollaterals().map { list -> list.map { it.toDomain() } }
 
-    override fun observeCollateralsByLoan(loanId: Long): Flow<List<PledgeCollateral>> =
-        dao.observeCollateralsByLoan(loanId).map { list -> list.map { it.toDomain() } }
-
     override suspend fun getAllCollaterals(): List<PledgeCollateral> =
         dao.getAllCollaterals().map { it.toDomain() }
 
@@ -61,9 +55,6 @@ class PledgeRepositoryImpl @Inject constructor(
 
     override fun observeAllEvents(): Flow<List<PledgeLoanEvent>> =
         dao.observeAllEvents().map { list -> list.map { it.toDomain() } }
-
-    override fun observeEventsByLoan(loanId: Long): Flow<List<PledgeLoanEvent>> =
-        dao.observeEventsByLoan(loanId).map { list -> list.map { it.toDomain() } }
 
     override suspend fun getAllEvents(): List<PledgeLoanEvent> =
         dao.getAllEvents().map { it.toDomain() }

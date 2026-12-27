@@ -37,12 +37,6 @@ class CreditLoanRepositoryImpl @Inject constructor(
     override suspend fun deleteLoanById(id: Long) =
         dao.deleteLoanById(id)
 
-    override fun observeAllRateTiers(): Flow<List<CreditLoanRateTier>> =
-        dao.observeAllRateTiers().map { list -> list.map { it.toDomain() } }
-
-    override fun observeRateTiersByLoan(loanId: Long): Flow<List<CreditLoanRateTier>> =
-        dao.observeRateTiersByLoan(loanId).map { list -> list.map { it.toDomain() } }
-
     override suspend fun getAllRateTiers(): List<CreditLoanRateTier> =
         dao.getAllRateTiers().map { it.toDomain() }
 
@@ -51,9 +45,6 @@ class CreditLoanRepositoryImpl @Inject constructor(
 
     override fun observeAllPayments(): Flow<List<CreditLoanPayment>> =
         dao.observeAllPayments().map { list -> list.map { it.toDomain() } }
-
-    override fun observePaymentsByLoan(loanId: Long): Flow<List<CreditLoanPayment>> =
-        dao.observePaymentsByLoan(loanId).map { list -> list.map { it.toDomain() } }
 
     override suspend fun getAllPayments(): List<CreditLoanPayment> =
         dao.getAllPayments().map { it.toDomain() }

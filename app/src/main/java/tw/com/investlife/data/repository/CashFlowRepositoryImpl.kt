@@ -18,9 +18,6 @@ class CashFlowRepositoryImpl @Inject constructor(
     override fun observeAll(): Flow<List<CashFlow>> =
         dao.observeAll().map { list -> list.map { it.toDomain() } }
 
-    override fun observeByAccount(accountId: Long): Flow<List<CashFlow>> =
-        dao.observeByAccount(accountId).map { list -> list.map { it.toDomain() } }
-
     override suspend fun getByAccountUpTo(accountId: Long, upToDate: LocalDate): List<CashFlow> =
         dao.getByAccountUpTo(accountId, upToDate).map { it.toDomain() }
 

@@ -18,9 +18,6 @@ class TransactionRepositoryImpl @Inject constructor(
     override fun observeAll(): Flow<List<Transaction>> =
         dao.observeAll().map { list -> list.map { it.toDomain() } }
 
-    override fun observeRecent(limit: Int): Flow<List<Transaction>> =
-        dao.observeRecent(limit).map { list -> list.map { it.toDomain() } }
-
     override fun observeByAccount(accountId: Long): Flow<List<Transaction>> =
         dao.observeByAccount(accountId).map { list -> list.map { it.toDomain() } }
 

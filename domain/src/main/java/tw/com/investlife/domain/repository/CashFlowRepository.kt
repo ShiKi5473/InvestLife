@@ -6,7 +6,6 @@ import java.time.LocalDate
 
 interface CashFlowRepository {
     fun observeAll(): Flow<List<CashFlow>>
-    fun observeByAccount(accountId: Long): Flow<List<CashFlow>>
     suspend fun getByAccountUpTo(accountId: Long, upToDate: LocalDate): List<CashFlow>
     suspend fun insert(cashFlow: CashFlow): Long
     suspend fun updateGroupId(id: Long, groupId: Long)
