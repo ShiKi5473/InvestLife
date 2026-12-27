@@ -1,9 +1,11 @@
 name: Release
 
-# 推送 v1.2.3 形式的標籤時，建置已簽章的 APK 並建立 GitHub Release。流程說明見 RELEASING.md
+# 建置已簽章的 APK 並建立 GitHub Release。流程說明見 RELEASING.md
+# 有兩種啟動方式：推送 v1.2.3 形式的標籤，或在 Actions 頁面對 main 按 Run workflow（發佈時會自動建立標籤）
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -22,7 +24,17 @@ jobs:
       - name: 確認版本號並取出更新說明
         run: |
           version=$(sed -n 's/^val appVersionName = "\(.*\)"$/\1/p' app/build.gradle.kts | tr -d '\r')
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+              echo "::error::只能從 main 發佈，目前選的是 $GITHUB_REF_NAME"
+              exit 1
+            fi
+            existing_tag=$(git ls-remote origin "refs/tags/v$version")
+            if [ -n "$existing_tag" ]; then
+              echo "::error::標籤 v$version 已經存在。要發佈新版本，請先修改 app/build.gradle.kts 的版本號"
+              exit 1
+            fi
+          elif [ "v$version" != "$GITHUB_REF_NAME" ]; then
             echo "::error::標籤 $GITHUB_REF_NAME 與 app/build.gradle.kts 的版本 $version 不一致"
             exit 1
           fi
@@ -73,8 +85,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/InvestLife-$VERSION.apk" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag \
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            # 標籤還不存在，建立在這次測試與建置的 commit 上
+            tag_option="--target=$GITHUB_SHA"
+          else
+            tag_option="--verify-tag"
+          fi
+          gh release create "v$VERSION" "$RUNNER_TEMP/InvestLife-$VERSION.apk" \
+            --repo "$GITHUB_REPOSITORY" "$tag_option" \
             --title "InvestLife $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
 
       - name: 移除金鑰檔

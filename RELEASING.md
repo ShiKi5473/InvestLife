@@ -1,20 +1,24 @@
 # 發佈新版本
 
-推送 `v1.2.3` 形式的標籤後，[release.yml](.github/workflows/release.yml) 會執行測試、建置已簽章的 APK，並建立 GitHub Release。
+在 GitHub 上按發佈按鈕，或推送 `v1.2.3` 形式的標籤後，[release.yml](.github/workflows/release.yml) 會執行測試、建置已簽章的 APK，並建立 GitHub Release。
 手機上的 App 會從最新的 Release 取得更新。
 
 ## 每次發佈
 
 1. 修改 `app/build.gradle.kts` 的 `appVersionName`，例如 `1.2.0`。
 2. 在 `CHANGELOG.md` 新增同名段落 `## 1.2.0`，內容會顯示在 App 的更新提示中。
-3. 合併到 `main` 後推送標籤：
+3. 合併到 `main`，等 CI 通過後，用下面其中一種方式發佈：
 
-   ```
-   git tag v1.2.0
-   git push origin v1.2.0
-   ```
+   - **按按鈕**：開啟 GitHub 的 Actions → Release → Run workflow，分支選 `main`，再按綠色的 Run workflow。標籤會在發佈時自動建立。
+   - **推送標籤**：
 
-版本號、標籤與更新紀錄不一致時，工作流程會直接失敗，不會發佈。
+     ```
+     git tag v1.2.0
+     git push origin v1.2.0
+     ```
+
+版本號、標籤與更新紀錄不一致，或按按鈕時該版本的標籤已經存在，工作流程會直接失敗，不會發佈。
+請不要用 GitHub 的「Draft a new release」手動建立，否則會先出現沒有 APK 的 Release，工作流程最後也會因為同名的 Release 已經存在而失敗。
 
 ## 第一次設定：簽章金鑰
 
